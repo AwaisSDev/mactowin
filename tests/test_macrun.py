@@ -172,3 +172,12 @@ def test_homebrew_ncurses_program():
     r = run_mac("brew:sl", env={"TERM": "xterm-256color", "COLUMNS": "80", "LINES": "24"}, stdin=b"")
     assert r.returncode == 0, r.stderr
     assert b"\x1b[?1049h" in r.stdout and b"(@@)" in r.stdout
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_go_program():
+    # Go's runtime reads its thread-specific slot straight from TPIDRRO_EL0
+    r = run_mac("brew:fzf", "--filter=an", stdin=b"apple\nbanana\ncherry\n")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == [b"banana"]
