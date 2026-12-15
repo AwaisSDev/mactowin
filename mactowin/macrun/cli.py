@@ -123,6 +123,15 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
     search = [Path(p) for p in (lib_paths or [])] + [exe.parent.parent / "lib"]
     env = dict(os.environ)
     env.setdefault("TERM", "xterm-256color")
+    if os.name == "nt":  # the Unix places macOS programs expect
+        from .libsystem import guest_path
+
+        tmp = tempfile.gettempdir()
+        for mac in ("/tmp", "/private/tmp", "/var/tmp"):
+            mapping.setdefault(mac, tmp)
+        env.setdefault("TMPDIR", guest_path(tmp).decode())
+        env.setdefault("HOME", guest_path(os.path.expanduser("~")).decode())
+        env.setdefault("USER", os.environ.get("USERNAME", "user"))
     enable_terminal()
     machine = Machine(exe, [exe.name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
                       homebrew=make_homebrew(exe))

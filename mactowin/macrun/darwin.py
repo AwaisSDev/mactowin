@@ -6,7 +6,7 @@ import struct
 import time
 from pathlib import Path
 
-from .libsystem import libc
+from .libsystem import guest_path, libc
 
 KERN_SUCCESS, KERN_FAILURE = 0, 5
 _URC_END_OF_STACK = 5
@@ -80,7 +80,7 @@ def _dyld_get_image_name(L):
         return L.ret(0)
     key = "dyld:name:%d" % L.iarg(0)
     if key not in L.data:
-        L.data[key] = L.new_cstr(str(img.path).encode())
+        L.data[key] = L.new_cstr(guest_path(img.path))
     L.ret(L.data[key])
 
 
@@ -189,7 +189,7 @@ def _dladdr(L):
                     best = (name, a)
             key = "dyld:name:%d" % i
             if key not in L.data:
-                L.data[key] = L.new_cstr(str(img.path).encode())
+                L.data[key] = L.new_cstr(guest_path(img.path))
             sname = L.new_cstr(best[0][1:].encode()) if best[0] else 0
             m.write(info, struct.pack("<QQQQ", L.data[key], img.base + slide, sname, best[1]))
             return L.ret(1)
@@ -513,6 +513,6 @@ def _cxa_guard_abort(L):
 
 @libc("proc_pidpath")
 def _proc_pidpath(L):
-    p = str(Path(L.m.exe_path).resolve()).encode()[:L.arg(2) - 1]
+    p = guest_path(Path(L.m.exe_path).resolve())[:L.arg(2) - 1]
     L.m.write(L.arg(1), p + b"\0")
     L.ret(len(p))

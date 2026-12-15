@@ -40,6 +40,15 @@ EBADF, ENOENT, EINVAL, ENOMEM, EEXIST, EACCES, EISDIR, ENOTDIR = 9, 2, 22, 12, 1
 O_WRONLY, O_RDWR, O_APPEND, O_CREAT, O_TRUNC, O_EXCL = 1, 2, 8, 0x200, 0x400, 0x800
 
 
+def guest_path(path) -> bytes:
+    """A host path as a macOS program expects to see it: '/'-separated (C:/Users/... on Windows,
+    which Windows accepts back)."""
+    s = str(path)
+    if os.sep != "/":
+        s = s.replace(os.sep, "/")
+    return s.encode("utf-8", "surrogateescape")
+
+
 def _ctype_mask(c: int) -> int:
     if c < 0 or c > 255:
         return 0
@@ -924,7 +933,7 @@ def _fstat(L):
 
 @libc("getcwd")
 def _getcwd(L):
-    cwd = os.getcwd().encode()
+    cwd = guest_path(os.getcwd())
     buf, size = L.arg(0), L.arg(1)
     if not buf:
         buf = L.malloc_(len(cwd) + 1)
@@ -1684,7 +1693,7 @@ def _pthread_once(L):
 
 @libc("_NSGetExecutablePath")
 def _ns_exe_path(L):
-    p = str(L.m.exe_path).encode()
+    p = guest_path(L.m.exe_path)
     L.m.write(L.arg(0), p + b"\0")
     L.ret(0)
 
@@ -1801,7 +1810,7 @@ def _readlink(L):
 @libc("realpath")
 def _realpath(L):
     try:
-        p = os.path.realpath(L.path(0)).encode()
+        p = guest_path(os.path.realpath(L.path(0)))
     except OSError as e:
         L.errno_from(e)
         return L.ret(0)

@@ -12,7 +12,7 @@ import struct
 import subprocess
 import time
 
-from .libsystem import EBADF, EINVAL, ENOENT, GuestFile, _write_stat, libc
+from .libsystem import EBADF, EINVAL, ENOENT, GuestFile, _write_stat, guest_path, libc
 
 ENOTSUP, ECHILD, EPERM, ENOTTY, EEXIST = 45, 10, 1, 25, 17
 AT_FDCWD = -2
@@ -479,7 +479,7 @@ def _fcntl(L):
         f = L.fds.get(L.iarg(0))
         if f is None:
             return _fail(L, EBADF)
-        L.m.write(_va(L, 0), os.path.abspath(f.name).encode()[:1023] + b"\0")
+        L.m.write(_va(L, 0), guest_path(os.path.abspath(f.name))[:1023] + b"\0")
         return L.ret(0)
     L.ret(0)
 
@@ -1228,7 +1228,7 @@ def _put_passwd(L, buf: int, name: bytes, uid: int, home: bytes) -> int:
 
 def _user():
     name = (os.environ.get("USER") or os.environ.get("USERNAME") or "user").encode()
-    return name, os.path.expanduser("~").encode()
+    return name, guest_path(os.path.expanduser("~"))
 
 
 @libc("getpwuid_r", "getpwnam_r")
