@@ -7,7 +7,6 @@ import os
 import platform
 import re
 import random
-import shutil
 import struct
 import subprocess
 import time
@@ -425,25 +424,6 @@ def _readv(L):
     L.ret(total)
 
 
-@libc("poll")
-def _poll(L):
-    fds, n = L.arg(0), L.iarg(1)
-    ready = 0
-    for i in range(n):
-        fd, events = struct.unpack("<ih", L.m.read(fds + 8 * i, 6))
-        if fd < 0:
-            continue
-        rev = events & 0x5 if fd in L.fds else 0x20  # POLLIN|POLLOUT, else POLLNVAL
-        L.m.write(fds + 8 * i + 6, struct.pack("<h", rev))
-        ready += 1 if rev else 0
-    L.ret(ready)
-
-
-@libc("select")
-def _select(L):
-    L.ret(L.iarg(0) and 1)
-
-
 @libc("fsync", "fdatasync", "fcntl_nocancel", "flock")
 def _fsync(L):
     f = L.fds.get(L.iarg(0))
@@ -501,22 +481,6 @@ def _fcntl(L):
         L.m.write(_va(L, 0), os.path.abspath(f.name).encode()[:1023] + b"\0")
         return L.ret(0)
     L.ret(0)
-
-
-@libc("ioctl")
-def _ioctl(L):
-    req = L.arg(1) & 0xFFFFFFFF
-    if req == 0x40087468:  # TIOCGWINSZ
-        f = L.fds.get(L.iarg(0))
-        try:
-            if f is None or not f.fh.isatty():
-                raise OSError
-            cols, rows = shutil.get_terminal_size()
-        except (OSError, ValueError, AttributeError):
-            return _fail(L, ENOTTY)
-        L.m.write(_va(L, 0), struct.pack("<HHHH", rows, cols, 0, 0))
-        return L.ret(0)
-    _fail(L, ENOTTY)
 
 
 # ======================================================================= file metadata and directories
@@ -1660,20 +1624,8 @@ def _isatty(L):
     L.ret(1 if ok else 0)
 
 
-@libc("tcgetattr", "tcsetattr", "tcflush", "tcdrain", "tcsendbreak", "tcflow", "cfmakeraw", "cfsetispeed",
-      "cfsetospeed", "cfsetspeed")
+@libc("tcflush", "tcdrain", "tcsendbreak", "tcflow", "cfsetispeed", "cfsetospeed", "cfsetspeed")
 def _termios(L):
-    if L.stub_kind == "tcgetattr":
-        f = L.fds.get(L.iarg(0))
-        try:
-            tty = f is not None and f.fh is not None and f.fh.isatty()
-        except (OSError, ValueError, AttributeError):
-            tty = False
-        if not tty:
-            return _fail(L, ENOTTY)
-        # struct termios: iflag, oflag, cflag, lflag (8 bytes each), cc[20], ispeed, ospeed
-        L.m.write(L.arg(1), struct.pack("<QQQQ", 0x2B02, 0x3, 0x4B00, 0x5CB) + bytes(20) + b"\0" * 4
-                  + struct.pack("<QQ", 38400, 38400))
     L.ret(0)
 
 

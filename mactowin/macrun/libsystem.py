@@ -534,7 +534,13 @@ def _write(L):
     if f is None:
         L.set_errno(EBADF)
         return L.ret(-1)
-    L.ret(L.write_file(f, L.m.read(L.arg(1), L.arg(2))) if L.arg(2) else 0)
+    n = L.write_file(f, L.m.read(L.arg(1), L.arg(2))) if L.arg(2) else 0
+    if f.fd in (1, 2):
+        try:
+            f.fh.flush()  # write(2) is unbuffered: full-screen programs rely on it
+        except (OSError, ValueError):
+            pass
+    L.ret(n)
 
 
 def _read_bytes(L, f: GuestFile, n: int) -> bytes:
@@ -2121,7 +2127,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("threads", "posix", "darwin"):
+for _module in ("threads", "posix", "darwin", "terminal"):
     importlib.import_module("." + _module, __package__)
 
 
