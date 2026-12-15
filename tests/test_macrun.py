@@ -1,0 +1,153 @@
+"""mactowin run: arm64 macOS programs executed under emulation (tests/data/macrun, built by build.sh)."""
+
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mactowin.macrun.loader import load_macho
+
+DATA = Path(__file__).parent / "data" / "macrun"
+ROOT = Path(__file__).parent.parent
+
+HAVE_UNICORN = importlib.util.find_spec("unicorn") is not None
+
+needs_unicorn = pytest.mark.skipif(not HAVE_UNICORN, reason="needs the unicorn package (pip install unicorn)")
+
+
+def run_mac(*args, env=None, stdin=None, timeout=600):
+    e = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", **(env or {}))
+    return subprocess.run([sys.executable, "-m", "mactowin.macrun", *map(str, args)], capture_output=True,
+                          input=stdin, env=e, timeout=timeout)
+
+
+# ---------------------------------------------------------------------------- loader (no emulator needed)
+
+def test_loader_dyld_info():
+    img = load_macho(str(DATA / "suite"))
+    names = {i.symbol for i in img.imports}
+    assert {"_printf", "_qsort", "_getopt"} <= names
+    assert img.entry_offset is not None
+    assert "/usr/lib/libSystem.B.dylib" in img.dylibs
+
+
+def test_loader_chained_fixups():
+    plain, chained = load_macho(str(DATA / "suite")), load_macho(str(DATA / "suite_chained"))
+    # only the classic format binds dyld_stub_binder (for lazy binding)
+    assert {i.symbol for i in chained.imports} == {i.symbol for i in plain.imports} - {"dyld_stub_binder"}
+    # pointers to the program's own data (libctest's option table) are rebased
+    assert load_macho(str(DATA / "libctest")).rebases
+    assert {i.symbol for i in load_macho(str(DATA / "threadtest")).imports} >= {"_pthread_create", "__tlv_bootstrap"}
+
+
+def test_homebrew_placeholders(tmp_path):
+    from mactowin.macrun.homebrew import Homebrew, keg_path_map
+
+    keg = tmp_path / "oniguruma" / "6.9.10"
+    (keg / "lib").mkdir(parents=True)
+    (keg / "lib" / "libonig.5.dylib").write_bytes(b"x")
+    hb = Homebrew(allow_fetch=False, extra_kegs=[keg])
+    assert hb.library("@@HOMEBREW_PREFIX@@/opt/oniguruma/lib/libonig.5.dylib") == keg / "lib" / "libonig.5.dylib"
+    assert hb.library("/opt/homebrew/Cellar/oniguruma/6.9.10/lib/libonig.5.dylib") is not None
+    assert hb.library("/usr/lib/libSystem.B.dylib") is None
+    assert keg_path_map(keg)["@@HOMEBREW_CELLAR@@/oniguruma/6.9.10"] == str(keg)
+
+
+def test_fnmatch_fallback():
+    from mactowin.macrun.posix import fnmatch_bytes
+
+    assert fnmatch_bytes(b"*.c", b"a/b.c", 0)
+    assert not fnmatch_bytes(b"*.c", b"a/b.c", 2)  # FNM_PATHNAME
+    assert fnmatch_bytes(b"[!x]?", b"ab", 0)
+
+
+def test_libc_dylib_is_shipped():
+    lib = ROOT / "mactowin" / "macrun" / "libc.dylib"
+    img = load_macho(str(lib))
+    assert {"_regcomp", "_vsnprintf", "_strptime", "_iconv", "_qsort_r"} <= set(img.symbols)
+
+
+# ---------------------------------------------------------------------------- running programs
+
+@needs_unicorn
+def test_hello_exit_code_and_args():
+    r = run_mac(DATA / "hello", "one", "two")
+    assert r.returncode == 7
+    assert b"argv[2] = two" in r.stdout
+
+
+@needs_unicorn
+@pytest.mark.parametrize("binary", ["suite", "suite_chained"])
+def test_suite(binary, tmp_path):
+    out = tmp_path / "out.txt"
+    r = run_mac(DATA / binary, "-v", "-o", out, "extra")
+    assert r.returncode == 0, r.stderr
+    text = r.stdout.decode()
+    assert "verbose=1" in text and "rest=1" in text
+    assert "fib(20) = 6765" in text
+    assert "sorted: dave(23) alice(29) bob(35) carol(41)" in text
+    assert "errno for missing file: 2" in text
+    assert "snprintf: [ff|42   |+7|Z|ok] strtol=-31" in text
+    assert out.read_text().count("line") == 3
+
+
+@needs_unicorn
+def test_threads():
+    r = run_mac(DATA / "threadtest")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert b"THREADS OK" in r.stdout
+
+
+@needs_unicorn
+@pytest.mark.parametrize("slice_", ["997", "50000"])
+def test_threads_any_time_slice(slice_):
+    r = run_mac(DATA / "threadtest", env={"MACRUN_SLICE": slice_})
+    assert b"THREADS OK" in r.stdout, r.stdout + r.stderr
+
+
+@needs_unicorn
+def test_libc_through_darwin_abi():
+    r = run_mac(DATA / "libctest")
+    assert b"0 failure(s)" in r.stdout, r.stdout.decode()
+    assert r.returncode == 0
+
+
+@needs_unicorn
+def test_missing_function_is_reported(tmp_path):
+    from mactowin.macrun.runtime import Machine
+    from mactowin.util import MacToWinError
+
+    m = Machine(DATA / "hello", ["hello"])
+    m.load()
+    with pytest.raises(MacToWinError, match="does not implement"):
+        m._missing_stub("_definitely_not_a_function")
+        m.stubs[-1]()
+
+
+# ---------------------------------------------------------------------------- real Homebrew bottles
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_figlet():
+    r = run_mac("brew:figlet", "-f", "slant", "ok")
+    assert r.returncode == 0, r.stderr
+    assert b"/ __ \\/ //_/" in r.stdout
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_jq_with_dependency():
+    r = run_mac("brew:jq", "-c", '[.a, (.b|test("x.z")), ("a-b"|split("-"))]', stdin=b'{"a":1,"b":"xyz"}')
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == b'[1,true,["a","b"]]'
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_rust_multithreaded():
+    r = run_mac("brew:tokei", str(ROOT / "mactowin" / "macrun"))
+    assert r.returncode == 0, r.stderr
+    assert b"Python" in r.stdout and b"Total" in r.stdout

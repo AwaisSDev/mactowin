@@ -1,0 +1,19 @@
+#!/bin/sh
+# Rebuild the arm64 macOS test programs used by tests/test_macrun.py.
+# Needs clang and ld64.lld (LLVM 15+); no Mac or Apple SDK required.
+set -e
+cd "$(dirname "$0")"
+CC=${CC:-clang-18}
+LD=${LD:-ld64.lld-18}
+RES=$($CC -print-resource-dir)
+build() {
+    src=$1; out=$2; shift 2
+    $CC -target arm64-apple-macos13 -O2 -nostdinc -isystem sdk -isystem "$RES/include" -c "$src" -o "$out.o"
+    $LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup "$@" -o "$out" "$out.o" libSystem.tbd
+    rm -f "$out.o"
+}
+build hello.c hello
+build suite.c suite
+build suite.c suite_chained -fixup_chains
+build threadtest.c threadtest
+build libctest.c libctest

@@ -222,7 +222,8 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
 
     # 5) native launcher: <name>.exe -> python.exe -m mactowin.macrun <mac program> <args>
     win_rel = str(rel_exe).replace("/", "\\")
-    cfg = launch_config("python\\python.exe", ["-I", "-m", LAUNCH_MODULE, "{app}\\" + win_rel], wait=True)
+    # cwd "*": a command-line tool works in the directory it is started from
+    cfg = launch_config("python\\python.exe", ["-I", "-m", LAUNCH_MODULE, "{app}\\" + win_rel], cwd="*", wait=True)
     make_launcher(out / f"{app_name}.exe", cfg, console=True,
                   version={"product_name": app_name, "file_description": f"{app_name} (macOS program)",
                            "version": "1.0.0", "original_filename": f"{app_name}.exe"})

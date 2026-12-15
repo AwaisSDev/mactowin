@@ -10,7 +10,8 @@
  *   exe=runtime\bin\javaw.exe        program to run (relative to the exe dir)
  *   arg=-jar                         one argument per line (repeatable)
  *   arg={app}\app\main.jar           {app} expands to the exe directory
- *   cwd={app}\app                    working directory (optional)
+ *   cwd={app}\app                    working directory (optional; default: the exe directory,
+ *                                    "*" keeps the caller's, as command-line tools need)
  *   env=NAME=value                   extra environment variables (repeatable)
  *   wait=1                           wait for the child and return its exit code
  *
@@ -204,7 +205,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cl, int show) {
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
     ZeroMemory(&pi, sizeof(pi));
-    if (!CreateProcessW(exe, full, NULL, NULL, TRUE, 0, NULL, cwd[0] ? cwd : app_dir, &si, &pi)) {
+    const wchar_t *work = wcscmp(cwd, L"*") == 0 ? NULL : cwd[0] ? cwd : app_dir;
+    if (!CreateProcessW(exe, full, NULL, NULL, TRUE, 0, NULL, work, &si, &pi)) {
         wchar_t err[512];
         _snwprintf(err, 511, L"%ls (error %lu)", exe, GetLastError());
         fail(L"Could not start the application:", err);
