@@ -136,6 +136,13 @@ def test_posix_spawn_pipe_and_waitpid():
 
 
 @needs_unicorn
+@pytest.mark.parametrize("slice_", ["200000", "1500"])
+def test_kqueue(slice_):
+    r = run_mac(DATA / "kqtest", env={"MACRUN_SLICE": slice_})
+    assert b"KQUEUE OK" in r.stdout, r.stdout + r.stderr
+
+
+@needs_unicorn
 def test_missing_function_is_reported(tmp_path):
     from mactowin.macrun.runtime import Machine
     from mactowin.util import MacToWinError
@@ -189,3 +196,13 @@ def test_homebrew_go_program():
     r = run_mac("brew:fzf", "--filter=an", stdin=b"apple\nbanana\ncherry\n")
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == [b"banana"]
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_python_interpreter():
+    # bin/python3.13 re-spawns Python.app with POSIX_SPAWN_SETEXEC; math is loaded with dlopen
+    code = "import sys, math, json; print(sys.platform, math.factorial(10), json.dumps([1]))"
+    r = run_mac("brew:python@3.13/python3.13", "-c", code)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == [b"darwin", b"3628800", b"[1]"]

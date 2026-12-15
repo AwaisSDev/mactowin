@@ -178,10 +178,11 @@ class LibSystem:
         m.write(p, name)
         m.put_u64(self.data["___progname"], p)
 
-    def run_initializers(self) -> None:
-        """Run __mod_init_func entries of all images (C++ constructors, __attribute__((constructor)))."""
+    def run_initializers(self, images=None) -> None:
+        """Run __mod_init_func entries (C++ constructors, __attribute__((constructor))): libraries
+        before the programs that use them."""
         m = self.m
-        for img in m.images:
+        for img in images if images is not None else list(reversed(m.images)):
             slide = m.slides[id(img)]
             for seg in img.segments:
                 for sect, addr, size, _off in seg.sections:
@@ -793,6 +794,12 @@ def _perror(L):
 def _open(L):
     path, flags = L.path(0), L.iarg(1)
     acc = flags & 3
+    if acc == 0 and os.path.isdir(path):
+        # a directory opened for reading: used with fstat, fchdir, openat, fdopendir...
+        fd = L._next_fd()
+        L.fds[fd] = GuestFile(None, path, True, False, fd)
+        L.data.setdefault("dirfds", {})[fd] = path
+        return L.ret(fd)
     mode = "rb"
     if acc == O_WRONLY:
         mode = "ab" if flags & O_APPEND else "wb" if (flags & O_TRUNC or flags & O_CREAT) else "r+b"
@@ -907,7 +914,7 @@ def _stat(L):
 def _fstat(L):
     f = L.fds.get(L.iarg(0))
     try:
-        st = os.fstat(f.fh.fileno())
+        st = os.stat(f.name) if f is not None and f.fh is None else os.fstat(f.fh.fileno())
         _write_stat(L, L.arg(1), st)
         L.ret(0)
     except (OSError, AttributeError, ValueError):
@@ -2136,7 +2143,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("threads", "posix", "darwin", "terminal", "process"):
+for _module in ("threads", "posix", "darwin", "terminal", "process", "events"):
     importlib.import_module("." + _module, __package__)
 
 
