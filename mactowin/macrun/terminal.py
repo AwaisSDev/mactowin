@@ -264,6 +264,11 @@ def _ioctl(L):
         return L.ret(0)
     if req in (0x2000741E, 0x80087467):  # TIOCSCTTY, TIOCSWINSZ
         return L.ret(0)
+    if req in (0x20006601, 0x20006602, 0x8004667E):  # FIOCLEX, FIONCLEX, FIONBIO
+        if fd not in L.fds:
+            L.set_errno(EBADF)
+            return L.ret(-1)
+        return L.ret(0)
     L.set_errno(ENOTTY)
     L.ret(-1)
 

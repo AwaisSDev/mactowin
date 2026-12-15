@@ -63,7 +63,9 @@ jobs:
           Check "GNU grep" $out "2"
           $out = ("hello world" | python -m mactowin run brew:gnu-sed/gsed -E "s/(\w+) (\w+)/\2 \1/") -join ""
           Check "GNU sed" $out "world hello"
-          $out = ("scale=10; 4*a(1)" | python -m mactowin run brew:bc/bc -l) -join ""
+          # PowerShell pipes text with CR LF line ends, which macOS's bc rejects: use a file
+          "scale=10; 4*a(1)`nquit`n" | Set-Content -NoNewline pi.bc
+          $out = (python -m mactowin run brew:bc/bc -l pi.bc) -join ""
           Check "bc" $out "3.1415926532"
           $out = (python -m mactowin run brew:ripgrep/rg -c "def preempt" mactowin/macrun) -join ""
           Check "ripgrep (Rust + pcre2)" $out "threads.py:1"

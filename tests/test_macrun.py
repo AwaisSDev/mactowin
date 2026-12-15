@@ -128,6 +128,14 @@ def test_libc_through_darwin_abi():
 
 
 @needs_unicorn
+def test_posix_spawn_pipe_and_waitpid():
+    # the child is another macOS program, run by its own emulator process
+    r = run_mac(DATA / "spawntest", DATA / "hello")
+    assert b"SPAWN OK" in r.stdout, r.stdout + r.stderr
+    assert r.returncode == 0
+
+
+@needs_unicorn
 def test_missing_function_is_reported(tmp_path):
     from mactowin.macrun.runtime import Machine
     from mactowin.util import MacToWinError
