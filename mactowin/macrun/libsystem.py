@@ -6,6 +6,7 @@ floating point in d0-d7, and variadic arguments on the stack in 8-byte slots.
 
 from __future__ import annotations
 
+import importlib
 import math
 import os
 import random
@@ -81,6 +82,7 @@ class GuestFile:
         self.eof = False
         self.error = False
         self.unget: List[int] = []
+        self.stream = False   # pipe-like: reads return what is available
 
 
 class LibSystem:
@@ -88,6 +90,7 @@ class LibSystem:
         self.m = m
         self.heap_next = 0
         self.alloc_sizes: Dict[int, int] = {}
+        self.big_blocks: set = set()
         self.free_lists: Dict[int, List[int]] = {}
         self.files: Dict[int, GuestFile] = {}      # FILE* address -> file
         self.fds: Dict[int, GuestFile] = {}        # fd -> file
@@ -100,9 +103,12 @@ class LibSystem:
         from .runtime import HEAP_BASE
 
         self.heap_next = HEAP_BASE + 0x1000
-        self.errno_addr = m.alloc_data(8)
         self.data: Dict[str, int] = {}
         self._setup_data()
+
+    @property
+    def errno_addr(self) -> int:
+        return self.m.sched.current.errno_addr
 
     # ------------------------------------------------------------ registry
     def lookup(self, symbol: str) -> Optional[Callable]:
@@ -156,6 +162,7 @@ class LibSystem:
     def set_process_info(self, argv_addr: int, env_addr: int) -> None:
         m = self.m
         m.put_u64(self.data["_environ"], env_addr)
+        self.data["argv_addr"] = argv_addr
         prog = m.u64(argv_addr)
         name = m.cstr(prog).decode("utf-8", "replace").replace("\\", "/").rsplit("/", 1)[-1].encode() + b"\0"
         p = m.alloc_data(len(name), 1)
@@ -234,8 +241,19 @@ class LibSystem:
             fd += 1
         return fd
 
+    BIG = 1 << 20
+
     def malloc_(self, size: int) -> int:
         size = (max(size, 1) + 15) & ~15
+        if size >= self.BIG:
+            try:
+                addr = self.m.map_anon(size)
+            except MacToWinError:
+                self.set_errno(ENOMEM)
+                return 0
+            self.alloc_sizes[addr] = size
+            self.big_blocks.add(addr)
+            return addr
         bucket = self.free_lists.get(size)
         if bucket:
             addr = bucket.pop()
@@ -252,7 +270,10 @@ class LibSystem:
 
     def free_(self, addr: int) -> None:
         size = self.alloc_sizes.pop(addr, None)
-        if size:
+        if addr in self.big_blocks:
+            self.big_blocks.discard(addr)
+            self.m.unmap(addr, size)
+        elif size:
             self.free_lists.setdefault(size, []).append(addr)
 
     def new_cstr(self, b: bytes) -> int:
@@ -484,7 +505,7 @@ def _read_bytes(L, f: GuestFile, n: int) -> bytes:
         data += bytes([f.unget.pop()])
     if len(data) < n:
         try:
-            if f.fd == 0:
+            if f.fd == 0 or getattr(f, "stream", False):
                 chunk = f.fh.read1(n - len(data)) if hasattr(f.fh, "read1") else f.fh.read(n - len(data))
             else:
                 chunk = f.fh.read(n - len(data))
@@ -1531,23 +1552,10 @@ def _mach_timebase_info(L):
     L.ret(0)
 
 
-@libc("usleep")
-def _usleep(L):
-    time.sleep((L.arg(0) & 0xFFFFFFFF) / 1e6)
-    L.ret(0)
 
 
-@libc("sleep")
-def _sleep(L):
-    time.sleep(L.arg(0) & 0xFFFFFFFF)
-    L.ret(0)
 
 
-@libc("nanosleep")
-def _nanosleep(L):
-    sec, nsec = struct.unpack("<qq", L.m.read(L.arg(0), 16))
-    time.sleep(sec + nsec / 1e9)
-    L.ret(0)
 
 
 def _tm_bytes(t: time.struct_time) -> bytes:
@@ -1593,9 +1601,6 @@ def _dyld_stub_binder(L):
     raise MacToWinError("lazy binding was not resolved")
 
 
-@libc("_tlv_bootstrap")
-def _tlv_bootstrap(L):
-    L.ret(L.arg(0))
 
 
 @libc("pthread_once")
@@ -1607,16 +1612,8 @@ def _pthread_once(L):
     L.ret(0)
 
 
-@libc("pthread_mutex_init", "pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_destroy",
-      "pthread_cond_init", "pthread_cond_signal", "pthread_cond_broadcast", "pthread_cond_destroy",
-      "os_unfair_lock_lock", "os_unfair_lock_unlock")
-def _pthread_noop(L):
-    L.ret(0)
 
 
-@libc("pthread_self")
-def _pthread_self(L):
-    L.ret(0x1)
 
 
 @libc("_NSGetExecutablePath")
@@ -1625,10 +1622,6 @@ def _ns_exe_path(L):
     L.m.write(L.arg(0), p + b"\0")
     L.ret(0)
 
-
-@libc("_NSGetArgc", "_NSGetArgv", "_NSGetEnviron", "_NSGetProgname")
-def _ns_get(L):
-    L.ret(L.data["_environ"])
 
 
 @libc("objc_autoreleasePoolPush", "objc_autoreleasePoolPop")
@@ -2080,6 +2073,12 @@ def _sscanf(L):
                 count += 1
             ti = j
     L.ret(count if count or ti < len(text) else 0xFFFFFFFF)
+
+
+# More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
+# dyld, the unwinder and other Darwin runtime calls.
+for _module in ("threads", "posix", "darwin"):
+    importlib.import_module("." + _module, __package__)
 
 
 def supported_symbols() -> List[str]:
