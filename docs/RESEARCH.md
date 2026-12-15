@@ -1,0 +1,147 @@
+# Research: how can a Mac app become a Windows app?
+
+This is the survey behind mactowin's design: what exists today, what people do, and why
+mactowin uses *runtime transplanting*.
+
+## 1. The problem
+
+A macOS `.app` is a folder. `Contents/MacOS/<exe>` is a Mach‑O binary that links against
+Apple frameworks (AppKit, Foundation, Metal, CoreAudio, ...) and the Objective‑C/Swift runtimes.
+Windows can't load Mach‑O files, and none of those frameworks exist on Windows. Converting the
+*binary* would mean re-implementing a large part of macOS on Windows.
+
+What an app actually contains varies a lot, though:
+
+| Kind of app | What's inside `Contents/` | Portable part |
+|---|---|---|
+| Electron | Electron runtime + `Resources/app.asar` | JavaScript/HTML/CSS in the asar |
+| NW.js | NW.js runtime + `Resources/app.nw` | JavaScript/HTML in app.nw |
+| Godot game | Godot engine binary + `Resources/<game>.pck` | the .pck data pack (scenes, scripts, assets) |
+| LÖVE game | love.framework + `Resources/<game>.love` | the .love zip (Lua + assets) |
+| Ren'Py game | Python runtime + `Resources/autorun/{game,renpy}` | game scripts, the Ren'Py engine (pure Python) |
+| Java app | JVM runtime + jars | the jars (bytecode) |
+| Python app | Python.framework + bytecode | .pyc bytecode (same minor version) |
+| Unity (Mono) | UnityPlayer + `Data/Managed/*.dll` + assets | C# IL, *but* the player is version-locked and not freely downloadable |
+| Unity (IL2CPP), Flutter, Qt, Tauri, Swift, ObjC, C++ | Mach‑O machine code | none |
+
+For every row with a portable part, the publisher of the runtime also ships an **official
+Windows build of the same runtime version**. Putting the two together gives a working Windows
+app with no emulation at all.
+
+## 2. Approaches people use today
+
+### 2.1 Compatibility layers (the "reverse Wine")
+- **Darling** is the main open-source macOS compatibility layer. It runs on **Linux**, and its
+  site lists WSL2 as a supported host. Command-line programs work best. Support for graphical
+  apps is described as *"basic and experimental"*. In 2026 the project started using AI-assisted
+  development to speed up compatibility work.
+  ([darlinghq.org](https://www.darlinghq.org/),
+  [Wikipedia](https://en.wikipedia.org/wiki/Darling_(software)),
+  [Linuxiac](https://linuxiac.com/darling-turns-to-ai-to-accelerate-macos-compatibility-on-linux/))
+- There is **no native-Windows equivalent**. On Windows the only path is Darling inside WSL2,
+  shown through WSLg. Microsoft notes that WSLg is not meant to provide a full desktop
+  experience. ([Microsoft Learn](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps))
+- **Verdict:** useful for CLI tools on Linux. Not a way to give Windows users a normal app today.
+
+### 2.2 Virtual machines
+Running macOS in a VM on non-Apple hardware (OSX-KVM, "Hackintosh" VMs) breaks Apple's
+software licence and needs a full macOS install. That isn't conversion. **Rejected.**
+
+### 2.3 Binary translation / recompilation
+Translating Mach‑O x86_64/arm64 code to PE is the easy part. The hard part is the API surface
+(AppKit, Core Animation, Metal, ...). Earlier attempts at re-implementing Cocoa, such as GNUstep,
+Cocotron and Apportable, all needed the **source code** and still covered only part of the API.
+**Rejected** for binary conversion.
+
+### 2.4 Existing "Mac → Windows" converters
+- **toexe** is the closest existing tool. It's a macOS-only terminal tool that checks whether a
+  `.app` can be ported. It repackages **Electron** apps and wraps simple **Java** apps (the
+  user has to install Java), and it refuses Swift, Qt, Flutter and Tauri apps. Its README says
+  the Windows output hasn't been tested on Windows. It doesn't handle native Node addons, Godot,
+  LÖVE, Ren'Py, NW.js or Python, and doesn't bundle a JRE.
+  ([github.com/tommfr38/toexe](https://github.com/tommfr38/toexe))
+- **Nativefier** and similar tools turn a *website* into an Electron app. That's a different
+  problem. ([github.com/nativefier/nativefier](https://github.com/nativefier/nativefier))
+- "Single exe" packers (Appacker, Single-Exe) bundle Windows files and don't read Mac bundles.
+
+### 2.5 Manual framework-specific porting (what developers do by hand)
+- **Electron:** unpack `app.asar` and repackage it with Electron Forge/Packager for `win32`.
+  Write-ups warn that *"there may be additional fiddling with native binaries"*.
+  ([dev.to](https://dev.to/jswhisperer/cross-compile-a-distributed-electron-app-3nfk))
+  Native modules have to be rebuilt or fetched for Windows.
+- **Godot:** the `.pck` is a resource pack with no executable, and the same pack can be run by
+  different Godot executables. Each platform needs the export template for the engine version.
+  ([Godot docs: Exporting projects](https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html))
+- **LÖVE:** a `.love` file is a zip. A Windows build is made by concatenating the official
+  `love.exe` with the `.love` (`copy /b love.exe+game.love game.exe`).
+  ([love2d wiki: Game Distribution](https://love2d.org/wiki/Game_Distribution))
+- **Unity:** players are built per platform. A Windows player for a Mac build has to come from the
+  same Unity editor version with the Windows build module, which isn't available as a
+  standalone download. ([Unity manual](https://docs.unity3d.com/Manual/macos-building.html))
+
+## 3. Brainstorm: options considered for mactowin
+
+| Option | Coverage | Result quality for Windows users | Feasibility | Decision |
+|---|---|---|---|---|
+| Bundle Darling + WSL2 launcher | in theory every app | poor (needs WSL2, Linux GUI, experimental) | high effort, fragile | ✗ documented as an alternative only |
+| macOS VM wrapper | every app | poor, licence violation | – | ✗ |
+| Binary translation | every app | – | not realistic | ✗ |
+| **Runtime transplanting** | apps built on cross-platform runtimes (a large share of indie games and "desktop web" apps) | **native Windows apps, same performance as an official port** | high | ✅ **chosen** |
+| Analysis + guidance for the rest | everything else | explains why, gives the realistic next step | easy | ✅ included |
+
+Runtime transplanting needs, per framework:
+1. **Detection** that is reliable and cheap: Info.plist, framework folders, Mach‑O load
+   commands (`LC_LOAD_DYLIB`), magic numbers (`GDPC`, `MEI\014\013\012\013\016`), `release` files.
+2. **The exact runtime version**: Electron Framework's `CFBundleVersion`, the Godot PCK header
+   (major.minor.patch) plus the engine's version string, the LÖVE framework version, the
+   Ren'Py `vc_version.py`, the Java `release` file or class-file major versions, the
+   PyInstaller cookie (`pyvers`), and for NW.js the Chromium version mapped to the NW.js
+   version through `nwjs.io/versions.json`.
+3. **The official Windows runtime** for that version, verified and cached.
+4. **Replacement of macOS-only pieces** inside the payload:
+   - Node addons (`.node`). In order, mactowin tries: prebuilds already in the package, napi-rs
+     style `pkg-darwin-arm64` → `pkg-win32-x64-msvc` platform packages, `prebuilds/win32-x64`
+     inside the npm tarball, node-pre-gyp `binary` templates, and prebuild-install GitHub assets
+     (`<name>-v<ver>-electron-v<ABI>-win32-x64.tar.gz`, with the ABI from the `node-abi`
+     registry).
+   - Java natives: `*-natives-macos*.jar` → `*-natives-windows.jar` and OpenJFX `mac` →
+     `win` classifiers, from Maven Central.
+   - Python extension modules: a Windows wheel from PyPI, preferring the version recorded in
+     `*.dist-info`, then a version string found in the package's bytecode, then the latest
+     release.
+   - macOS-only JVM flags (`-XstartOnFirstThread`, `-Xdock:*`) are dropped.
+5. **Windows polish**: an `.exe` with the converted icon and version info, a portable zip, and
+   an installer.
+
+## 4. Things learned while building it
+
+- **Icons and version info can be set without Windows tools.** Rebuilding `.rsrc` in Python
+  (adding a section, or replacing it in place when it is last) is enough to brand Electron,
+  Godot, LÖVE and Ren'Py executables from Linux or macOS.
+- **Only part of a large archive is needed.** GitHub release assets support HTTP range
+  requests, so a Godot conversion downloads about 29 MB of a 1,073 MB archive.
+- **Bytecode is portable for the same minor version.** PyInstaller's PYZ table of contents can
+  be read without running app code. The code objects are written out as `.pyc` files for the
+  Windows interpreter of the same version.
+- **Electron's ASAR format** keeps file offsets relative to the data block, so the header can
+  be rewritten to register new unpacked native binaries without repacking the data.
+- **Godot packs exported only for Apple Silicon** may contain ETC2/ASTC textures that Windows
+  GPUs can't use. mactowin reads the pack's file table and warns about this.
+
+## 5. Validation
+
+The end-to-end suite (`pytest --e2e`) builds Mac-style bundles, converts them with real
+downloaded runtimes, and **runs the resulting Windows programs**. It runs them natively on the
+Windows CI runner, and under Wine on Linux during development. The checks:
+
+| Test | The converted Windows app reported |
+|---|---|
+| Electron 33 | `platform=win32 electron=33.2.0 name=Hello Electron` |
+| Electron + real macOS `better-sqlite3` binary | ran SQLite queries after the addon was swapped automatically |
+| NW.js 0.94 | `nw=0.94.0 win32` |
+| LÖVE 11.5 | `11.5 Windows fused=true` |
+| Godot 4.3 (real .pck) | `godot=4.3-stable (official) os=Windows` |
+| Java (jpackage layout, Temurin 17 JRE) | JVM options and arguments carried over, `-XstartOnFirstThread` removed |
+| PyInstaller app with a C extension | the msgpack C extension came from a Windows wheel at the app's own version (1.1.0) |
+| py2app app | ran bytecode from the app's zip on Windows embeddable Python |
+| Ren'Py 8.3.4 ("The Question") | the game compiled on the Windows runtime, and the log shows Windows |
