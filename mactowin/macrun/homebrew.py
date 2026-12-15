@@ -166,10 +166,12 @@ def _materialize_links(base: Path, links) -> None:
     for _ in range(3):  # a link to a link resolves in a later round
         for name, target in links:
             link = base / name
-            if link.exists():  # follows the link: it works
+            # os.path.exists follows the link and is False on any error (Windows can raise
+            # PermissionError for a link it cannot follow)
+            if os.path.exists(link):
                 continue
             src = base / posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
-            if not src.exists():
+            if not os.path.exists(src):
                 continue
             try:
                 if link.is_symlink():
