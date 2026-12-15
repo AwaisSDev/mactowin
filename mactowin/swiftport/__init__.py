@@ -1,0 +1,419 @@
+"""Port macOS Swift/SwiftUI *source code* to Windows.
+
+Compiled Mach-O binaries cannot become Windows programs, but Swift itself compiles
+for Windows. What is missing there are Apple's frameworks. This module:
+
+1. finds the app's Swift sources (Xcode project folder or Swift package),
+2. strips Xcode-only constructs (#Preview blocks),
+3. generates a Swift package that builds the unchanged sources against
+   mactowin's compatibility runtime: modules named ``SwiftUI``, ``AppKit``,
+   ``Combine``, ``os``/``OSLog`` ... implemented on top of SwiftCrossUI, which
+   renders with native WinUI 3 on Windows (GTK on Linux, AppKit on macOS),
+4. optionally builds it with the Swift toolchain and collects a runnable folder.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from ..util import Log, MacToWinError, windows_safe_name
+
+RUNTIME_DIR = Path(__file__).parent / "runtime"
+SCUI_URL = "https://github.com/moreSwift/swift-cross-ui"
+SCUI_VERSION = "0.11.0"
+
+# Apple module -> mactowin runtime module that provides it on Windows. The runtime
+# modules have unique names: a module literally named `SwiftUI` or `os` would be picked
+# up by third-party packages that test `canImport(SwiftUI)` and expect Apple's API.
+SHIM_MODULES = {
+    "SwiftUI": "MacToWinSwiftUI",
+    "AppKit": "MacToWinAppKit",
+    "Combine": "MacToWinCombine",
+    "os": "MacToWinOS",
+    "OSLog": "MacToWinOS",
+    "UniformTypeIdentifiers": "MacToWinUniformTypeIdentifiers",
+}
+SHIMMED = set(SHIM_MODULES)
+NATIVE = {"Foundation", "Dispatch", "Swift", "Observation", "FoundationEssentials", "FoundationNetworking",
+          "RegexBuilder", "Synchronization", "_Concurrency", "XCTest", "Testing"}
+UNSUPPORTED_HINTS = {
+    "Metal": "GPU code written for Metal; needs a Direct3D/Vulkan port",
+    "MetalKit": "Metal views; needs a Direct3D/Vulkan port",
+    "SpriteKit": "Apple's 2D game engine; no Windows implementation",
+    "SceneKit": "Apple's 3D engine; no Windows implementation",
+    "RealityKit": "Apple-only AR/3D framework",
+    "CoreData": "Apple's persistence framework; replace with SQLite (e.g. GRDB) or files",
+    "SwiftData": "Apple's persistence framework; replace with SQLite (e.g. GRDB) or files",
+    "CloudKit": "iCloud only exists on Apple platforms",
+    "StoreKit": "App Store purchases only exist on Apple platforms",
+    "WidgetKit": "macOS widgets have no Windows equivalent",
+    "WebKit": "use SwiftCrossUI's WebView instead of WKWebView",
+    "AVFoundation": "media playback/capture needs a Windows media API",
+    "AVKit": "media playback UI needs a Windows media API",
+    "Carbon": "legacy macOS API",
+    "IOKit": "macOS driver/hardware API",
+    "ServiceManagement": "macOS login items / helpers",
+    "Sparkle": "macOS updater; use a Windows updater",
+    "QuartzCore": "Core Animation layers",
+    "CoreGraphics": "partially available through Foundation's CGFloat/CGRect/CGPoint/CGSize",
+    "CoreImage": "Apple image filters",
+    "Vision": "Apple ML/vision framework",
+    "CoreML": "Apple ML framework; use ONNX Runtime on Windows",
+    "UserNotifications": "notifications need the Windows toast API",
+    "ScriptingBridge": "AppleScript automation",
+}
+
+
+@dataclass
+class SwiftProject:
+    root: Path
+    name: str
+    sources: List[Path]
+    main_file: Optional[Path]
+    imports: Dict[str, List[str]] = field(default_factory=dict)  # module -> ["file:line", ...]
+    resources: List[Path] = field(default_factory=list)
+
+    @property
+    def unsupported(self) -> Dict[str, List[str]]:
+        return {m: locs for m, locs in self.imports.items() if m not in SHIMMED and m not in NATIVE}
+
+
+@dataclass
+class PortResult:
+    project: SwiftProject
+    package_dir: Path
+    built: bool = False
+    exe: Optional[Path] = None
+    dist_dir: Optional[Path] = None
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+
+
+_SKIP_DIRS = {".build", ".git", "DerivedData", "Pods", "Carthage", "node_modules", ".swiftpm", "build"}
+_IMPORT_RE = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][\w]*)",
+                        re.M)
+
+
+def _is_test_dir(p: Path) -> bool:
+    n = p.name.lower()
+    return n.endswith(("tests", "uitests", ".xctest")) or n in ("test", "tests", "preview content")
+
+
+def find_project(src: Path) -> SwiftProject:
+    """Locate the app's sources: the folder containing the `@main ... : App` type."""
+    src = Path(src)
+    if not src.exists():
+        raise MacToWinError(f"Source folder not found: {src}")
+    swift_files = []
+    for dirpath, dirnames, filenames in os.walk(src):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS and not _is_test_dir(Path(d))
+                       and not d.endswith((".xcodeproj", ".xcworkspace", ".xcassets", ".appex"))]
+        for f in filenames:
+            if f.endswith(".swift") and f != "Package.swift":
+                swift_files.append(Path(dirpath) / f)
+    if not swift_files:
+        raise MacToWinError(f"No Swift source files found in {src}")
+    mains = []
+    for f in swift_files:
+        text = f.read_text("utf-8", "replace")
+        if re.search(r"@main\b", text) and re.search(r":\s*(?:SwiftUI\.)?App\b", text):
+            mains.append(f)
+    if not mains:
+        raise MacToWinError("No SwiftUI `@main struct ...: App` found. mactowin can port SwiftUI apps; "
+                            "AppKit-only (NSApplicationDelegate/storyboard) apps need their UI rewritten")
+    # Prefer the shallowest app entry point (the main app rather than helper targets).
+    main = sorted(mains, key=lambda p: (len(p.relative_to(src).parts), str(p)))[0]
+    app_root = main.parent
+    # In Xcode projects every file of the app target usually lives under the folder of the
+    # @main file; widen to its parent when sibling folders hold shared code but no other @main.
+    sources = [f for f in swift_files if app_root in f.parents or f.parent == app_root]
+    others = [m for m in mains if m != main]
+    if len(sources) < 2 and app_root != src and not others:
+        sources = swift_files
+    m = re.search(r"struct\s+(\w+)\s*:\s*(?:SwiftUI\.)?App\b", main.read_text("utf-8", "replace"))
+    name = re.sub(r"App$", "", m.group(1)) if m and m.group(1) != "App" else app_root.name
+    proj = SwiftProject(root=app_root, name=name or "App", sources=sorted(sources), main_file=main)
+    for f in proj.sources:
+        for i, line in enumerate(f.read_text("utf-8", "replace").splitlines(), 1):
+            mm = _IMPORT_RE.match(line)
+            if mm:
+                proj.imports.setdefault(mm.group(1), []).append(f"{f.relative_to(src)}:{i}")
+    for p in app_root.rglob("*"):
+        if p.is_dir() and p.suffix == ".xcassets":
+            proj.resources.append(p)
+    return proj
+
+
+# --------------------------------------------------------------------------- source transforms
+
+def _skip_balanced(text: str, i: int) -> int:
+    """Given text[i] == '{', return the index after the matching '}' (string/comment aware)."""
+    depth = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            i = n if j < 0 else j + 3
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def strip_previews(text: str) -> str:
+    """Remove `#Preview { ... }` / `#Preview("x", traits: ...) { ... }` blocks."""
+    out = []
+    pos = 0
+    for m in re.finditer(r"^[ \t]*#Preview\b", text, re.M):
+        if m.start() < pos:
+            continue
+        brace = text.find("{", m.end())
+        if brace < 0:
+            continue
+        end = _skip_balanced(text, brace)
+        out.append(text[pos:m.start()])
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
+_IMPORT_LINE = re.compile(r"^(?P<lead>\s*(?:@\w+(?:\([^)]*\))?\s+)*import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?)"
+                          r"(?P<mod>[A-Za-z_]\w*)(?P<sub>(?:\.\w+)*)", re.M)
+
+
+def rewrite_imports(text: str) -> str:
+    """Point Apple framework imports, `canImport` checks and qualified names at the runtime."""
+    def imp(m):
+        mod = m.group("mod")
+        if mod in SHIM_MODULES:
+            return f"{m.group('lead')}{SHIM_MODULES[mod]}"
+        return m.group(0)
+
+    text = _IMPORT_LINE.sub(imp, text)
+    for apple, shim in SHIM_MODULES.items():
+        text = re.sub(rf"canImport\(\s*{apple}\s*\)", f"canImport({shim})", text)
+        text = re.sub(rf"(?<![\w.]){apple}\.(?=[A-Z])", f"{shim}.", text)
+    return text
+
+
+def transform_source(text: str) -> str:
+    text = strip_previews(text)
+    text = rewrite_imports(text)
+    return text
+
+
+# --------------------------------------------------------------------------- package generation
+
+def _runtime_modules() -> List[str]:
+    return sorted(p.name for p in RUNTIME_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
+
+
+def _scui_dependency() -> str:
+    local = os.environ.get("MACTOWIN_SCUI_PATH")
+    if local:
+        return f'.package(path: "{Path(local).as_posix()}")'
+    return f'.package(url: "{SCUI_URL}", exact: "{SCUI_VERSION}")'
+
+
+def package_swift(app_target: str, modules: List[str]) -> str:
+    deps = {
+        "MacToWinSupport": ['.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
+        "MacToWinSwiftUI": ['"MacToWinSupport"', '.product(name: "SwiftCrossUI", package: "swift-cross-ui")',
+                    '.product(name: "ImageFormats", package: "swift-image-formats")',
+                    '.product(name: "DefaultBackend", package: "swift-cross-ui")',
+                    '.product(name: "GtkBackend", package: "swift-cross-ui", condition: .when(platforms: [.linux]))',
+                    '.product(name: "WinUIBackend", package: "swift-cross-ui", condition: .when(platforms: [.windows]))'],
+        "MacToWinCombine": ['.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
+        "MacToWinAppKit": ['"MacToWinSupport"', '"MacToWinSwiftUI"'],
+        "MacToWinOS": [],
+        "MacToWinUniformTypeIdentifiers": [],
+    }
+    targets = []
+    for m in modules:
+        d = ", ".join(deps.get(m, []))
+        targets.append(f'        .target(name: "{m}", dependencies: [{d}], path: "Runtime/{m}", '
+                       f'swiftSettings: [.unsafeFlags(["-suppress-warnings"])]),')
+    app_deps = ", ".join(f'"{m}"' for m in modules if m != "MacToWinSupport")
+    return f"""// swift-tools-version:5.10
+// Generated by mactowin: builds the original macOS sources against mactowin's
+// compatibility runtime (SwiftUI/AppKit/Combine/os shims over SwiftCrossUI).
+import PackageDescription
+
+let package = Package(
+    name: "{app_target}",
+    platforms: [.macOS(.v14)],
+    dependencies: [
+        {_scui_dependency()},
+        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),
+    ],
+    targets: [
+{chr(10).join(targets)}
+        .executableTarget(
+            name: "{app_target}",
+            dependencies: [{app_deps}],
+            path: "Sources/{app_target}",
+            swiftSettings: [.define("MACTOWIN"), .unsafeFlags(["-suppress-warnings"])]
+        ),
+    ]
+)
+"""
+
+
+def generate_package(proj: SwiftProject, out: Path) -> Path:
+    target = re.sub(r"[^A-Za-z0-9_]", "", proj.name) or "App"
+    pkg = Path(out)
+    if pkg.exists():
+        # keep the build cache (.build) so re-porting does not recompile dependencies
+        for item in pkg.iterdir():
+            if item.name != ".build":
+                shutil.rmtree(item) if item.is_dir() else item.unlink()
+    src_out = pkg / "Sources" / target
+    src_out.mkdir(parents=True)
+    for f in proj.sources:
+        rel = f.relative_to(proj.root) if proj.root in f.parents else Path(f.name)
+        dest = src_out / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(transform_source(f.read_text("utf-8", "replace")), "utf-8")
+    modules = _runtime_modules()
+    shutil.copytree(RUNTIME_DIR, pkg / "Runtime", ignore=shutil.ignore_patterns(".*"))
+    (pkg / "Package.swift").write_text(package_swift(target, modules), "utf-8")
+    (pkg / "mactowin-port.json").write_text(json.dumps({
+        "app": proj.name, "target": target, "source_root": str(proj.root),
+        "files": [str(f.relative_to(proj.root)) for f in proj.sources if proj.root in f.parents],
+        "imports": proj.imports, "unsupported": proj.unsupported,
+    }, indent=2), "utf-8")
+    return pkg
+
+
+# --------------------------------------------------------------------------- building
+
+def find_swift() -> Optional[str]:
+    p = shutil.which("swift")
+    if p:
+        return p
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Swift" / "Toolchains"
+        for exe in sorted(base.glob("*/usr/bin/swift.exe"), reverse=True):
+            return str(exe)
+    return None
+
+
+_ERR_RE = re.compile(r"^(?P<file>[^:\n]+\.swift):(?P<line>\d+):(?P<col>\d+): error: (?P<msg>.+)$", re.M)
+
+
+def build_package(pkg: Path, release: bool = True) -> tuple:
+    swift = find_swift()
+    if not swift:
+        raise MacToWinError("The Swift toolchain was not found. Install it from https://www.swift.org/install/ "
+                            "(on Windows: `winget install Swift.Toolchain`), then re-run with --build")
+    cmd = [swift, "build", "-c", "release" if release else "debug"]
+    Log.info("Building with Swift (the first build downloads and compiles SwiftCrossUI; this takes a while) ...")
+    proc = subprocess.run(cmd, cwd=pkg, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          encoding="utf-8", errors="replace")
+    out = re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout)
+    errors = []
+    seen = set()
+    for m in _ERR_RE.finditer(out):
+        key = (m.group("file"), m.group("line"), m.group("msg"))
+        if key in seen:
+            continue
+        seen.add(key)
+        f = m.group("file")
+        short = f.split("/Sources/", 1)[-1] if "/Sources/" in f else f.split("\\Sources\\", 1)[-1]
+        errors.append(f"{short}:{m.group('line')}: {m.group('msg')}")
+    return proc.returncode == 0, errors, out
+
+
+def collect_dist(pkg: Path, target: str, dist: Path, release: bool = True) -> Path:
+    """Copy the built executable plus everything it needs to run on its own."""
+    bin_dir = pkg / ".build" / ("release" if release else "debug")
+    exe_name = f"{target}.exe" if os.name == "nt" else target
+    exe = bin_dir / exe_name
+    if not exe.exists():
+        raise MacToWinError(f"Built executable not found: {exe}")
+    if dist.exists():
+        shutil.rmtree(dist)
+    dist.mkdir(parents=True)
+    shutil.copy2(exe, dist / exe_name)
+    for item in bin_dir.iterdir():
+        if item.suffix.lower() in (".dll", ".so") or item.name.endswith(".resources") or item.suffix == ".bundle":
+            if item.is_dir():
+                shutil.copytree(item, dist / item.name, dirs_exist_ok=True)
+            else:
+                shutil.copy2(item, dist / item.name)
+    if os.name == "nt":
+        _copy_swift_runtime_dlls(dist)
+    return dist / exe_name
+
+
+def _copy_swift_runtime_dlls(dist: Path) -> None:
+    """Bundle the Swift runtime so the app runs on machines without Swift installed."""
+    candidates = []
+    swift = find_swift()
+    if swift:
+        candidates.append(Path(swift).parent)
+    root = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Swift"
+    candidates += sorted(root.glob("Runtimes/*/usr/bin"), reverse=True)
+    for d in candidates:
+        dlls = list(d.glob("*.dll"))
+        if any(p.name.lower().startswith("swiftcore") for p in dlls):
+            for p in dlls:
+                if not (dist / p.name).exists():
+                    shutil.copy2(p, dist / p.name)
+            return
+    Log.warn("Swift runtime DLLs not found; the app needs the Swift runtime installed on the target PC")
+
+
+def port(src: Path, out_root: Path, *, build: bool = False, name: Optional[str] = None) -> PortResult:
+    proj = find_project(Path(src))
+    if name:
+        proj.name = name
+    target = re.sub(r"[^A-Za-z0-9_]", "", proj.name) or "App"
+    out_root = Path(out_root)
+    pkg = generate_package(proj, out_root / f"{windows_safe_name(proj.name)}-swiftport")
+    res = PortResult(proj, pkg)
+    for mod, locs in sorted(proj.unsupported.items()):
+        hint = UNSUPPORTED_HINTS.get(mod, "no Windows implementation in mactowin's runtime yet")
+        res.warnings.append(f"import {mod} ({len(locs)}x, e.g. {locs[0]}): {hint}")
+    if build:
+        ok, errors, log = build_package(pkg)
+        (pkg / "build.log").write_text(log, "utf-8")
+        res.errors = errors
+        if ok:
+            res.built = True
+            suffix = "win-x64" if os.name == "nt" else f"{sys.platform}-build"
+            res.dist_dir = out_root / f"{windows_safe_name(proj.name)}-{suffix}"
+            res.exe = collect_dist(pkg, target, res.dist_dir)
+    return res
+
+
+__all__ = ["port", "find_project", "generate_package", "build_package", "strip_previews", "PortResult",
+           "SwiftProject"]

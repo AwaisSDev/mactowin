@@ -26,7 +26,7 @@ FRAMEWORK_TABLE = [
     ("python", "Python", "py2app/PyInstaller bytecode + Windows embeddable Python; extension modules from PyPI wheels"),
     ("unity", "Unity", "analysis only (needs the developer's Windows build)"),
     ("flutter/qt/tauri/.NET", "compiled frameworks", "analysis only (rebuild from source)"),
-    ("native", "Swift/Objective-C/C++", "analysis only (machine code for macOS)"),
+    ("native", "Swift/Objective-C/C++", "binary: analysis only. SwiftUI *source*: `mactowin port` builds a native Windows app"),
 ]
 
 
@@ -122,6 +122,50 @@ def cmd_convert(args) -> int:
     return 1 if any(r.verify and not r.verify.startswith(("ok", "skipped")) for r in results) else 0
 
 
+def cmd_port(args) -> int:
+    from .swiftport import port
+
+    src = args.source
+    tmp = None
+    if src.startswith(("https://", "git@")) or src.endswith(".git"):
+        import subprocess
+        import tempfile
+
+        tmp = tempfile.mkdtemp(prefix="mactowin-src-")
+        Log.info(f"Cloning {src} ...")
+        proc = subprocess.run(["git", "clone", "--depth", "1", src, tmp], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True)
+        if proc.returncode != 0:
+            raise MacToWinError(f"git clone failed:\n{proc.stdout[-1000:]}")
+        src = tmp
+    res = port(Path(src), Path(args.output), build=args.build, name=args.name)
+    p = res.project
+    print()
+    print(f"  Swift app      : {p.name}  ({len(p.sources)} source files, entry {p.main_file.name if p.main_file else '?'})")
+    shimmed = sorted(m for m in p.imports if m in ("SwiftUI", "AppKit", "Combine", "os", "OSLog",
+                                                   "UniformTypeIdentifiers"))
+    if shimmed:
+        print(f"  Apple APIs     : {', '.join(shimmed)} -> mactowin runtime (SwiftCrossUI / WinUI 3)")
+    print(f"  Swift package  : {res.package_dir}")
+    for w in res.warnings:
+        print(f"  WARNING        : {w}")
+    if args.build:
+        if res.built:
+            print(f"  Built          : {res.exe}")
+            print(f"  App folder     : {res.dist_dir}")
+        else:
+            print(f"  Build FAILED   : {len(res.errors)} error(s); full log in {res.package_dir / 'build.log'}")
+            for e in res.errors[:args.max_errors]:
+                print(f"    {e}")
+            if len(res.errors) > args.max_errors:
+                print(f"    ... {len(res.errors) - args.max_errors} more")
+    else:
+        print("  Next           : build on Windows with Swift installed:")
+        print(f"                   mactowin port \"{args.source}\" -o \"{args.output}\" --build")
+    print()
+    return 0 if (res.built or not args.build) else 1
+
+
 def cmd_frameworks(_args) -> int:
     print()
     print(f"  {'id':<22} {'framework':<22} method")
@@ -211,6 +255,14 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--force", action="store_true", help="overwrite an existing output folder")
     c.add_argument("--keep-failed", action="store_true", help="keep partial output when conversion fails")
     c.set_defaults(func=cmd_convert)
+
+    po = sub.add_parser("port", help="port a SwiftUI macOS app's *source code* to a native Windows app")
+    po.add_argument("source", help="folder with the app's Swift sources (Xcode project or package) or a git URL")
+    po.add_argument("-o", "--output", default="mactowin-out", help="output directory (default: mactowin-out)")
+    po.add_argument("--build", action="store_true", help="compile with the Swift toolchain (on Windows: a .exe)")
+    po.add_argument("--name", help="override the app name")
+    po.add_argument("--max-errors", type=int, default=30, help="compiler errors to show (default 30)")
+    po.set_defaults(func=cmd_port)
 
     f = sub.add_parser("frameworks", help="list supported frameworks and how they are converted")
     f.set_defaults(func=cmd_frameworks)
