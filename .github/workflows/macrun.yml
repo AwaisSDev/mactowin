@@ -40,7 +40,7 @@ jobs:
             Write-Host "ok: $what"
           }
           $out = (python -m mactowin run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
-          Check "figlet" $out "/ /| | / /"
+          Check "figlet" $out "| | /| / / / __"
           $out = ('{"user":{"name":"Ada","langs":["C","Lisp"]}}' | python -m mactowin run brew:jq -c '.user | [.name, (.langs|length), (.name|test("^A"))]') -join ""
           Check "jq (+ oniguruma)" $out '["Ada",2,true]'
           $out = (python -m mactowin run brew:lua -e 'print(string.format("%d %.2f", 6*7, math.pi))') -join ""
