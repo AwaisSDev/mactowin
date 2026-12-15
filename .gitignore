@@ -6,3 +6,6 @@ dist/
 .pytest_cache/
 mactowin-out/
 *.o
+
+# macrun libc build tree
+tools/macrun-libc/build/

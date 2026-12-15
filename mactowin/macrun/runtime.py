@@ -34,6 +34,7 @@ STACK_SIZE = 0x80_0000           # 8 MB
 TLS_BASE = 0xF2_0000_0000
 TLS_SIZE = 0x10_0000             # 4 KB per thread, 256 threads
 DYLIB_BASE = 0x3_0000_0000
+LIBC_PATH = Path(__file__).resolve().parent / "libc.dylib"
 MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
 MMAP_END = 0x80_0000_0000
 
@@ -307,10 +308,16 @@ class Machine:
         exe = self.load_image(self.exe_path)
         if exe.entry_offset is None:
             raise MacToWinError("This binary has no LC_MAIN entry point (not a modern macOS executable)")
+        next_base = DYLIB_BASE
+        # mactowin's C library (musl compiled for arm64 macOS) answers most of libSystem; the
+        # Python layer answers what needs the operating system.
+        if LIBC_PATH.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
+            probe = load_macho(str(LIBC_PATH))
+            img = self.load_image(LIBC_PATH, next_base - probe.base)
+            next_base = _align(img.vm_end + self.slides[id(img)] + 0x100000, 0x100000)
         # Load non-system dylibs (e.g. Homebrew dependencies) as emulated code too.
         queue = list(exe.dylibs)
         loaded = {Path(self.exe_path).name}
-        next_base = DYLIB_BASE
         while queue:
             name = queue.pop(0)
             if Path(name).name in loaded:
