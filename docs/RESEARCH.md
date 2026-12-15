@@ -183,6 +183,17 @@ the roles of SwiftUI, AppKit, Combine and os, so unchanged sources compile. Thin
   that reports back to the picker through the environment. `@EnvironmentObject` became a
   `DynamicProperty` reading SwiftCrossUI's type-keyed environment. `.id()` switches between two
   branches of a conditional, which forces fresh view state.
+- **A real app ported with zero source changes.** [CapyTimer](https://github.com/andev0x/CapyTimer)
+  (MIT) is a menu-bar Pomodoro app with a todo list, notes, sound alerts, local notifications
+  and a Sparkle updater. It needed new runtime pieces:
+  - `AVAudioPlayer`, played through Windows MCI
+  - `UserNotifications`, shown as Windows toasts through the notification area
+  - a no-op Sparkle stand-in
+  - polling key-value observing
+  - `MenuBarExtra` as a window, `CommandGroup`, `NSAlert` as a message box
+  - shape APIs, and `TextField(onCommit:)` rewritten to `.onSubmit`
+
+  With those, it compiles unchanged, and its timer, buttons and editors run.
 - **Real apps split cleanly.** The SwiftUI layer ports. Custom AppKit views and macOS system
   services don't. On the open-source diff tool Medio (19 files), 9 files compiled unchanged.
   The rest were `NSTextView` subclasses, `NSViewRepresentable` bridges and `CFPreferences`
