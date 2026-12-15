@@ -152,8 +152,12 @@ class NativeDetector(_AnalysisOnly):
             kind.append("wxWidgets")
         title = "Native macOS app" + (f" ({', '.join(kind)})" if kind else "")
         det = Detection("native", title, NONE, 0.5, None, [f"Mach-O {', '.join(info.archs)} executable"])
-        det.notes.append("The program is machine code compiled against macOS system frameworks. "
-                         "There is no reliable way to turn it into a Windows program; options are a Windows "
-                         "build from the developer, rebuilding from source, or the experimental Darling "
-                         "compatibility layer inside WSL2 (mostly command-line tools).")
+        det.notes.append("The program is machine code compiled against macOS system frameworks, so the binary "
+                         "itself cannot become a Windows program.")
+        if "SwiftUI" in title or "Swift" in title:
+            det.notes.append("If you have the app's Swift source (e.g. it is open source), run "
+                             "`mactowin port <source folder or git URL> --build` on Windows: it compiles the "
+                             "SwiftUI code into a native Windows app and lists any AppKit code that needs porting.")
+        else:
+            det.notes.append("Options: a Windows build from the developer, or rebuilding from source.")
         return det
