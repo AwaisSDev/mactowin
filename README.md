@@ -1,2 +1,188 @@
 # mactowin
-Made with Codeply
+
+**Turn macOS apps into real Windows apps.**
+
+mactowin takes a Mac application (`.app`, `.dmg`, `.zip`, `.pkg`), works out which
+runtime it was built with, and rebuilds it for Windows. The app's own code and assets are
+reused unchanged; only the macOS runtime is swapped for the official Windows build of the same
+runtime and version. You get a normal Windows folder with a branded `.exe`, a portable `.zip` and
+an installer script.
+
+```text
+$ mactowin convert "Some Game.dmg"
+[mactowin] Converting Some Game (Godot Engine 4.3) -> Windows x64
+[mactowin] Fetching only the Windows template from the Godot 4.3-stable templates archive
+
+  Converted Some Game  (Godot Engine 4.3 -> Godot 4.3-stable Windows template (x64))
+    app folder : mactowin-out/Some Game-win-x64
+    start with : mactowin-out/Some Game-win-x64/Some Game.exe
+    portable   : mactowin-out/Some Game-win-x64.zip
+    installer  : build with Inno Setup: iscc "mactowin-out/Some Game-win-x64.iss"
+```
+
+> **What this is not.** No tool can turn an arbitrary compiled Mac program (Swift,
+> Objective‑C, C++ against AppKit) into a Windows program. The Wine equivalent for macOS
+> ([Darling](https://www.darlinghq.org/)) runs only on Linux/WSL2, and its support for graphical
+> apps is still experimental. mactowin targets the large share of Mac apps that are built
+> on **cross‑platform runtimes**. For everything else, it explains why the app can't be
+> converted and what you can do instead. See [docs/RESEARCH.md](docs/RESEARCH.md) for the
+> background.
+
+## What can be converted
+
+| Framework | What mactowin does | Status |
+|---|---|---|
+| **Electron** (VS Code-style apps, most "desktop web apps") | Reuses `app.asar`/`app/` with the official `electron-vX-win32` runtime. **Native Node addons** (`.node`) are swapped for Windows builds from npm prebuilds, napi‑rs platform packages, prebuild‑install or node‑pre‑gyp releases | ✅ tested end-to-end |
+| **NW.js** | Reuses `app.nw` with the matching `nwjs-vX-win` runtime (the version is resolved from the bundled Chromium version) | ✅ tested end-to-end |
+| **Godot 3 / 4** | Reuses the `.pck` with the official Windows export template of the same version. It fetches only that ~30 MB file out of the 1 GB templates archive using HTTP range requests | ✅ tested end-to-end |
+| **LÖVE (love2d)** | Fuses the `.love` with the official Windows `love.exe` | ✅ tested end-to-end |
+| **Ren'Py** | Reuses `game/` and `renpy/` with the Windows runtime pulled from the matching SDK (about 16 MB, fetched with range requests) | ✅ tested end-to-end |
+| **Java** (jpackage, appbundler, Apple's JavaApplicationStub, libGDX packr, plain jars) | Copies the jars and bundles a Windows JRE (Eclipse Temurin, or Azul Zulu FX for JavaFX apps) plus a native launcher `.exe`. Drops macOS-only JVM flags. Swaps LWJGL/JavaFX `natives-macos` jars for their Windows versions from Maven Central | ✅ tested end-to-end |
+| **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
+| Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS, so the app has to be rebuilt from source (the report says how) | ℹ️ analysis only |
+| Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | Detected and explained, with the alternatives listed | ℹ️ analysis only |
+
+"Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
+resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
+Electron app with a real macOS `better-sqlite3` binary comes out running SQLite on Windows.
+
+## Install
+
+mactowin needs Python 3.9+ and has **no required dependencies**.
+
+```bash
+pip install git+https://github.com/AwaisSDev/mactowin
+```
+
+Optional extras:
+- **7‑Zip** is needed for `.dmg` input. It handles HFS+ and APFS images. Get it from [7-zip.org](https://www.7-zip.org/), or install `p7zip`/`7zip` on Linux.
+- **Inno Setup** lets `--installer` compile a `setup.exe` ([jrsoftware.org](https://jrsoftware.org/isinfo.php)).
+- **Pillow** (`pip install mactowin[icons]`) decodes JPEG‑2000 icons and resizes icons faster.
+
+Run `mactowin doctor` to see what's available. mactowin itself runs on Windows, macOS and
+Linux. The converted apps are Windows programs.
+
+## Usage
+
+```bash
+# Will it convert? Which framework, which version, which problems?
+mactowin analyze MyApp.dmg
+mactowin analyze /Applications/MyApp.app --json
+
+# Convert (default output folder: ./mactowin-out)
+mactowin convert MyApp.dmg
+mactowin convert MyApp.app -o dist --arch arm64        # Windows on ARM
+mactowin convert MyApp.zip --installer                 # also build setup.exe (Inno Setup)
+mactowin convert MyApp.app --verify                    # launch the result briefly as a smoke test
+
+# Other commands
+mactowin frameworks       # supported frameworks and methods
+mactowin cache            # where downloaded runtimes are cached (mactowin cache clear)
+mactowin-gui              # simple graphical front-end
+```
+
+Useful `convert` options:
+
+| Option | Meaning |
+|---|---|
+| `--arch x64\|arm64\|ia32` | Target Windows architecture (default `x64`) |
+| `--runtime-version V` | Override the detected runtime version (e.g. `33.2.0`, `4.2.2-stable`, `17`, `3.12`) |
+| `--framework NAME` | Force a converter (`electron`, `nwjs`, `godot`, `love`, `renpy`, `java`, `python`) |
+| `--name NAME` / `--company NAME` | Windows app name and company written into the `.exe` |
+| `--console` | Use console launchers so you can see stdout/stderr (debugging Java/Python apps) |
+| `--installer` / `--no-zip` | Build the installer / skip the portable zip |
+| `--offline` | Use cached runtimes only |
+
+### Output
+
+```text
+mactowin-out/
+├── MyApp-win-x64/                 # the Windows app: copy anywhere and run MyApp.exe
+│   ├── MyApp.exe                  # branded: icon from the .icns, version info from Info.plist
+│   ├── ...runtime files...
+│   └── MACTOWIN.txt               # what was done, warnings, notes
+├── MyApp-win-x64.zip              # portable zip
+├── MyApp-win-x64.iss              # Inno Setup script (Start menu entry, desktop icon, uninstaller)
+├── MyApp.ico
+└── MyApp-mactowin-report.json     # full analysis + conversion log
+```
+
+## How it works
+
+```text
+  .dmg/.zip/.pkg ──► extract (7-Zip / zip / xar+cpio+pbzx) ──► Something.app
+                                                                     │
+           Info.plist, Mach-O load commands, frameworks, payload files│
+                                                                     ▼
+                                     detectors (Electron, NW.js, Godot, LÖVE, Ren'Py, Java,
+                                     Python, + analysis-only: Unity, Flutter, Qt, Tauri, .NET, native)
+                                                                     │ best match + exact runtime version
+                                                                     ▼
+  cross-platform payload  ─────────┐            ┌──── official Windows runtime, same version
+  (app.asar, .pck, .love, jars,    │            │     (downloaded once, checksum-verified, cached)
+   bytecode, game/ folders)        ▼            ▼
+                              Windows app folder ──► macOS native pieces swapped for Windows ones
+                                                     (Node addons, LWJGL/JavaFX natives, Python wheels)
+                                                 ──► icon + version info written into the .exe
+                                                 ──► zip, Inno Setup script, report
+```
+
+A few implementation details:
+
+- **No Wine, rcedit or Resource Hacker needed.** mactowin has a pure-Python PE resource editor
+  (`mactowin/pe.py`). It rewrites the icon group, `VS_VERSIONINFO` and custom data of Windows
+  executables on any OS, removes the now-invalid Authenticode signature and recomputes the PE
+  checksum. The test suite cross-checks its output with `pefile`.
+- **Launcher.** Java and Python apps get a 21 KB native launcher
+  (`mactowin/launcher/launcher.c`, MIT). It reads its command line from an embedded resource, so
+  the app starts from a real `.exe` with the app's icon instead of a `.bat` file.
+- **Range downloads.** For Godot templates (1 GB archive) and the Ren'Py SDK (150 MB),
+  mactowin reads the remote zip's central directory and downloads only the files it needs.
+- **Verified downloads.** It uses SHA‑256 lists for Electron and NW.js, the Adoptium/Azul API
+  checksums for JREs, npm `integrity` for npm packages and PyPI digests for wheels.
+- **Input formats.** `.app` folders, `.zip`, `.tar.*`, `.dmg` (UDIF via 7‑Zip) and flat
+  `.pkg` installers (built-in xar + cpio + pbzx reader). If a DMG contains a `.pkg`, mactowin
+  unpacks that too.
+
+## Limitations
+
+- **Compiled macOS code can't be converted.** That covers native Cocoa/Swift apps, Unity IL2CPP,
+  Flutter, Qt, Tauri and so on. `mactowin analyze` tells you which kind of app you have. On
+  Windows it also searches `winget` for an official Windows version.
+- **macOS-only features stop working.** If the app's own code calls macOS-only things
+  (AppleScript, the `osascript` CLI, PyObjC, Mac paths like `~/Library`, mac-only Node
+  modules), those calls fail on Windows. mactowin lists the mac-only binaries it finds.
+- **Some native addons need manual rebuilding.** If mactowin finds no prebuilt Windows binary
+  for an Electron or Node addon, it tells you which one to rebuild (`npx @electron/rebuild`).
+- **Godot.** C# (.NET) exports and encrypted packs are detected and refused. Packs whose
+  textures were imported only for Apple Silicon (ETC2/ASTC) are flagged.
+- **Python.** The embeddable Python doesn't include tkinter. On Windows, mactowin adds Tcl/Tk
+  from python.org automatically. On other hosts it warns instead.
+- **Auto-updaters** (Sparkle, Squirrel, electron-updater) in the original app won't update the
+  converted copy.
+- **Code signing.** The output is unsigned. Sign it with `signtool` if you distribute it.
+
+## Legal
+
+mactowin only repackages what's already in the app and downloads official runtimes from their
+publishers. Converting an app doesn't change its license. Only convert and redistribute
+software you're allowed to (your own apps, open-source apps under their license terms, or with
+the publisher's permission). The bundled runtimes keep their own licenses (Electron/Chromium,
+Godot (MIT), LÖVE (zlib), Ren'Py (MIT), OpenJDK (GPLv2+CE), Python (PSF)).
+
+## Development
+
+```bash
+git clone https://github.com/AwaisSDev/mactowin && cd mactowin
+pip install -e ".[dev]" pefile
+pytest                      # fast unit tests (~1 s)
+pytest --e2e                # real conversions; runs the .exe natively on Windows or under Wine on Linux
+make -C mactowin/launcher   # rebuild the launcher stubs (needs mingw-w64)
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a framework, and
+[docs/RESEARCH.md](docs/RESEARCH.md) for the research behind the design.
+
+## License
+
+[MIT](LICENSE) © mactowin contributors
