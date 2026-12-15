@@ -55,7 +55,7 @@ jobs:
           Check "fd (Rust, threads)" $out "libc.dylib"
           $out = (python -m mactowin run brew:tree -L 1 mactowin) -join "`n"
           Check "tree" $out "macrun"
-          $out = ("create table t(a); insert into t values (20),(22); select sum(a), sqlite_version();" | python -m mactowin run brew:sqlite/sqlite3) -join ""
+          $out = ("create table t(a); insert into t values (20),(22); select sum(a) || '|' || sqlite_version() from t;" | python -m mactowin run brew:sqlite/sqlite3) -join ""
           Check "sqlite (+ libedit, ncurses, zlib from Homebrew)" $out "42|"
           $out = ("a 1`nb 2`nc 3" | python -m mactowin run brew:gawk/gawk '{s+=$2} END {print s, toupper("ok")}') -join ""
           Check "gawk (+ gettext, CoreFoundation queries)" $out "6 OK"
