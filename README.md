@@ -140,9 +140,11 @@ A few implementation details:
   mactowin reads the remote zip's central directory and downloads only the files it needs.
 - **Verified downloads.** It uses SHA‑256 lists for Electron and NW.js, the Adoptium/Azul API
   checksums for JREs, npm `integrity` for npm packages and PyPI digests for wheels.
-- **Input formats.** `.app` folders, `.zip`, `.tar.*`, `.dmg` (UDIF via 7‑Zip) and flat
-  `.pkg` installers (built-in xar + cpio + pbzx reader). If a DMG contains a `.pkg`, mactowin
-  unpacks that too.
+- **Input formats.** `.app` folders, `.zip`, `.tar.*`, `.dmg` and flat `.pkg` installers
+  (built-in xar + cpio + pbzx reader). For DMGs, mactowin decodes the UDIF container itself
+  (zlib, bzip2, LZMA, ADC blocks) and uses 7‑Zip only to read the APFS/HFS+ volume inside, so
+  modern LZMA-compressed APFS images work even with older 7‑Zip builds. If a DMG contains a
+  `.pkg`, mactowin unpacks that too.
 
 ## Limitations
 

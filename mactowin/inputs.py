@@ -42,16 +42,39 @@ def _run_7z(archive: Path, dest: Path) -> None:
             "(Windows) or your package manager (p7zip / 7zip), or extract the .app yourself and pass "
             "the .app folder to mactowin.")
     dest.mkdir(parents=True, exist_ok=True)
-    # -snl keeps symlinks as links where possible; -y answers prompts.
-    cmd = [seven, "x", "-y", "-snl", f"-o{dest}", str(archive)]
-    Log.debug("running " + " ".join(cmd))
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if proc.returncode not in (0, 1):  # 1 = warnings (e.g. unsupported HFS+ metadata)
-        # Older 7-Zip builds do not know -snl.
-        cmd.remove("-snl")
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if proc.returncode not in (0, 1):
-            raise MacToWinError(f"7-Zip could not extract {archive}:\n{proc.stdout[-2000:]}")
+    # -snl keeps symlinks as links; -snld allows the relative "../" links app bundles use
+    # (7-Zip still checks they stay inside the output folder: we verify below too).
+    last = ""
+    for flags in (["-snl", "-snld"], ["-snl"], []):
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        cmd = [seven, "x", "-y", *flags, f"-o{dest}", str(archive)]
+        Log.debug("running " + " ".join(cmd))
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              encoding="utf-8", errors="replace")
+        if proc.returncode in (0, 1):  # 1 = warnings (e.g. unsupported metadata)
+            break
+        last = proc.stdout
+        errors = [line for line in proc.stdout.splitlines() if line.startswith("ERROR")]
+        if errors and all("symbolic link" in e for e in errors):
+            Log.debug("7-Zip skipped some symbolic links")
+            break
+    else:
+        raise MacToWinError(f"7-Zip could not extract {archive}:\n{last[-2000:]}")
+    _check_links_inside(dest)
+
+
+def _check_links_inside(root: Path) -> None:
+    """Remove any extracted symlink that points outside the extraction folder."""
+    base = root.resolve()
+    for p in root.rglob("*"):
+        if p.is_symlink():
+            try:
+                (p.parent / os.readlink(p)).resolve().relative_to(base)
+            except (ValueError, OSError):
+                Log.warn(f"Removed a symbolic link pointing outside the archive: {p.name}")
+                p.unlink()
 
 
 # --------------------------------------------------------------------------- xar (.pkg)
@@ -191,6 +214,41 @@ def extract_pkg(pkg: Path, dest: Path) -> None:
         _cpio_extract(data, dest / f"payload{i}")
 
 
+# --------------------------------------------------------------------------- disk images
+
+_VOLUME_SUFFIXES = (".apfs", ".hfs", ".hfsx", ".img", ".iso", ".dmg")
+
+
+def _extract_disk_image(src: Path, dest: Path) -> None:
+    """DMG -> (our UDIF decoder) raw disk -> 7-Zip -> partition -> 7-Zip -> files."""
+    from .udif import is_udif, udif_to_raw
+
+    target = src
+    raw = None
+    if is_udif(src):
+        Log.info("Decoding the disk image ...")
+        raw = dest / "_disk.img"
+        dest.mkdir(parents=True, exist_ok=True)
+        udif_to_raw(src, raw)
+        target = raw
+    stage = dest / "_stage0"
+    _run_7z(target, stage)
+    if raw is not None:
+        raw.unlink(missing_ok=True)
+    # A raw disk extracts to partition images (e.g. "4.apfs"); open the volume inside.
+    for depth in range(2):
+        if find_app_bundles(stage, max_depth=5):
+            break
+        vols = sorted((p for p in stage.rglob("*") if p.is_file() and (p.suffix.lower() in _VOLUME_SUFFIXES
+                                                                       or p.stat().st_size > 1024 * 1024)),
+                      key=lambda p: p.stat().st_size, reverse=True)
+        if not vols:
+            break
+        nxt = dest / f"_stage{depth + 1}"
+        _run_7z(vols[0], nxt)
+        stage = nxt
+
+
 # --------------------------------------------------------------------------- entry point
 
 class InputWorkspace:
@@ -233,7 +291,7 @@ class InputWorkspace:
             else:
                 _run_7z(src, dest)
         elif name.endswith((".dmg", ".sparseimage", ".iso", ".7z", ".rar", ".xip")):
-            _run_7z(src, dest)
+            _extract_disk_image(src, dest)
             # A DMG sometimes contains a .pkg instead of an .app.
             if not find_app_bundles(dest, max_depth=5):
                 for pkg in list(dest.rglob("*.pkg")):

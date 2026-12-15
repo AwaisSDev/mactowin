@@ -232,7 +232,7 @@ def pyinstaller_app(root: Path, name: str = "PyDemo", main_src: Optional[str] = 
 
 # --------------------------------------------------------------------------- disk images
 
-def udif_wrap(raw: bytes, dest: Path, compress: bool = True) -> Path:
+def udif_wrap(raw: bytes, dest: Path, compress: bool = True, method: str = "zlib") -> Path:
     """Wrap a raw HFS volume into a UDIF .dmg (zlib-compressed like UDZO, or raw)."""
     import zlib
 
@@ -245,8 +245,16 @@ def udif_wrap(raw: bytes, dest: Path, compress: bool = True) -> Path:
     for start in range(0, sectors, chunk_sectors):
         count = min(chunk_sectors, sectors - start)
         piece = raw[start * 512:(start + count) * 512]
-        blob = zlib.compress(piece) if compress else piece
-        kind = 0x80000005 if compress else 0x00000001
+        if not compress:
+            blob, kind = piece, 0x00000001
+        elif method == "lzma":
+            import lzma
+
+            blob, kind = lzma.compress(piece), 0x80000008
+        elif piece.count(0) == len(piece):
+            blob, kind = b"", 0x00000002
+        else:
+            blob, kind = zlib.compress(piece), 0x80000005
         chunks += struct.pack(">IIQQQQ", kind, 0, start, count, len(data), len(blob))
         data += blob
         n += 1

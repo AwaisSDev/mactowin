@@ -314,3 +314,21 @@ def test_input_dmg(tmp_path):
     [an] = analyze_path(dmg)
     assert an.best.framework == "love"
     assert an.to_dict()["app"]["executable"] == "DmgGame"
+
+
+@pytest.mark.parametrize("method", ["zlib", "lzma"])
+def test_udif_decoder(tmp_path, method):
+    from mactowin.udif import is_udif, udif_to_raw
+
+    raw = (b"APFS-or-HFS-volume" * 1000).ljust(2048 * 512 * 2 + 1024, b"\0")  # spans several chunks + zero tail
+    dmg = fx.udif_wrap(raw, tmp_path / "x.dmg", method=method)
+    assert is_udif(dmg)
+    out = udif_to_raw(dmg, tmp_path / "x.img")
+    assert out.read_bytes() == raw
+
+
+def test_adc_decompress():
+    from mactowin.udif import adc_decompress
+
+    # literal "abc" then a 2-byte copy (length 3, offset 2 -> distance 3) -> "abcabc"
+    assert adc_decompress(bytes([0x82]) + b"abc" + bytes([0x00, 0x02]), 6) == b"abcabc"
