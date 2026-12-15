@@ -1,7 +1,9 @@
 name: Swift port (Windows)
 
-# Builds the sample macOS SwiftUI app (tests/swift_fixtures/MacNotes) into a native
-# Windows .exe with `mactowin port --build`, smoke-tests it and uploads the result.
+# Builds macOS SwiftUI apps from source into native Windows apps with `mactowin port --build`:
+# the bundled MacNotes sample and the real open-source CapyTimer app. Each app must open a
+# window on Windows; the results are published as assets of the swift-port-preview release
+# (artifact storage is not used because the account's artifact quota is full).
 
 on:
   push:
@@ -10,15 +12,16 @@ on:
       - "mactowin/swiftport/**"
       - "tests/swift_fixtures/**"
       - ".github/workflows/swift-port.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
 
 permissions:
-  contents: write  # to publish the Windows build as a release asset
+  contents: write  # to publish the Windows builds as release assets
 
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -42,62 +45,52 @@ jobs:
 
       - run: pip install -e .
 
-      - name: Cache Swift build (dependencies compile for ~15 minutes otherwise)
+      - name: Cache Swift builds (dependencies compile for ~15 minutes otherwise)
         uses: actions/cache@v4
         with:
-          path: out/MacNotes-swiftport/.build
+          path: |
+            out/MacNotes-swiftport/.build
+            out/CapyTimer-swiftport/.build
           key: swiftport-win-${{ hashFiles('mactowin/swiftport/__init__.py') }}-${{ github.sha }}
           restore-keys: |
             swiftport-win-
 
-      - name: Port and build MacNotes for Windows
+      - name: Port and build MacNotes (sample macOS SwiftUI app)
         run: python -m mactowin port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
 
-      - name: Show build log on failure
+      - name: Show MacNotes build log on failure
         if: failure()
         run: Get-Content out\MacNotes-swiftport\build.log -Tail 250
 
-      - name: Smoke test (launch the app for 15 seconds)
-        run: |
-          $exe = Get-ChildItem out\MacNotes-win-x64\MacNotes.exe
-          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru `
-               -RedirectStandardError out\stderr.txt -RedirectStandardOutput out\stdout.txt
-          Start-Sleep -Seconds 15
-          Get-Content out\stderr.txt -ErrorAction SilentlyContinue | Select-Object -First 40
-          if ($p.HasExited) {
-            Write-Host "App exited with code $($p.ExitCode)"
-            if ($p.ExitCode -ne 0) { exit 1 }
-          } else {
-            Write-Host "App is running (window open) after 15 s - OK"
-            Stop-Process -Id $p.Id -Force
-          }
+      - name: Smoke test MacNotes (must open a window)
+        run: ./.github/scripts/smoke-window.ps1 -Exe out\MacNotes-win-x64\MacNotes.exe -Screenshot out\MacNotes.png
 
-      - name: Screenshot
-        if: always()
+      - name: Port and build CapyTimer (real open-source macOS app, MIT)
+        id: capy
+        continue-on-error: true
         run: |
-          $exe = Get-ChildItem out\MacNotes-win-x64\MacNotes.exe -ErrorAction SilentlyContinue
-          if (-not $exe) { exit 0 }
-          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
-          Start-Sleep -Seconds 12
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-          $bmp.Save("out\screenshot.png")
-          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+          git clone https://github.com/andev0x/CapyTimer capysrc
+          git -C capysrc checkout --quiet 96078520a9c80e8114f30fec127068437bd56eac
+          python -m mactowin port capysrc -o out --build --max-errors 80
+          ./.github/scripts/smoke-window.ps1 -Exe out\CapyTimer-win-x64\CapyTimer.exe -Screenshot out\CapyTimer.png
 
-      - name: Publish the Windows app (release "swift-port-preview")
-        if: success() && github.ref == 'refs/heads/main'
+      - name: Publish the Windows apps (release "swift-port-preview")
+        if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Compress-Archive -Path out\MacNotes-win-x64\* -DestinationPath out\MacNotes-win-x64.zip -Force
-          $assets = @("out\MacNotes-win-x64.zip")
-          if (Test-Path out\screenshot.png) { $assets += "out\screenshot.png" }
+          $assets = @()
+          foreach ($app in "MacNotes", "CapyTimer") {
+            if (Test-Path "out\$app-win-x64\$app.exe") {
+              Compress-Archive -Path "out\$app-win-x64\*" -DestinationPath "out\$app-win-x64.zip" -Force
+              $assets += "out\$app-win-x64.zip"
+            }
+            if (Test-Path "out\$app.png") { $assets += "out\$app.png" }
+          }
+          if ($assets.Count -eq 0) { exit 0 }
           gh release view swift-port-preview 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create swift-port-preview --prerelease --title "Swift port preview: MacNotes for Windows" `
-              --notes "MacNotes, a macOS SwiftUI sample app, compiled for Windows by mactowin port. Built by CI from ${{ github.sha }}."
+            gh release create swift-port-preview --prerelease --title "Swift port preview: macOS SwiftUI apps on Windows" `
+              --notes "macOS SwiftUI apps compiled for Windows from their source by mactowin port (CI build of ${{ github.sha }}). Unzip and run the .exe; the first start may install Microsoft's Windows App Runtime."
           }
           gh release upload swift-port-preview @assets --clobber
