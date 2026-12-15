@@ -92,9 +92,22 @@ files and APIs need hand-porting and what to replace them with:
         - macOS system services: use Windows equivalents (registry/AppData for preferences, ...)
 ```
 
+**Proof on Windows.** These screenshots come from a Windows machine in CI (the `Swift port (Windows)`
+workflow). Each app was built from macOS SwiftUI source with `mactowin port --build`, and each is a
+native WinUI 3 window with the app's own icon. Both open by double-click or from a terminal. On first
+start the bundled installer adds Microsoft's Windows App Runtime if it's missing.
+
+| Sample app `tests/swift_fixtures/MacNotes` | Real open-source app [CapyTimer](https://github.com/andev0x/CapyTimer), unchanged source |
+|---|---|
+| ![MacNotes on Windows](docs/images/macnotes-on-windows.png) | ![CapyTimer on Windows](docs/images/capytimer-on-windows.png) |
+
+Download the Windows builds from the
+[swift-port-preview release](https://github.com/AwaisSDev/mactowin/releases/tag/swift-port-preview),
+unzip, and run the `.exe`.
+
 Tested on real apps:
 - **[CapyTimer](https://github.com/andev0x/CapyTimer)** (Pomodoro timer, todos, notes, sounds,
-  notifications, Sparkle updater) compiles with **zero source changes** and runs.
+  notifications, Sparkle updater) compiles with **zero source changes** and runs on Windows.
 - **[Medio](https://github.com/nuance-dev/Medio)** (a diff tool built on custom `NSTextView`s)
   gets the per-file report shown above.
 
