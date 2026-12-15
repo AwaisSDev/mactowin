@@ -1,0 +1,68 @@
+name: Windows startup debug (no rebuild)
+
+# Fast loop for startup problems: downloads the already-built ported app from the
+# swift-port-preview release and launches it on Windows with full diagnostics.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/winapp-startup-debug.yml"
+      - ".github/scripts/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the built app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download swift-port-preview --pattern "MacNotes-win-x64.zip" --dir dl
+          Expand-Archive dl\MacNotes-win-x64.zip -DestinationPath app
+          Get-ChildItem app | Format-Table Name, Length
+
+      - name: Windows App Runtime before
+        run: Get-AppxPackage *WindowsAppRuntime* | Format-Table Name, Version, Architecture
+
+      - name: Launch WITHOUT installing the runtime first
+        continue-on-error: true
+        run: ./.github/scripts/smoke-window.ps1 -Exe app\MacNotes.exe -Screenshot shot1.png -TimeoutSeconds 60
+
+      - name: Install the Windows App Runtime
+        run: |
+          if (Test-Path app\WindowsAppRuntimeInstaller.exe) {
+            $i = Start-Process -FilePath app\WindowsAppRuntimeInstaller.exe -ArgumentList "--quiet" -Wait -PassThru -NoNewWindow
+            Write-Host ("installer exit code: {0} (0x{0:X8})" -f $i.ExitCode)
+          } else { Write-Host "no bundled installer in this build" }
+          Get-AppxPackage *WindowsAppRuntime* | Format-Table Name, Version, Architecture
+
+      - name: Launch AFTER installing the runtime
+        continue-on-error: true
+        run: ./.github/scripts/smoke-window.ps1 -Exe app\MacNotes.exe -Screenshot shot2.png -TimeoutSeconds 90
+
+      - name: Run from a console to see its own messages
+        continue-on-error: true
+        run: |
+          $env:SWIFT_BACKTRACE = "enable=yes,interactive=no,color=no"
+          $p = Start-Process -FilePath cmd.exe -ArgumentList "/c app\MacNotes.exe > console.txt 2>&1" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 25
+          if (-not $p.HasExited) { Get-Process MacNotes -ErrorAction SilentlyContinue | Stop-Process -Force }
+          Write-Host "----- console output -----"
+          Get-Content console.txt -ErrorAction SilentlyContinue | Select-Object -Last 150
+
+      - name: Crash records
+        if: always()
+        run: |
+          Get-WinEvent -FilterHashtable @{LogName = 'Application'; Level = 2} -MaxEvents 8 -ErrorAction SilentlyContinue |
+            Format-List TimeCreated, ProviderName, Message
