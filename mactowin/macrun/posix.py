@@ -1518,8 +1518,10 @@ def _psignal(L):
 
 @libc("strerror")
 def _strerror(L):
+    from .errnos import strerror as darwin_strerror
+
     e = L.iarg(0)
-    msg = os.strerror(e) if 0 < e < 107 else "Unknown error: %d" % e
+    msg = darwin_strerror(e)
     key = "strerror:%d" % e
     if key not in L.data:
         L.data[key] = L.new_cstr(msg.encode())
@@ -1558,13 +1560,6 @@ def _aligned_alloc(L):
     align, size = L.arg(0), L.arg(1)
     p = L.malloc_(size + align)
     L.ret((p + align - 1) & ~(align - 1))
-
-
-@libc("malloc_zone_malloc", "malloc_default_zone", "malloc_create_zone")
-def _zone(L):
-    if L.stub_kind == "malloc_zone_malloc":
-        return L.ret(L.malloc_(L.arg(1)))
-    L.ret(L.data.setdefault("zone", L.malloc_(64)))
 
 
 @libc("ffs", "ffsl", "ffsll")

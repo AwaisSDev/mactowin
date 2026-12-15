@@ -277,6 +277,141 @@ def _clock_gettime_nsec(L):
     L.ret(time.time_ns() if L.iarg(0) == 0 else time.monotonic_ns())
 
 
+# ======================================================================= malloc zones
+
+def zone(L) -> int:
+    """One malloc_zone_t whose function pointers lead back into the Python allocator."""
+    z = L.data.get("malloc_zone")
+    if z is None:
+        m = L.m
+
+        def z_size():
+            L.ret(L.alloc_sizes.get(L.arg(1), 0))
+
+        def z_malloc():
+            L.ret(L.malloc_(L.arg(1)))
+
+        def z_calloc():
+            n = L.arg(1) * L.arg(2)
+            p = L.malloc_(n)
+            if p:
+                m.write(p, bytes(n))
+            L.ret(p)
+
+        def z_valloc():
+            p = L.malloc_(L.arg(1) + 0x4000)
+            L.ret((p + 0x3FFF) & ~0x3FFF)
+
+        def z_free():
+            if L.arg(1):
+                L.free_(L.arg(1))
+
+        def z_realloc():
+            old, size = L.arg(1), L.arg(2)
+            p = L.malloc_(size)
+            if old and p:
+                m.write(p, m.read(old, min(L.alloc_sizes.get(old, 0), size)))
+                L.free_(old)
+            L.ret(p)
+
+        def z_noop():
+            L.ret(0)
+
+        fns = [0, 0] + [m._make_stub(f"<zone {n}>", f) for n, f in (
+            ("size", z_size), ("malloc", z_malloc), ("calloc", z_calloc), ("valloc", z_valloc),
+            ("free", z_free), ("realloc", z_realloc), ("destroy", z_noop))]
+        z = m.alloc_data(8 * 16)
+        name = L.new_cstr(b"DefaultMallocZone")
+        for i, v in enumerate(fns + [name]):
+            m.put_u64(z + 8 * i, v)
+        L.data["malloc_zone"] = z
+    return z
+
+
+@libc("malloc_default_zone", "malloc_create_zone", "malloc_zone_from_ptr", "malloc_default_purgeable_zone")
+def _malloc_default_zone(L):
+    L.ret(zone(L))
+
+
+@libc("malloc_zone_malloc")
+def _malloc_zone_malloc(L):
+    L.ret(L.malloc_(L.arg(1)))
+
+
+@libc("malloc_zone_calloc")
+def _malloc_zone_calloc(L):
+    n = L.arg(1) * L.arg(2)
+    p = L.malloc_(n)
+    if p:
+        L.m.write(p, bytes(n))
+    L.ret(p)
+
+
+@libc("malloc_zone_realloc")
+def _malloc_zone_realloc(L):
+    old, size = L.arg(1), L.arg(2)
+    p = L.malloc_(size)
+    if old and p:
+        L.m.write(p, L.m.read(old, min(L.alloc_sizes.get(old, 0), size)))
+        L.free_(old)
+    L.ret(p)
+
+
+@libc("malloc_zone_memalign")
+def _malloc_zone_memalign(L):
+    align, size = L.arg(1), L.arg(2)
+    p = L.malloc_(size + align)
+    L.ret((p + align - 1) & ~(align - 1))
+
+
+@libc("malloc_zone_free")
+def _malloc_zone_free(L):
+    if L.arg(1):
+        L.free_(L.arg(1))
+
+
+@libc("malloc_good_size")
+def _malloc_good_size(L):
+    L.ret((max(L.arg(0), 1) + 15) & ~15)
+
+
+@libc("malloc_set_zone_name", "malloc_destroy_zone", "malloc_zone_unregister")
+def _malloc_zone_noop(L):
+    pass
+
+
+# ======================================================================= CoreFoundation (the little CLI tools use)
+# gettext's libintl asks CoreFoundation for the user's preferred languages; answering "none"
+# makes it fall back to the environment (LANG, LC_ALL), as it does on other systems.
+
+@libc("CFPreferencesCopyAppValue", "CFLocaleCopyPreferredLanguages", "CFLocaleCopyCurrent",
+      "CFLocaleGetIdentifier", "CFArrayGetValueAtIndex", "CFGetTypeID", "CFStringGetCString",
+      "CFArrayGetCount", "CFStringGetLength", "CFBundleGetMainBundle", "CFBundleCopyBundleURL",
+      "CFLocaleCopyPreferredLanguages", "CFStringCreateWithCString")
+def _cf_none(L):
+    L.ret(0)
+
+
+@libc("CFRelease")
+def _cf_release(L):
+    pass
+
+
+@libc("CFRetain")
+def _cf_retain(L):
+    L.ret(L.arg(0))
+
+
+@libc("CFStringGetTypeID")
+def _cf_string_type(L):
+    L.ret(7)
+
+
+@libc("vm_region_64", "vm_region", "mach_vm_region")
+def _vm_region(L):
+    L.ret(1)  # KERN_INVALID_ADDRESS: callers fall back to other ways of finding the stack
+
+
 # ======================================================================= logging and misc
 
 @libc("os_log_type_enabled", "os_signpost_enabled", "os_trace_info_enabled")

@@ -51,10 +51,25 @@ jobs:
           Check "fd (Rust, threads)" $out "libc.dylib"
           $out = (python -m mactowin run brew:tree -L 1 mactowin) -join "`n"
           Check "tree" $out "macrun"
+          $out = ("create table t(a); insert into t values (20),(22); select sum(a), sqlite_version();" | python -m mactowin run brew:sqlite/sqlite3) -join ""
+          Check "sqlite (+ libedit, ncurses, zlib from Homebrew)" $out "42|"
+          $out = ("a 1`nb 2`nc 3" | python -m mactowin run brew:gawk/gawk '{s+=$2} END {print s, toupper("ok")}') -join ""
+          Check "gawk (+ gettext, CoreFoundation queries)" $out "6 OK"
+          $out = ("alpha`nbeta`ngamma" | python -m mactowin run brew:grep/ggrep -c -E "^[ab]") -join ""
+          Check "GNU grep" $out "2"
+          $out = ("hello world" | python -m mactowin run brew:gnu-sed/gsed -E "s/(\w+) (\w+)/\2 \1/") -join ""
+          Check "GNU sed" $out "world hello"
+          $out = ("scale=10; 4*a(1)" | python -m mactowin run brew:bc/bc -l) -join ""
+          Check "bc" $out "3.1415926532"
+          $out = (python -m mactowin run brew:ripgrep/rg -c "def preempt" mactowin/macrun) -join ""
+          Check "ripgrep (Rust + pcre2)" $out "threads.py:1"
           "hello from windows" | Set-Content -NoNewline in.txt
           python -m mactowin run brew:xz -k -9 in.txt
           python -m mactowin run brew:xz -d -c in.txt.xz > roundtrip.txt
           Check "xz round trip" (Get-Content roundtrip.txt -Raw) "hello from windows"
+          python -m mactowin run brew:zstd -q -19 in.txt -o in.txt.zst
+          $out = (python -m mactowin run brew:zstd -d -q -c in.txt.zst) -join ""
+          Check "zstd round trip (+ zlib, xz, lz4)" $out "hello from windows"
 
       - name: mactowin wrap - a folder with a real .exe
         run: |

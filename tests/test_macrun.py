@@ -64,6 +64,18 @@ def test_fnmatch_fallback():
     assert fnmatch_bytes(b"[!x]?", b"ab", 0)
 
 
+def test_errno_translation():
+    import errno
+
+    from mactowin.macrun.errnos import from_host, strerror
+
+    assert from_host(errno.ENOENT) == 2
+    assert from_host(errno.ENOTEMPTY) == 66   # 39 on Linux, 41 on Windows
+    assert from_host(errno.ENAMETOOLONG) == 63
+    assert strerror(45) == "Operation not supported"
+    assert strerror(0) == "Undefined error: 0"
+
+
 def test_libc_dylib_is_shipped():
     lib = ROOT / "mactowin" / "macrun" / "libc.dylib"
     img = load_macho(str(lib))

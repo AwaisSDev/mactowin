@@ -473,7 +473,10 @@ class Machine:
             self._run_until_return(entry)
             if self.exit_code is None:
                 self.exit_code = self.x(0) & 0xFF
-                self.libc.do_exit_handlers()
+                try:
+                    self.libc.do_exit_handlers()
+                except GuestExit as e:  # an atexit handler called exit()
+                    self.exit_code = e.code
         except UcError as e:
             pc = self.uc.reg_read(UC_ARM64_REG_PC)
             raise MacToWinError(f"CPU error {e} at pc={pc:#x} ({self.describe(pc)})") from None

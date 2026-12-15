@@ -17,6 +17,7 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from ..util import MacToWinError
+from .errnos import strerror as darwin_strerror
 
 _FUNCS: Dict[str, Callable] = {}
 
@@ -159,6 +160,13 @@ class LibSystem:
         self.data["___stdinp_"] = self.data["___stdinp"]
         dso = m.alloc_data(8)
         self.data["___dso_handle"] = dso
+        # CoreFoundation constants: CFSTR() literals point at the class reference
+        self.data["___CFConstantStringClassReference"] = m.alloc_data(64)
+        for cf in ("_kCFPreferencesCurrentApplication", "_kCFPreferencesAnyApplication",
+                   "_kCFPreferencesCurrentUser", "_kCFPreferencesAnyHost", "_kCFAllocatorDefault",
+                   "_kCFAllocatorNull", "_kCFTypeArrayCallBacks", "_kCFTypeDictionaryKeyCallBacks",
+                   "_kCFTypeDictionaryValueCallBacks"):
+            self.data[cf] = m.alloc_data(64)
 
     def set_process_info(self, argv_addr: int, env_addr: int) -> None:
         m = self.m
@@ -224,8 +232,9 @@ class LibSystem:
         self.m.write(self.errno_addr, struct.pack("<i", e))
 
     def errno_from(self, exc: OSError) -> int:
-        mapping = {2: ENOENT, 13: EACCES, 17: EEXIST, 21: EISDIR, 20: ENOTDIR, 9: EBADF}
-        e = mapping.get(exc.errno or 0, exc.errno or EINVAL)
+        from .errnos import from_host
+
+        e = from_host(exc.errno) if exc.errno else EINVAL
         self.set_errno(e)
         return e
 
@@ -761,7 +770,7 @@ def _setvbuf(L):
 def _perror(L):
     e = struct.unpack("<i", L.m.read(L.errno_addr, 4))[0]
     prefix = L.s(0) + b": " if L.arg(0) else b""
-    L.err.write(prefix + os.strerror(e).encode() + b"\n")
+    L.err.write(prefix + darwin_strerror(e).encode() + b"\n")
     L.err.flush()
 
 
@@ -802,9 +811,15 @@ def _close(L):
 @libc("lseek")
 def _lseek(L):
     f = L.fds.get(L.iarg(0))
+    if f is None:
+        L.set_errno(EBADF)
+        return L.ret(-1)
     try:
+        if f.stream or (f.fh is not None and not f.fh.seekable()):
+            raise OSError(29, "Illegal seek")
         L.ret(f.fh.seek(L.sarg(1), L.iarg(2)))
-    except (OSError, AttributeError):
+    except (OSError, ValueError, AttributeError):
+        L.set_errno(29)  # ESPIPE
         L.ret(-1)
 
 
@@ -1166,7 +1181,7 @@ def _memchr(L):
 
 @libc("strerror")
 def _strerror(L):
-    msg = os.strerror(L.iarg(0)).encode()
+    msg = darwin_strerror(L.iarg(0)).encode()
     L.ret(L.new_cstr(msg))
 
 
@@ -1700,7 +1715,7 @@ def _freelocale(L):
 
 @libc("strerror_r")
 def _strerror_r(L):
-    msg = os.strerror(L.iarg(0)).encode()[:max(L.arg(2) - 1, 0)]
+    msg = darwin_strerror(L.iarg(0)).encode()[:max(L.arg(2) - 1, 0)]
     L.m.write(L.arg(1), msg + b"\0")
     L.ret(0)
 
