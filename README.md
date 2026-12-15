@@ -20,11 +20,12 @@ $ mactowin convert "Some Game.dmg"
     installer  : build with Inno Setup: iscc "mactowin-out/Some Game-win-x64.iss"
 ```
 
-> **What this is not.** No tool can turn an arbitrary compiled Mac program (Swift,
-> Objective‑C, C++ against AppKit) into a Windows program. The Wine equivalent for macOS
+> **What this is not.** No tool can turn an arbitrary compiled Mac *GUI* program (Swift,
+> Objective‑C, C++ against AppKit and Metal) into a Windows program. The Wine equivalent for macOS
 > ([Darling](https://www.darlinghq.org/)) runs only on Linux/WSL2, and its support for graphical
 > apps is still experimental. mactowin targets the large share of Mac apps that are built
-> on **cross‑platform runtimes**. For everything else, it explains why the app can't be
+> on **cross‑platform runtimes**, ports **SwiftUI source code**, and runs **compiled macOS
+> command-line programs** under emulation. For everything else, it explains why the app can't be
 > converted and what you can do instead. See [docs/RESEARCH.md](docs/RESEARCH.md) for the
 > background.
 
@@ -41,6 +42,7 @@ $ mactowin convert "Some Game.dmg"
 | **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
 | Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS, so the app has to be rebuilt from source (the report says how) | ℹ️ analysis only |
 | Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | The binary can't be converted. **With the Swift source, `mactowin port` builds a native Windows app** (see below) | 🛠️ source port |
+| Compiled macOS **command-line** programs (arm64), e.g. Homebrew bottles | **`mactowin run` / `mactowin wrap` run the original binary**, no source needed: an ARM CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
 
 "Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
 resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
@@ -117,6 +119,49 @@ Requirements: the [Swift toolchain for Windows](https://www.swift.org/install/wi
 source changes, and the `Swift port (Windows)` workflow builds it into a Windows `.exe` on
 every change.
 
+## Compiled macOS command-line programs: `mactowin run` and `mactowin wrap`
+
+No source code? For command-line programs, mactowin can run the **original Apple Silicon
+binary** on Windows (or Linux). It loads the Mach-O file itself, executes its ARM code with the
+[Unicorn](https://www.unicorn-engine.org) CPU emulator, and answers its calls into macOS:
+
+- a **C library compiled from [musl](https://musl.libc.org)** for arm64 macOS runs inside the
+  emulator and handles strings, formatting, regex, wide characters, time conversion, iconv and libm.
+  See `tools/macrun-libc`.
+- a **Python layer** handles everything that needs the operating system: files, directories,
+  pipes, memory mapping, environment, time and `sysctl`. It also provides **threads**, run as
+  green threads with their own stacks and time slices, with mutexes, condition variables,
+  dispatch semaphores, futexes and thread-local variables.
+- **libraries** the program links against are loaded too. Homebrew dependencies are downloaded
+  on demand. Apple's own non-libSystem libraries (zlib, ncurses, libedit, sqlite...) are
+  replaced by the matching Homebrew build.
+
+```bash
+pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
+
+mactowin run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
+mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
+mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
+```
+
+`mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
+the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
+
+Verified on Windows by the `macOS programs on Windows` workflow:
+| Program | Kind | Result |
+|---|---|---|
+| GNU hello, figlet, tree | C | ✅ |
+| jq (+ oniguruma from Homebrew) | C with a Homebrew dependency | ✅ |
+| Lua 5.5 (+ libedit, ncurses) | C interpreter | ✅ |
+| xz, lz4 | C compressors | ✅ compress and decompress |
+| fd, tokei | **Rust, multi-threaded** | ✅ |
+
+Limits: this is for command-line programs. GUI apps need AppKit, Metal and the Objective‑C runtime,
+which mactowin does not emulate. Programs that start other programs (`fork`/`posix_spawn`),
+use the network, or need full-screen terminal input are not supported yet. Emulation is slower
+than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
+`mactowin wrap` bundles it, and its license applies to the folders it makes.
+
 ## Install
 
 mactowin needs Python 3.9+ and has **no required dependencies**.
@@ -129,6 +174,7 @@ Optional extras:
 - **7‑Zip** is needed for `.dmg` input. It handles HFS+ and APFS images. Get it from [7-zip.org](https://www.7-zip.org/), or install `p7zip`/`7zip` on Linux.
 - **Inno Setup** lets `--installer` compile a `setup.exe` ([jrsoftware.org](https://jrsoftware.org/isinfo.php)).
 - **Pillow** (`pip install mactowin[icons]`) decodes JPEG‑2000 icons and resizes icons faster.
+- **Unicorn** (`pip install mactowin[run]`) is needed for `mactowin run`, which executes compiled macOS programs.
 
 Run `mactowin doctor` to see what's available. mactowin itself runs on Windows, macOS and
 Linux. The converted apps are Windows programs.
@@ -222,8 +268,8 @@ A few implementation details:
 
 ## Limitations
 
-- **Compiled macOS code can't be converted.** That covers native Cocoa/Swift apps, Unity IL2CPP,
-  Flutter, Qt, Tauri and so on. `mactowin analyze` tells you which kind of app you have. On
+- **Compiled macOS GUI code can't be converted.** That covers native Cocoa/Swift apps, Unity IL2CPP,
+  Flutter, Qt, Tauri and so on. (Compiled *command-line* programs can run under `mactowin run`.) `mactowin analyze` tells you which kind of app you have. On
   Windows it also searches `winget` for an official Windows version.
 - **macOS-only features stop working.** If the app's own code calls macOS-only things
   (AppleScript, the `osascript` CLI, PyObjC, Mac paths like `~/Library`, mac-only Node
