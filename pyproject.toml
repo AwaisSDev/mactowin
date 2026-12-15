@@ -23,6 +23,7 @@ dependencies = []
 
 [project.optional-dependencies]
 icons = ["Pillow>=9"]
+run = ["unicorn>=2.1"]
 dev = ["pytest>=7"]
 
 [project.scripts]
@@ -36,11 +37,11 @@ Homepage = "https://github.com/AwaisSDev/mactowin"
 Issues = "https://github.com/AwaisSDev/mactowin/issues"
 
 [tool.setuptools]
-packages = ["mactowin", "mactowin.converters", "mactowin.swiftport"]
+packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun"]
 
 [tool.setuptools.package-data]
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
-            "swiftport/runtime/*/*.swift"]
+            "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/LICENSE.musl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

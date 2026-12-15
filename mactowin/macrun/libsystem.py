@@ -91,6 +91,7 @@ class LibSystem:
         self.heap_next = 0
         self.alloc_sizes: Dict[int, int] = {}
         self.big_blocks: set = set()
+        self.fmt_buf = 0
         self.free_lists: Dict[int, List[int]] = {}
         self.files: Dict[int, GuestFile] = {}      # FILE* address -> file
         self.fds: Dict[int, GuestFile] = {}        # fd -> file
@@ -346,6 +347,34 @@ class LibSystem:
         out += fmt[pos:]
         return bytes(out)
 
+    def vformat(self, fmt_reg: int, va_ptr: Optional[int] = None) -> bytes:
+        """printf-style formatting of the format string in register fmt_reg.
+
+        Variadic arguments are on the stack (Apple arm64 ABI) unless a va_list is given; an Apple
+        va_list is simply a pointer to those stacked arguments, so the bundled C library's
+        vsnprintf can format them exactly as macOS would.
+        """
+        m = self.m
+        fmt = m.x(fmt_reg)
+        va = m.sp if va_ptr is None else va_ptr
+        fn = m.exported.get("_vsnprintf")
+        if fn is None:
+            return self.format(m.cstr(fmt), *self._varargs(0, va))
+        if not self.fmt_buf:
+            self.fmt_buf = self.malloc_(self.FMT_BUF)
+        n = m.call(fn, self.fmt_buf, self.FMT_BUF, fmt, va) & 0xFFFFFFFF
+        if n >> 31:
+            return b""
+        if n < self.FMT_BUF:
+            return m.read(self.fmt_buf, n)
+        big = self.malloc_(n + 1)
+        m.call(fn, big, n + 1, fmt, va)
+        data = m.read(big, n)
+        self.free_(big)
+        return data
+
+    FMT_BUF = 4096
+
     def _varargs(self, first_fixed: int, va_ptr: Optional[int] = None):
         """Iterators over variadic arguments: on the stack (Apple arm64) or from a va_list."""
         m = self.m
@@ -382,28 +411,28 @@ class LibSystem:
 
 @libc("printf")
 def _printf(L):
-    L.ret(L.write_file(L.m.u64(L.data["___stdoutp"]), L.format(L.s(0), *L._varargs(1))))
+    L.ret(L.write_file(L.m.u64(L.data["___stdoutp"]), L.vformat(0)))
 
 
 @libc("vprintf")
 def _vprintf(L):
-    L.ret(L.write_file(L.m.u64(L.data["___stdoutp"]), L.format(L.s(0), *L._varargs(1, L.arg(1)))))
+    L.ret(L.write_file(L.m.u64(L.data["___stdoutp"]), L.vformat(0, L.arg(1))))
 
 
 @libc("fprintf")
 def _fprintf(L):
-    L.ret(L.write_file(L.arg(0), L.format(L.s(1), *L._varargs(2))))
+    L.ret(L.write_file(L.arg(0), L.vformat(1)))
 
 
 @libc("vfprintf")
 def _vfprintf(L):
-    L.ret(L.write_file(L.arg(0), L.format(L.s(1), *L._varargs(2, L.arg(2)))))
+    L.ret(L.write_file(L.arg(0), L.vformat(1, L.arg(2))))
 
 
 @libc("dprintf")
 def _dprintf(L):
     f = L.fds.get(L.iarg(0))
-    L.ret(L.write_file(f, L.format(L.s(1), *L._varargs(2))) if f else -1)
+    L.ret(L.write_file(f, L.vformat(1)) if f else -1)
 
 
 def _store_string(L, dest: int, cap: Optional[int], data: bytes) -> None:
@@ -416,42 +445,42 @@ def _store_string(L, dest: int, cap: Optional[int], data: bytes) -> None:
 
 @libc("sprintf")
 def _sprintf(L):
-    data = L.format(L.s(1), *L._varargs(2))
+    data = L.vformat(1)
     _store_string(L, L.arg(0), None, data)
     L.ret(len(data))
 
 
 @libc("snprintf")
 def _snprintf(L):
-    data = L.format(L.s(2), *L._varargs(3))
+    data = L.vformat(2)
     _store_string(L, L.arg(0), L.arg(1), data)
     L.ret(len(data))
 
 
 @libc("vsprintf")
 def _vsprintf(L):
-    data = L.format(L.s(1), *L._varargs(2, L.arg(2)))
+    data = L.vformat(1, L.arg(2))
     _store_string(L, L.arg(0), None, data)
     L.ret(len(data))
 
 
 @libc("vsnprintf")
 def _vsnprintf(L):
-    data = L.format(L.s(2), *L._varargs(3, L.arg(3)))
+    data = L.vformat(2, L.arg(3))
     _store_string(L, L.arg(0), L.arg(1), data)
     L.ret(len(data))
 
 
 @libc("asprintf")
 def _asprintf(L):
-    data = L.format(L.s(1), *L._varargs(2))
+    data = L.vformat(1)
     L.m.put_u64(L.arg(0), L.new_cstr(data))
     L.ret(len(data))
 
 
 @libc("vasprintf")
 def _vasprintf(L):
-    data = L.format(L.s(1), *L._varargs(2, L.arg(2)))
+    data = L.vformat(1, L.arg(2))
     L.m.put_u64(L.arg(0), L.new_cstr(data))
     L.ret(len(data))
 
@@ -1762,21 +1791,21 @@ def _memset_pattern(L):
 
 @libc("__sprintf_chk")
 def _sprintf_chk(L):
-    data = L.format(L.s(3), *L._varargs(4))
+    data = L.vformat(3)
     L.m.write(L.arg(0), data + b"\0")
     L.ret(len(data))
 
 
 @libc("__snprintf_chk")
 def _snprintf_chk(L):
-    data = L.format(L.s(4), *L._varargs(5))
+    data = L.vformat(4)
     _store_string(L, L.arg(0), L.arg(1), data)
     L.ret(len(data))
 
 
 @libc("__vsnprintf_chk")
 def _vsnprintf_chk(L):
-    data = L.format(L.s(4), *L._varargs(5, L.arg(5)))
+    data = L.vformat(4, L.arg(5))
     _store_string(L, L.arg(0), L.arg(1), data)
     L.ret(len(data))
 

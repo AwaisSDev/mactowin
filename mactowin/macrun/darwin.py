@@ -204,6 +204,33 @@ def _unwind_set(L):
     pass
 
 
+# ======================================================================= libc.dylib's system calls
+
+LINUX_FUTEX, LINUX_GETTID, LINUX_GETPID, LINUX_SCHED_YIELD = 98, 178, 172, 124
+
+
+@libc("__mactowin_syscall")
+def _mactowin_syscall(L):
+    """System calls made by the bundled C library (Linux aarch64 numbering)."""
+    n = L.sarg(0)
+    if n == LINUX_FUTEX:
+        # Only reached when a lock is contended: let other threads run, then the caller retries.
+        L.ret(0)
+        L.m.sched.yield_()
+        return
+    if n in (LINUX_GETTID, LINUX_GETPID):
+        return L.ret(L.m.sched.current.tid)
+    if n == LINUX_SCHED_YIELD:
+        L.ret(0)
+        L.m.sched.yield_()
+        return
+    if L.m.trace:
+        import sys
+
+        print(f"[macrun] libc system call {n} is not supported", file=sys.stderr)
+    L.ret(-78)  # -ENOSYS
+
+
 # ======================================================================= mach
 
 @libc("mach_task_self", "mach_host_self", "mach_thread_self", "task_self_trap")
