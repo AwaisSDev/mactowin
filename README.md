@@ -92,6 +92,12 @@ files and APIs need hand-porting and what to replace them with:
         - macOS system services: use Windows equivalents (registry/AppData for preferences, ...)
 ```
 
+Tested on real apps:
+- **[CapyTimer](https://github.com/andev0x/CapyTimer)** (Pomodoro timer, todos, notes, sounds,
+  notifications, Sparkle updater) compiles with **zero source changes** and runs.
+- **[Medio](https://github.com/nuance-dev/Medio)** (a diff tool built on custom `NSTextView`s)
+  gets the per-file report shown above.
+
 Requirements: the [Swift toolchain for Windows](https://www.swift.org/install/windows/)
 (`winget install Swift.Toolchain`) with the Visual Studio C++ build tools. The bundled sample
 (`tests/swift_fixtures/MacNotes`) is a typical macOS SwiftUI notes app. It ports with zero
