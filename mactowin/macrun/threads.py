@@ -41,7 +41,6 @@ class GuestThread:
         self.deadline: Optional[float] = None
         self.wait: Optional[dict] = None     # state of an in-progress blocking call
         self.retval = 0
-        self.tsd: Dict[int, int] = {}
         self.tlv: Dict[int, int] = {}
         self.stack_top = 0
         self.stack_size = 0
@@ -368,12 +367,21 @@ def _pthread_attr_getguardsize(L):
     L.ret(0)
 
 
+# Thread-specific data lives where Darwin keeps it: slot <key> of an array at the thread's
+# TPIDRRO_EL0 (Go's runtime reads its slot from there directly).
+MAX_KEYS = THREAD_TLS_STRIDE // 8
+
+
 @libc("pthread_key_create")
 def _pthread_key_create(L):
     S = _S(L)
     key = S.next_key
+    if key >= MAX_KEYS:
+        return L.ret(35)  # EAGAIN
     S.next_key += 1
     S.keys[key] = L.arg(1)
+    for t in S.threads:
+        L.m.put_u64(t.tls + 8 * key, 0)
     L.m.put_u64(L.arg(0), key)
     L.ret(0)
 
@@ -386,12 +394,16 @@ def _pthread_key_delete(L):
 
 @libc("pthread_getspecific")
 def _pthread_getspecific(L):
-    L.ret(_S(L).current.tsd.get(L.arg(0), 0))
+    key = L.arg(0)
+    L.ret(L.m.u64(_S(L).current.tls + 8 * key) if key < MAX_KEYS else 0)
 
 
 @libc("pthread_setspecific")
 def _pthread_setspecific(L):
-    _S(L).current.tsd[L.arg(0)] = L.arg(1)
+    key = L.arg(0)
+    if key >= MAX_KEYS:
+        return L.ret(EINVAL)
+    L.m.put_u64(_S(L).current.tls + 8 * key, L.arg(1))
     L.ret(0)
 
 

@@ -7,6 +7,7 @@ import os
 import platform
 import re
 import random
+import shutil
 import struct
 import subprocess
 import time
@@ -710,18 +711,40 @@ def _fchdir(L):
         _fail(L, EBADF)
 
 
+def _statfs_blob(mount: bytes = b"/", fstype: bytes = b"apfs") -> bytes:
+    """Darwin's struct statfs (64-bit inodes): 2168 bytes."""
+    total = shutil.disk_usage(os.path.abspath(os.sep))
+    bsize = 4096
+    head = struct.pack("<IiQQQQQ8sIIII", bsize, bsize * 256, total.total // bsize, total.free // bsize,
+                       total.free // bsize, 1 << 24, 1 << 23, b"\1\0\0\0\x1a\0\0\0", 501, 0x1a, 0x1000, 0)
+    return (head + fstype[:15].ljust(16, b"\0") + mount[:1023].ljust(1024, b"\0")
+            + b"/dev/disk3s1".ljust(1024, b"\0") + bytes(32))
+
+
 @libc("statfs", "fstatfs")
 def _statfs(L):
-    L.m.write(L.arg(1), struct.pack("<IiQQQQQ", 4096, 4096, 1 << 24, 1 << 23, 1 << 23, 1 << 20, 1 << 19)
-              + b"\0" * 2000)
-    L.m.write(L.arg(1) + 72, b"apfs\0")
+    L.m.write(L.arg(1), _statfs_blob())
     L.ret(0)
+
+
+@libc("getfsstat", "getmntinfo")
+def _getfsstat(L):
+    if L.stub_kind == "getmntinfo":
+        buf = L.data.get("mntinfo") or L.data.setdefault("mntinfo", L.malloc_(2168))
+        L.m.write(buf, _statfs_blob())
+        L.m.put_u64(L.arg(0), buf)
+        return L.ret(1)
+    if L.arg(0) and L.iarg(1) >= 2168:
+        L.m.write(L.arg(0), _statfs_blob())
+    L.ret(1)
 
 
 @libc("getattrlist", "fgetattrlist", "getxattr", "fgetxattr", "listxattr", "flistxattr", "setxattr",
       "removexattr", "fsetxattr", "fremovexattr", "fcopyfile", "copyfile", "clonefile", "sendfile",
       "posix_spawn", "posix_spawnp", "execve", "execvp", "execv", "execl", "execlp", "fork", "vfork",
-      "chroot", "kqueue", "kevent", "socket", "connect", "bind", "listen", "accept", "getaddrinfo")
+      "chroot", "kqueue", "kevent", "socket", "connect", "bind", "listen", "accept", "getaddrinfo",
+      "getpeername", "getsockname", "getsockopt", "setsockopt", "mkfifo", "mknod", "socketpair",
+      "sendto", "recvfrom", "sendmsg", "recvmsg", "shutdown")
 def _unsupported(L):
     L.set_errno(ENOTSUP)
     L.ret(ENOTSUP if L.stub_kind.startswith("posix_spawn") or L.stub_kind == "getaddrinfo" else -1)
@@ -1025,7 +1048,7 @@ def _set_ok(L):
     L.ret(0)
 
 
-@libc("getpriority", "getpgrp", "getsid")
+@libc("getpriority", "getpgrp", "getsid", "getpgid")
 def _get_zero(L):
     L.ret(0 if L.stub_kind == "getpriority" else os.getpid())
 
@@ -1270,6 +1293,17 @@ def _getlogin(L):
 def _getlogin_r(L):
     L.m.write(L.arg(0), _user()[0][:L.arg(1) - 1] + b"\0")
     L.ret(0)
+
+
+@libc("ptrace")
+def _ptrace(L):
+    L.ret(0)
+
+
+@libc("gai_strerror")
+def _gai_strerror(L):
+    L.ret(L.data.get("gai_err") or L.data.setdefault("gai_err", L.new_cstr(b"nodename nor servname provided, "
+                                                                          b"or not known")))
 
 
 @libc("issetugid")

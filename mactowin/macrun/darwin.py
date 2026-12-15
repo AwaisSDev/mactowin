@@ -412,6 +412,44 @@ def _vm_region(L):
     L.ret(1)  # KERN_INVALID_ADDRESS: callers fall back to other ways of finding the stack
 
 
+# ======================================================================= notify(3): system change notifications
+# Nothing changes for an emulated command-line run: every check reports "no change".
+
+@libc("notify_register_check", "notify_register_dispatch", "notify_register_signal")
+def _notify_register(L):
+    L.m.write(L.arg(1 if L.stub_kind == "notify_register_check" else 3 if L.stub_kind ==
+                    "notify_register_dispatch" else 2), b"\1\0\0\0")
+    L.ret(0)
+
+
+@libc("notify_check")
+def _notify_check(L):
+    if L.arg(1):
+        L.m.write(L.arg(1), b"\0\0\0\0")
+    L.ret(0)
+
+
+@libc("notify_is_valid_token")
+def _notify_valid(L):
+    L.ret(1)
+
+
+@libc("notify_cancel", "notify_post", "notify_set_state", "notify_suspend", "notify_resume")
+def _notify_ok(L):
+    L.ret(0)
+
+
+@libc("notify_get_state")
+def _notify_get_state(L):
+    L.m.put_u64(L.arg(1), 0)
+    L.ret(0)
+
+
+@libc("xpc_date_create_from_current", "xpc_date_create", "xpc_dictionary_create", "xpc_string_create")
+def _xpc_object(L):
+    L.ret(L.malloc_(32))  # an opaque object nobody looks inside
+
+
 # ======================================================================= logging and misc
 
 @libc("os_log_type_enabled", "os_signpost_enabled", "os_trace_info_enabled")
