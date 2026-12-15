@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:  # a newer push supersedes a run of the same branch that is still waiting
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows:
     runs-on: windows-latest
