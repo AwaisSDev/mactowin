@@ -559,8 +559,17 @@ def _read_bytes(L, f: GuestFile, n: int) -> bytes:
             chunk = b""
         if not chunk:
             f.eof = True
+        elif f.fd == 0 and os.name == "nt" and b"\r" in chunk and _console_line_mode(f):
+            chunk = chunk.replace(b"\r\n", b"\n")  # a Windows console line ends in CR LF; macOS's in LF
         data += chunk or b""
     return data
+
+
+def _console_line_mode(f: GuestFile) -> bool:
+    try:
+        return f.fh.isatty()
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 @libc("fread")
@@ -2127,7 +2136,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("threads", "posix", "darwin", "terminal"):
+for _module in ("threads", "posix", "darwin", "terminal", "process"):
     importlib.import_module("." + _module, __package__)
 
 

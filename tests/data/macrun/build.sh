@@ -17,3 +17,4 @@ build suite.c suite
 build suite.c suite_chained -fixup_chains
 build threadtest.c threadtest
 build libctest.c libctest
+build spawntest.c spawntest

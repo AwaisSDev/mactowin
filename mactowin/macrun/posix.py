@@ -741,13 +741,13 @@ def _getfsstat(L):
 
 @libc("getattrlist", "fgetattrlist", "getxattr", "fgetxattr", "listxattr", "flistxattr", "setxattr",
       "removexattr", "fsetxattr", "fremovexattr", "fcopyfile", "copyfile", "clonefile", "sendfile",
-      "posix_spawn", "posix_spawnp", "execve", "execvp", "execv", "execl", "execlp", "fork", "vfork",
+      "execl", "execlp", "fork", "vfork",
       "chroot", "kqueue", "kevent", "socket", "connect", "bind", "listen", "accept", "getaddrinfo",
       "getpeername", "getsockname", "getsockopt", "setsockopt", "mkfifo", "mknod", "socketpair",
       "sendto", "recvfrom", "sendmsg", "recvmsg", "shutdown")
 def _unsupported(L):
     L.set_errno(ENOTSUP)
-    L.ret(ENOTSUP if L.stub_kind.startswith("posix_spawn") or L.stub_kind == "getaddrinfo" else -1)
+    L.ret(ENOTSUP if L.stub_kind == "getaddrinfo" else -1)
 
 
 @libc("freeaddrinfo", "kevent_qos")
@@ -755,16 +755,8 @@ def _noop_void(L):
     pass
 
 
-@libc("wait", "waitpid", "wait4", "wait3")
-def _waitpid(L):
-    _fail(L, ECHILD)
-
-
-@libc("posix_spawn_file_actions_init", "posix_spawn_file_actions_destroy", "posix_spawn_file_actions_adddup2",
-      "posix_spawn_file_actions_addclose", "posix_spawn_file_actions_addopen", "posix_spawnattr_init",
-      "posix_spawnattr_destroy", "posix_spawnattr_setflags", "posix_spawnattr_setpgroup",
-      "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawn_file_actions_addchdir_np",
-      "posix_spawnattr_setbinpref_np")
+@libc("posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_setflags", "posix_spawnattr_setpgroup",
+      "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawnattr_setbinpref_np")
 def _spawn_attr(L):
     L.ret(0)
 
