@@ -445,8 +445,16 @@ def rewrite_textfield_callbacks(text: str) -> str:
     return "".join(out)
 
 
-def transform_source(text: str) -> str:
+def title_untitled_windows(text: str, app_name: str) -> str:
+    """macOS titles an untitled WindowGroup with the app name; on Windows it would be the .exe name."""
+    title = app_name.replace("\\", "\\\\").replace('"', '\\"')
+    return re.sub(r"\bWindowGroup\s*(\(\s*\))?\s*\{", f'WindowGroup("{title}") {{', text)
+
+
+def transform_source(text: str, app_name: Optional[str] = None) -> str:
     text = strip_previews(text)
+    if app_name:
+        text = title_untitled_windows(text, app_name)
     text = rewrite_textfield_callbacks(text)
     # SwiftUI's TextField is generic over its label; custom TextFieldStyles spell TextField<Self._Label>.
     text = re.sub(r"\bTextField<\s*(?:Self\.)?_Label\s*>", "TextField", text)
@@ -559,7 +567,7 @@ def generate_package(proj: SwiftProject, out: Path) -> Path:
         rel = f.relative_to(proj.root) if proj.root in f.parents else Path(f.name)
         dest = src_out / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(transform_source(f.read_text("utf-8", "replace")), "utf-8")
+        dest.write_text(transform_source(f.read_text("utf-8", "replace"), proj.name), "utf-8")
     modules = _runtime_modules()
     shutil.copytree(RUNTIME_DIR, pkg / "Runtime", ignore=shutil.ignore_patterns(".*"))
     (pkg / "Package.swift").write_text(package_swift(target, modules, proj.packages), "utf-8")
