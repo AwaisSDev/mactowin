@@ -145,3 +145,45 @@ Windows CI runner, and under Wine on Linux during development. The checks:
 | PyInstaller app with a C extension | the msgpack C extension came from a Windows wheel at the app's own version (1.1.0) |
 | py2app app | ran bytecode from the app's zip on Windows embeddable Python |
 | Ren'Py 8.3.4 ("The Question") | the game compiled on the Windows runtime, and the log shows Windows |
+
+## 6. Part 2: native Swift apps
+
+Runtime transplanting can't help apps that are compiled Swift/Objective-C. We tested that
+against a real case, **cmux** (`cmux-macos-arm64.dmg`):
+
+- **It's native.** mactowin's own analysis shows a SwiftUI/AppKit app built only for
+  arm64. It links Metal, AppKit, SwiftUI and about 30 other Apple frameworks.
+- **Binary routes are closed.** Darling (the macOS compatibility layer) has only
+  experimental AppKit support, and its work on running arm64 apps on x86-64 machines is
+  still a "long shot" ([Darling Q4 2026 update](https://blog.darlinghq.org/2026/11/08/development-update-q4-2026/)).
+- **Running macOS in a VM doesn't solve it either.** WSM, the new "Windows Subsystem for
+  macOS", runs real macOS in a hidden VM. But on PCs it can only run x86_64 or Universal apps,
+  because nothing translates arm64-only binaries on x86. It also needs a macOS image from
+  Apple's servers ([The Register](https://www.theregister.com/a/5315676),
+  [akitaonrails](https://akitaonrails.com/en/2026/12/03/running-macos-apps-on-windows-and-linux/)).
+
+**Key insight: the language isn't the obstacle.** Swift has an official Windows toolchain. The
+missing piece is Apple's frameworks, so a new language or compiler would not help. Re-hosting
+those frameworks does. Options we looked at:
+
+| Option | Status (Dec 2026) |
+|---|---|
+| OpenSwiftUI (API-compatible SwiftUI) | early, "Windows: not supported yet" |
+| SwiftCrossUI (SwiftUI-like, MIT) | v0.11, native **WinUI 3** backend, plus GTK, AppKit, UIKit, Android |
+| swift-winrt / WinUI 3 directly | works (The Browser Company), but means a full UI rewrite |
+
+`mactowin port` builds on SwiftCrossUI and adds a compatibility runtime. Its modules play
+the roles of SwiftUI, AppKit, Combine and os, so unchanged sources compile. Things we learned:
+
+- **Shim modules must not reuse Apple's names.** A module literally named `SwiftUI` or `os`
+  gets picked up by third-party packages that test `canImport(os)` and expect Apple's API.
+  The runtime uses unique module names, and the porter rewrites imports, `canImport()` checks
+  and qualified names.
+- **API gaps are mostly mechanical.** SwiftUI's tag-based `Picker` became a selectable option
+  that reports back to the picker through the environment. `@EnvironmentObject` became a
+  `DynamicProperty` reading SwiftCrossUI's type-keyed environment. `.id()` switches between two
+  branches of a conditional, which forces fresh view state.
+- **Real apps split cleanly.** The SwiftUI layer ports. Custom AppKit views and macOS system
+  services don't. On the open-source diff tool Medio (19 files), 9 files compiled unchanged.
+  The rest were `NSTextView` subclasses, `NSViewRepresentable` bridges and `CFPreferences`
+  code, which the porter now lists file by file with replacement advice.
