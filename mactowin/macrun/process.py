@@ -11,6 +11,7 @@ import os
 import struct
 import subprocess
 import sys
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from .libsystem import EBADF, ENOENT, GuestFile, libc
@@ -202,9 +203,14 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
             return None
 
     L.flush_all()
+    cmd = host_command(host, argv)
+    host_env = dict(env)
+    if cmd[0] == sys.executable:
+        # the child emulator is a host Python process: it needs mactowin itself
+        root = str(Path(__file__).resolve().parent.parent.parent)
+        host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
     try:
-        proc = subprocess.Popen(host_command(host, argv), stdin=stream(0), stdout=stream(1), stderr=stream(2),
-                                env=env, cwd=cwd)
+        proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd)
     except OSError as e:
         return None, L.errno_from(e)
     finally:
