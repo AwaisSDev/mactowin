@@ -147,18 +147,21 @@ mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everythin
 `mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
 
-Verified on Windows by the `macOS programs on Windows` workflow:
+Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `arm64_sequoia` bottles):
+
 | Program | Kind | Result |
 |---|---|---|
-| GNU hello, figlet, tree | C | ✅ |
-| jq (+ oniguruma from Homebrew) | C with a Homebrew dependency | ✅ |
-| Lua 5.5 (+ libedit, ncurses) | C interpreter | ✅ |
-| xz, lz4 | C compressors | ✅ compress and decompress |
-| fd, tokei | **Rust, multi-threaded** | ✅ |
+| GNU hello, figlet, tree, bc, GNU grep, GNU sed, gawk | C | ✅ |
+| jq (+ oniguruma), sqlite (+ readline, zlib), zstd (+ zlib, xz, lz4) | C with Homebrew dependencies | ✅ |
+| Lua 5.5 (+ libedit, ncurses) | interpreter | ✅ |
+| xz, lz4, zstd | compressors | ✅ compress and decompress |
+| fd, tokei, ripgrep (+ pcre2), bat, eza, dust | **Rust**, several multi-threaded | ✅ |
+| fzf, yq, hugo, glow | **Go** | ✅ |
+| sl, cmatrix | full-screen **ncurses** | ✅ draws (keyboard input is wired to the console) |
 
 Limits: this is for command-line programs. GUI apps need AppKit, Metal and the Objective‑C runtime,
-which mactowin does not emulate. Programs that start other programs (`fork`/`posix_spawn`),
-use the network, or need full-screen terminal input are not supported yet. Emulation is slower
+which mactowin does not emulate. Programs that start other programs (`fork`/`posix_spawn`) or
+use the network are not supported yet, nor are C++ programs that need Apple's `libc++`. Emulation is slower
 than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
 `mactowin wrap` bundles it, and its license applies to the folders it makes.
 

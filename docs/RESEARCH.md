@@ -255,15 +255,26 @@ arm64 code, a loader for its Mach-O file and libraries, and the C-level system i
 
 ### Validated programs
 
-Real Homebrew `arm64_sequoia` bottles: GNU hello, figlet, tree, jq (with oniguruma), Lua 5.5 (with
-libedit and ncurses), xz, lz4, fd and tokei. The last two are Rust programs with thread pools. The
-`macOS programs on Windows` workflow runs them on `windows-latest`, both directly and as `.exe`
-folders made by `mactowin wrap`. `tests/data/macrun` has small test programs, cross-compiled
+Real Homebrew `arm64_sequoia` bottles, run on `windows-latest` by the `macOS programs on
+Windows` workflow (directly, and as `.exe` folders made by `mactowin wrap`):
+
+- **C:** GNU hello, figlet, tree, bc, GNU grep/sed, gawk, jq (+ oniguruma), sqlite (+ readline,
+  zlib), Lua (+ libedit, ncurses), xz, lz4, zstd.
+- **Rust:** fd, tokei, ripgrep (+ pcre2), bat, eza, dust. Several have thread pools.
+- **Go:** fzf, yq, hugo, glow. Go's runtime reads its thread-specific slot straight from
+  `TPIDRRO_EL0 + 8*key`, so thread-specific data has to live in emulated memory exactly where macOS keeps it.
+- **Full-screen terminal programs:** sl, cmatrix. Apple's ncurses is replaced by Homebrew's.
+  Darwin's `struct termios` is translated to POSIX termios or Windows console modes, and
+  `select`/`poll` report real console readiness.
+
+Bugs these real programs found: gnulib's `close_stdout` calls `exit()` from an atexit
+handler; sqlite calls through a malloc zone's function pointers; gettext's libintl asks
+CoreFoundation for preferred languages; `lseek` on a pipe must set `ESPIPE`, or grep reports a
+stale errno; and host errno values must be translated by name. `tests/data/macrun` has small test programs, cross-compiled
 on Linux with clang and ld64.lld. They cover threads under any time slice, both fixup formats, and
 the Darwin ABI details listed above.
 
 ### Not done yet
 
-Starting processes (`fork`, `posix_spawn`), sockets, terminal raw mode for full-screen programs,
-C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
+Starting processes (`fork`, `posix_spawn`), sockets, C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
 exception unwinding (a Rust panic aborts instead of unwinding).
