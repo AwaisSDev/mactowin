@@ -487,3 +487,110 @@ extension Slider {
         self.init(value: value, in: range)
     }
 }
+
+// MARK: - More SwiftUI views and styles
+
+public struct NavigationView: View {
+    let content: AnyView
+    public init<C: View>(@ViewBuilder content: () -> C) { self.content = AnyView(content()) }
+    public var body: some View { HStack(spacing: 0) { content } }
+}
+
+public func SwitchToggleStyle() -> SwiftCrossUI.ToggleStyle { .switch }
+public func CheckboxToggleStyle() -> SwiftCrossUI.ToggleStyle { .checkbox }
+public func ButtonToggleStyle() -> SwiftCrossUI.ToggleStyle { .button }
+public func DefaultToggleStyle() -> SwiftCrossUI.ToggleStyle { .switch }
+
+public struct ProgressViewStyleShim: Sendable {
+    public static let linear = Self(), circular = Self(), automatic = Self()
+}
+public func LinearProgressViewStyle() -> ProgressViewStyleShim { .linear }
+public func CircularProgressViewStyle() -> ProgressViewStyleShim { .circular }
+public func DefaultProgressViewStyle() -> ProgressViewStyleShim { .automatic }
+
+/// Custom text field styles can't be expressed on the WinUI backend; they are accepted and ignored.
+@MainActor public protocol TextFieldStyle {}
+
+extension View {
+    public func progressViewStyle(_ style: ProgressViewStyleShim) -> some View { self }
+    public func textFieldStyle<S: TextFieldStyle>(_ style: S) -> some View { self }
+    public func scaleEffect(_ scale: Double, anchor: Any? = nil) -> some View { self }
+    public func scaleEffect(x: Double = 1, y: Double = 1, anchor: Any? = nil) -> some View { self }
+    public func rotationEffect(_ angle: Angle, anchor: Any? = nil) -> some View { self }
+    public func blur(radius: Double, opaque: Bool = false) -> some View { self }
+    public func strikethrough(_ active: Bool = true, color: Color? = nil) -> some View { self }
+    public func underline(_ active: Bool = true, color: Color? = nil) -> some View { self }
+    public func kerning(_ kerning: Double) -> some View { self }
+    public func tracking(_ tracking: Double) -> some View { self }
+    public func baselineOffset(_ offset: Double) -> some View { self }
+    public func menuStyle(_ style: Any) -> some View { self }
+    public func menuIndicator(_ visibility: Any) -> some View { self }
+    public func scrollIndicators(_ visibility: Any, axes: Any? = nil) -> some View { self }
+    public func dynamicTypeSize(_ size: Any) -> some View { self }
+}
+
+extension Shape {
+    public func stroke(_ color: Color, lineWidth: Double) -> some StyledShape {
+        stroke(color, style: StrokeStyle(width: lineWidth))
+    }
+}
+
+// MARK: - MenuBarExtra (a menu-bar app becomes a small window on Windows)
+
+public func MenuBarExtra<C: View>(_ title: String, systemImage: String, isInserted: Binding<Bool>? = nil,
+                                  @ViewBuilder content: @escaping () -> C) -> some Scene {
+    WindowGroup(title, content)
+}
+
+public func MenuBarExtra<C: View>(_ title: String, image: String, isInserted: Binding<Bool>? = nil,
+                                  @ViewBuilder content: @escaping () -> C) -> some Scene {
+    WindowGroup(title, content)
+}
+
+public func MenuBarExtra<C: View, L: View>(isInserted: Binding<Bool>? = nil, @ViewBuilder content: @escaping () -> C,
+                                           @ViewBuilder label: () -> L) -> some Scene {
+    WindowGroup("", content)
+}
+
+public struct MenuBarExtraStyleShim: Sendable { public static let window = Self(), menu = Self(), automatic = Self() }
+
+extension Scene {
+    public func menuBarExtraStyle(_ style: MenuBarExtraStyleShim) -> some Scene { self }
+}
+
+// MARK: - Custom style protocols (SwiftUI's protocol form; custom looks are not applied on Windows)
+
+public struct ButtonStyleConfiguration {
+    public let label: AnyView
+    public let isPressed: Bool
+    public let role: ButtonRole?
+}
+
+public protocol ButtonStyle {
+    associatedtype Body: View
+    typealias Configuration = ButtonStyleConfiguration
+    func makeBody(configuration: Configuration) -> Body
+}
+
+public protocol PrimitiveButtonStyle {
+    associatedtype Body: View
+    typealias Configuration = ButtonStyleConfiguration
+    func makeBody(configuration: Configuration) -> Body
+}
+
+
+public protocol LabelStyle {
+    associatedtype Body: View
+    func makeBody(configuration: LabelStyleConfiguration) -> Body
+}
+
+public struct LabelStyleConfiguration {
+    public let title: AnyView
+    public let icon: AnyView
+}
+
+extension View {
+    public func buttonStyle<S: ButtonStyle>(_ style: S) -> some View { self }
+    public func buttonStyle<S: PrimitiveButtonStyle>(_ style: S) -> some View { self }
+    public func labelStyle<S: LabelStyle>(_ style: S) -> some View { self }
+}

@@ -3,6 +3,7 @@
 // implementations), so importing this never pulls SwiftCrossUI's view types into model code.
 // SPDX-License-Identifier: MIT
 @_exported import Foundation
+@_exported import MacToWinFoundation
 import SwiftCrossUI
 
 public typealias ObservableObject = SwiftCrossUI.ObservableObject
