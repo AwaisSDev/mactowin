@@ -1,0 +1,13 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/usr/lib/libSystem.B.dylib'
+current-version: 1345.100.2
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ _printf, _puts, _putchar, _malloc, _free, _calloc, _realloc, _strlen, _strcmp, _strcpy,
+                       _memcpy, _memset, _exit, _fopen, _fclose, _fgets, _fputs, _fprintf, _fwrite, _fread,
+                       _atoi, _strtol, _snprintf, _sprintf, _qsort, ___stack_chk_fail, ___stack_chk_guard,
+                       ___stdoutp, ___stderrp, ___stdinp, _time, _getenv, _strdup, _strchr, _toupper, _isdigit,
+                       _abs, _sqrt, _pow, dyld_stub_binder, ___error, _strerror, _fflush, _getc, _fgetc, _perror, _getopt, _optarg, _optind, _sin, _strcat, _strtol, ___maskrune, ___toupper, __DefaultRuneLocale, _fopen, _pthread_create, _pthread_join, _pthread_mutex_lock, _pthread_mutex_unlock, _pthread_cond_wait, _pthread_cond_signal, _pthread_cond_broadcast, __tlv_bootstrap ]
+...

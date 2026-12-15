@@ -1,0 +1,83 @@
+name: macOS programs on Windows (no source)
+
+# Runs real Apple Silicon programs from Homebrew, compiled for macOS, on Windows:
+# directly with `mactowin run`, and as self-contained folders made by `mactowin wrap`.
+
+on:
+  push:
+    branches: [main]
+    paths: ["mactowin/macrun/**", "mactowin/download.py", "tests/test_macrun.py", "tests/data/macrun/**",
+            "tools/macrun-libc/**", ".github/workflows/macrun.yml"]
+  pull_request:
+    paths: ["mactowin/macrun/**", "tools/macrun-libc/**", "tests/test_macrun.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,run]"
+
+      - name: Test suite (test programs and real Homebrew bottles)
+        run: pytest --e2e -v tests/test_macrun.py
+
+      - name: mactowin run - real Homebrew programs
+        run: |
+          $ErrorActionPreference = "Stop"
+          function Check($what, $out, $want) {
+            if (-not ($out -match [regex]::Escape($want))) { throw "$what`: expected '$want' in:`n$out" }
+            Write-Host "ok: $what"
+          }
+          $out = (python -m mactowin run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
+          Check "figlet" $out "/ /| | / /"
+          $out = ('{"user":{"name":"Ada","langs":["C","Lisp"]}}' | python -m mactowin run brew:jq -c '.user | [.name, (.langs|length), (.name|test("^A"))]') -join ""
+          Check "jq (+ oniguruma)" $out '["Ada",2,true]'
+          $out = (python -m mactowin run brew:lua -e 'print(string.format("%d %.2f", 6*7, math.pi))') -join ""
+          Check "lua" $out "42 3.14"
+          $out = (python -m mactowin run brew:tokei mactowin) -join "`n"; Write-Host $out
+          Check "tokei (Rust, threads)" $out "Python"
+          $out = (python -m mactowin run brew:fd -e dylib . mactowin) -join "`n"
+          Check "fd (Rust, threads)" $out "libc.dylib"
+          $out = (python -m mactowin run brew:tree -L 1 mactowin) -join "`n"
+          Check "tree" $out "macrun"
+          "hello from windows" | Set-Content -NoNewline in.txt
+          python -m mactowin run brew:xz -k -9 in.txt
+          python -m mactowin run brew:xz -d -c in.txt.xz > roundtrip.txt
+          Check "xz round trip" (Get-Content roundtrip.txt -Raw) "hello from windows"
+
+      - name: mactowin wrap - a folder with a real .exe
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m mactowin wrap brew:figlet -o wrapped
+          python -m mactowin wrap brew:jq -o wrapped
+          Get-ChildItem wrapped
+          $out = (& wrapped\figlet-win-x64\figlet.exe -f small "exe works") -join "`n"; Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out.Length -lt 40) { throw "figlet.exe failed" }
+          $out = ('{"a":[1,2,3]}' | & wrapped\jq-win-x64\jq.exe -c '.a|map(.*10)') -join ""
+          if ($out -ne "[10,20,30]") { throw "jq.exe printed '$out'" }
+          Write-Host "ok: wrapped figlet.exe and jq.exe"
+
+  rebuild-libc:
+    name: rebuild libc.dylib from musl source
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18
+      - run: pip install -e ".[dev,run]"
+      - run: python tools/macrun-libc/build.py
+      - run: pytest -v tests/test_macrun.py
+      - run: tests/data/macrun/build.sh && pytest -v tests/test_macrun.py
