@@ -1,0 +1,179 @@
+"""`mactowin run` and `mactowin wrap`: execute or package compiled arm64 macOS programs."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from ..util import Log, MacToWinError, safe_extract_tar, windows_safe_name
+
+HOMEBREW_PREFIXES = ("/opt/homebrew", "/usr/local")
+
+
+def resolve_program(target: Path, workdir: Optional[Path] = None) -> Tuple[Path, Dict[str, str]]:
+    """Find the Mach-O executable to run and the macOS->host path mappings it needs.
+
+    Accepts a Mach-O file, a .app bundle, a Homebrew bottle (.tar.gz) or an extracted keg.
+    """
+    target = Path(target)
+    if target.is_file() and target.name.endswith((".tar.gz", ".tgz")):
+        dest = Path(workdir or tempfile.mkdtemp(prefix="mactowin-bottle-"))
+        with tarfile.open(target) as tf:
+            safe_extract_tar(tf, dest)
+        kegs = [p for p in dest.glob("*/*") if (p / "bin").is_dir()]
+        if not kegs:
+            raise MacToWinError(f"{target.name} does not look like a Homebrew bottle")
+        target = kegs[0]
+    if target.is_dir() and target.name.endswith(".app"):
+        from ..bundle import MacBundle
+
+        exe = MacBundle.open(target).executable
+        if not exe:
+            raise MacToWinError(f"{target} has no executable")
+        return exe, {}
+    if target.is_dir() and (target / "bin").is_dir():
+        bins = sorted(p for p in (target / "bin").iterdir() if p.is_file() and _is_macho(p))
+        if not bins:
+            raise MacToWinError(f"No Mach-O executables in {target / 'bin'}")
+        name = target.parent.name
+        main = next((b for b in bins if b.name == name), bins[0])
+        target = main
+    if not target.is_file():
+        raise MacToWinError(f"Not found: {target}")
+    return target, homebrew_path_map(target)
+
+
+def _is_macho(p: Path) -> bool:
+    from ..macho import is_macho
+
+    return is_macho(p)
+
+
+def homebrew_path_map(exe: Path) -> Dict[str, str]:
+    """Map Homebrew's install paths (compiled into the binary) to an extracted keg."""
+    exe = exe.resolve()
+    if exe.parent.name != "bin":
+        return {}
+    keg = exe.parent.parent              # .../<name>/<version>
+    name, version = keg.parent.name, keg.name
+    if not re.match(r"^[\w.+-]+$", version):
+        return {}
+    mapping: Dict[str, str] = {}
+    for prefix in HOMEBREW_PREFIXES:
+        mapping[f"{prefix}/Cellar/{name}/{version}"] = str(keg)
+        mapping[f"{prefix}/opt/{name}"] = str(keg)
+        for sub in ("share", "etc", "lib", "include", "libexec"):
+            if (keg / sub).is_dir():
+                mapping[f"{prefix}/{sub}"] = str(keg / sub)
+    return mapping
+
+
+def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]] = None,
+                maps: Optional[List[str]] = None, trace: bool = False) -> int:
+    from .runtime import Machine
+
+    exe, mapping = resolve_program(target)
+    for m in maps or []:
+        if "=" not in m:
+            raise MacToWinError(f"--map expects MAC_PATH=HOST_PATH, got {m}")
+        mac, host = m.split("=", 1)
+        mapping[mac] = host
+    search = [Path(p) for p in (lib_paths or [])] + [exe.parent.parent / "lib"]
+    machine = Machine(exe, [exe.name] + list(args), search_paths=search, path_map=mapping, trace=trace)
+    return machine.run()
+
+
+# --------------------------------------------------------------------------- wrap
+
+LAUNCH_MODULE = "mactowin.macrun"
+
+
+def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, python_version: str = "3.12") -> Path:
+    """Package a macOS arm64 command-line program as a Windows folder with a native .exe launcher.
+
+    The folder contains the Mac program, mactowin's runtime, the official Windows embeddable
+    Python and the Unicorn CPU emulator, so it runs on a PC without anything installed.
+    """
+    from ..converters.python_app import PythonConverter
+    from ..download import download, fetch_json
+    from ..launcher_build import launch_config, make_launcher
+    from ..converters.base import ConvertContext
+
+    exe, _mapping = resolve_program(target)
+    keg = exe.parent.parent if exe.parent.name == "bin" else exe.parent
+    app_name = windows_safe_name(name or exe.name)
+    out = Path(out_root) / f"{app_name}-win-x64"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+
+    # 1) the Mac program (with its keg: share/, lib/ ...)
+    mac_dir = out / "mac"
+    if exe.parent.name == "bin":
+        shutil.copytree(keg, mac_dir / keg.parent.name / keg.name, symlinks=False,
+                        ignore=shutil.ignore_patterns(".brew", "INSTALL_RECEIPT.json"))
+        rel_exe = Path("mac") / keg.parent.name / keg.name / "bin" / exe.name
+    else:
+        (mac_dir).mkdir()
+        shutil.copy2(exe, mac_dir / exe.name)
+        rel_exe = Path("mac") / exe.name
+
+    # 2) Windows embeddable Python
+    ctx = ConvertContext(out_dir=out, arch="x64")
+    full = PythonConverter()._install_python(out / "python", python_version, ctx)
+    minor = ".".join(full.split(".")[:2])
+    tag = minor.replace(".", "")
+    site = out / "python" / "site-packages"
+    site.mkdir(parents=True, exist_ok=True)
+    (out / "python" / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nsite-packages\nimport site\n", "utf-8")
+
+    # 3) Unicorn (Windows wheel from PyPI, checksum-verified)
+    data = fetch_json("https://pypi.org/pypi/unicorn/2.1.4/json", cache_name="pypi-unicorn-2.1.4.json")
+    wheel = next((f for f in data["urls"] if f["filename"].endswith("win_amd64.whl")), None)
+    if not wheel:
+        raise MacToWinError("No Windows wheel of unicorn found on PyPI")
+    whl = download(wheel["url"], filename=wheel["filename"], sha256=wheel["digests"]["sha256"], subdir="wheels")
+    with zipfile.ZipFile(whl) as zf:
+        zf.extractall(site)
+
+    # 4) mactowin's runtime (pure Python)
+    pkg_src = Path(__file__).resolve().parent.parent
+    pkg_dst = site / "mactowin"
+    pkg_dst.mkdir()
+    for f in ("__init__.py", "util.py", "macho.py", "bundle.py"):
+        shutil.copy2(pkg_src / f, pkg_dst / f)
+    shutil.copytree(pkg_src / "macrun", pkg_dst / "macrun", ignore=shutil.ignore_patterns("__pycache__"))
+
+    # 5) native launcher: <name>.exe -> python.exe -m mactowin.macrun <mac program> <args>
+    win_rel = str(rel_exe).replace("/", "\\")
+    cfg = launch_config("python\\python.exe", ["-I", "-m", LAUNCH_MODULE, "{app}\\" + win_rel], wait=True)
+    make_launcher(out / f"{app_name}.exe", cfg, console=True,
+                  version={"product_name": app_name, "file_description": f"{app_name} (macOS program)",
+                           "version": "1.0.0", "original_filename": f"{app_name}.exe"})
+    (out / "README.txt").write_text(
+        f"{app_name} for Windows\r\n\r\nThis folder runs the original macOS (Apple Silicon) program\r\n"
+        f"{rel_exe.as_posix()} with mactowin's runtime: the Unicorn CPU emulator executes its ARM code\r\n"
+        f"and mactowin answers its macOS system calls. Run {app_name}.exe from a terminal.\r\n\r\n"
+        "Unicorn is licensed under GPLv2 (https://www.unicorn-engine.org).\r\n", "utf-8")
+    Log.info(f"Wrapped {exe.name} -> {out / (app_name + '.exe')}")
+    return out / f"{app_name}.exe"
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """python -m mactowin.macrun <program> [args...]"""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv:
+        print("usage: python -m mactowin.macrun <macOS program> [args...]", file=sys.stderr)
+        return 2
+    try:
+        return run_program(Path(argv[0]), argv[1:], trace=bool(os.environ.get("MACTOWIN_TRACE")))
+    except MacToWinError as e:
+        print(f"mactowin: {e}", file=sys.stderr)
+        return 1
