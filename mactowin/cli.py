@@ -184,6 +184,20 @@ def cmd_port(args) -> int:
     return 0 if (res.built or not args.build) else 1
 
 
+def cmd_run(args) -> int:
+    from .macrun.cli import run_program
+
+    return run_program(Path(args.program), args.args, lib_paths=args.lib_path, maps=args.map, trace=args.trace)
+
+
+def cmd_wrap(args) -> int:
+    from .macrun.cli import wrap_program
+
+    exe = wrap_program(Path(args.program), Path(args.output), name=args.name)
+    print(f"\n  Windows program: {exe}\n  Copy the folder to a PC and run {exe.name} from a terminal.\n")
+    return 0
+
+
 def cmd_frameworks(_args) -> int:
     print()
     print(f"  {'id':<22} {'framework':<22} method")
@@ -300,6 +314,20 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--name", help="override the app name")
     po.add_argument("--max-errors", type=int, default=30, help="compiler errors to show (default 30)")
     po.set_defaults(func=cmd_port)
+
+    r = sub.add_parser("run", help="run a compiled arm64 macOS command-line program here (no source needed)")
+    r.add_argument("program", help="Mach-O executable, .app bundle, Homebrew bottle (.tar.gz) or keg folder")
+    r.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the program")
+    r.add_argument("--lib-path", action="append", help="folder with extra .dylib files the program needs")
+    r.add_argument("--map", action="append", help="map a macOS path to a local one: /opt/x=C:\\x")
+    r.add_argument("--trace", action="store_true", help="log every macOS library call")
+    r.set_defaults(func=cmd_run)
+
+    w = sub.add_parser("wrap", help="package a compiled macOS command-line program as a Windows .exe folder")
+    w.add_argument("program", help="Mach-O executable, Homebrew bottle (.tar.gz) or keg folder")
+    w.add_argument("-o", "--output", default="mactowin-out", help="output directory")
+    w.add_argument("--name", help="name of the Windows program")
+    w.set_defaults(func=cmd_wrap)
 
     f = sub.add_parser("frameworks", help="list supported frameworks and how they are converted")
     f.set_defaults(func=cmd_frameworks)

@@ -1,0 +1,395 @@
+"""Run arm64 macOS executables on any OS: Unicorn executes the ARM code, and calls into
+Apple's system library are answered by Python implementations (see libsystem.py).
+"""
+
+from __future__ import annotations
+
+import os
+import struct
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+from ..util import MacToWinError
+from .loader import Import, MachOImage, load_macho
+
+try:
+    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_ALL, Uc,
+                         UcError)
+    from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
+                                     UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0)
+    import unicorn.arm64_const as A
+except ImportError:  # pragma: no cover - reported at run time
+    Uc = None
+
+PAGE = 0x4000
+STUB_BASE = 0xF0_0000_0000
+STUB_SIZE = 0x10_0000
+DATA_BASE = 0xF1_0000_0000
+DATA_SIZE = 0x100_0000
+HEAP_BASE = 0x2_0000_0000
+HEAP_SIZE = 0x1000_0000          # 256 MB
+STACK_TOP = 0x7_0000_0000
+STACK_SIZE = 0x80_0000           # 8 MB
+TLS_BASE = 0xF2_0000_0000
+DYLIB_BASE = 0x3_0000_0000
+
+
+class GuestExit(Exception):
+    def __init__(self, code: int):
+        super().__init__(code)
+        self.code = code
+
+
+def _align(v: int, a: int) -> int:
+    return (v + a - 1) & ~(a - 1)
+
+
+class Machine:
+    """One emulated macOS process."""
+
+    def __init__(self, exe: Path, argv: List[str], env: Optional[Dict[str, str]] = None,
+                 search_paths: Optional[List[Path]] = None, path_map: Optional[Dict[str, str]] = None,
+                 trace: bool = False):
+        if Uc is None:
+            raise MacToWinError("mactowin run needs the Unicorn CPU emulator: pip install unicorn")
+        self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
+        self.trace = trace
+        self.exe_path = Path(exe)
+        self.argv = argv
+        self.env = dict(env if env is not None else os.environ)
+        self.search_paths = [Path(p) for p in (search_paths or [])]
+        self.path_map = dict(path_map or {})
+        self.images: List[MachOImage] = []
+        self.slides: Dict[int, int] = {}
+        self.exported: Dict[str, int] = {}
+        self.stubs: List[Callable] = []
+        self.stub_names: List[str] = []
+        self.stub_index: Dict[str, int] = {}
+        self.data_next = DATA_BASE
+        self.exit_code: Optional[int] = None
+        self.call_depth = 0
+        self.nested_calls = 0
+        self.resume_pc: Optional[int] = None
+
+        self.uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
+        self.uc.mem_map(DATA_BASE, DATA_SIZE, UC_PROT_ALL)
+        self.uc.mem_map(HEAP_BASE, HEAP_SIZE, UC_PROT_ALL)
+        self.uc.mem_map(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_ALL)
+        self.uc.mem_map(TLS_BASE, 0x10000, UC_PROT_ALL)
+        self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, TLS_BASE)
+        self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
+        self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
+
+        from .libsystem import LibSystem
+
+        self.libc = LibSystem(self)
+        self.return_trap = self._make_stub("<return>", self._return_trap)
+
+    # ------------------------------------------------------------------ memory
+    def read(self, addr: int, size: int) -> bytes:
+        return bytes(self.uc.mem_read(addr, size))
+
+    def write(self, addr: int, data: bytes) -> None:
+        self.uc.mem_write(addr, bytes(data))
+
+    def u64(self, addr: int) -> int:
+        return struct.unpack("<Q", self.read(addr, 8))[0]
+
+    def put_u64(self, addr: int, v: int) -> None:
+        self.write(addr, struct.pack("<Q", v & 0xFFFFFFFFFFFFFFFF))
+
+    def cstr(self, addr: int, limit: int = 1 << 20) -> bytes:
+        if not addr:
+            return b"(null)"
+        out = bytearray()
+        while len(out) < limit:
+            chunk = self.read(addr + len(out), 256 - ((addr + len(out)) % 256))
+            i = chunk.find(b"\0")
+            if i >= 0:
+                out += chunk[:i]
+                return bytes(out)
+            out += chunk
+        return bytes(out)
+
+    def alloc_data(self, size: int, align: int = 16) -> int:
+        self.data_next = _align(self.data_next, align)
+        addr = self.data_next
+        self.data_next += max(size, 8)
+        if self.data_next > DATA_BASE + DATA_SIZE:
+            raise MacToWinError("out of runtime data memory")
+        return addr
+
+    # ------------------------------------------------------------------ registers
+    def x(self, i: int) -> int:
+        return self.uc.reg_read(getattr(A, f"UC_ARM64_REG_X{i}"))
+
+    def set_x(self, i: int, v: int) -> None:
+        self.uc.reg_write(getattr(A, f"UC_ARM64_REG_X{i}"), v & 0xFFFFFFFFFFFFFFFF)
+
+    def d(self, i: int) -> float:
+        raw = self.uc.reg_read(getattr(A, f"UC_ARM64_REG_D{i}"))
+        return struct.unpack("<d", struct.pack("<Q", raw & 0xFFFFFFFFFFFFFFFF))[0]
+
+    def set_d(self, i: int, v: float) -> None:
+        self.uc.reg_write(getattr(A, f"UC_ARM64_REG_D{i}"), struct.unpack("<Q", struct.pack("<d", v))[0])
+
+    def set_s(self, i: int, v: float) -> None:
+        self.uc.reg_write(getattr(A, f"UC_ARM64_REG_S{i}"), struct.unpack("<I", struct.pack("<f", v))[0])
+
+    @property
+    def sp(self) -> int:
+        return self.uc.reg_read(UC_ARM64_REG_SP)
+
+    # ------------------------------------------------------------------ stubs (host functions)
+    def _make_stub(self, name: str, fn: Callable) -> int:
+        idx = len(self.stubs)
+        self.stubs.append(fn)
+        self.stub_names.append(name)
+        self.stub_index[name] = idx
+        addr = STUB_BASE + idx * 4
+        self.write(addr, struct.pack("<I", 0xD65F03C0))  # RET
+        return addr
+
+    def stub_for(self, symbol: str) -> Optional[int]:
+        if symbol in self.stub_index:
+            return STUB_BASE + self.stub_index[symbol] * 4
+        fn = self.libc.lookup(symbol)
+        if fn is None:
+            return None
+        return self._make_stub(symbol, fn)
+
+    def _on_stub(self, uc, address, size, user):
+        idx = (address - STUB_BASE) // 4
+        if idx >= len(self.stubs):
+            return
+        fn = self.stubs[idx]
+        if self.trace:
+            print(f"[macrun] -> {self.stub_names[idx]}", file=sys.stderr)
+        before = self.nested_calls
+        try:
+            fn()
+        except GuestExit as e:
+            self.exit_code = e.code
+            uc.emu_stop()
+            return
+        if self.nested_calls != before:
+            # The host function ran guest code (e.g. a qsort comparator); Unicorn's outer run
+            # does not survive that, so stop and resume at the caller's return address.
+            self.resume_pc = uc.reg_read(UC_ARM64_REG_LR)
+            uc.emu_stop()
+
+    def _return_trap(self):
+        self.uc.emu_stop()
+
+    def _on_bad_mem(self, uc, access, address, size, value, user):
+        pc = uc.reg_read(UC_ARM64_REG_PC)
+        print(f"[macrun] invalid memory access at {address:#x} (pc={pc:#x}, {self.describe(pc)})", file=sys.stderr)
+        return False
+
+    def describe(self, pc: int) -> str:
+        for img in self.images:
+            slide = self.slides[id(img)]
+            if img.base + slide <= pc < img.vm_end + slide:
+                best = None
+                for name, a in img.symbols.items():
+                    a += slide
+                    if a <= pc and (best is None or a > best[1]):
+                        best = (name, a)
+                where = f"{best[0]}+{pc - best[1]:#x}" if best else f"+{pc - img.base - slide:#x}"
+                return f"{Path(img.path).name}`{where}"
+        if STUB_BASE <= pc < STUB_BASE + STUB_SIZE:
+            return f"stub {self.stub_names[(pc - STUB_BASE) // 4]}"
+        return "?"
+
+    # ------------------------------------------------------------------ loading
+    def load_image(self, path: Path, slide: int = 0) -> MachOImage:
+        img = load_macho(str(path))
+        for seg in img.segments:
+            if seg.name == "__PAGEZERO" or not seg.vmsize:
+                continue
+            start = (seg.vmaddr + slide) & ~(PAGE - 1)
+            end = _align(seg.vmaddr + slide + seg.vmsize, PAGE)
+            self._map_range(start, end)
+            if seg.filesize:
+                self.write(seg.vmaddr + slide, img.data[seg.fileoff: seg.fileoff + seg.filesize])
+        self.images.append(img)
+        self.slides[id(img)] = slide
+        for name, addr in img.symbols.items():
+            self.exported.setdefault(name, addr + slide)
+        return img
+
+    def _map_range(self, start: int, end: int) -> None:
+        mapped = [(b, e) for (b, e, _p) in self.uc.mem_regions()]
+        addr = start
+        while addr < end:
+            if not any(b <= addr <= e for b, e in mapped):
+                nxt = end
+                for b, _e in mapped:
+                    if addr < b < nxt:
+                        nxt = b
+                self.uc.mem_map(addr, nxt - addr, UC_PROT_ALL)
+                mapped.append((addr, nxt - 1))
+                addr = nxt
+            else:
+                addr = next(e for b, e in mapped if b <= addr <= e) + 1
+
+    def _find_dylib(self, install_name: str) -> Optional[Path]:
+        name = install_name
+        for prefix in ("@rpath/", "@loader_path/", "@executable_path/"):
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+        for base in [self.exe_path.parent] + self.search_paths:
+            for cand in (base / name, base / Path(name).name):
+                if cand.is_file():
+                    return cand
+        mapped = self.map_path(install_name)
+        if mapped != install_name and Path(mapped).is_file():
+            return Path(mapped)
+        return None
+
+    def load(self) -> MachOImage:
+        exe = self.load_image(self.exe_path)
+        if exe.entry_offset is None:
+            raise MacToWinError("This binary has no LC_MAIN entry point (not a modern macOS executable)")
+        # Load non-system dylibs (e.g. Homebrew dependencies) as emulated code too.
+        queue = list(exe.dylibs)
+        loaded = {Path(self.exe_path).name}
+        next_base = DYLIB_BASE
+        while queue:
+            name = queue.pop(0)
+            if name.startswith(("/usr/lib/", "/System/")):
+                continue
+            if Path(name).name in loaded:
+                continue
+            path = self._find_dylib(name)
+            if not path:
+                raise MacToWinError(f"Needs library {name}, which was not found (use --lib-path)")
+            loaded.add(Path(name).name)
+            probe = load_macho(str(path))
+            slide = next_base - probe.base
+            img = self.load_image(path, slide)
+            next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
+            queue += img.dylibs
+        for img in self.images:
+            self._fixup(img)
+        return exe
+
+    def _fixup(self, img: MachOImage) -> None:
+        slide = self.slides[id(img)]
+        for slot, target in img.rebases:
+            if target:
+                self.put_u64(slot + slide, target + slide)
+            elif slide:
+                self.put_u64(slot + slide, self.u64(slot + slide) + slide)
+        missing = set()
+        for imp in img.imports:
+            addr = self._resolve(imp)
+            if addr is None:
+                if imp.weak:
+                    addr = 0
+                else:
+                    missing.add(imp.symbol)
+                    addr = self._missing_stub(imp.symbol)
+            self.put_u64(imp.address + slide, addr + imp.addend)
+        if missing and self.trace:
+            print(f"[macrun] unresolved: {', '.join(sorted(missing))}", file=sys.stderr)
+
+    def _resolve(self, imp: Import) -> Optional[int]:
+        sym = imp.symbol
+        if sym in self.exported:
+            return self.exported[sym]
+        data = self.libc.data_symbol(sym)
+        if data is not None:
+            return data
+        return self.stub_for(sym)
+
+    def _missing_stub(self, symbol: str) -> int:
+        def missing():
+            raise MacToWinError(f"the program called {symbol.lstrip('_')}(), which mactowin's macOS layer "
+                                f"does not implement yet")
+        return self._make_stub(symbol, missing)
+
+    # ------------------------------------------------------------------ calls
+    def _run_until_return(self, addr: int) -> None:
+        """Execute guest code from addr until it returns to the trap (or the program exits)."""
+        pc = addr
+        while True:
+            self.resume_pc = None
+            self.uc.emu_start(pc, self.return_trap)
+            if self.exit_code is not None:
+                return
+            if self.resume_pc is not None:
+                pc = self.resume_pc
+                continue
+            return
+
+    def call(self, addr: int, *args: int) -> int:
+        """Call guest code at addr from a host function (qsort comparators, atexit handlers...)."""
+        regs = (UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
+                *[getattr(A, f"UC_ARM64_REG_X{i}") for i in range(1, 31)])
+        saved = {r: self.uc.reg_read(r) for r in regs}
+        saved_resume = self.resume_pc
+        for i, a in enumerate(args):
+            self.set_x(i, a)
+        self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
+        self.nested_calls += 1
+        self.call_depth += 1
+        try:
+            self._run_until_return(addr)
+        finally:
+            self.call_depth -= 1
+        result = self.x(0)
+        for r, v in saved.items():
+            self.uc.reg_write(r, v)
+        self.resume_pc = saved_resume
+        if self.exit_code is not None:
+            raise GuestExit(self.exit_code)
+        return result
+
+    def run(self) -> int:
+        exe = self.load()
+        argv_ptrs = [self._push_string(a) for a in self.argv]
+        env_ptrs = [self._push_string(f"{k}={v}") for k, v in self.env.items()]
+        apple_ptrs = [self._push_string(f"executable_path={self.argv[0]}")]
+
+        def ptr_array(ptrs):
+            addr = self.alloc_data(8 * (len(ptrs) + 1))
+            for i, p in enumerate(ptrs):
+                self.put_u64(addr + 8 * i, p)
+            self.put_u64(addr + 8 * len(ptrs), 0)
+            return addr
+
+        argv_addr, env_addr, apple_addr = ptr_array(argv_ptrs), ptr_array(env_ptrs), ptr_array(apple_ptrs)
+        self.libc.set_process_info(argv_addr, env_addr)
+        self.uc.reg_write(UC_ARM64_REG_SP, STACK_TOP - 0x1000)
+        entry = exe.base + self.slides[id(exe)] + exe.entry_offset
+        self.libc.run_initializers()
+        try:
+            self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
+            for i, v in enumerate((len(self.argv), argv_addr, env_addr, apple_addr)):
+                self.set_x(i, v)
+            self._run_until_return(entry)
+            if self.exit_code is None:
+                self.exit_code = self.x(0) & 0xFF
+                self.libc.do_exit_handlers()
+        except UcError as e:
+            pc = self.uc.reg_read(UC_ARM64_REG_PC)
+            raise MacToWinError(f"CPU error {e} at pc={pc:#x} ({self.describe(pc)})") from None
+        finally:
+            self.libc.flush_all()
+        return self.exit_code if self.exit_code is not None else 0
+
+    def _push_string(self, s: str) -> int:
+        b = s.encode("utf-8") + b"\0"
+        addr = self.alloc_data(len(b), 1)
+        self.write(addr, b)
+        return addr
+
+    def map_path(self, path: str) -> str:
+        """Translate macOS paths (e.g. /opt/homebrew/...) to host paths."""
+        for mac, host in sorted(self.path_map.items(), key=lambda kv: -len(kv[0])):
+            if path == mac or path.startswith(mac.rstrip("/") + "/"):
+                return host + path[len(mac):]
+        return path
