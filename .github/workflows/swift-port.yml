@@ -45,8 +45,8 @@ jobs:
 
       - run: pip install -e .
 
-      - name: Cache Swift builds (dependencies compile for ~15 minutes otherwise)
-        uses: actions/cache@v4
+      - name: Restore Swift build cache (dependencies compile for ~30 minutes otherwise)
+        uses: actions/cache/restore@v4
         with:
           path: |
             out/MacNotes-swiftport/.build
@@ -61,6 +61,22 @@ jobs:
       - name: Show MacNotes build log on failure
         if: failure()
         run: Get-Content out\MacNotes-swiftport\build.log -Tail 250
+
+      - name: Save Swift build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            out/MacNotes-swiftport/.build
+            out/CapyTimer-swiftport/.build
+          key: swiftport-win-${{ hashFiles('mactowin/swiftport/__init__.py') }}-${{ github.sha }}
+
+      - name: Install the Windows App Runtime (what end users get on first launch)
+        run: |
+          $i = Start-Process -FilePath out\MacNotes-win-x64\WindowsAppRuntimeInstaller.exe -ArgumentList "--quiet" `
+               -Wait -PassThru -NoNewWindow
+          Write-Host ("Windows App Runtime installer exit code: {0} (0x{0:X8})" -f $i.ExitCode)
+          Get-AppxPackage *WindowsAppRuntime* | Format-Table Name, Version
 
       - name: Smoke test MacNotes (must open a window)
         run: ./.github/scripts/smoke-window.ps1 -Exe out\MacNotes-win-x64\MacNotes.exe -Screenshot out\MacNotes.png
