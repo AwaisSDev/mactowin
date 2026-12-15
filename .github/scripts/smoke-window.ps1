@@ -2,7 +2,11 @@
 param([Parameter(Mandatory)][string]$Exe, [string]$Screenshot = "screenshot.png", [int]$TimeoutSeconds = 180)
 
 $file = Get-Item $Exe
-$p = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru
+$out = Join-Path $file.DirectoryName "smoke-stdout.txt"
+$err = Join-Path $file.DirectoryName "smoke-stderr.txt"
+$env:SWIFT_BACKTRACE = "enable=yes,interactive=no,color=no"
+$p = Start-Process -FilePath $file.FullName -WorkingDirectory $file.DirectoryName -PassThru `
+     -RedirectStandardOutput $out -RedirectStandardError $err
 $ok = $false
 $waited = 0
 while ($waited -lt $TimeoutSeconds) {   # the first launch may install the Windows App Runtime
@@ -13,9 +17,13 @@ while ($waited -lt $TimeoutSeconds) {   # the first launch may install the Windo
     if ($p.MainWindowHandle -ne 0) { $ok = $true; break }
 }
 if (-not $ok) {
-    if ($p.HasExited) { Write-Host "$($file.Name) exited with code $($p.ExitCode)" }
+    if ($p.HasExited) { Write-Host ("{0} exited with code {1} (0x{2:X8})" -f $file.Name, $p.ExitCode, $p.ExitCode) }
     else { Write-Host "$($file.Name) is running but opened no window after $waited s"; Stop-Process -Id $p.Id -Force }
     Get-Process | Where-Object { $_.MainWindowTitle } | Format-Table ProcessName, MainWindowTitle
+    Write-Host "----- stdout -----"; Get-Content $out -ErrorAction SilentlyContinue | Select-Object -Last 80
+    Write-Host "----- stderr -----"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 120
+    Get-WinEvent -FilterHashtable @{LogName = 'Application'; Level = 2} -MaxEvents 5 -ErrorAction SilentlyContinue |
+        Format-List TimeCreated, ProviderName, Message
     exit 1
 }
 Write-Host "$($file.Name): window '$($p.MainWindowTitle)' open after $waited s"
