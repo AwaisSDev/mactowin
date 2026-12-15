@@ -23,6 +23,7 @@ except ImportError:  # pragma: no cover - reported at run time
     Uc = None
 
 PAGE = 0x4000
+_XREGS = [getattr(A, f"UC_ARM64_REG_X{i}") for i in range(31)] if Uc is not None else []
 STUB_BASE = 0xF0_0000_0000
 STUB_SIZE = 0x10_0000
 DATA_BASE = 0xF1_0000_0000
@@ -61,6 +62,7 @@ class Machine:
         # Apple Silicon code uses ARMv8.1+ instructions (LSE atomics such as CAS/LDADD, CRC32,
         # crypto); the "max" model enables them all.
         self.uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)
+        self._fast_registers()
         self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
         self.trace = trace
         self.exe_path = Path(exe)
@@ -169,10 +171,35 @@ class Machine:
 
     # ------------------------------------------------------------------ registers
     def x(self, i: int) -> int:
-        return self.uc.reg_read(getattr(A, f"UC_ARM64_REG_X{i}"))
+        return self._reg_read(_XREGS[i])
 
     def set_x(self, i: int, v: int) -> None:
-        self.uc.reg_write(getattr(A, f"UC_ARM64_REG_X{i}"), v & 0xFFFFFFFFFFFFFFFF)
+        self._reg_write(_XREGS[i], v & 0xFFFFFFFFFFFFFFFF)
+
+    def _fast_registers(self) -> None:
+        """64-bit register access straight through Unicorn's C API (2-3x cheaper per call)."""
+        self._reg_read, self._reg_write = self.uc.reg_read, self.uc.reg_write
+        try:
+            import ctypes
+
+            from unicorn.unicorn_py3.unicorn import uclib
+
+            handle, buf = self.uc._uch, ctypes.c_uint64()
+            ref, rd, wr = ctypes.byref(buf), uclib.uc_reg_read, uclib.uc_reg_write
+
+            def read(reg: int) -> int:
+                rd(handle, reg, ref)
+                return buf.value
+
+            def write(reg: int, v: int) -> None:
+                buf.value = v
+                wr(handle, reg, ref)
+
+            write(_XREGS[9], 0x1122334455667788)  # check the fast path against the API
+            if self.uc.reg_read(_XREGS[9]) == 0x1122334455667788 and read(_XREGS[9]) == 0x1122334455667788:
+                self._reg_read, self._reg_write = read, write
+        except (ImportError, AttributeError, OSError):
+            pass
 
     def d(self, i: int) -> float:
         raw = self.uc.reg_read(getattr(A, f"UC_ARM64_REG_D{i}"))
