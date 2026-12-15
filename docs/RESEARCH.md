@@ -198,3 +198,21 @@ the roles of SwiftUI, AppKit, Combine and os, so unchanged sources compile. Thin
   services don't. On the open-source diff tool Medio (19 files), 9 files compiled unchanged.
   The rest were `NSTextView` subclasses, `NSViewRepresentable` bridges and `CFPreferences`
   code, which the porter now lists file by file with replacement advice.
+
+### Windows validation of `mactowin port`
+
+The `Swift port (Windows)` workflow builds both apps with Swift 6.4.3 on `windows-latest`. Each run
+installs the Windows App Runtime the way an end user's first launch would, and passes only if the
+app opens a window. Problems found and fixed on the way:
+
+| Problem on Windows | Fix |
+|---|---|
+| SwiftPM's new build engine compiled SwiftCrossUI's GTK helpers despite `.when(platforms: [.linux])` | The manifest names only the host's backend, and the build sets `SCUI_DEFAULT_BACKEND` |
+| WinUI 3 needs Microsoft's Windows App Runtime; without it the app waited on an install prompt | The matching `WindowsAppRuntimeInstaller.exe` is bundled. SwiftCrossUI's bootstrap runs it on first launch |
+| Launching from a terminal crashed with `0xC0000409` | The `Logger` stand-in used `FileHandle.write(_:)`, which traps when a GUI app has no valid stderr. It now uses `write(contentsOf:)` with `try?` |
+| `swift-java` (SwiftCrossUI's Android backend) uses symlinks that Git on Windows doesn't create | mactowin builds against a pinned SwiftCrossUI checkout with the Android backend disabled |
+| WinUI's default sidebar was so narrow that labels wrapped letter by letter | `navigationSplitViewColumnWidth` now sets the column's minimum width |
+
+A fast `Windows startup debug` workflow reuses the released build to test launches in about 2 minutes
+instead of about 40 for a rebuild. It covers four cases: a first launch with no runtime, double-click,
+a terminal launch without output redirection, and a console launch.

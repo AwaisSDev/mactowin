@@ -537,19 +537,28 @@ extension Shape {
 
 // MARK: - MenuBarExtra (a menu-bar app becomes a small window on Windows)
 
+/// The app's name as Windows shows it (executable name without .exe).
+public enum MacToWinAppInfo {
+    public static var name: String {
+        let n = ProcessInfo.processInfo.processName
+        return n.lowercased().hasSuffix(".exe") ? String(n.dropLast(4)) : n
+    }
+    static func title(_ t: String) -> String { t.isEmpty ? name : t }
+}
+
 public func MenuBarExtra<C: View>(_ title: String, systemImage: String, isInserted: Binding<Bool>? = nil,
                                   @ViewBuilder content: @escaping () -> C) -> some Scene {
-    WindowGroup(title, content)
+    WindowGroup(MacToWinAppInfo.title(title), content)
 }
 
 public func MenuBarExtra<C: View>(_ title: String, image: String, isInserted: Binding<Bool>? = nil,
                                   @ViewBuilder content: @escaping () -> C) -> some Scene {
-    WindowGroup(title, content)
+    WindowGroup(MacToWinAppInfo.title(title), content)
 }
 
 public func MenuBarExtra<C: View, L: View>(isInserted: Binding<Bool>? = nil, @ViewBuilder content: @escaping () -> C,
                                            @ViewBuilder label: () -> L) -> some Scene {
-    WindowGroup("", content)
+    WindowGroup(MacToWinAppInfo.name, content)
 }
 
 public struct MenuBarExtraStyleShim: Sendable { public static let window = Self(), menu = Self(), automatic = Self() }
