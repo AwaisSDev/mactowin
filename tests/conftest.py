@@ -25,6 +25,13 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _no_swiftcrossui_clone(request, monkeypatch, tmp_path_factory):
+    """Unit tests generate Swift packages without fetching SwiftCrossUI."""
+    if "network" not in request.keywords and not os.environ.get("MACTOWIN_SCUI_PATH"):
+        monkeypatch.setenv("MACTOWIN_SCUI_PATH", str(tmp_path_factory.mktemp("scui") / "swift-cross-ui"))
+
+
+@pytest.fixture(autouse=True)
 def _quiet_logs():
     from mactowin.util import Log
 
