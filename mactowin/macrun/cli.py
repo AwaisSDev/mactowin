@@ -14,14 +14,16 @@ from typing import Dict, List, Optional, Tuple
 
 from ..util import Log, MacToWinError, safe_extract_tar, windows_safe_name
 
-HOMEBREW_PREFIXES = ("/opt/homebrew", "/usr/local")
-
-
 def resolve_program(target: Path, workdir: Optional[Path] = None) -> Tuple[Path, Dict[str, str]]:
     """Find the Mach-O executable to run and the macOS->host path mappings it needs.
 
-    Accepts a Mach-O file, a .app bundle, a Homebrew bottle (.tar.gz) or an extracted keg.
+    Accepts a Mach-O file, a .app bundle, a Homebrew bottle (.tar.gz), an extracted keg or
+    ``brew:<formula>[/<program>]`` (downloads the formula's Apple Silicon bottle).
     """
+    if str(target).startswith("brew:"):
+        from .homebrew import resolve_formula
+
+        target = resolve_formula(str(target))
     target = Path(target)
     if target.is_file() and target.name.endswith((".tar.gz", ".tgz")):
         dest = Path(workdir or tempfile.mkdtemp(prefix="mactowin-bottle-"))
@@ -62,17 +64,50 @@ def homebrew_path_map(exe: Path) -> Dict[str, str]:
     if exe.parent.name != "bin":
         return {}
     keg = exe.parent.parent              # .../<name>/<version>
-    name, version = keg.parent.name, keg.name
+    version = keg.name
     if not re.match(r"^[\w.+-]+$", version):
         return {}
-    mapping: Dict[str, str] = {}
-    for prefix in HOMEBREW_PREFIXES:
-        mapping[f"{prefix}/Cellar/{name}/{version}"] = str(keg)
-        mapping[f"{prefix}/opt/{name}"] = str(keg)
-        for sub in ("share", "etc", "lib", "include", "libexec"):
+    from .homebrew import PREFIXES, keg_path_map
+
+    mapping: Dict[str, str] = keg_path_map(keg)
+    for prefix in PREFIXES:
+        for sub in ("share", "etc", "lib", "include", "libexec", "var"):
             if (keg / sub).is_dir():
                 mapping[f"{prefix}/{sub}"] = str(keg / sub)
     return mapping
+
+
+def sibling_kegs(exe: Path) -> List[Path]:
+    """Kegs laid out next to the program's keg (<root>/<formula>/<version>), as in a wrapped folder."""
+    exe = Path(exe).resolve()
+    if exe.parent.name != "bin" or len(exe.parents) < 4:
+        return []
+    root = exe.parents[2].parent
+    return sorted(k for k in root.glob("*/*") if k.is_dir() and ((k / "lib").is_dir() or (k / "bin").is_dir()))
+
+
+def make_homebrew(exe: Path, allow_fetch: bool = True):
+    from .homebrew import Homebrew
+
+    return Homebrew(allow_fetch=allow_fetch and not os.environ.get("MACTOWIN_NO_FETCH"),
+                    extra_kegs=sibling_kegs(exe))
+
+
+def enable_terminal() -> None:
+    """Let Windows consoles interpret the ANSI/VT escape sequences macOS programs print."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        for std in (-11, -12):  # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+            h = k32.GetStdHandle(std)
+            mode = ctypes.c_uint32()
+            if k32.GetConsoleMode(h, ctypes.byref(mode)):
+                k32.SetConsoleMode(h, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except (OSError, AttributeError):
+        pass
 
 
 def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]] = None,
@@ -86,8 +121,35 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
         mac, host = m.split("=", 1)
         mapping[mac] = host
     search = [Path(p) for p in (lib_paths or [])] + [exe.parent.parent / "lib"]
-    machine = Machine(exe, [exe.name] + list(args), search_paths=search, path_map=mapping, trace=trace)
+    env = dict(os.environ)
+    env.setdefault("TERM", "xterm-256color")
+    enable_terminal()
+    machine = Machine(exe, [exe.name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
+                      homebrew=make_homebrew(exe))
     return machine.run()
+
+
+def needed_kegs(exe: Path, homebrew) -> List[Path]:
+    """Every Homebrew keg the program's libraries come from (fetching them if needed)."""
+    from .loader import load_macho
+
+    seen, kegs, queue = set(), [], [Path(exe)]
+    while queue:
+        img = load_macho(str(queue.pop()))
+        for name in img.dylibs:
+            if name in seen:
+                continue
+            seen.add(name)
+            path = homebrew.library(name)
+            if path is None:
+                if not name.startswith(("/usr/lib/", "/System/")):
+                    raise MacToWinError(f"{exe.name} needs {name}, which could not be found")
+                continue
+            keg = next((k for k in homebrew.kegs.values() if k in path.parents), None)
+            if keg is not None and keg not in kegs:
+                kegs.append(keg)
+            queue.append(path)
+    return kegs
 
 
 # --------------------------------------------------------------------------- wrap
@@ -114,11 +176,18 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
         shutil.rmtree(out)
     out.mkdir(parents=True)
 
-    # 1) the Mac program (with its keg: share/, lib/ ...)
+    # 1) the Mac program (with its keg: share/, lib/ ...) and the kegs of the libraries it uses
     mac_dir = out / "mac"
     if exe.parent.name == "bin":
-        shutil.copytree(keg, mac_dir / keg.parent.name / keg.name, symlinks=False,
-                        ignore=shutil.ignore_patterns(".brew", "INSTALL_RECEIPT.json"))
+        copied = set()
+        for k in [keg] + needed_kegs(exe, make_homebrew(exe)):
+            if k.resolve() in copied:
+                continue
+            copied.add(k.resolve())
+            Log.info(f"Bundling {k.parent.name} {k.name}")
+            shutil.copytree(k, mac_dir / k.parent.name / k.name, symlinks=False,
+                            ignore=shutil.ignore_patterns(".brew", "INSTALL_RECEIPT.json", "include", "*.a",
+                                                          "man", "doc", "info", "pkgconfig", "cmake"))
         rel_exe = Path("mac") / keg.parent.name / keg.name / "bin" / exe.name
     else:
         (mac_dir).mkdir()
@@ -147,7 +216,7 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     pkg_src = Path(__file__).resolve().parent.parent
     pkg_dst = site / "mactowin"
     pkg_dst.mkdir()
-    for f in ("__init__.py", "util.py", "macho.py", "bundle.py"):
+    for f in ("__init__.py", "util.py", "macho.py", "bundle.py", "download.py"):
         shutil.copy2(pkg_src / f, pkg_dst / f)
     shutil.copytree(pkg_src / "macrun", pkg_dst / "macrun", ignore=shutil.ignore_patterns("__pycache__"))
 
