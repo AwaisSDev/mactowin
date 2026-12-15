@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # to publish the Windows build as a release asset
 
 jobs:
   windows:
@@ -42,16 +42,20 @@ jobs:
 
       - run: pip install -e .
 
+      - name: Cache Swift build (dependencies compile for ~15 minutes otherwise)
+        uses: actions/cache@v4
+        with:
+          path: out/MacNotes-swiftport/.build
+          key: swiftport-win-${{ hashFiles('mactowin/swiftport/__init__.py') }}-${{ github.sha }}
+          restore-keys: |
+            swiftport-win-
+
       - name: Port and build MacNotes for Windows
         run: python -m mactowin port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
 
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: out/*-swiftport/build.log
-          if-no-files-found: ignore
+      - name: Show build log on failure
+        if: failure()
+        run: Get-Content out\MacNotes-swiftport\build.log -Tail 250
 
       - name: Smoke test (launch the app for 15 seconds)
         run: |
@@ -83,12 +87,17 @@ jobs:
           $bmp.Save("out\screenshot.png")
           if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
 
-      - name: Upload Windows app
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: MacNotes-win-x64
-          path: |
-            out/MacNotes-win-x64
-            out/screenshot.png
-          if-no-files-found: ignore
+      - name: Publish the Windows app (release "swift-port-preview")
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path out\MacNotes-win-x64\* -DestinationPath out\MacNotes-win-x64.zip -Force
+          $assets = @("out\MacNotes-win-x64.zip")
+          if (Test-Path out\screenshot.png) { $assets += "out\screenshot.png" }
+          gh release view swift-port-preview 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create swift-port-preview --prerelease --title "Swift port preview: MacNotes for Windows" `
+              --notes "MacNotes, a macOS SwiftUI sample app, compiled for Windows by mactowin port. Built by CI from ${{ github.sha }}."
+          }
+          gh release upload swift-port-preview @assets --clobber
