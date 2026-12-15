@@ -565,4 +565,6 @@ class Machine:
         for mac, host in sorted(self.path_map.items(), key=lambda kv: -len(kv[0])):
             if path == mac or path.startswith(mac.rstrip("/") + "/"):
                 return host + path[len(mac):]
-        return path
+        from .libsystem import host_path_str
+
+        return host_path_str(path)

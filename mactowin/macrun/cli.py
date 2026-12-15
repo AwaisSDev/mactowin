@@ -110,6 +110,38 @@ def enable_terminal() -> None:
         pass
 
 
+_WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def guest_argument(arg: str) -> str:
+    """An absolute Windows path on the command line becomes a path the macOS program understands."""
+    if os.name == "nt" and _WIN_ABS.match(arg):
+        from .libsystem import guest_path_str
+
+        return guest_path_str(arg)
+    return arg
+
+
+def guest_environment(env: Dict[str, str]) -> Dict[str, str]:
+    """The environment a macOS program sees: Windows paths (and ;-separated lists of them) in
+    MSYS form, Unix defaults filled in, and the host Python's own settings left out."""
+    env = {k: v for k, v in env.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSAFEPATH")}
+    env.setdefault("TERM", "xterm-256color")
+    if os.name != "nt":
+        return env
+    from .libsystem import guest_path_str
+
+    for k, v in list(env.items()):
+        parts = v.split(";")
+        if v and all(_WIN_ABS.match(p) for p in parts if p):
+            env[k] = ":".join(guest_path_str(p) for p in parts if p)
+    env.setdefault("HOME", guest_path_str(os.path.expanduser("~")))
+    env.setdefault("TMPDIR", guest_path_str(tempfile.gettempdir()))
+    env.setdefault("USER", os.environ.get("USERNAME", "user"))
+    env.setdefault("SHELL", "/bin/sh")
+    return env
+
+
 def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]] = None,
                 maps: Optional[List[str]] = None, trace: bool = False) -> int:
     from .runtime import Machine
@@ -121,17 +153,12 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
         mac, host = m.split("=", 1)
         mapping[mac] = host
     search = [Path(p) for p in (lib_paths or [])] + [exe.parent.parent / "lib"]
-    env = dict(os.environ)
-    env.setdefault("TERM", "xterm-256color")
+    env = guest_environment(dict(os.environ))
+    args = [guest_argument(a) for a in args]
     if os.name == "nt":  # the Unix places macOS programs expect
-        from .libsystem import guest_path
-
         tmp = tempfile.gettempdir()
         for mac in ("/tmp", "/private/tmp", "/var/tmp"):
             mapping.setdefault(mac, tmp)
-        env.setdefault("TMPDIR", guest_path(tmp).decode())
-        env.setdefault("HOME", guest_path(os.path.expanduser("~")).decode())
-        env.setdefault("USER", os.environ.get("USERNAME", "user"))
     enable_terminal()
     machine = Machine(exe, [exe.name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
                       homebrew=make_homebrew(exe))

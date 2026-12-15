@@ -40,13 +40,28 @@ EBADF, ENOENT, EINVAL, ENOMEM, EEXIST, EACCES, EISDIR, ENOTDIR = 9, 2, 22, 12, 1
 O_WRONLY, O_RDWR, O_APPEND, O_CREAT, O_TRUNC, O_EXCL = 1, 2, 8, 0x200, 0x400, 0x800
 
 
-def guest_path(path) -> bytes:
-    """A host path as a macOS program expects to see it: '/'-separated (C:/Users/... on Windows,
-    which Windows accepts back)."""
+def guest_path_str(path) -> str:
+    """A host path as a macOS program sees it. On Windows: MSYS-style, C:\\Users\\x -> /c/Users/x
+    (absolute, '/'-separated and colon-free, so it also works inside PATH-like lists)."""
     s = str(path)
-    if os.sep != "/":
-        s = s.replace(os.sep, "/")
-    return s.encode("utf-8", "surrogateescape")
+    if os.name != "nt":
+        return s
+    s = s.replace("\\", "/")
+    if len(s) >= 2 and s[1] == ":" and s[0].isalpha():
+        s = "/" + s[0].lower() + (s[2:] if s[2:].startswith("/") else "/" + s[2:])
+    return s
+
+
+def guest_path(path) -> bytes:
+    return guest_path_str(path).encode("utf-8", "surrogateescape")
+
+
+def host_path_str(path: str) -> str:
+    """The inverse of guest_path_str for /c/... paths (Windows only)."""
+    if os.name == "nt" and len(path) >= 2 and path[0] == "/" and path[1].isalpha() and \
+            (len(path) == 2 or path[2] == "/"):
+        return path[1].upper() + ":" + (path[2:] or "/")
+    return path
 
 
 def _ctype_mask(c: int) -> int:
