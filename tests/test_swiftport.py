@@ -180,3 +180,33 @@ def test_classify_errors_and_foundation_fixes():
     out = transform_source("import Foundation\nfinal class U: ObservableObject {\n"
                            "  func f() { URLSession.shared.dataTask(with: URL(string: \"x\")!) }\n}\n")
     assert "import MacToWinCombine" in out and "import FoundationNetworking" in out
+
+
+def test_textfield_callback_rewrite():
+    from mactowin.swiftport import rewrite_textfield_callbacks
+
+    src = ('TextField("New", text: $t, onCommit: add)\n'
+           'TextField("A", text: $b, onEditingChanged: { _ in }, onCommit: { x("y, z)") })\n'
+           'TextField("Plain", text: $c)\n')
+    out = rewrite_textfield_callbacks(src)
+    assert 'TextField("New", text: $t).onSubmit(perform: add)' in out
+    assert 'TextField("A", text: $b).onSubmit(perform: { x("y, z)") })' in out
+    assert 'TextField("Plain", text: $c)\n' in out
+
+
+def test_mac_only_packages_are_substituted(tmp_path):
+    from mactowin.swiftport import transform_source, xcode_package_dependencies
+
+    proj = tmp_path / "A.xcodeproj"
+    proj.mkdir()
+    (proj / "project.pbxproj").write_text(PBXPROJ.replace("tonyarnold/Differ", "sparkle-project/Sparkle")
+                                          .replace("productName = Differ", "productName = Sparkle"))
+    assert [d.identity for d in xcode_package_dependencies(tmp_path)] == ["swift-collections"]
+    assert "import MacToWinSparkle" in transform_source("import Sparkle\n")
+
+
+def test_host_backend_in_manifest():
+    from mactowin.swiftport import package_swift
+
+    m = package_swift("App", ["MacToWinSwiftUI"], backend="WinUIBackend")
+    assert 'name: "WinUIBackend"' in m and "GtkBackend" not in m
