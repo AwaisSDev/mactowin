@@ -32,7 +32,10 @@ HEAP_SIZE = 0x1000_0000          # 256 MB
 STACK_TOP = 0x7_0000_0000
 STACK_SIZE = 0x80_0000           # 8 MB
 TLS_BASE = 0xF2_0000_0000
+TLS_SIZE = 0x10_0000             # 4 KB per thread, 256 threads
 DYLIB_BASE = 0x3_0000_0000
+MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
+MMAP_END = 0x80_0000_0000
 
 
 class GuestExit(Exception):
@@ -54,6 +57,9 @@ class Machine:
         if Uc is None:
             raise MacToWinError("mactowin run needs the Unicorn CPU emulator: pip install unicorn")
         self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        # Apple Silicon code uses ARMv8.1+ instructions (LSE atomics such as CAS/LDADD, CRC32,
+        # crypto); the "max" model enables them all.
+        self.uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)
         self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
         self.trace = trace
         self.exe_path = Path(exe)
@@ -72,18 +78,25 @@ class Machine:
         self.call_depth = 0
         self.nested_calls = 0
         self.resume_pc: Optional[int] = None
+        self.current_stub = 0
+        self.slice_armed = False   # some active emu_start can stop at the end of a time slice
+        self.mmap_next = MMAP_BASE
+        self.mmap_free: List[tuple] = []
+        self.tlv_templates: Dict[int, tuple] = {}
 
         self.uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
         self.uc.mem_map(DATA_BASE, DATA_SIZE, UC_PROT_ALL)
         self.uc.mem_map(HEAP_BASE, HEAP_SIZE, UC_PROT_ALL)
         self.uc.mem_map(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_ALL)
-        self.uc.mem_map(TLS_BASE, 0x10000, UC_PROT_ALL)
+        self.uc.mem_map(TLS_BASE, TLS_SIZE, UC_PROT_ALL)
         self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, TLS_BASE)
         self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
 
         from .libsystem import LibSystem
+        from .threads import Scheduler
 
+        self.sched = Scheduler(self)
         self.libc = LibSystem(self)
         self.return_trap = self._make_stub("<return>", self._return_trap)
 
@@ -112,6 +125,37 @@ class Machine:
                 return bytes(out)
             out += chunk
         return bytes(out)
+
+    def map_anon(self, size: int, addr: int = 0) -> int:
+        """Map fresh zeroed memory (mmap); returns its address."""
+        size = _align(max(size, 1), PAGE)
+        if addr:
+            self.unmap(addr, size)
+            self._map_range(addr & ~(PAGE - 1), _align(addr + size, PAGE))
+            self.write(addr, bytes(size))
+            return addr
+        for i, (base, length) in enumerate(self.mmap_free):
+            if length >= size:
+                self.mmap_free[i] = (base + size, length - size)
+                if length == size:
+                    self.mmap_free.pop(i)
+                self.uc.mem_map(base, size, UC_PROT_ALL)
+                return base
+        base = self.mmap_next
+        if base + size > MMAP_END:
+            raise MacToWinError("out of emulated address space")
+        self.mmap_next = base + size + PAGE  # leave a guard gap
+        self.uc.mem_map(base, size, UC_PROT_ALL)
+        return base
+
+    def unmap(self, addr: int, size: int) -> None:
+        start, end = addr & ~(PAGE - 1), _align(addr + size, PAGE)
+        for b, e, _p in list(self.uc.mem_regions()):
+            lo, hi = max(b, start), min(e + 1, end)
+            if lo < hi:
+                self.uc.mem_unmap(lo, hi - lo)
+                if MMAP_BASE <= lo < MMAP_END:
+                    self.mmap_free.append((lo, hi - lo))
 
     def alloc_data(self, size: int, align: int = 16) -> int:
         self.data_next = _align(self.data_next, align)
@@ -168,17 +212,24 @@ class Machine:
         if self.trace:
             print(f"[macrun] -> {self.stub_names[idx]}", file=sys.stderr)
         before = self.nested_calls
+        self.current_stub = address
         try:
             fn()
         except GuestExit as e:
             self.exit_code = e.code
             uc.emu_stop()
             return
+        if self.resume_pc is not None:
+            return  # the host function switched threads or asked to stop
         if self.nested_calls != before:
             # The host function ran guest code (e.g. a qsort comparator); Unicorn's outer run
             # does not survive that, so stop and resume at the caller's return address.
             self.resume_pc = uc.reg_read(UC_ARM64_REG_LR)
             uc.emu_stop()
+        elif self.slice_armed and address != self.return_trap:
+            # Return right here instead of through the stub's RET: if the time slice ends now,
+            # the thread is then parked *after* the call, never with the call half done.
+            uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_LR))
 
     def _return_trap(self):
         self.uc.emu_stop()
@@ -274,7 +325,25 @@ class Machine:
             queue += img.dylibs
         for img in self.images:
             self._fixup(img)
+        for key, img in enumerate(self.images):
+            self._setup_tlv(key, img)
         return exe
+
+    def _setup_tlv(self, key: int, img: MachOImage) -> None:
+        """Point each thread-local variable descriptor at this image's template (key)."""
+        slide = self.slides[id(img)]
+        tmpl = [(addr + slide, size) for seg in img.segments for sect, addr, size, _o in seg.sections
+                if sect in ("__thread_data", "__thread_bss")]
+        if not tmpl:
+            return
+        start = min(a for a, _s in tmpl)
+        end = max(a + s for a, s in tmpl)
+        self.tlv_templates[key] = (start, end - start)
+        for seg in img.segments:
+            for sect, addr, size, _o in seg.sections:
+                if sect == "__thread_vars":
+                    for i in range(size // 24):
+                        self.put_u64(addr + slide + 24 * i + 8, key)
 
     def _fixup(self, img: MachOImage) -> None:
         slide = self.slides[id(img)]
@@ -315,15 +384,27 @@ class Machine:
     def _run_until_return(self, addr: int) -> None:
         """Execute guest code from addr until it returns to the trap (or the program exits)."""
         pc = addr
-        while True:
-            self.resume_pc = None
-            self.uc.emu_start(pc, self.return_trap)
-            if self.exit_code is not None:
-                return
-            if self.resume_pc is not None:
-                pc = self.resume_pc
-                continue
-            return
+        outer_armed = self.slice_armed
+        try:
+            while True:
+                self.resume_pc = None
+                slice_n = self.sched.slice_instructions()
+                self.slice_armed = outer_armed or bool(slice_n)
+                # Slices are counted in instructions (deterministic), not wall-clock time.
+                self.uc.emu_start(pc, self.return_trap, count=slice_n)
+                if self.exit_code is not None:
+                    return
+                if self.resume_pc is not None:
+                    pc = self.resume_pc
+                    continue
+                cur = self.uc.reg_read(UC_ARM64_REG_PC)
+                if cur == self.return_trap:
+                    return
+                # Stopped elsewhere: our time slice ended, or (inside a nested call) the time
+                # slice of the outer run did. Switch threads if we may; otherwise carry on.
+                pc = self.sched.preempt(cur) if slice_n else cur
+        finally:
+            self.slice_armed = outer_armed
 
     def call(self, addr: int, *args: int) -> int:
         """Call guest code at addr from a host function (qsort comparators, atexit handlers...)."""

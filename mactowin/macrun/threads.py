@@ -1,0 +1,781 @@
+"""Guest threads: pthreads, locks, condition variables, dispatch semaphores and futexes.
+
+Unicorn runs one CPU, so guest threads are green threads. Each has its own stack and CPU
+context (Unicorn's context_save/restore). The scheduler switches when a thread blocks and,
+while more than one thread is alive, preempts the running thread after a time slice
+(a fixed number of instructions, so runs are deterministic).
+
+A blocking call never waits inside Python: it records what it waits for and switches away,
+and the blocked thread later resumes *at the same stub*, so the call simply runs again and
+re-checks its condition ("retry" semantics). Waking is cheap and coarse: any release event
+makes every blocked thread retry.
+"""
+
+from __future__ import annotations
+
+import os
+import struct
+import time
+from typing import Dict, List, Optional
+
+from ..util import MacToWinError
+from .libsystem import libc
+
+EBUSY, ESRCH, EDEADLK, ETIMEDOUT, EINVAL = 16, 3, 11, 60, 22
+KERN_OPERATION_TIMED_OUT = 49
+FOREVER = 0xFFFFFFFFFFFFFFFF
+THREAD_TLS_STRIDE = 0x1000
+
+
+class GuestThread:
+    def __init__(self, tid: int, handle: int, errno_addr: int, tls: int):
+        self.tid = tid
+        self.handle = handle            # the pthread_t value
+        self.errno_addr = errno_addr
+        self.tls = tls                  # TPIDRRO_EL0 for this thread
+        self.ctx = None                 # saved Unicorn context
+        self.pc = 0                     # where to resume
+        self.start: Optional[tuple] = None   # (fn, arg) until first run
+        self.done = False
+        self.blocked = False
+        self.deadline: Optional[float] = None
+        self.wait: Optional[dict] = None     # state of an in-progress blocking call
+        self.retval = 0
+        self.tsd: Dict[int, int] = {}
+        self.tlv: Dict[int, int] = {}
+        self.stack_top = 0
+        self.stack_size = 0
+
+
+class Scheduler:
+    SLICE = int(os.environ.get("MACRUN_SLICE", "200000"))  # instructions per time slice
+
+    def __init__(self, m):
+        from .runtime import STACK_SIZE, STACK_TOP, TLS_BASE
+
+        self.m = m
+        self.tls_base = TLS_BASE
+        self.threads: List[GuestThread] = []
+        self.next_tid = 0x103
+        self.main = self._new_thread()
+        self.main.stack_top, self.main.stack_size = STACK_TOP, STACK_SIZE
+        self.current = self.main
+        self.mutexes: Dict[int, list] = {}        # addr -> [owner tid or None, depth]
+        self.rwlocks: Dict[int, dict] = {}
+        self.conds: Dict[int, List[GuestThread]] = {}
+        self.sems: Dict[int, list] = {}
+        self.attrs: Dict[int, dict] = {}
+        self.keys: Dict[int, int] = {}
+        self.next_key = 0x100
+        self.base_ctx = None
+        self.exit_stub = m._make_stub("<thread exit>", self._thread_exit)
+
+    # ------------------------------------------------------------------ threads
+    def _new_thread(self) -> GuestThread:
+        idx = len(self.threads)
+        if idx >= 256:
+            raise MacToWinError("the program started more than 256 threads")
+        handle = self.m.alloc_data(0x100)
+        t = GuestThread(self.next_tid, handle, self.m.alloc_data(8), self.tls_base + idx * THREAD_TLS_STRIDE)
+        self.next_tid += 1
+        self.threads.append(t)
+        return t
+
+    def by_handle(self, handle: int) -> Optional[GuestThread]:
+        for t in self.threads:
+            if t.handle == handle:
+                return t
+        return None
+
+    @property
+    def alive(self) -> int:
+        return sum(1 for t in self.threads if not t.done)
+
+    def slice_instructions(self) -> int:
+        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 else 0
+
+    def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
+        t = self._new_thread()
+        stack_size = max(stack_size, 0x10_0000)
+        base = self.m.map_anon(stack_size)
+        t.stack_top, t.stack_size = base + stack_size, stack_size
+        t.start = (fn, arg)
+        return t
+
+    # ------------------------------------------------------------------ switching
+    def _save(self, t: GuestThread, pc: int) -> None:
+        t.ctx = self.m.uc.context_save()
+        t.pc = pc
+
+    def _load(self, t: GuestThread) -> int:
+        from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0
+
+        uc = self.m.uc
+        self.current = t
+        if t.start is not None:
+            fn, arg = t.start
+            t.start = None
+            uc.context_restore(self.base_ctx)
+            for i in range(31):
+                self.m.set_x(i, 0)
+            self.m.set_x(0, arg)
+            uc.reg_write(UC_ARM64_REG_SP, t.stack_top - 0x100)
+            uc.reg_write(UC_ARM64_REG_LR, self.exit_stub)
+            uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, t.tls)
+            return fn
+        uc.context_restore(t.ctx)
+        return t.pc
+
+    def _pick(self, after: GuestThread) -> GuestThread:
+        n = len(self.threads)
+        start = self.threads.index(after)
+        now = time.time()
+        for t in self.threads:
+            if t.blocked and t.deadline is not None and t.deadline <= now:
+                t.blocked = False
+        for i in range(1, n + 1):
+            t = self.threads[(start + i) % n]
+            if not t.done and not t.blocked:
+                return t
+        if self.alive == 0:
+            from .runtime import GuestExit
+
+            raise GuestExit(0)
+        timed = [t for t in self.threads if not t.done and t.blocked and t.deadline is not None]
+        if not timed:
+            raise MacToWinError("deadlock: every thread of the program is waiting")
+        t = min(timed, key=lambda c: c.deadline)
+        time.sleep(max(0.0, t.deadline - time.time()))
+        t.blocked = False
+        return t
+
+    def _switch(self, from_t: GuestThread, resume_pc: Optional[int], retry: bool = False) -> None:
+        """Called inside a stub hook: park from_t and continue with another thread."""
+        if resume_pc is not None:
+            self._save(from_t, resume_pc)
+        nxt = self._pick(from_t)
+        if nxt is from_t:
+            if not retry:
+                return  # a yield with nothing else to run: just continue
+            self.m.resume_pc = resume_pc  # its timeout passed: run the call again
+        else:
+            self.m.resume_pc = self._load(nxt)
+        self.m.uc.emu_stop()
+
+    def block(self, deadline: Optional[float] = None) -> None:
+        """Park the current thread; it retries its current call when woken."""
+        if self.m.call_depth:
+            raise MacToWinError("a thread had to wait inside a callback, which mactowin cannot do yet")
+        t = self.current
+        t.blocked = True
+        t.deadline = deadline
+        self._switch(t, self.m.current_stub, retry=True)
+
+    def yield_(self) -> None:
+        if self.m.call_depth or self.alive < 2:
+            return
+        from unicorn.arm64_const import UC_ARM64_REG_LR
+
+        self._switch(self.current, self.m.uc.reg_read(UC_ARM64_REG_LR))
+
+    def preempt(self, pc: int) -> int:
+        """Time slice expired at pc (outside any stub): returns where to continue."""
+        t = self.current
+        self._save(t, pc)
+        nxt = self._pick(t)
+        if nxt is t:
+            return pc
+        return self._load(nxt)
+
+    def wake_all(self) -> None:
+        for t in self.threads:
+            if t.blocked:
+                t.blocked = False
+
+    def _thread_exit(self) -> None:
+        self.finish(self.m.x(0))
+
+    def finish(self, value: int) -> None:
+        t = self.current
+        t.done = True
+        t.retval = value
+        self.wake_all()
+        if t is self.main and self.alive == 0:
+            from .runtime import GuestExit
+
+            raise GuestExit(0)
+        self._switch(t, None)
+
+    # ------------------------------------------------------------------ TLV (macOS thread-local variables)
+    def tlv_address(self, key: int, offset: int) -> int:
+        t = self.current
+        block = t.tlv.get(key)
+        if block is None:
+            start, size = self.m.tlv_templates[key]
+            block = self.m.libc.malloc_(max(size, 16))
+            self.m.write(block, self.m.read(start, size) if size else b"")
+            t.tlv[key] = block
+        return block + offset
+
+
+# ======================================================================= helpers
+
+def _S(L) -> Scheduler:
+    return L.m.sched
+
+
+def _deadline_from_timespec(L, addr: int, relative: bool) -> float:
+    sec, nsec = struct.unpack("<qq", L.m.read(addr, 16))
+    return (time.time() if relative else 0.0) + sec + nsec / 1e9
+
+
+def _retrying(t: GuestThread, kind: str) -> Optional[dict]:
+    return t.wait if t.wait is not None and t.wait.get("kind") == kind else None
+
+
+# ======================================================================= pthreads
+
+@libc("pthread_create")
+def _pthread_create(L):
+    S = _S(L)
+    if S.base_ctx is None:
+        S.base_ctx = L.m.uc.context_save()
+    size = S.attrs.get(L.arg(1), {}).get("stack", 0x80_0000) if L.arg(1) else 0x80_0000
+    t = S.create(L.arg(2), L.arg(3), size)
+    t.detached = bool(L.arg(1) and S.attrs.get(L.arg(1), {}).get("detached"))
+    L.m.put_u64(L.arg(0), t.handle)
+    L.ret(0)
+    if L.m.call_depth == 0:
+        # Restart the CPU loop so that time slicing starts now that there are two threads.
+        from unicorn.arm64_const import UC_ARM64_REG_LR
+
+        L.m.resume_pc = L.m.uc.reg_read(UC_ARM64_REG_LR)
+        L.m.uc.emu_stop()
+
+
+@libc("pthread_join")
+def _pthread_join(L):
+    S = _S(L)
+    t = S.by_handle(L.arg(0))
+    if t is None:
+        return L.ret(ESRCH)
+    if t is S.current:
+        return L.ret(EDEADLK)
+    if not t.done:
+        return S.block()
+    if L.arg(1):
+        L.m.put_u64(L.arg(1), t.retval)
+    L.ret(0)
+
+
+@libc("pthread_exit")
+def _pthread_exit(L):
+    _S(L).finish(L.arg(0))
+
+
+@libc("pthread_detach", "pthread_kill", "pthread_sigmask", "pthread_setname_np", "pthread_attr_destroy",
+      "pthread_attr_setguardsize", "pthread_attr_setscope", "pthread_attr_setschedparam",
+      "pthread_attr_setinheritsched", "pthread_mutexattr_destroy", "pthread_mutexattr_setpshared",
+      "pthread_condattr_init", "pthread_condattr_destroy", "pthread_condattr_setclock",
+      "pthread_rwlockattr_init", "pthread_rwlockattr_destroy", "pthread_setschedparam",
+      "pthread_set_qos_class_self_np", "pthread_attr_set_qos_class_np", "pthread_introspection_hook_install",
+      "pthread_cond_init", "pthread_cond_destroy", "pthread_rwlock_init", "pthread_rwlock_destroy",
+      "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel", "pthread_atfork")
+def _pthread_ok(L):
+    L.ret(0)
+
+
+@libc("pthread_self", "pthread_main_thread_np")
+def _pthread_self(L):
+    S = _S(L)
+    L.ret((S.main if L.stub_kind == "pthread_main_thread_np" else S.current).handle)
+
+
+@libc("pthread_main_np")
+def _pthread_main_np(L):
+    S = _S(L)
+    L.ret(1 if S.current is S.main else 0)
+
+
+@libc("pthread_equal")
+def _pthread_equal(L):
+    L.ret(1 if L.arg(0) == L.arg(1) else 0)
+
+
+@libc("pthread_threadid_np")
+def _pthread_threadid_np(L):
+    S = _S(L)
+    t = S.by_handle(L.arg(0)) if L.arg(0) else S.current
+    if t is None:
+        return L.ret(ESRCH)
+    if L.arg(1):
+        L.m.put_u64(L.arg(1), t.tid)
+    L.ret(0)
+
+
+@libc("pthread_mach_thread_np")
+def _pthread_mach_thread_np(L):
+    t = _S(L).by_handle(L.arg(0))
+    L.ret(t.tid if t else 0)
+
+
+@libc("pthread_get_stackaddr_np")
+def _pthread_get_stackaddr_np(L):
+    t = _S(L).by_handle(L.arg(0)) or _S(L).current
+    L.ret(t.stack_top)
+
+
+@libc("pthread_get_stacksize_np")
+def _pthread_get_stacksize_np(L):
+    t = _S(L).by_handle(L.arg(0)) or _S(L).current
+    L.ret(t.stack_size)
+
+
+@libc("pthread_getname_np")
+def _pthread_getname_np(L):
+    if L.arg(2):
+        L.m.write(L.arg(1), b"\0")
+    L.ret(0)
+
+
+@libc("pthread_attr_init")
+def _pthread_attr_init(L):
+    _S(L).attrs[L.arg(0)] = {"stack": 0x80_0000}
+    L.ret(0)
+
+
+@libc("pthread_attr_setstacksize")
+def _pthread_attr_setstacksize(L):
+    _S(L).attrs.setdefault(L.arg(0), {})["stack"] = L.arg(1)
+    L.ret(0)
+
+
+@libc("pthread_attr_getstacksize")
+def _pthread_attr_getstacksize(L):
+    L.m.put_u64(L.arg(1), _S(L).attrs.get(L.arg(0), {}).get("stack", 0x80_0000))
+    L.ret(0)
+
+
+@libc("pthread_attr_setdetachstate")
+def _pthread_attr_setdetachstate(L):
+    _S(L).attrs.setdefault(L.arg(0), {})["detached"] = L.iarg(1) == 2
+    L.ret(0)
+
+
+@libc("pthread_attr_getguardsize")
+def _pthread_attr_getguardsize(L):
+    L.m.put_u64(L.arg(1), 0x4000)
+    L.ret(0)
+
+
+@libc("pthread_key_create")
+def _pthread_key_create(L):
+    S = _S(L)
+    key = S.next_key
+    S.next_key += 1
+    S.keys[key] = L.arg(1)
+    L.m.put_u64(L.arg(0), key)
+    L.ret(0)
+
+
+@libc("pthread_key_delete")
+def _pthread_key_delete(L):
+    _S(L).keys.pop(L.arg(0), None)
+    L.ret(0)
+
+
+@libc("pthread_getspecific")
+def _pthread_getspecific(L):
+    L.ret(_S(L).current.tsd.get(L.arg(0), 0))
+
+
+@libc("pthread_setspecific")
+def _pthread_setspecific(L):
+    _S(L).current.tsd[L.arg(0)] = L.arg(1)
+    L.ret(0)
+
+
+@libc("sched_yield", "pthread_yield_np", "thread_switch", "swtch_pri")
+def _sched_yield(L):
+    L.ret(0)
+    _S(L).yield_()
+
+
+# ======================================================================= mutexes and locks
+
+def _lock(L, addr: int, trylock: bool) -> Optional[bool]:
+    """True: acquired. False: busy (trylock). None: the thread was parked."""
+    S = _S(L)
+    rec = S.mutexes.get(addr)
+    tid = S.current.tid
+    if rec is None or rec[0] is None:
+        S.mutexes[addr] = [tid, 1]
+        return True
+    if rec[0] == tid:
+        rec[1] += 1   # lenient: behaves as a recursive mutex instead of deadlocking
+        return True
+    if trylock:
+        return False
+    S.block()
+    return None
+
+
+def _unlock(L, addr: int) -> None:
+    S = _S(L)
+    rec = S.mutexes.get(addr)
+    if rec and rec[0] == S.current.tid:
+        rec[1] -= 1
+        if rec[1] <= 0:
+            rec[0], rec[1] = None, 0
+            S.wake_all()
+
+
+@libc("pthread_mutex_lock")
+def _pthread_mutex_lock(L):
+    if _lock(L, L.arg(0), False):
+        L.ret(0)
+
+
+@libc("pthread_mutex_trylock")
+def _pthread_mutex_trylock(L):
+    L.ret(0 if _lock(L, L.arg(0), True) else EBUSY)
+
+
+@libc("pthread_mutex_unlock")
+def _pthread_mutex_unlock(L):
+    _unlock(L, L.arg(0))
+    L.ret(0)
+
+
+@libc("pthread_mutex_init", "pthread_mutex_destroy")
+def _pthread_mutex_init(L):
+    _S(L).mutexes.pop(L.arg(0), None)
+    L.ret(0)
+
+
+@libc("pthread_mutexattr_init", "pthread_mutexattr_settype", "pthread_mutexattr_setprotocol",
+      "pthread_mutexattr_setpolicy_np")
+def _pthread_mutexattr(L):
+    L.ret(0)
+
+
+@libc("os_unfair_lock_lock", "os_unfair_lock_lock_with_options", "os_unfair_recursive_lock_lock_with_options")
+def _os_unfair_lock_lock(L):
+    _lock(L, L.arg(0), False)
+
+
+@libc("os_unfair_lock_trylock", "os_unfair_recursive_lock_trylock")
+def _os_unfair_lock_trylock(L):
+    L.ret(1 if _lock(L, L.arg(0), True) else 0)
+
+
+@libc("os_unfair_lock_unlock", "os_unfair_recursive_lock_unlock")
+def _os_unfair_lock_unlock(L):
+    _unlock(L, L.arg(0))
+
+
+@libc("os_unfair_lock_assert_owner", "os_unfair_lock_assert_not_owner")
+def _os_unfair_lock_assert(L):
+    pass
+
+
+def _rw(L, addr: int, write: bool, try_: bool) -> None:
+    S = _S(L)
+    tid = S.current.tid
+    st = S.rwlocks.setdefault(addr, {"writer": None, "wdepth": 0, "readers": {}})
+    others_reading = any(t != tid and n for t, n in st["readers"].items())
+    if write:
+        ok = st["writer"] in (None, tid) and not others_reading
+    else:
+        ok = st["writer"] in (None, tid)
+    if not ok:
+        if try_:
+            return L.ret(EBUSY)
+        return S.block()
+    if write:
+        st["writer"] = tid
+        st["wdepth"] += 1
+    else:
+        st["readers"][tid] = st["readers"].get(tid, 0) + 1
+    L.ret(0)
+
+
+@libc("pthread_rwlock_rdlock")
+def _rwlock_rdlock(L):
+    _rw(L, L.arg(0), False, False)
+
+
+@libc("pthread_rwlock_tryrdlock")
+def _rwlock_tryrdlock(L):
+    _rw(L, L.arg(0), False, True)
+
+
+@libc("pthread_rwlock_wrlock")
+def _rwlock_wrlock(L):
+    _rw(L, L.arg(0), True, False)
+
+
+@libc("pthread_rwlock_trywrlock")
+def _rwlock_trywrlock(L):
+    _rw(L, L.arg(0), True, True)
+
+
+@libc("pthread_rwlock_unlock")
+def _rwlock_unlock(L):
+    S = _S(L)
+    tid = S.current.tid
+    st = S.rwlocks.get(L.arg(0))
+    if st:
+        if st["writer"] == tid:
+            st["wdepth"] -= 1
+            if st["wdepth"] <= 0:
+                st["writer"], st["wdepth"] = None, 0
+        elif st["readers"].get(tid):
+            st["readers"][tid] -= 1
+        S.wake_all()
+    L.ret(0)
+
+
+# ======================================================================= condition variables
+
+def _cond_wait(L, cond: int, mutex: int, deadline: Optional[float]) -> None:
+    S = _S(L)
+    t = S.current
+    w = _retrying(t, "cond")
+    if w is None:
+        rec = S.mutexes.get(mutex)
+        depth = rec[1] if rec and rec[0] == t.tid else 1
+        S.mutexes[mutex] = [None, 0]
+        t.wait = w = {"kind": "cond", "cond": cond, "mutex": mutex, "depth": depth, "signaled": False,
+                      "timedout": False, "deadline": deadline}
+        S.conds.setdefault(cond, []).append(t)
+        S.wake_all()  # the mutex was released
+        return S.block(deadline)
+    if not w["signaled"]:
+        if w["deadline"] is not None and time.time() >= w["deadline"]:
+            w["signaled"] = w["timedout"] = True
+        else:
+            return S.block(w["deadline"])
+    queue = S.conds.get(cond, [])
+    if t in queue:
+        queue.remove(t)
+    rec = S.mutexes.get(mutex)
+    if rec and rec[0] not in (None, t.tid):
+        return S.block()
+    S.mutexes[mutex] = [t.tid, w["depth"]]
+    t.wait = None
+    L.ret(ETIMEDOUT if w["timedout"] else 0)
+
+
+@libc("pthread_cond_wait")
+def _pthread_cond_wait(L):
+    _cond_wait(L, L.arg(0), L.arg(1), None)
+
+
+@libc("pthread_cond_timedwait")
+def _pthread_cond_timedwait(L):
+    t = _S(L).current
+    w = _retrying(t, "cond")
+    deadline = w["deadline"] if w else _deadline_from_timespec(L, L.arg(2), False)
+    _cond_wait(L, L.arg(0), L.arg(1), deadline)
+
+
+@libc("pthread_cond_timedwait_relative_np")
+def _pthread_cond_timedwait_relative(L):
+    t = _S(L).current
+    w = _retrying(t, "cond")
+    deadline = w["deadline"] if w else _deadline_from_timespec(L, L.arg(2), True)
+    _cond_wait(L, L.arg(0), L.arg(1), deadline)
+
+
+@libc("pthread_cond_signal", "pthread_cond_broadcast")
+def _pthread_cond_signal(L):
+    S = _S(L)
+    for t in list(S.conds.get(L.arg(0), [])):
+        if t.wait and not t.wait["signaled"]:
+            t.wait["signaled"] = True
+            if L.stub_kind == "pthread_cond_signal":
+                break
+    S.wake_all()
+    L.ret(0)
+
+
+# ======================================================================= sleeping
+
+def _sleep_until(L, deadline: float) -> bool:
+    """Returns True once the deadline passed; parks the thread otherwise (multi-threaded only)."""
+    S = _S(L)
+    t = S.current
+    w = _retrying(t, "sleep")
+    if w is None:
+        if S.alive < 2:
+            time.sleep(max(0.0, deadline - time.time()))
+            return True
+        t.wait = w = {"kind": "sleep", "deadline": deadline}
+    if time.time() >= w["deadline"]:
+        t.wait = None
+        return True
+    S.block(w["deadline"])
+    return False
+
+
+@libc("usleep")
+def _usleep(L):
+    if _sleep_until(L, time.time() + L.arg(0) / 1e6):
+        L.ret(0)
+
+
+@libc("sleep")
+def _sleep(L):
+    if _sleep_until(L, time.time() + L.arg(0)):
+        L.ret(0)
+
+
+@libc("nanosleep")
+def _nanosleep(L):
+    if _sleep_until(L, _deadline_from_timespec(L, L.arg(0), True)):
+        L.ret(0)
+
+
+# ======================================================================= libdispatch (subset)
+
+def _now_ns() -> int:
+    return int(time.time() * 1e9)
+
+
+@libc("dispatch_time", "dispatch_walltime")
+def _dispatch_time(L):
+    when, delta = L.arg(0), L.sarg(1)
+    if when == FOREVER:
+        return L.ret(FOREVER)
+    base = _now_ns() if when == 0 or L.stub_kind == "dispatch_walltime" else when
+    L.ret(max(0, base + delta))
+
+
+@libc("dispatch_semaphore_create")
+def _dispatch_semaphore_create(L):
+    h = L.malloc_(64)
+    _S(L).sems[h] = [L.sarg(0)]
+    L.ret(h)
+
+
+@libc("dispatch_semaphore_signal")
+def _dispatch_semaphore_signal(L):
+    S = _S(L)
+    sem = S.sems.setdefault(L.arg(0), [0])
+    sem[0] += 1
+    S.wake_all()
+    L.ret(0)
+
+
+@libc("dispatch_semaphore_wait", "dispatch_group_wait")
+def _dispatch_semaphore_wait(L):
+    S = _S(L)
+    sem = S.sems.setdefault(L.arg(0), [0])
+    t = S.current
+    if sem[0] > 0:
+        sem[0] -= 1
+        t.wait = None
+        return L.ret(0)
+    timeout = L.arg(1)
+    if timeout == 0:
+        return L.ret(KERN_OPERATION_TIMED_OUT)
+    deadline = None if timeout == FOREVER else timeout / 1e9
+    if deadline is not None and time.time() >= deadline:
+        t.wait = None
+        return L.ret(KERN_OPERATION_TIMED_OUT)
+    t.wait = {"kind": "sem"}
+    S.block(deadline)
+
+
+@libc("dispatch_release", "dispatch_retain", "dispatch_activate", "dispatch_resume", "dispatch_suspend")
+def _dispatch_retain(L):
+    pass
+
+
+@libc("dispatch_once_f")
+def _dispatch_once_f(L):
+    pred = L.arg(0)
+    if L.m.u64(pred) != FOREVER:
+        L.m.put_u64(pred, FOREVER)
+        L.m.call(L.arg(2), L.arg(1))
+
+
+@libc("dispatch_once")
+def _dispatch_once(L):
+    pred, block = L.arg(0), L.arg(1)
+    if L.m.u64(pred) != FOREVER:
+        L.m.put_u64(pred, FOREVER)
+        L.m.call(L.m.u64(block + 16), block)
+
+
+# ======================================================================= futexes (__ulock_*)
+
+ULF_NO_ERRNO = 0x01000000
+ULF_WAKE_ALL = 0x00000100
+
+
+def _ulock_value(L, op: int, addr: int) -> int:
+    if (op & 0xFF) in (5, 6):  # UL_COMPARE_AND_WAIT64 variants
+        return L.m.u64(addr)
+    return struct.unpack("<I", L.m.read(addr, 4))[0]
+
+
+def _ulock_wait(L, timeout_s: Optional[float]) -> None:
+    S = _S(L)
+    t = S.current
+    op, addr, value = L.iarg(0) & 0xFFFFFFFF, L.arg(1), L.arg(2)
+    w = _retrying(t, "ulock")
+    if w is None:
+        if _ulock_value(L, op, addr) != (value & (0xFFFFFFFFFFFFFFFF if (op & 0xFF) in (5, 6) else 0xFFFFFFFF)):
+            return L.ret(0)
+        t.wait = w = {"kind": "ulock", "addr": addr, "woken": False,
+                      "deadline": time.time() + timeout_s if timeout_s else None}
+        return S.block(w["deadline"])
+    if w["woken"] or _ulock_value(L, op, addr) != value & 0xFFFFFFFF:
+        t.wait = None
+        return L.ret(0)
+    if w["deadline"] is not None and time.time() >= w["deadline"]:
+        t.wait = None
+        if op & ULF_NO_ERRNO:
+            return L.ret(-ETIMEDOUT)
+        L.set_errno(ETIMEDOUT)
+        return L.ret(-1)
+    S.block(w["deadline"])
+
+
+@libc("__ulock_wait")
+def _ulock_wait_us(L):
+    _ulock_wait(L, L.arg(3) / 1e6 if L.arg(3) else None)
+
+
+@libc("__ulock_wait2")
+def _ulock_wait_ns(L):
+    _ulock_wait(L, L.arg(3) / 1e9 if L.arg(3) else None)
+
+
+@libc("__ulock_wake")
+def _ulock_wake(L):
+    S = _S(L)
+    op, addr = L.iarg(0) & 0xFFFFFFFF, L.arg(1)
+    for t in S.threads:
+        if t.wait and t.wait.get("kind") == "ulock" and t.wait["addr"] == addr and not t.wait["woken"]:
+            t.wait["woken"] = True
+            if not op & ULF_WAKE_ALL:
+                break
+    S.wake_all()
+    L.ret(0)
+
+
+# ======================================================================= thread-local variables
+
+@libc("_tlv_bootstrap", "tlv_get_addr")
+def _tlv_bootstrap(L):
+    desc = L.arg(0)
+    key, offset = L.m.u64(desc + 8), L.m.u64(desc + 16)
+    L.ret(_S(L).tlv_address(key, offset))
+
+
+@libc("_tlv_atexit")
+def _tlv_atexit(L):
+    pass
