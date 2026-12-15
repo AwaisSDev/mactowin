@@ -267,6 +267,12 @@ Windows` workflow (directly, and as `.exe` folders made by `mactowin wrap`):
   Darwin's `struct termios` is translated to POSIX termios or Windows console modes, and
   `select`/`poll` report real console readiness.
 
+- **Programs that start programs:** hyperfine, `fd -x` and Python's own launcher, which re-spawns
+  `Python.app` with `POSIX_SPAWN_SETEXEC`. A macOS child runs in its own emulator process, and
+  pipes are real host pipes.
+- **An interpreter:** Homebrew's Python 3.13 for macOS. Its extension modules (`math`, `_sqlite3`,
+  `_hashlib` with OpenSSL, `_decimal`...) are loaded with `dlopen` while it runs.
+
 Bugs these real programs found: gnulib's `close_stdout` calls `exit()` from an atexit
 handler; sqlite calls through a malloc zone's function pointers; gettext's libintl asks
 CoreFoundation for preferred languages; `lseek` on a pipe must set `ESPIPE`, or grep reports a
@@ -276,5 +282,5 @@ the Darwin ABI details listed above.
 
 ### Not done yet
 
-Starting processes (`fork`, `posix_spawn`), sockets, C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
+`fork`, sockets, C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
 exception unwinding (a Rust panic aborts instead of unwinding).
