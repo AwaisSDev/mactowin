@@ -143,12 +143,46 @@ def fetch_keg(formula: str) -> Path:
                    headers={"Authorization": "Bearer QQ=="})
     with tarfile.open(tgz) as tf:
         safe_extract_tar(tf, base)
+        links = [(m.name, m.linkname) for m in tf.getmembers() if m.issym()]
+    _materialize_links(base, links)
     kegs = sorted((base / formula).iterdir()) if (base / formula).is_dir() else []
     keg = next((k for k in kegs if k.name == version), kegs[-1] if kegs else None)
     if keg is None:
         raise MacToWinError(f"The {formula} bottle did not contain a keg")
     (keg / ".mactowin-complete").write_text(url, "utf-8")
     return keg
+
+
+def _materialize_links(base: Path, links) -> None:
+    """Replace symlinks that do not resolve here with copies of their targets.
+
+    Bottles use Unix-style relative links (bin/python3.13 -> ../Frameworks/...). Windows can
+    create such links but not follow them.
+    """
+    import os
+    import posixpath
+    import shutil
+
+    for _ in range(3):  # a link to a link resolves in a later round
+        for name, target in links:
+            link = base / name
+            if link.exists():  # follows the link: it works
+                continue
+            src = base / posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            if not src.exists():
+                continue
+            try:
+                if link.is_symlink():
+                    try:
+                        link.unlink()
+                    except OSError:
+                        os.rmdir(link)  # a directory link on Windows
+                if src.is_dir():
+                    shutil.copytree(src, link)
+                else:
+                    shutil.copy2(src, link)
+            except OSError:
+                pass
 
 
 def resolve_formula(spec: str) -> Path:
