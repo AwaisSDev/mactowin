@@ -1,0 +1,248 @@
+"""Command line interface: `mactowin analyze|convert|frameworks|doctor|cache`."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from . import __version__
+from .converters import CONVERTERS, FULL, NONE, PARTIAL
+from .util import Log, MacToWinError
+
+SUPPORT_LABEL = {FULL: "CONVERTIBLE", PARTIAL: "PARTIALLY CONVERTIBLE", NONE: "NOT CONVERTIBLE"}
+
+FRAMEWORK_TABLE = [
+    ("electron", "Electron", "app.asar + official Windows Electron runtime; native addons swapped via npm/GitHub prebuilds"),
+    ("nwjs", "NW.js", "app.nw + official Windows NW.js runtime"),
+    ("godot", "Godot 3/4", ".pck + matching Windows export template (fetched by HTTP range, ~30 MB)"),
+    ("love", "LÖVE", ".love fused with the official Windows love.exe"),
+    ("renpy", "Ren'Py", "game + renpy folders with the Windows runtime from the matching SDK"),
+    ("java", "Java", "jars + Windows JRE (Temurin, or Zulu FX for JavaFX) + native launcher; LWJGL/JavaFX natives swapped"),
+    ("python", "Python", "py2app/PyInstaller bytecode + Windows embeddable Python; extension modules from PyPI wheels"),
+    ("unity", "Unity", "analysis only (needs the developer's Windows build)"),
+    ("flutter/qt/tauri/.NET", "compiled frameworks", "analysis only (rebuild from source)"),
+    ("native", "Swift/Objective-C/C++", "analysis only (machine code for macOS)"),
+]
+
+
+def _print_analysis(an, as_json: bool = False) -> None:
+    d = an.to_dict()
+    if as_json:
+        print(json.dumps(d, indent=2))
+        return
+    app = d["app"]
+    best = an.best
+    print()
+    print(f"  {app['name']}  {app['version']}  ({app['bundle_id'] or 'no bundle id'})")
+    print(f"  {'-' * 60}")
+    print(f"  Executable   : {app['executable']}  [{', '.join(app['architectures']) or 'n/a'}]"
+          + (f", macOS {app['minimum_macos']}+" if app['minimum_macos'] else ""))
+    if best:
+        print(f"  Built with   : {best.display}  (confidence {best.confidence:.0%})")
+        print(f"  Verdict      : {SUPPORT_LABEL[best.support]}")
+        for e in best.evidence:
+            print(f"    evidence   : {e}")
+        for n in best.notes:
+            print(f"    note       : {n}")
+    else:
+        print("  Built with   : unknown")
+        print("  Verdict      : NOT CONVERTIBLE")
+    others = [x for x in an.detections if x is not best]
+    if others:
+        print(f"  Also matched : {', '.join(o.display for o in others)}")
+    if best and best.support == NONE:
+        _suggest_alternatives(app["name"])
+    print()
+
+
+def _suggest_alternatives(name: str) -> None:
+    if os.name == "nt" and shutil.which("winget"):
+        import subprocess
+
+        try:
+            proc = subprocess.run(["winget", "search", "--name", name, "--accept-source-agreements"],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=30)
+            lines = [line for line in proc.stdout.splitlines() if line.strip()][:6]
+            if proc.returncode == 0 and len(lines) > 2:
+                print("  winget has possible native Windows versions:")
+                for line in lines:
+                    print(f"    {line}")
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    print("  Tip          : check whether the developer offers a Windows version or the source code")
+
+
+def cmd_analyze(args) -> int:
+    from .core import analyze_path
+
+    analyses = analyze_path(Path(args.input))
+    if args.json:
+        print(json.dumps([a.to_dict() for a in analyses], indent=2))
+    else:
+        for an in analyses:
+            _print_analysis(an)
+    best = [a.best for a in analyses]
+    return 0 if any(b and b.support != NONE for b in best) else 2
+
+
+def cmd_convert(args) -> int:
+    from .core import convert_path, describe_size
+
+    opts = {"verify": args.verify, "keep_failed": args.keep_failed, "company": args.company,
+            "offline": args.offline}
+    if args.offline:
+        os.environ["MACTOWIN_OFFLINE"] = "1"
+    results = convert_path(Path(args.input), Path(args.output), arch=args.arch, framework=args.framework,
+                           runtime_version=args.runtime_version, console=args.console,
+                           make_zip=not args.no_zip, installer=args.installer, name=args.name, force=args.force,
+                           options=opts)
+    for r in results:
+        print()
+        print(f"  Converted {r.app_name}  ({r.framework} -> {r.runtime})")
+        print(f"    app folder : {r.app_dir}  ({describe_size(r.app_dir)})")
+        print(f"    start with : {r.main_exe}")
+        if r.zip_path:
+            print(f"    portable   : {r.zip_path}  ({describe_size(r.zip_path)})")
+        if r.installer:
+            print(f"    installer  : {r.installer}")
+        elif r.installer_script:
+            print(f"    installer  : build with Inno Setup: iscc \"{r.installer_script}\"")
+        if r.verify:
+            print(f"    smoke test : {r.verify}")
+        print(f"    report     : {r.report_path}")
+        for w in r.warnings:
+            print(f"    WARNING    : {w}")
+    print()
+    return 1 if any(r.verify and not r.verify.startswith(("ok", "skipped")) for r in results) else 0
+
+
+def cmd_frameworks(_args) -> int:
+    print()
+    print(f"  {'id':<22} {'framework':<22} method")
+    print(f"  {'-' * 22} {'-' * 22} {'-' * 50}")
+    for fid, title, how in FRAMEWORK_TABLE:
+        print(f"  {fid:<22} {title:<22} {how}")
+    print()
+    return 0
+
+
+def cmd_doctor(_args) -> int:
+    from .core import find_iscc
+    from .download import cache_dir
+    from .inputs import find_7zip
+    from .launcher_build import LAUNCHER_DIR
+
+    checks = [
+        ("Python", sys.version.split()[0], True),
+        ("Platform", sys.platform, True),
+        ("Launcher stubs", "present" if (LAUNCHER_DIR / "launcher-gui.exe").exists() else "missing", True),
+        ("7-Zip (for .dmg)", find_7zip() or "not found - needed for .dmg input", bool(find_7zip())),
+        ("Inno Setup (installers)", find_iscc() or "not found - optional", bool(find_iscc())),
+        ("Pillow (extra icon formats)", _has_pillow(), _has_pillow() != "not installed - optional"),
+        ("Cache", str(cache_dir()), True),
+    ]
+    print()
+    for label, value, ok in checks:
+        print(f"  [{'ok' if ok else '--'}] {label:<28} {value}")
+    print()
+    return 0
+
+
+def _has_pillow() -> str:
+    try:
+        import PIL  # type: ignore
+
+        return f"Pillow {PIL.__version__}"
+    except ImportError:
+        return "not installed - optional"
+
+
+def cmd_cache(args) -> int:
+    from .download import cache_dir
+    from .util import rmtree
+
+    d = cache_dir()
+    if args.action == "clear":
+        rmtree(d)
+        print(f"Cleared {d}")
+    else:
+        from .core import describe_size
+
+        print(f"{d}  ({describe_size(d)})")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="mactowin",
+        description="Convert macOS apps (.app/.dmg/.zip/.pkg) into Windows apps by reusing their cross-platform "
+                    "payload with the official Windows runtime of the same framework.")
+    p.add_argument("--version", action="version", version=f"mactowin {__version__}")
+    p.add_argument("-v", "--verbose", action="store_true", help="show debug output")
+    p.add_argument("-q", "--quiet", action="store_true", help="only show warnings and results")
+    sub = p.add_subparsers(dest="command")
+
+    a = sub.add_parser("analyze", help="inspect a Mac app and say whether/how it can be converted")
+    a.add_argument("input", help=".app folder, .dmg, .zip, .pkg or .tar.gz")
+    a.add_argument("--json", action="store_true", help="machine-readable output")
+    a.set_defaults(func=cmd_analyze)
+
+    c = sub.add_parser("convert", help="convert a Mac app into a Windows app")
+    c.add_argument("input", help=".app folder, .dmg, .zip, .pkg or .tar.gz")
+    c.add_argument("-o", "--output", default="mactowin-out", help="output directory (default: mactowin-out)")
+    c.add_argument("--arch", default="x64", help="target Windows architecture: x64 (default), arm64, ia32")
+    c.add_argument("--framework", choices=[cv.name for cv in CONVERTERS if cv.can_convert],
+                   help="force a framework instead of auto-detecting")
+    c.add_argument("--runtime-version", help="override the detected runtime version (e.g. 33.2.0 for Electron)")
+    c.add_argument("--name", help="Windows app name (default: the Mac app's name)")
+    c.add_argument("--company", help="company name written into the .exe version info")
+    c.add_argument("--console", action="store_true", help="use console launchers (shows stdout; for debugging)")
+    c.add_argument("--installer", action="store_true", help="also compile a setup.exe with Inno Setup if available")
+    c.add_argument("--no-zip", action="store_true", help="don't create the portable .zip")
+    c.add_argument("--verify", action="store_true", help="start the result briefly to check it launches "
+                                                         "(Windows, or Wine on Linux)")
+    c.add_argument("--offline", action="store_true", help="only use already-cached runtimes")
+    c.add_argument("--force", action="store_true", help="overwrite an existing output folder")
+    c.add_argument("--keep-failed", action="store_true", help="keep partial output when conversion fails")
+    c.set_defaults(func=cmd_convert)
+
+    f = sub.add_parser("frameworks", help="list supported frameworks and how they are converted")
+    f.set_defaults(func=cmd_frameworks)
+
+    d = sub.add_parser("doctor", help="check optional tools and environment")
+    d.set_defaults(func=cmd_doctor)
+
+    k = sub.add_parser("cache", help="show or clear the runtime download cache")
+    k.add_argument("action", nargs="?", choices=["show", "clear"], default="show")
+    k.set_defaults(func=cmd_cache)
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.verbose:
+        Log.verbosity = 2
+    elif args.quiet:
+        Log.verbosity = 0
+    if not getattr(args, "func", None):
+        parser.print_help()
+        return 0
+    try:
+        return args.func(args)
+    except MacToWinError as e:
+        print(f"\nmactowin: error: {e}\n", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
