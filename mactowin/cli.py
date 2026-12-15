@@ -206,14 +206,33 @@ def cmd_doctor(_args) -> int:
         ("Launcher stubs", "present" if (LAUNCHER_DIR / "launcher-gui.exe").exists() else "missing", True),
         ("7-Zip (for .dmg)", find_7zip() or "not found - needed for .dmg input", bool(find_7zip())),
         ("Inno Setup (installers)", find_iscc() or "not found - optional", bool(find_iscc())),
+        ("Swift toolchain (port --build)", _swift_version() or "not found - needed to build Swift ports",
+         bool(_swift_version())),
         ("Pillow (extra icon formats)", _has_pillow(), _has_pillow() != "not installed - optional"),
         ("Cache", str(cache_dir()), True),
     ]
     print()
     for label, value, ok in checks:
-        print(f"  [{'ok' if ok else '--'}] {label:<28} {value}")
+        print(f"  [{'ok' if ok else '--'}] {label:<32} {value}")
     print()
     return 0
+
+
+def _swift_version() -> str:
+    from .swiftport import find_swift
+
+    swift = find_swift()
+    if not swift:
+        return ""
+    import subprocess
+
+    try:
+        out = subprocess.run([swift, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return swift
+    first = out.strip().splitlines()[0] if out.strip() else swift
+    return first[:70]
 
 
 def _has_pillow() -> str:
