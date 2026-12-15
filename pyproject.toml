@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mactowin"
+version = "0.1.0"
+description = "Convert macOS .app bundles into Windows apps by transplanting their cross-platform payload onto official Windows runtimes."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.9"
+authors = [{ name = "mactowin contributors" }]
+keywords = ["macos", "windows", "converter", "electron", "godot", "love2d", "java", "nwjs", "porting"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+    "Topic :: Software Development :: Build Tools",
+    "Topic :: System :: Software Distribution",
+]
+dependencies = []
+
+[project.optional-dependencies]
+icons = ["Pillow>=9"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+mactowin = "mactowin.cli:main"
+
+[project.gui-scripts]
+mactowin-gui = "mactowin.gui:main"
+
+[project.urls]
+Homepage = "https://github.com/AwaisSDev/mactowin"
+Issues = "https://github.com/AwaisSDev/mactowin/issues"
+
+[tool.setuptools]
+packages = ["mactowin", "mactowin.converters"]
+
+[tool.setuptools.package-data]
+mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "network: test downloads real runtimes from the internet (deselect with -m 'not network')",
+    "wine: test runs converted Windows binaries under Wine (Linux only)",
+]
