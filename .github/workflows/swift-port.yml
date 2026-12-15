@@ -1,0 +1,94 @@
+name: Swift port (Windows)
+
+# Builds the sample macOS SwiftUI app (tests/swift_fixtures/MacNotes) into a native
+# Windows .exe with `mactowin port --build`, smoke-tests it and uploads the result.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mactowin/swiftport/**"
+      - "tests/swift_fixtures/**"
+      - ".github/workflows/swift-port.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Setup VS Dev Environment
+        uses: seanmiddleditch/gha-setup-vsdevenv@v5
+
+      - name: Install Swift
+        uses: compnerd/gha-setup-swift@v0.3.0
+        with:
+          branch: swift-6.4.3-release
+          tag: 6.4.3-RELEASE
+
+      - run: swift --version
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -e .
+
+      - name: Port and build MacNotes for Windows
+        run: python -m mactowin port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: out/*-swiftport/build.log
+          if-no-files-found: ignore
+
+      - name: Smoke test (launch the app for 15 seconds)
+        run: |
+          $exe = Get-ChildItem out\MacNotes-win-x64\MacNotes.exe
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru `
+               -RedirectStandardError out\stderr.txt -RedirectStandardOutput out\stdout.txt
+          Start-Sleep -Seconds 15
+          Get-Content out\stderr.txt -ErrorAction SilentlyContinue | Select-Object -First 40
+          if ($p.HasExited) {
+            Write-Host "App exited with code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { exit 1 }
+          } else {
+            Write-Host "App is running (window open) after 15 s - OK"
+            Stop-Process -Id $p.Id -Force
+          }
+
+      - name: Screenshot
+        if: always()
+        run: |
+          $exe = Get-ChildItem out\MacNotes-win-x64\MacNotes.exe -ErrorAction SilentlyContinue
+          if (-not $exe) { exit 0 }
+          $p = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          Start-Sleep -Seconds 12
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("out\screenshot.png")
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+      - name: Upload Windows app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacNotes-win-x64
+          path: |
+            out/MacNotes-win-x64
+            out/screenshot.png
+          if-no-files-found: ignore

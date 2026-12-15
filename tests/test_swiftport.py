@@ -1,0 +1,117 @@
+"""Swift source porting: project discovery, source transforms, package generation."""
+
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from mactowin.swiftport import (RUNTIME_DIR, SHIM_MODULES, find_project, generate_package, port, rewrite_imports,
+                                strip_previews)
+from mactowin.util import MacToWinError
+
+FIXTURE = Path(__file__).parent / "swift_fixtures" / "MacNotes"
+
+
+def test_strip_previews_handles_nesting_and_strings():
+    src = '''import SwiftUI
+struct A: View { var body: some View { Text("}") } }
+#Preview("Dark", traits: .sizeThatFitsLayout) {
+    VStack { Text("{ not a brace") ; A() }
+}
+#Preview { A() }
+let after = 1
+'''
+    out = strip_previews(src)
+    assert "#Preview" not in out
+    assert 'Text("}")' in out and "let after = 1" in out
+
+
+def test_rewrite_imports():
+    src = ("import SwiftUI\nimport os.log\n@preconcurrency import Combine\n#if canImport(AppKit)\nimport AppKit\n#endif\n"
+           "import Foundation\nlet c: SwiftUI.Color = .red\nlet x = mySwiftUI.y\n")
+    out = rewrite_imports(src)
+    assert "import MacToWinSwiftUI\n" in out and "import MacToWinOS\n" in out
+    assert "@preconcurrency import MacToWinCombine" in out
+    assert "canImport(MacToWinAppKit)" in out and "import Foundation" in out
+    assert "MacToWinSwiftUI.Color" in out and "mySwiftUI.y" in out
+
+
+def test_find_project_fixture():
+    proj = find_project(FIXTURE)
+    assert proj.name == "MacNotes"
+    assert proj.main_file.name == "MacNotesApp.swift"
+    assert sorted(p.name for p in proj.sources) == ["ContentView.swift", "MacNotesApp.swift", "Models.swift",
+                                                    "SettingsView.swift"]
+    assert {"SwiftUI", "Combine", "AppKit", "os", "Foundation"} <= set(proj.imports)
+    assert proj.unsupported == {}
+
+
+def test_find_project_skips_tests_and_reports_unsupported(tmp_path):
+    app = tmp_path / "Proj" / "Game"
+    app.mkdir(parents=True)
+    (app / "GameApp.swift").write_text("import SwiftUI\nimport SpriteKit\n@main\nstruct GameApp: App {}\n")
+    (app / "View.swift").write_text("import SwiftUI\n")
+    tests = tmp_path / "Proj" / "GameTests"
+    tests.mkdir()
+    (tests / "T.swift").write_text("import XCTest\n")
+    proj = find_project(tmp_path / "Proj")
+    assert proj.name == "Game"
+    assert all("Tests" not in str(p) for p in proj.sources)
+    assert list(proj.unsupported) == ["SpriteKit"]
+
+
+def test_no_swiftui_app(tmp_path):
+    (tmp_path / "main.swift").write_text("import AppKit\nNSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)\n")
+    with pytest.raises(MacToWinError, match="SwiftUI"):
+        find_project(tmp_path)
+
+
+def test_generate_package(tmp_path):
+    pkg = generate_package(find_project(FIXTURE), tmp_path / "pkg")
+    manifest = (pkg / "Package.swift").read_text()
+    assert 'name: "MacNotes"' in manifest and "swift-cross-ui" in manifest
+    for shim in set(SHIM_MODULES.values()) | {"MacToWinSupport"}:
+        assert f'name: "{shim}"' in manifest
+        assert (pkg / "Runtime" / shim).is_dir()
+    content = (pkg / "Sources" / "MacNotes" / "ContentView.swift").read_text()
+    assert "import MacToWinSwiftUI" in content and "#Preview" not in content
+    # the app's own logic is untouched
+    original = (FIXTURE / "MacNotes" / "Models.swift").read_text()
+    ported = (pkg / "Sources" / "MacNotes" / "Models.swift").read_text()
+    assert ported == original.replace("import Combine", "import MacToWinCombine")
+
+
+def test_regenerate_keeps_build_cache(tmp_path):
+    pkg = generate_package(find_project(FIXTURE), tmp_path / "pkg")
+    (pkg / ".build").mkdir()
+    (pkg / ".build" / "marker").write_text("x")
+    generate_package(find_project(FIXTURE), tmp_path / "pkg")
+    assert (pkg / ".build" / "marker").exists()
+
+
+def test_runtime_has_no_module_named_like_apple_frameworks():
+    # A runtime module literally called SwiftUI/os/Combine would leak into third-party packages.
+    names = {p.name for p in RUNTIME_DIR.iterdir() if p.is_dir()}
+    assert not names & {"SwiftUI", "AppKit", "Combine", "os", "OSLog", "UniformTypeIdentifiers"}
+
+
+@pytest.mark.network
+@pytest.mark.skipif(not shutil.which("swift"), reason="needs the Swift toolchain")
+def test_build_and_run_ported_app(tmp_path):
+    """Full pipeline: port + compile the macOS sample app (GTK on Linux, WinUI on Windows)."""
+    res = port(FIXTURE, tmp_path, build=True)
+    assert res.built, "\n".join(res.errors)
+    assert res.exe.exists()
+    if os.name != "nt" and not shutil.which("xvfb-run"):
+        return
+    import subprocess
+
+    cmd = [str(res.exe)] if os.name == "nt" else ["xvfb-run", "-a", str(res.exe)]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    try:
+        proc.wait(timeout=10)
+        out = proc.stdout.read().decode("utf-8", "replace")
+        pytest.fail(f"app exited early with {proc.returncode}: {out[-800:]}")
+    except subprocess.TimeoutExpired:
+        proc.kill()
