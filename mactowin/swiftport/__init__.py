@@ -478,11 +478,46 @@ def _runtime_modules() -> List[str]:
     return sorted(p.name for p in RUNTIME_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
-def _scui_dependency() -> str:
+def prepare_swiftcrossui() -> Path:
+    """A pinned copy of SwiftCrossUI with its Android backend disabled.
+
+    The Android backend pulls in swift-java, whose plugins rely on symbolic links that Git
+    on Windows does not create by default, which breaks Windows builds. Windows apps never
+    need it, so mactowin builds against a patched checkout kept in its cache.
+    """
     local = os.environ.get("MACTOWIN_SCUI_PATH")
     if local:
-        return f'.package(path: "{Path(local).as_posix()}")'
-    return f'.package(url: "{SCUI_URL}", exact: "{SCUI_VERSION}")'
+        return Path(local)
+    from ..download import cache_dir
+
+    dest = cache_dir() / f"swiftcrossui-{SCUI_VERSION}-mactowin" / "swift-cross-ui"
+    marker = dest / ".mactowin-patched"
+    if marker.exists():
+        return dest
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    git = shutil.which("git")
+    if not git:
+        raise MacToWinError("git is required to fetch SwiftCrossUI (it is also required by the Swift toolchain)")
+    Log.info(f"Fetching SwiftCrossUI {SCUI_VERSION} ...")
+    proc = subprocess.run([git, "-c", "advice.detachedHead=false", "clone", "--depth", "1", "--branch",
+                           f"v{SCUI_VERSION}", SCUI_URL, str(dest)],
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if proc.returncode != 0:
+        raise MacToWinError(f"Could not fetch SwiftCrossUI:\n{proc.stdout[-1500:]}")
+    manifest = dest / "Package.swift"
+    text = manifest.read_text("utf-8")
+    patched = re.sub(r"androidBackendSupported\s*=\s*!invokedByXcode", "androidBackendSupported = false", text)
+    if patched == text:
+        Log.warn("SwiftCrossUI manifest layout changed; Android backend could not be disabled")
+    manifest.write_text(patched, "utf-8")
+    marker.write_text(SCUI_VERSION, "utf-8")
+    return dest
+
+
+def _scui_dependency() -> str:
+    return f'.package(path: "{prepare_swiftcrossui().as_posix()}")'
 
 
 def host_backend() -> str:
