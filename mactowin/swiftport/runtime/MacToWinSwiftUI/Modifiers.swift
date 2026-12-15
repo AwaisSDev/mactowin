@@ -21,7 +21,6 @@ public struct ControlSizeShim: Sendable {
 public struct LabelStyleShim: Sendable {
     public static let iconOnly = Self(), titleOnly = Self(), titleAndIcon = Self(), automatic = Self()
 }
-public struct ToggleStyleShim: Sendable { public static let checkbox = Self(), automatic = Self() }
 
 extension View {
     public func navigationTitle(_ title: String) -> some View { self }
@@ -32,7 +31,6 @@ extension View {
     public func formStyle(_ style: FormStyleShim) -> some View { self }
     public func controlSize(_ size: ControlSizeShim) -> some View { self }
     public func labelStyle(_ style: LabelStyleShim) -> some View { self }
-    public func toggleStyle(_ style: ToggleStyleShim) -> some View { self }
     public func navigationSplitViewColumnWidth(_ width: Double) -> some View { self }
     public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some View { self }
     public func ignoresSafeArea(_ regions: Any? = nil, edges: Any? = nil) -> some View { self }
@@ -173,8 +171,14 @@ public struct ButtonStyleShim: Sendable {
 }
 
 extension View {
+    /// Buttons are always sized to their label (SwiftUI behaviour), hence fixedSize().
+    @ViewBuilder
     public func buttonStyle(_ style: ButtonStyleShim) -> some View {
-        AnyView(style.scui.map { AnyView(buttonStyle($0)) } ?? AnyView(self))
+        if let scui = style.scui {
+            buttonStyle(scui).fixedSize()
+        } else {
+            fixedSize()
+        }
     }
 }
 

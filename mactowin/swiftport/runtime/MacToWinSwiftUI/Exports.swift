@@ -5,9 +5,12 @@
 @_exported import SwiftCrossUI
 @_exported import DefaultBackend
 @_exported import Foundation
-#if os(Windows)
+@_exported import MacToWinFoundation
+#if canImport(WinUIBackend)
 @_exported import WinUIBackend
-#elseif os(Linux)
+#elseif canImport(GtkBackend)
 @_exported import GtkBackend
+#elseif canImport(AppKitBackend)
+@_exported import AppKitBackend
 #endif
 import MacToWinSupport
