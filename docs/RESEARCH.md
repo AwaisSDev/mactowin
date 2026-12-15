@@ -216,3 +216,54 @@ app opens a window. Problems found and fixed on the way:
 A fast `Windows startup debug` workflow reuses the released build to test launches in about 2 minutes
 instead of about 40 for a rebuild. It covers four cases: a first launch with no runtime, double-click,
 a terminal launch without output redirection, and a console launch.
+
+## 7. Part 3: running compiled macOS programs without source
+
+The question "can a compiled Mac binary run on Windows?" splits by what the binary needs. A GUI
+app needs AppKit, Metal, CoreText and the Objective‑C runtime. Rebuilding those is what Darling
+has worked on for over a decade. A **command-line program** needs much less: a CPU that runs its
+arm64 code, a loader for its Mach-O file and libraries, and the C-level system interface
+(libSystem). That much is buildable, so `mactowin run` does it.
+
+### Design
+
+| Piece | Choice | Why |
+|---|---|---|
+| CPU | [Unicorn](https://www.unicorn-engine.org) (QEMU's TCG as a library), "max" CPU model | Has a pip wheel for every OS. The max model adds the ARMv8.1+ instructions (LSE atomics such as `CAS`/`LDADD`) that Apple Silicon code uses freely |
+| Loader | Own Mach-O loader: segments, `LC_DYLD_INFO` bind/rebase opcodes, `LC_DYLD_CHAINED_FIXUPS` (pointer formats 2 and 6), exports trie, TLV descriptors | dyld's job, in about 400 lines of Python |
+| libSystem | Two layers. **musl** (MIT) compiled for arm64 macOS with Apple's ABI runs inside the emulator. A **Python** layer answers what needs the OS | Most of libc is portable code; only its edges touch the OS. Real C beats a reimplementation in correctness, and it is faster: a Python call costs microseconds, which is thousands of emulated instructions |
+| Calls into Python | Each import resolves to a 4-byte stub (`RET`) with a Unicorn code hook | Lets the host read arguments in x0–x7/d0–d7. Apple's ABI puts variadic arguments on the stack in 8-byte slots, so an Apple `va_list` is just a pointer, and Python can pass one straight to musl's `vsnprintf` |
+| Threads | Green threads: own stacks and Unicorn CPU contexts. A blocking call parks the thread and *re-runs the same stub* when woken. Preemption every 200k instructions | Unicorn has one CPU. Retry semantics keep every lock, condition variable, dispatch semaphore and `__ulock` futex a few lines of Python |
+| Libraries | Install names (also raw bottles' `@@HOMEBREW_PREFIX@@` placeholders) name the Homebrew formula to fetch. Apple's non-libSystem libraries are replaced by Homebrew builds | No dependency metadata needed; the binary says what it needs |
+
+### Things learned
+
+- **Preemption must never cut a call in half.** Unicorn's wall-clock timeout fired while a Python
+  hook was running. The CPU then stopped *before* the stub's `RET`, so the resumed thread ran the
+  call a second time with its own return value as the argument (`memcmp(-63, ...)`). It also
+  shares one timer between nested `emu_start` calls. Fix: slices are counted in instructions
+  (deterministic, no extra cost), and while slicing is armed a hook completes the return itself
+  (`PC = LR`). Then a stopped CPU is never inside a call.
+- **musl needs adapting to be a macOS libc.** The build changes four things: errno numbers to
+  Darwin's (`EILSEQ` is 92, not 84), `long double` to 64-bit, `wchar_t` to signed, and system
+  calls to a bridge function. Mach-O has no symbol aliases, so `weak_alias()` becomes linker
+  `-alias` options. `compat.c` adds what only macOS has: `_chk` functions, xlocale `_l`
+  functions, `__maskrune`, `__sincos_stret`, Darwin's `regex_t` layout, BSD `qsort_r`, and the
+  `fnmatch` and `regcomp` flag values that differ from Linux.
+- **Effect of the C library:** tokei (Rust, multi-threaded) went from 16.4 s to 1.3 s on a
+  58-file tree, Lua from 6.2 s to 3.5 s. jq's regex and string builtins started working.
+
+### Validated programs
+
+Real Homebrew `arm64_sequoia` bottles: GNU hello, figlet, tree, jq (with oniguruma), Lua 5.5 (with
+libedit and ncurses), xz, lz4, fd and tokei. The last two are Rust programs with thread pools. The
+`macOS programs on Windows` workflow runs them on `windows-latest`, both directly and as `.exe`
+folders made by `mactowin wrap`. `tests/data/macrun` has small test programs, cross-compiled
+on Linux with clang and ld64.lld. They cover threads under any time slice, both fixup formats, and
+the Darwin ABI details listed above.
+
+### Not done yet
+
+Starting processes (`fork`, `posix_spawn`), sockets, terminal raw mode for full-screen programs,
+C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
+exception unwinding (a Rust panic aborts instead of unwinding).
