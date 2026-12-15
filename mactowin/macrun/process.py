@@ -69,6 +69,23 @@ def host_command(path: str, args: List[str]) -> List[str]:
     return [path] + args[1:]
 
 
+def host_environment(env: Dict[str, str]) -> Dict[str, str]:
+    """The program's environment as a host process needs it: every variable the program did not
+    change gets its original host value back (Windows needs SYSTEMROOT, LOCALAPPDATA... as
+    Windows paths, not the /c/... form the program saw)."""
+    from .cli import guest_environment
+
+    original = dict(os.environ)
+    shown = guest_environment(dict(original))
+    out = {}
+    for k, v in env.items():
+        out[k] = original[k] if k in original and shown.get(k) == v else v
+    for k in ("PYTHONPATH", "PYTHONHOME"):
+        if k in original:
+            out.setdefault(k, original[k])
+    return out
+
+
 def _actions(L) -> Dict[int, list]:
     return L.data.setdefault("spawn_actions", {})
 
@@ -204,7 +221,7 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
 
     L.flush_all()
     cmd = host_command(host, argv)
-    host_env = dict(env)
+    host_env = host_environment(env)
     if cmd[0] == sys.executable:
         # the child emulator is a host Python process: it needs mactowin itself
         root = str(Path(__file__).resolve().parent.parent.parent)
