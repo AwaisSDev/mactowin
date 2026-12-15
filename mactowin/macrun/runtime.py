@@ -87,6 +87,8 @@ class Machine:
         self.mmap_next = MMAP_BASE
         self.mmap_free: List[tuple] = []
         self.tlv_templates: Dict[int, tuple] = {}
+        self.next_base = DYLIB_BASE
+        self.loaded: set = set()
 
         self.uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
         self.uc.mem_map(DATA_BASE, DATA_SIZE, UC_PROT_ALL)
@@ -316,38 +318,52 @@ class Machine:
                 addr = next(e for b, e in mapped if b <= addr <= e) + 1
 
     def _find_dylib(self, install_name: str) -> Optional[Path]:
-        name = install_name
-        for prefix in ("@rpath/", "@loader_path/", "@executable_path/"):
-            if name.startswith(prefix):
-                name = name[len(prefix):]
+        relative = install_name.startswith(("@rpath/", "@loader_path/", "@executable_path/"))
+        if not relative:
+            mapped = self.map_path(install_name)
+            if mapped != install_name and Path(mapped).is_file():
+                return Path(mapped)
+            if self.homebrew is not None:
+                found = self.homebrew.library(install_name)
+                if found is not None:
+                    return found
+        name = install_name.split("/", 1)[1] if relative else install_name
         for base in [self.exe_path.parent] + self.search_paths:
-            for cand in (base / name, base / Path(name).name):
-                if cand.is_file():
+            for cand in (base / name.lstrip("/"), base / Path(name).name):
+                if cand.is_file() and cand.resolve() != self.exe_path.resolve():
                     return cand
-        mapped = self.map_path(install_name)
-        if mapped != install_name and Path(mapped).is_file():
-            return Path(mapped)
-        if self.homebrew is not None:
-            return self.homebrew.library(install_name)
         return None
 
     def load(self) -> MachOImage:
         exe = self.load_image(self.exe_path)
         if exe.entry_offset is None:
             raise MacToWinError("This binary has no LC_MAIN entry point (not a modern macOS executable)")
-        next_base = DYLIB_BASE
+        self.next_base = DYLIB_BASE
+        self.loaded = {str(Path(self.exe_path).resolve())}   # install names and resolved files
         # mactowin's C library (musl compiled for arm64 macOS) answers most of libSystem; the
         # Python layer answers what needs the operating system.
         if LIBC_PATH.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
-            probe = load_macho(str(LIBC_PATH))
-            img = self.load_image(LIBC_PATH, next_base - probe.base)
-            next_base = _align(img.vm_end + self.slides[id(img)] + 0x100000, 0x100000)
-        # Load non-system dylibs (e.g. Homebrew dependencies) as emulated code too.
-        queue = list(exe.dylibs)
-        loaded = {Path(self.exe_path).name}
+            self._load_at_next_base(LIBC_PATH)
+        # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
+        self._load_dependencies(list(exe.dylibs))
+        if self.homebrew is not None:
+            for mac, host in self.homebrew.path_map().items():
+                self.path_map.setdefault(mac, host)
+        self._link(self.images)
+        return exe
+
+    def _load_at_next_base(self, path: Path) -> MachOImage:
+        probe = load_macho(str(path))
+        slide = self.next_base - probe.base
+        img = self.load_image(path, slide)
+        self.next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
+        return img
+
+    def _load_dependencies(self, queue: List[str], strict: bool = True) -> List[MachOImage]:
+        new = []
         while queue:
             name = queue.pop(0)
-            if Path(name).name in loaded:
+            if name in self.loaded:
                 continue
             if name.startswith(("/usr/lib/", "/System/")):
                 # libSystem is answered by Python; other system libraries may have a Homebrew build.
@@ -357,21 +373,45 @@ class Machine:
             else:
                 path = self._find_dylib(name)
             if not path:
+                if not strict:
+                    continue
                 raise MacToWinError(f"Needs library {name}, which was not found (use --lib-path)")
-            loaded.add(Path(name).name)
-            probe = load_macho(str(path))
-            slide = next_base - probe.base
-            img = self.load_image(path, slide)
-            next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
+            self.loaded.add(name)
+            if str(path.resolve()) in self.loaded:
+                continue
+            self.loaded.add(str(path.resolve()))
+            img = self._load_at_next_base(path)
+            new.append(img)
             queue += img.dylibs
-        if self.homebrew is not None:
-            for mac, host in self.homebrew.path_map().items():
-                self.path_map.setdefault(mac, host)
-        for img in self.images:
+        return new
+
+    def _link(self, images: List[MachOImage]) -> None:
+        for img in images:
             self._fixup(img)
-        for key, img in enumerate(self.images):
-            self._setup_tlv(key, img)
-        return exe
+        for img in images:
+            self._setup_tlv(self.images.index(img), img)
+
+    def image_handle(self, img: MachOImage) -> int:
+        return img.base + self.slides[id(img)]   # the address of its Mach-O header, as dyld uses
+
+    def dlopen(self, path: str) -> Optional[int]:
+        """Load a library (and what it needs) while the program runs; returns its handle."""
+        host = Path(self.map_path(path))
+        if not host.is_file():
+            found = self._find_dylib(path)
+            if found is None:
+                return None
+            host = found
+        resolved = str(host.resolve())
+        for img in self.images:
+            if str(Path(img.path).resolve()) == resolved:
+                return self.image_handle(img)
+        self.loaded.add(resolved)
+        root = self._load_at_next_base(host)
+        new = [root] + self._load_dependencies(list(root.dylibs), strict=False)
+        self._link(new)
+        self.libc.run_initializers(list(reversed(new)))
+        return self.image_handle(root)
 
     def _setup_tlv(self, key: int, img: MachOImage) -> None:
         """Point each thread-local variable descriptor at this image's template (key)."""

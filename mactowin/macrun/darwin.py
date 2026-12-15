@@ -118,9 +118,26 @@ def _dyld_at_least(L):
     L.ret(1)
 
 
-@libc("dlopen")
+RTLD_NEXT, RTLD_DEFAULT, RTLD_SELF, RTLD_MAIN_ONLY = -1, -2, -3, -5
+
+
+@libc("dlopen", "dlopen_preflight")
 def _dlopen(L):
-    L.ret(L.data.setdefault("dl:handle", L.m.alloc_data(16)))
+    m = L.m
+    if not L.arg(0):
+        return L.ret(m.image_handle(m.images[0]))  # dlopen(NULL): the main program
+    path = L.s(0).decode("utf-8", "replace")
+    try:
+        handle = m.dlopen(path)
+    except Exception as e:  # noqa: BLE001 - a bad file must not kill the program
+        handle = None
+        L.data["dl:error"] = f"dlopen({path}): {e}".encode()
+    if handle is None:
+        L.data.setdefault("dl:error", f"dlopen({path}): image not found".encode())
+        return L.ret(0)
+    if L.stub_kind == "dlopen_preflight":
+        return L.ret(1)
+    L.ret(handle)
 
 
 @libc("dlclose")
@@ -136,10 +153,19 @@ def _dlerror(L):
 
 @libc("dlsym")
 def _dlsym(L):
+    m = L.m
+    handle = L.sarg(0)
     name = L.s(1).decode("utf-8", "replace")
     sym = "_" + name
-    m = L.m
-    addr = m.exported.get(sym)
+    addr = None
+    if handle not in (RTLD_NEXT, RTLD_DEFAULT, RTLD_SELF, RTLD_MAIN_ONLY):
+        for img in m.images:
+            if m.image_handle(img) == handle:
+                if sym in img.symbols:
+                    addr = img.symbols[sym] + m.slides[id(img)]
+                break
+    if addr is None:
+        addr = m.exported.get(sym)
     if addr is None:
         addr = L.data_symbol(sym)
     if addr is None:

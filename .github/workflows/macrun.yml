@@ -77,6 +77,8 @@ jobs:
           Check "bat (Rust)" $out "raise SystemExit"
           $out = (python -m mactowin run brew:eza -1 mactowin/macrun) -join "`n"
           Check "eza (Rust)" $out "threads.py"
+          $out = (python -m mactowin run brew:python@3.13/python3.13 -c "import sys, math, sqlite3; print(sys.platform, math.factorial(10), sqlite3.sqlite_version)") -join ""
+          Check "Python 3.13 for macOS (extension modules via dlopen)" $out "darwin 3628800"
           $out = (python -m mactowin run brew:sl) -join "`n"
           Check "sl (full-screen ncurses)" $out "(@@)"
           "hello from windows" | Set-Content -NoNewline in.txt

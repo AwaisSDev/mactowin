@@ -115,6 +115,55 @@ def _fa_chdir(L):
     L.ret(0)
 
 
+# posix_spawnattr_t: a pointer-sized handle -> {"flags": short}
+POSIX_SPAWN_SETEXEC = 0x40
+
+
+def _attrs(L) -> Dict[int, dict]:
+    return L.data.setdefault("spawn_attrs", {})
+
+
+@libc("posix_spawnattr_init")
+def _sa_init(L):
+    key = L.malloc_(16)
+    _attrs(L)[key] = {"flags": 0}
+    L.m.put_u64(L.arg(0), key)
+    L.ret(0)
+
+
+@libc("posix_spawnattr_destroy")
+def _sa_destroy(L):
+    _attrs(L).pop(L.m.u64(L.arg(0)), None)
+    L.ret(0)
+
+
+@libc("posix_spawnattr_setflags")
+def _sa_setflags(L):
+    _attrs(L).setdefault(L.m.u64(L.arg(0)), {})["flags"] = L.iarg(1) & 0xFFFF
+    L.ret(0)
+
+
+@libc("posix_spawnattr_getflags")
+def _sa_getflags(L):
+    L.m.write(L.arg(1), struct.pack("<H", _attrs(L).get(L.m.u64(L.arg(0)), {}).get("flags", 0)))
+    L.ret(0)
+
+
+@libc("posix_spawnattr_setbinpref_np", "posix_spawnattr_setarchpref_np")
+def _sa_binpref(L):
+    # (attr, count, cpu types[, subtypes], *ocount): every preference is "copied"
+    out = L.arg(3) if L.stub_kind == "posix_spawnattr_setbinpref_np" else L.arg(4)
+    if out:
+        L.m.put_u64(out, L.arg(1))
+    L.ret(0)
+
+
+@libc("posix_spawnattr_setpgroup", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
+      "posix_spawnattr_setqos_class_np", "posix_spawnattr_set_qos_class_np")
+def _sa_ok(L):
+    L.ret(0)
+
+
 def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool):
     host = find_program(L, path_arg, search, env)
     if host is None:
@@ -173,6 +222,13 @@ def _posix_spawn(L):
                      search=L.stub_kind == "posix_spawnp")
     if pid is None:
         return L.ret(err)
+    flags = _attrs(L).get(L.m.u64(L.arg(3)), {}).get("flags", 0) if L.arg(3) else 0
+    if flags & POSIX_SPAWN_SETEXEC:
+        # replaces this program: run the new one to completion and exit with its status
+        from .runtime import GuestExit
+
+        code = _children(L).pop(pid).wait()
+        raise GuestExit(code & 0xFF if code >= 0 else 128 - code)
     if L.arg(0):
         L.m.write(L.arg(0), struct.pack("<i", pid))
     L.ret(0)

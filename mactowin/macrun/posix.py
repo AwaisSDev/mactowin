@@ -501,6 +501,7 @@ libc("lchmod")(_ignore_ok(lambda L: None))
 libc("fchmod")(_ignore_ok(lambda L: os.chmod(L.fds[L.iarg(0)].fh.fileno(), L.iarg(1) & 0o7777)
                           if os.name != "nt" else None))
 libc("chown", "lchown", "fchown", "fchownat")(_ignore_ok(lambda L: None))
+libc("chflags", "lchflags", "fchflags", "chflagsat")(_ignore_ok(lambda L: None))  # BSD file flags
 libc("utime", "utimes", "futimes", "lutimes", "futimens", "utimensat")(_ignore_ok(lambda L: None))
 libc("umask")(lambda L: L.ret(0o022))
 libc("sync")(lambda L: None)
@@ -742,7 +743,7 @@ def _getfsstat(L):
 @libc("getattrlist", "fgetattrlist", "getxattr", "fgetxattr", "listxattr", "flistxattr", "setxattr",
       "removexattr", "fsetxattr", "fremovexattr", "fcopyfile", "copyfile", "clonefile", "sendfile",
       "execl", "execlp", "fork", "vfork",
-      "chroot", "kqueue", "kevent", "socket", "connect", "bind", "listen", "accept", "getaddrinfo",
+      "chroot", "socket", "connect", "bind", "listen", "accept", "getaddrinfo",
       "getpeername", "getsockname", "getsockopt", "setsockopt", "mkfifo", "mknod", "socketpair",
       "sendto", "recvfrom", "sendmsg", "recvmsg", "shutdown")
 def _unsupported(L):
@@ -753,12 +754,6 @@ def _unsupported(L):
 @libc("freeaddrinfo", "kevent_qos")
 def _noop_void(L):
     pass
-
-
-@libc("posix_spawnattr_init", "posix_spawnattr_destroy", "posix_spawnattr_setflags", "posix_spawnattr_setpgroup",
-      "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask", "posix_spawnattr_setbinpref_np")
-def _spawn_attr(L):
-    L.ret(0)
 
 
 @libc("system")
@@ -1658,3 +1653,88 @@ def _termios(L):
 @libc("cfgetispeed", "cfgetospeed")
 def _cfget(L):
     L.ret(38400)
+
+
+# ======================================================================= <err.h>: err, warn and friends
+
+def _err_message(L, fmt_reg: int, va, code) -> None:
+    from .errnos import strerror as darwin_strerror
+
+    prog = L.m.cstr(L.m.u64(L.data["___progname"]))
+    text = prog + b": "
+    if L.arg(fmt_reg):
+        text += L.vformat(fmt_reg, va)
+        if code is not None:
+            text += b": "
+    if code is not None:
+        text += darwin_strerror(code).encode()
+    L.flush_all()
+    L.err.write(text + b"\n")
+    L.err.flush()
+
+
+def _errno_now(L) -> int:
+    return _i32(L, L.errno_addr)
+
+
+def _exit_with(L, code: int) -> None:
+    from .runtime import GuestExit
+
+    L.do_exit_handlers()
+    L.flush_all()
+    raise GuestExit(code & 0xFF)
+
+
+@libc("warn")
+def _warn(L):
+    _err_message(L, 0, None, _errno_now(L))
+
+
+@libc("warnx")
+def _warnx(L):
+    _err_message(L, 0, None, None)
+
+
+@libc("vwarn")
+def _vwarn(L):
+    _err_message(L, 0, L.arg(1), _errno_now(L))
+
+
+@libc("vwarnx")
+def _vwarnx(L):
+    _err_message(L, 0, L.arg(1), None)
+
+
+@libc("warnc")
+def _warnc(L):
+    _err_message(L, 1, None, L.iarg(0))
+
+
+@libc("err")
+def _err(L):
+    _err_message(L, 1, None, _errno_now(L))
+    _exit_with(L, L.iarg(0))
+
+
+@libc("errx")
+def _errx(L):
+    _err_message(L, 1, None, None)
+    _exit_with(L, L.iarg(0))
+
+
+@libc("verr")
+def _verr(L):
+    _err_message(L, 1, L.arg(2), _errno_now(L))
+    _exit_with(L, L.iarg(0))
+
+
+@libc("verrx")
+def _verrx(L):
+    _err_message(L, 1, L.arg(2), None)
+    _exit_with(L, L.iarg(0))
+
+
+@libc("errc")
+def _errc(L):
+    _err_message(L, 2, None, L.iarg(1))
+    _exit_with(L, L.iarg(0))
