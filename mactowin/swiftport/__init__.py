@@ -73,6 +73,25 @@ UNSUPPORTED_HINTS = {
 
 
 @dataclass
+class PackageDependency:
+    """A Swift package the Xcode project depends on."""
+    url: str = ""
+    path: str = ""
+    requirement: str = ""      # SwiftPM requirement expression, e.g. from: "1.4.6"
+    products: List[str] = field(default_factory=list)
+
+    @property
+    def identity(self) -> str:
+        ref = self.url or self.path
+        return ref.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+
+    def swiftpm(self) -> str:
+        if self.path:
+            return f'.package(path: "{self.path}")'
+        return f'.package(url: "{self.url}", {self.requirement})'
+
+
+@dataclass
 class SwiftProject:
     root: Path
     name: str
@@ -80,10 +99,109 @@ class SwiftProject:
     main_file: Optional[Path]
     imports: Dict[str, List[str]] = field(default_factory=dict)  # module -> ["file:line", ...]
     resources: List[Path] = field(default_factory=list)
+    packages: List[PackageDependency] = field(default_factory=list)
 
     @property
     def unsupported(self) -> Dict[str, List[str]]:
-        return {m: locs for m, locs in self.imports.items() if m not in SHIMMED and m not in NATIVE}
+        provided = {prod for pkg in self.packages for prod in pkg.products}
+        return {m: locs for m, locs in self.imports.items()
+                if m not in SHIMMED and m not in NATIVE and m not in provided}
+
+
+def _pbx_blocks(text: str, isa: str) -> Dict[str, str]:
+    """Return {object id: body} for every object of the given isa in a project.pbxproj."""
+    out = {}
+    for m in re.finditer(r"^\s*([0-9A-F]{24})\s*(?:/\*.*?\*/)?\s*=\s*\{", text, re.M):
+        start = m.end() - 1
+        end = _skip_balanced(text, start)
+        body = text[start:end]
+        if re.search(rf"\bisa\s*=\s*{isa}\s*;", body):
+            out[m.group(1)] = body
+    return out
+
+
+def _pbx_value(body: str, key: str) -> Optional[str]:
+    m = re.search(rf"\b{key}\s*=\s*(\"(?:[^\"\\\\]|\\\\.)*\"|[^;\s]+)\s*;", body)
+    if not m:
+        return None
+    v = m.group(1)
+    return v[1:-1] if v.startswith('"') else v
+
+
+def xcode_package_dependencies(src: Path) -> List[PackageDependency]:
+    """Read the Swift package dependencies declared in the Xcode project(s) under src."""
+    deps: Dict[str, PackageDependency] = {}
+    for pbx in sorted(Path(src).rglob("project.pbxproj")):
+        if any(part in _SKIP_DIRS for part in pbx.parts):
+            continue
+        text = pbx.read_text("utf-8", "replace")
+        refs: Dict[str, PackageDependency] = {}
+        for oid, body in _pbx_blocks(text, "XCRemoteSwiftPackageReference").items():
+            url = _pbx_value(body, "repositoryURL") or ""
+            kind = _pbx_value(body, "kind") or ""
+            if kind == "exactVersion":
+                req = f'exact: "{_pbx_value(body, "version")}"'
+            elif kind == "upToNextMinorVersion":
+                req = f'.upToNextMinor(from: "{_pbx_value(body, "minimumVersion")}")'
+            elif kind == "branch":
+                req = f'branch: "{_pbx_value(body, "branch")}"'
+            elif kind == "revision":
+                req = f'revision: "{_pbx_value(body, "revision")}"'
+            elif kind == "versionRange":
+                req = f'"{_pbx_value(body, "minimumVersion")}"..<"{_pbx_value(body, "maximumVersion")}"'
+            else:
+                req = f'from: "{_pbx_value(body, "minimumVersion") or "0.0.1"}"'
+            refs[oid] = PackageDependency(url=url, requirement=req)
+        for oid, body in _pbx_blocks(text, "XCLocalSwiftPackageReference").items():
+            rel = _pbx_value(body, "relativePath") or _pbx_value(body, "path") or ""
+            refs[oid] = PackageDependency(path=str((pbx.parent.parent / rel).resolve()))
+        for _oid, body in _pbx_blocks(text, "XCSwiftPackageProductDependency").items():
+            name = _pbx_value(body, "productName")
+            pm = re.search(r"\bpackage\s*=\s*([0-9A-F]{24})", body)
+            if name and pm and pm.group(1) in refs:
+                dep = refs[pm.group(1)]
+                if name not in dep.products:
+                    dep.products.append(name)
+        for dep in refs.values():
+            key = dep.url or dep.path
+            if key in deps:
+                deps[key].products = sorted(set(deps[key].products) | set(dep.products))
+            elif dep.products:
+                deps[key] = dep
+    return list(deps.values())
+
+
+# Apple APIs that have no automatic Windows mapping, with the advice shown in the report.
+MANUAL_API_HINTS = [
+    (re.compile(r"\bNS(Text(View|Storage|Container)|LayoutManager|Ruler\w*)\b"),
+     "AppKit text engine", "rewrite with SwiftUI TextEditor/TextField (or a native Windows RichEdit control)"),
+    (re.compile(r"\bNS(View|ViewRepresentable|ViewController|Window\w*|Responder|Event|Visual\w*|Bezier\w*|"
+                r"Font|Color|Image|Appearance|Menu\w*|StatusItem|StatusBar|ScrollView|TableView|OutlineView|"
+                r"Tracking\w*|Cursor|Screen|Animation\w*|Graphics\w*)\b"),
+     "AppKit UI classes", "express the UI in SwiftUI, or wrap a native Windows control"),
+    (re.compile(r"Objective-C|#selector|@objc|NSObject|perform\(Selector"),
+     "Objective-C runtime", "use Swift closures instead of selectors/@objc"),
+    (re.compile(r"\b(CF\w+|kCF\w+|DistributedNotificationCenter|NSWorkspace\.shared\.notificationCenter)\b"),
+     "macOS system services", "use Windows equivalents (registry/AppData for preferences, Win32 notifications)"),
+    (re.compile(r"\bUI(View|Application|Color|Image|Font|ViewController|Screen)\w*\b"),
+     "UIKit (Catalyst/iOS)", "express the UI in SwiftUI"),
+    (re.compile(r"\b(CG(Context|Image|Path|Color)\w*|CA(Layer|Animation)\w*)\b"),
+     "Core Graphics / Core Animation drawing", "use SwiftUI shapes/Canvas or a Windows drawing API"),
+    (re.compile(r"\bBundle\b.*\bimage\b|\bNSImage\b"),
+     "bundle images", "load images with SwiftUI Image(\"name\") (exported to the Assets folder)"),
+]
+
+
+def classify_errors(errors: List[str]) -> Dict[str, Dict[str, str]]:
+    """{file: {category: advice}} for errors caused by Apple-only APIs."""
+    out: Dict[str, Dict[str, str]] = {}
+    for e in errors:
+        file = e.split(":", 1)[0]
+        for rx, category, advice in MANUAL_API_HINTS:
+            if rx.search(e):
+                out.setdefault(file, {})[category] = advice
+                break
+    return out
 
 
 @dataclass
@@ -95,6 +213,14 @@ class PortResult:
     dist_dir: Optional[Path] = None
     errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
+
+    @property
+    def manual_work(self) -> Dict[str, Dict[str, str]]:
+        return classify_errors(self.errors)
+
+    @property
+    def files_with_errors(self) -> List[str]:
+        return sorted({e.split(":", 1)[0] for e in self.errors})
 
 
 _SKIP_DIRS = {".build", ".git", "DerivedData", "Pods", "Carthage", "node_modules", ".swiftpm", "build"}
@@ -149,6 +275,7 @@ def find_project(src: Path) -> SwiftProject:
     for p in app_root.rglob("*"):
         if p.is_dir() and p.suffix == ".xcassets":
             proj.resources.append(p)
+    proj.packages = xcode_package_dependencies(src)
     return proj
 
 
@@ -224,9 +351,35 @@ def rewrite_imports(text: str) -> str:
     return text
 
 
+_NETWORKING = re.compile(r"\b(URLSession|URLRequest|HTTPURLResponse|URLResponse|URLSessionTask)\b")
+
+
+def _inject_after_imports(text: str, lines: List[str]) -> str:
+    """Insert extra import lines after the last top-level import."""
+    last = None
+    for m in _IMPORT_LINE.finditer(text):
+        last = m
+    block = "\n".join(lines) + "\n"
+    if last is None:
+        return block + text
+    end = text.find("\n", last.end())
+    end = len(text) if end < 0 else end + 1
+    return text[:end] + block + text[end:]
+
+
 def transform_source(text: str) -> str:
     text = strip_previews(text)
+    imports = {m.group("mod") for m in _IMPORT_LINE.finditer(text)}
     text = rewrite_imports(text)
+    extra = []
+    # On Apple platforms `import Foundation` also makes Combine's ObservableObject/@Published visible.
+    if "Foundation" in imports and not imports & {"SwiftUI", "Combine", "AppKit"}:
+        extra.append("import MacToWinCombine")
+    # URLSession & co. live in FoundationNetworking outside Apple platforms.
+    if _NETWORKING.search(text) and "FoundationNetworking" not in imports:
+        extra += ["#if canImport(FoundationNetworking)", "import FoundationNetworking", "#endif"]
+    if extra:
+        text = _inject_after_imports(text, extra)
     return text
 
 
@@ -243,7 +396,8 @@ def _scui_dependency() -> str:
     return f'.package(url: "{SCUI_URL}", exact: "{SCUI_VERSION}")'
 
 
-def package_swift(app_target: str, modules: List[str]) -> str:
+def package_swift(app_target: str, modules: List[str], packages: Optional[List[PackageDependency]] = None) -> str:
+    packages = packages or []
     deps = {
         "MacToWinSupport": ['.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
         "MacToWinSwiftUI": ['"MacToWinSupport"', '.product(name: "SwiftCrossUI", package: "swift-cross-ui")',
@@ -261,7 +415,9 @@ def package_swift(app_target: str, modules: List[str]) -> str:
         d = ", ".join(deps.get(m, []))
         targets.append(f'        .target(name: "{m}", dependencies: [{d}], path: "Runtime/{m}", '
                        f'swiftSettings: [.unsafeFlags(["-suppress-warnings"])]),')
-    app_deps = ", ".join(f'"{m}"' for m in modules if m != "MacToWinSupport")
+    app_deps = ", ".join([f'"{m}"' for m in modules if m != "MacToWinSupport"] +
+                         [f'.product(name: "{prod}", package: "{p.identity}")' for p in packages for prod in p.products])
+    extra_pkgs = "".join(f"\n        {p.swiftpm()}," for p in packages)
     return f"""// swift-tools-version:5.10
 // Generated by mactowin: builds the original macOS sources against mactowin's
 // compatibility runtime (SwiftUI/AppKit/Combine/os shims over SwiftCrossUI).
@@ -272,7 +428,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         {_scui_dependency()},
-        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),
+        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),{extra_pkgs}
     ],
     targets: [
 {chr(10).join(targets)}
@@ -304,11 +460,13 @@ def generate_package(proj: SwiftProject, out: Path) -> Path:
         dest.write_text(transform_source(f.read_text("utf-8", "replace")), "utf-8")
     modules = _runtime_modules()
     shutil.copytree(RUNTIME_DIR, pkg / "Runtime", ignore=shutil.ignore_patterns(".*"))
-    (pkg / "Package.swift").write_text(package_swift(target, modules), "utf-8")
+    (pkg / "Package.swift").write_text(package_swift(target, modules, proj.packages), "utf-8")
     (pkg / "mactowin-port.json").write_text(json.dumps({
         "app": proj.name, "target": target, "source_root": str(proj.root),
         "files": [str(f.relative_to(proj.root)) for f in proj.sources if proj.root in f.parents],
         "imports": proj.imports, "unsupported": proj.unsupported,
+        "packages": [{"url": p.url, "path": p.path, "requirement": p.requirement, "products": p.products}
+                     for p in proj.packages],
     }, indent=2), "utf-8")
     return pkg
 
@@ -326,7 +484,8 @@ def find_swift() -> Optional[str]:
     return None
 
 
-_ERR_RE = re.compile(r"^(?P<file>[^:\n]+\.swift):(?P<line>\d+):(?P<col>\d+): error: (?P<msg>.+)$", re.M)
+_ERR_RE = re.compile(r"^(?P<file>(?:[A-Za-z]:)?[^:\n]+\.swift):(?P<line>\d+):(?P<col>\d+): error: (?P<msg>.+?)\r?$",
+                     re.M)
 
 
 def build_package(pkg: Path, release: bool = True) -> tuple:
@@ -346,8 +505,8 @@ def build_package(pkg: Path, release: bool = True) -> tuple:
         if key in seen:
             continue
         seen.add(key)
-        f = m.group("file")
-        short = f.split("/Sources/", 1)[-1] if "/Sources/" in f else f.split("\\Sources\\", 1)[-1]
+        f = m.group("file").replace("\\", "/")
+        short = f.split("/Sources/", 1)[-1] if "/Sources/" in f else f.split("/Runtime/", 1)[-1]
         errors.append(f"{short}:{m.group('line')}: {m.group('msg')}")
     return proc.returncode == 0, errors, out
 
@@ -407,6 +566,9 @@ def port(src: Path, out_root: Path, *, build: bool = False, name: Optional[str] 
         ok, errors, log = build_package(pkg)
         (pkg / "build.log").write_text(log, "utf-8")
         res.errors = errors
+        report = json.loads((pkg / "mactowin-port.json").read_text("utf-8"))
+        report.update({"built": ok, "errors": errors, "manual_work": res.manual_work})
+        (pkg / "mactowin-port.json").write_text(json.dumps(report, indent=2), "utf-8")
         if ok:
             res.built = True
             suffix = "win-x64" if os.name == "nt" else f"{sys.platform}-build"
