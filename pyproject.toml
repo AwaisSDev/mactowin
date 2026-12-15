@@ -36,10 +36,11 @@ Homepage = "https://github.com/AwaisSDev/mactowin"
 Issues = "https://github.com/AwaisSDev/mactowin/issues"
 
 [tool.setuptools]
-packages = ["mactowin", "mactowin.converters"]
+packages = ["mactowin", "mactowin.converters", "mactowin.swiftport"]
 
 [tool.setuptools.package-data]
-mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile"]
+mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
+            "swiftport/runtime/*/*.swift"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
