@@ -690,7 +690,36 @@ def collect_dist(pkg: Path, target: str, dist: Path, release: bool = True) -> Pa
                 shutil.copy2(item, dist / item.name)
     if os.name == "nt":
         _copy_swift_runtime_dlls(dist)
+        _bundle_windows_app_runtime(pkg, dist)
     return dist / exe_name
+
+
+def windows_app_sdk_version(pkg: Path) -> str:
+    """Major.minor of the Windows App SDK that SwiftCrossUI's WinUI backend was built against."""
+    for header in (pkg / ".build").glob("checkouts/swift-winui/Sources/CWinAppSDK/nuget/include/"
+                                         "WindowsAppSDK-VersionInfo.h"):
+        text = header.read_text("utf-8", "replace")
+        major = re.search(r"WINDOWSAPPSDK_RELEASE_MAJOR\s+(\d+)", text)
+        minor = re.search(r"WINDOWSAPPSDK_RELEASE_MINOR\s+(\d+)", text)
+        if major and minor:
+            return f"{major.group(1)}.{minor.group(1)}"
+    return "1.5"
+
+
+def _bundle_windows_app_runtime(pkg: Path, dist: Path) -> None:
+    """WinUI 3 apps need Microsoft's Windows App Runtime. SwiftCrossUI's bootstrap runs
+    WindowsAppRuntimeInstaller.exe from the app folder when the runtime is missing."""
+    from ..download import download
+
+    version = windows_app_sdk_version(pkg)
+    arch = "arm64" if os.environ.get("PROCESSOR_ARCHITECTURE", "").upper() == "ARM64" else "x64"
+    url = f"https://aka.ms/windowsappsdk/{version}/latest/windowsappruntimeinstall-{arch}.exe"
+    try:
+        installer = download(url, filename=f"WindowsAppRuntimeInstall-{version}-{arch}.exe", subdir="winappsdk")
+        shutil.copy2(installer, dist / "WindowsAppRuntimeInstaller.exe")
+    except MacToWinError as e:
+        Log.warn(f"Could not bundle the Windows App Runtime installer ({e}); users without the runtime "
+                 f"must install Windows App SDK {version} from Microsoft")
 
 
 def _copy_swift_runtime_dlls(dist: Path) -> None:
