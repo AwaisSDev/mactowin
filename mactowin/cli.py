@@ -154,11 +154,29 @@ def cmd_port(args) -> int:
             print(f"  Built          : {res.exe}")
             print(f"  App folder     : {res.dist_dir}")
         else:
-            print(f"  Build FAILED   : {len(res.errors)} error(s); full log in {res.package_dir / 'build.log'}")
-            for e in res.errors[:args.max_errors]:
-                print(f"    {e}")
-            if len(res.errors) > args.max_errors:
-                print(f"    ... {len(res.errors) - args.max_errors} more")
+            bad = res.files_with_errors
+            total = len(p.sources)
+            print(f"  Build FAILED   : {len(res.errors)} error(s) in {len(bad)} of {total} files "
+                  f"({total - len(bad)} files compiled as-is); full log in {res.package_dir / 'build.log'}")
+            manual = res.manual_work
+            if manual:
+                print("  Needs manual porting (Apple-only APIs with no automatic Windows mapping):")
+                for f, cats in sorted(manual.items()):
+                    print(f"    {f}")
+                    for cat, advice in cats.items():
+                        print(f"        - {cat}: {advice}")
+            if not res.errors:
+                log = (res.package_dir / "build.log").read_text("utf-8", "replace").splitlines()
+                print("  Last lines of the build log:")
+                for line in log[-60:]:
+                    print(f"    {line}")
+            other = [e for e in res.errors if e.split(":", 1)[0] not in manual]
+            if other:
+                print("  Other errors:")
+                for e in other[:args.max_errors]:
+                    print(f"    {e}")
+                if len(other) > args.max_errors:
+                    print(f"    ... {len(other) - args.max_errors} more")
     else:
         print("  Next           : build on Windows with Swift installed:")
         print(f"                   mactowin port \"{args.source}\" -o \"{args.output}\" --build")
