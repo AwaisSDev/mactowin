@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # publishes debug screenshots to the swift-port-preview release
 
 jobs:
   debug:
@@ -50,6 +50,38 @@ jobs:
       - name: Launch AFTER installing the runtime
         continue-on-error: true
         run: ./.github/scripts/smoke-window.ps1 -Exe app\MacNotes.exe -Screenshot shot2.png -TimeoutSeconds 90
+
+      - name: Launch like a double-click (via Explorer) and screenshot
+        continue-on-error: true
+        run: |
+          Start-Process explorer.exe -ArgumentList (Resolve-Path app\MacNotes.exe)
+          $w = $null
+          for ($i = 0; $i -lt 30 -and -not $w; $i++) {
+            Start-Sleep -Seconds 2
+            $w = Get-Process MacNotes -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+          }
+          if ($w) { Write-Host "double-click launch: window open" } else { Write-Host "double-click launch: NO window" }
+          Start-Sleep -Seconds 4
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\MacNotes-windows.png")
+          Get-Process MacNotes -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Launch from PowerShell without output redirection (earlier crash)
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path app\MacNotes.exe) -WorkingDirectory app -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Host ("no-redirect launch: exited with 0x{0:X8}" -f $p.ExitCode) }
+          else { $p.Refresh(); Write-Host "no-redirect launch: running, window handle $($p.MainWindowHandle)"; Stop-Process -Id $p.Id -Force }
+
+      - name: Publish debug screenshot
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: if (Test-Path MacNotes-windows.png) { gh release upload swift-port-preview MacNotes-windows.png --clobber }
 
       - name: Run from a console to see its own messages
         continue-on-error: true
