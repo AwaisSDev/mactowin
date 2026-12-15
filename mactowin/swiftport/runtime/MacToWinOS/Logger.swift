@@ -14,8 +14,7 @@ public struct Logger: Sendable {
     public init() { self.init(subsystem: "app", category: "default") }
 
     func write(_ level: String, _ message: String) {
-        let line = "[\(level)] \(subsystem)/\(category): \(message)\n"
-        FileHandle.standardError.write(Data(line.utf8))
+        MacToWinLog.write("[\(level)] \(subsystem)/\(category): \(message)\n")
     }
 
     public func debug(_ message: String) { write("debug", message) }
@@ -45,9 +44,17 @@ public struct OSLog: Sendable {
 }
 
 public func os_log(_ message: String, log: OSLog = .default, type: OSLogType = .default, _ args: CVarArg...) {
-    FileHandle.standardError.write(Data("[log] \(String(format: message, arguments: args))\n".utf8))
+    MacToWinLog.write("[log] \(String(format: message, arguments: args))\n")
 }
 
 public func os_log(_ type: OSLogType, log: OSLog = .default, _ message: String, _ args: CVarArg...) {
-    FileHandle.standardError.write(Data("[log] \(String(format: message, arguments: args))\n".utf8))
+    MacToWinLog.write("[log] \(String(format: message, arguments: args))\n")
+}
+
+/// Writes log lines to stderr without ever crashing: GUI apps on Windows often have no
+/// valid stderr handle, and FileHandle.write(_:) traps on failure.
+enum MacToWinLog {
+    static func write(_ line: String) {
+        try? FileHandle.standardError.write(contentsOf: Data(line.utf8))
+    }
 }

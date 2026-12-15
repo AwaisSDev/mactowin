@@ -210,3 +210,11 @@ def test_host_backend_in_manifest():
 
     m = package_swift("App", ["MacToWinSwiftUI"], backend="WinUIBackend")
     assert 'name: "WinUIBackend"' in m and "GtkBackend" not in m
+
+
+def test_untitled_windows_get_the_app_name():
+    from mactowin.swiftport import title_untitled_windows
+
+    out = title_untitled_windows('WindowGroup {\n}\nWindowGroup("Keep") { }\nWindowGroup(id: "x") { }\n', 'My "App"')
+    assert out.startswith('WindowGroup("My \\"App\\"") {')
+    assert 'WindowGroup("Keep")' in out and 'WindowGroup(id: "x")' in out

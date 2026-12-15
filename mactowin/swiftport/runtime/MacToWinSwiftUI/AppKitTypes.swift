@@ -108,7 +108,7 @@ open class NSAlert: @unchecked Sendable {
         }
         return result == IDOK ? .alertFirstButtonReturn : .alertSecondButtonReturn
         #else
-        FileHandle.standardError.write(Data("[alert] \(messageText): \(informativeText)\n".utf8))
+        try? FileHandle.standardError.write(contentsOf: Data("[alert] \(messageText): \(informativeText)\n".utf8))
         return .alertFirstButtonReturn
         #endif
     }

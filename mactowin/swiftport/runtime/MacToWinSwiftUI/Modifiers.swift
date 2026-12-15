@@ -31,8 +31,13 @@ extension View {
     public func formStyle(_ style: FormStyleShim) -> some View { self }
     public func controlSize(_ size: ControlSizeShim) -> some View { self }
     public func labelStyle(_ style: LabelStyleShim) -> some View { self }
-    public func navigationSplitViewColumnWidth(_ width: Double) -> some View { self }
-    public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some View { self }
+    /// Column widths become the column's minimum width (WinUI otherwise uses a narrow sidebar).
+    public func navigationSplitViewColumnWidth(_ width: Double) -> some View {
+        frame(minWidth: width)
+    }
+    public func navigationSplitViewColumnWidth(min: Double? = nil, ideal: Double, max: Double? = nil) -> some View {
+        frame(minWidth: Swift.max(min ?? 0, ideal))
+    }
     public func ignoresSafeArea(_ regions: Any? = nil, edges: Any? = nil) -> some View { self }
     public func edgesIgnoringSafeArea(_ edges: Any?) -> some View { self }
     public func tint(_ color: Color?) -> some View { self }
