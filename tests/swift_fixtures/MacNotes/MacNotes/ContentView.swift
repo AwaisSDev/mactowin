@@ -39,6 +39,7 @@ struct ContentView: View {
                     .id(id)
             } else {
                 VStack(spacing: 12) {
+                    Image("Logo")
                     Image(systemName: "square.and.pencil")
                         .font(.largeTitle)
                     Text("Select a note")
