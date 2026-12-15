@@ -118,8 +118,8 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
         name = member.name
         if name.startswith("/") or ".." in Path(name).parts:
             raise MacToWinError(f"Refusing to extract unsafe path from archive: {name}")
-        if member.islnk():
-            raise MacToWinError(f"Refusing hard link in archive: {name}")
+        if member.islnk() and (member.linkname.startswith("/") or ".." in Path(member.linkname).parts):
+            raise MacToWinError(f"Refusing hard link out of the archive: {name}")
     try:
         tf.extractall(dest, filter="data")  # type: ignore[call-arg]
     except TypeError:  # Python < 3.12
