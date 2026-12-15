@@ -40,11 +40,63 @@ $ mactowin convert "Some Game.dmg"
 | **Java** (jpackage, appbundler, Apple's JavaApplicationStub, libGDX packr, plain jars) | Copies the jars and bundles a Windows JRE (Eclipse Temurin, or Azul Zulu FX for JavaFX apps) plus a native launcher `.exe`. Drops macOS-only JVM flags. Swaps LWJGL/JavaFX `natives-macos` jars for their Windows versions from Maven Central | ✅ tested end-to-end |
 | **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
 | Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS, so the app has to be rebuilt from source (the report says how) | ℹ️ analysis only |
-| Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | Detected and explained, with the alternatives listed | ℹ️ analysis only |
+| Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | The binary can't be converted. **With the Swift source, `mactowin port` builds a native Windows app** (see below) | 🛠️ source port |
 
 "Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
 resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
 Electron app with a real macOS `better-sqlite3` binary comes out running SQLite on Windows.
+
+## Native Swift apps: port the source with `mactowin port`
+
+A compiled Swift/SwiftUI app can't be turned into a Windows program, because the binary
+contains macOS machine code linked against Apple's frameworks. But **Swift itself compiles
+for Windows**. What Windows lacks is Apple's frameworks. If you have the app's **source code**
+(your own app, or an open-source one), `mactowin port` builds it as a native Windows app:
+
+```bash
+mactowin port ./MyMacApp --build                     # Xcode project folder
+mactowin port https://github.com/someone/app --build  # or a git URL
+```
+
+How it works:
+
+1. It finds the app target (the `@main … : App` type), skips tests, extensions and Xcode
+   previews, and picks up Swift Package dependencies from the `.xcodeproj`.
+2. It rewrites only the Apple framework imports (`SwiftUI`, `AppKit`, `Combine`, `os`,
+   `UniformTypeIdentifiers`) to point at mactowin's **compatibility runtime**. The app's own
+   code is otherwise untouched.
+3. The runtime implements those APIs on top of
+   [SwiftCrossUI](https://github.com/moreSwift/swift-cross-ui) (MIT). It renders with
+   **native WinUI 3 controls on Windows** (GTK on Linux). On top of SwiftCrossUI it adds:
+   - `@StateObject` and `@EnvironmentObject`
+   - tag-based `Picker`, `List`, `Form`/`Section`
+   - `Label`, `Stepper`, `Link`
+   - `.toolbar`, alerts with actions
+   - the `Settings` scene and `CommandGroup`s
+   - `.id()`, two-value `onChange`
+   - button roles and styles
+   - SF Symbol look-alike icons
+   - clipboard, URL opening, `Logger` and more, implemented with Win32 APIs
+4. It builds with the Swift toolchain and collects the `.exe` with the Swift runtime DLLs.
+
+If some code can't be ported automatically, typically custom AppKit views (`NSTextView`
+subclasses, `NSViewRepresentable`) or macOS system services, the report says exactly which
+files and APIs need hand-porting and what to replace them with:
+
+```text
+  Build FAILED   : 133 error(s) in 10 of 19 files (9 files compiled as-is)
+  Needs manual porting (Apple-only APIs with no automatic Windows mapping):
+    Medio/CustomTextView.swift
+        - AppKit text engine: rewrite with SwiftUI TextEditor/TextField (or a native Windows RichEdit control)
+    Medio/AppearanceManager.swift
+        - macOS system services: use Windows equivalents (registry/AppData for preferences, ...)
+```
+
+Requirements: the [Swift toolchain for Windows](https://www.swift.org/install/windows/)
+(`winget install Swift.Toolchain`) with the Visual Studio C++ build tools. The bundled sample
+(`tests/swift_fixtures/MacNotes`) is a typical macOS SwiftUI notes app. It ports with zero
+source changes, and the `Swift port (Windows)` workflow builds it into a Windows `.exe` on
+every change.
 
 ## Install
 
@@ -74,6 +126,9 @@ mactowin convert MyApp.dmg
 mactowin convert MyApp.app -o dist --arch arm64        # Windows on ARM
 mactowin convert MyApp.zip --installer                 # also build setup.exe (Inno Setup)
 mactowin convert MyApp.app --verify                    # launch the result briefly as a smoke test
+
+# Port a SwiftUI app's source code to a native Windows app (needs the Swift toolchain)
+mactowin port ./MySwiftUIApp --build
 
 # Other commands
 mactowin frameworks       # supported frameworks and methods

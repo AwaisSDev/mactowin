@@ -115,3 +115,68 @@ def test_build_and_run_ported_app(tmp_path):
         pytest.fail(f"app exited early with {proc.returncode}: {out[-800:]}")
     except subprocess.TimeoutExpired:
         proc.kill()
+
+
+PBXPROJ = """// !$*UTF8*$!
+{
+	objects = {
+		AAAAAAAAAAAAAAAAAAAAAAA1 /* XCRemoteSwiftPackageReference "Differ" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/tonyarnold/Differ";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.4.6;
+			};
+		};
+		AAAAAAAAAAAAAAAAAAAAAAA2 /* XCRemoteSwiftPackageReference "swift-collections" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-collections.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.1.0;
+			};
+		};
+		AAAAAAAAAAAAAAAAAAAAAAA3 /* Differ */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAAAAAAAAAAAAAAAAAAAAAA1 /* XCRemoteSwiftPackageReference "Differ" */;
+			productName = Differ;
+		};
+		AAAAAAAAAAAAAAAAAAAAAAA4 /* OrderedCollections */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAAAAAAAAAAAAAAAAAAAAAA2 /* XCRemoteSwiftPackageReference "swift-collections" */;
+			productName = OrderedCollections;
+		};
+	};
+}
+"""
+
+
+def test_xcode_package_dependencies(tmp_path):
+    from mactowin.swiftport import package_swift, xcode_package_dependencies
+
+    proj = tmp_path / "App.xcodeproj"
+    proj.mkdir()
+    (proj / "project.pbxproj").write_text(PBXPROJ)
+    deps = {d.identity: d for d in xcode_package_dependencies(tmp_path)}
+    assert deps["Differ"].requirement == 'from: "1.4.6"' and deps["Differ"].products == ["Differ"]
+    assert deps["swift-collections"].requirement == 'exact: "1.1.0"'
+    manifest = package_swift("App", ["MacToWinSwiftUI"], list(deps.values()))
+    assert '.package(url: "https://github.com/tonyarnold/Differ", from: "1.4.6")' in manifest
+    assert '.product(name: "OrderedCollections", package: "swift-collections")' in manifest
+
+
+def test_classify_errors_and_foundation_fixes():
+    from mactowin.swiftport import classify_errors, transform_source
+
+    errs = ["App/Editor.swift:3: cannot find type 'NSTextView' in scope",
+            "App/Prefs.swift:9: cannot find 'CFPreferencesCopyAppValue' in scope",
+            "App/Line.swift:19: '#selector' can only be used with the Objective-C runtime",
+            "App/Model.swift:4: some ordinary error"]
+    m = classify_errors(errs)
+    assert "AppKit text engine" in m["App/Editor.swift"]
+    assert "macOS system services" in m["App/Prefs.swift"]
+    assert "Objective-C runtime" in m["App/Line.swift"]
+    assert "App/Model.swift" not in m
+    out = transform_source("import Foundation\nfinal class U: ObservableObject {\n"
+                           "  func f() { URLSession.shared.dataTask(with: URL(string: \"x\")!) }\n}\n")
+    assert "import MacToWinCombine" in out and "import FoundationNetworking" in out
