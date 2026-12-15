@@ -101,7 +101,8 @@ def url_exists(url: str) -> bool:
 
 
 def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = None,
-             sha512: Optional[str] = None, subdir: str = "downloads") -> Path:
+             sha512: Optional[str] = None, subdir: str = "downloads",
+             headers: Optional[Dict[str, str]] = None) -> Path:
     """Download to the cache (once) and verify the checksum if one is known."""
     filename = filename or url.rsplit("/", 1)[-1].split("?")[0]
     dest_dir = cache_dir() / subdir
@@ -115,7 +116,7 @@ def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = N
     Log.info(f"Downloading {url}")
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
-        with _open(url, timeout=120) as r, open(tmp, "wb") as out:
+        with _open(url, headers=headers, timeout=120) as r, open(tmp, "wb") as out:
             total = int(r.headers.get("Content-Length") or 0)
             done = 0
             last_print = 0.0

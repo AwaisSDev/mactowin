@@ -1207,6 +1207,12 @@ def _uname(L):
     L.ret(0)
 
 
+@libc("pathconf", "fpathconf")
+def _pathconf(L):
+    # _PC_LINK_MAX 1, _PC_MAX_CANON 2, _PC_MAX_INPUT 3, _PC_NAME_MAX 4, _PC_PATH_MAX 5, _PC_PIPE_BUF 6
+    L.ret({1: 32767, 2: 1024, 3: 1024, 4: 255, 5: 1024, 6: 512}.get(L.iarg(1), 0))
+
+
 @libc("getloadavg")
 def _getloadavg(L):
     n = L.iarg(1)

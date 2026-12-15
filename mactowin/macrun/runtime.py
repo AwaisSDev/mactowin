@@ -53,7 +53,7 @@ class Machine:
 
     def __init__(self, exe: Path, argv: List[str], env: Optional[Dict[str, str]] = None,
                  search_paths: Optional[List[Path]] = None, path_map: Optional[Dict[str, str]] = None,
-                 trace: bool = False):
+                 trace: bool = False, homebrew=None):
         if Uc is None:
             raise MacToWinError("mactowin run needs the Unicorn CPU emulator: pip install unicorn")
         self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
@@ -67,6 +67,7 @@ class Machine:
         self.env = dict(env if env is not None else os.environ)
         self.search_paths = [Path(p) for p in (search_paths or [])]
         self.path_map = dict(path_map or {})
+        self.homebrew = homebrew          # homebrew.Homebrew: finds (and fetches) libraries
         self.images: List[MachOImage] = []
         self.slides: Dict[int, int] = {}
         self.exported: Dict[str, int] = {}
@@ -298,6 +299,8 @@ class Machine:
         mapped = self.map_path(install_name)
         if mapped != install_name and Path(mapped).is_file():
             return Path(mapped)
+        if self.homebrew is not None:
+            return self.homebrew.library(install_name)
         return None
 
     def load(self) -> MachOImage:
@@ -310,11 +313,15 @@ class Machine:
         next_base = DYLIB_BASE
         while queue:
             name = queue.pop(0)
-            if name.startswith(("/usr/lib/", "/System/")):
-                continue
             if Path(name).name in loaded:
                 continue
-            path = self._find_dylib(name)
+            if name.startswith(("/usr/lib/", "/System/")):
+                # libSystem is answered by Python; other system libraries may have a Homebrew build.
+                path = self.homebrew.library(name) if self.homebrew is not None else None
+                if path is None:
+                    continue
+            else:
+                path = self._find_dylib(name)
             if not path:
                 raise MacToWinError(f"Needs library {name}, which was not found (use --lib-path)")
             loaded.add(Path(name).name)
@@ -323,6 +330,9 @@ class Machine:
             img = self.load_image(path, slide)
             next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
             queue += img.dylibs
+        if self.homebrew is not None:
+            for mac, host in self.homebrew.path_map().items():
+                self.path_map.setdefault(mac, host)
         for img in self.images:
             self._fixup(img)
         for key, img in enumerate(self.images):
@@ -369,6 +379,8 @@ class Machine:
         sym = imp.symbol
         if sym in self.exported:
             return self.exported[sym]
+        if "$" in sym and sym.split("$", 1)[0] in self.exported:
+            return self.exported[sym.split("$", 1)[0]]   # e.g. _initscr$NCURSES60 -> _initscr
         data = self.libc.data_symbol(sym)
         if data is not None:
             return data
