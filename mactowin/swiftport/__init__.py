@@ -40,7 +40,14 @@ SHIM_MODULES = {
     "os": "MacToWinOS",
     "OSLog": "MacToWinOS",
     "UniformTypeIdentifiers": "MacToWinUniformTypeIdentifiers",
+    "Sparkle": "MacToWinSparkle",
+    "AVFoundation": "MacToWinAVFoundation",
+    "UserNotifications": "MacToWinUserNotifications",
 }
+
+# Swift packages that only exist for Apple platforms: dropped from the Windows build,
+# their modules are provided by the runtime (see SHIM_MODULES).
+MAC_ONLY_PACKAGES = {"sparkle"}
 SHIMMED = set(SHIM_MODULES)
 NATIVE = {"Foundation", "Dispatch", "Swift", "Observation", "FoundationEssentials", "FoundationNetworking",
           "RegexBuilder", "Synchronization", "_Concurrency", "XCTest", "Testing"}
@@ -56,7 +63,7 @@ UNSUPPORTED_HINTS = {
     "StoreKit": "App Store purchases only exist on Apple platforms",
     "WidgetKit": "macOS widgets have no Windows equivalent",
     "WebKit": "use SwiftCrossUI's WebView instead of WKWebView",
-    "AVFoundation": "media playback/capture needs a Windows media API",
+    "AVFoundation": "only AVAudioPlayer is provided; video/capture need a Windows media API",
     "AVKit": "media playback UI needs a Windows media API",
     "Carbon": "legacy macOS API",
     "IOKit": "macOS driver/hardware API",
@@ -163,6 +170,8 @@ def xcode_package_dependencies(src: Path) -> List[PackageDependency]:
                 if name not in dep.products:
                     dep.products.append(name)
         for dep in refs.values():
+            if dep.identity.lower() in MAC_ONLY_PACKAGES:
+                continue
             key = dep.url or dep.path
             if key in deps:
                 deps[key].products = sorted(set(deps[key].products) | set(dep.products))
@@ -367,8 +376,80 @@ def _inject_after_imports(text: str, lines: List[str]) -> str:
     return text[:end] + block + text[end:]
 
 
+def _split_args(args: str) -> List[str]:
+    """Split a call's argument list on top-level commas (string/bracket aware)."""
+    parts, depth, cur, i = [], 0, [], 0
+    while i < len(args):
+        c = args[i]
+        if c == '"':
+            j = i + 1
+            while j < len(args) and args[j] != '"':
+                j += 2 if args[j] == "\\" else 1
+            cur.append(args[i:j + 1])
+            i = j + 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        if c == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    if "".join(cur).strip():
+        parts.append("".join(cur))
+    return parts
+
+
+def _skip_parens(text: str, i: int) -> int:
+    """text[i] == '(' -> index after the matching ')'."""
+    depth = 0
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return len(text)
+
+
+def rewrite_textfield_callbacks(text: str) -> str:
+    """TextField(..., onEditingChanged: f, onCommit: g) -> TextField(...).onSubmit(perform: g)."""
+    out, pos = [], 0
+    for m in re.finditer(r"\b(TextField|SecureField)\(", text):
+        if m.start() < pos:
+            continue
+        open_i = m.end() - 1
+        close_i = _skip_parens(text, open_i)
+        args = _split_args(text[open_i + 1:close_i - 1])
+        commit = [a for a in args if a.strip().startswith("onCommit:")]
+        if not commit and not any(a.strip().startswith("onEditingChanged:") for a in args):
+            continue
+        kept = [a for a in args if not a.strip().startswith(("onCommit:", "onEditingChanged:"))]
+        call = f"{m.group(1)}({','.join(kept).strip()})"
+        if commit:
+            call += f".onSubmit(perform: {commit[0].split(':', 1)[1].strip()})"
+        out.append(text[pos:m.start()])
+        out.append(call)
+        pos = close_i
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def transform_source(text: str) -> str:
     text = strip_previews(text)
+    text = rewrite_textfield_callbacks(text)
+    # SwiftUI's TextField is generic over its label; custom TextFieldStyles spell TextField<Self._Label>.
+    text = re.sub(r"\bTextField<\s*(?:Self\.)?_Label\s*>", "TextField", text)
     imports = {m.group("mod") for m in _IMPORT_LINE.finditer(text)}
     text = rewrite_imports(text)
     extra = []
@@ -396,25 +477,46 @@ def _scui_dependency() -> str:
     return f'.package(url: "{SCUI_URL}", exact: "{SCUI_VERSION}")'
 
 
-def package_swift(app_target: str, modules: List[str], packages: Optional[List[PackageDependency]] = None) -> str:
+def host_backend() -> str:
+    """SwiftCrossUI backend for the machine doing the build."""
+    if os.name == "nt":
+        return "WinUIBackend"
+    if sys.platform == "darwin":
+        return "AppKitBackend"
+    return "GtkBackend"
+
+
+def package_swift(app_target: str, modules: List[str], packages: Optional[List[PackageDependency]] = None,
+                  backend: Optional[str] = None) -> str:
     packages = packages or []
+    backend = backend or host_backend()
     deps = {
         "MacToWinSupport": ['.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
-        "MacToWinSwiftUI": ['"MacToWinSupport"', '.product(name: "SwiftCrossUI", package: "swift-cross-ui")',
+        "MacToWinSwiftUI": ['"MacToWinSupport"', '"MacToWinFoundation"', '.product(name: "SwiftCrossUI", package: "swift-cross-ui")',
                     '.product(name: "ImageFormats", package: "swift-image-formats")',
                     '.product(name: "DefaultBackend", package: "swift-cross-ui")',
-                    '.product(name: "GtkBackend", package: "swift-cross-ui", condition: .when(platforms: [.linux]))',
-                    '.product(name: "WinUIBackend", package: "swift-cross-ui", condition: .when(platforms: [.windows]))'],
-        "MacToWinCombine": ['.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
-        "MacToWinAppKit": ['"MacToWinSupport"', '"MacToWinSwiftUI"'],
+                    f'.product(name: "{backend}", package: "swift-cross-ui")'],
+        "MacToWinFoundation": [],
+        "MacToWinCombine": ['"MacToWinFoundation"', '.product(name: "SwiftCrossUI", package: "swift-cross-ui")'],
+        "MacToWinAppKit": ['"MacToWinSwiftUI"'],
         "MacToWinOS": [],
         "MacToWinUniformTypeIdentifiers": [],
+        "MacToWinSparkle": [],
+        "MacToWinAVFoundation": ['"MacToWinSupport"'],
+        "MacToWinUserNotifications": ['"MacToWinSupport"'],
+    }
+    links = {
+        "MacToWinSwiftUI": ['.linkedLibrary("user32", .when(platforms: [.windows]))'],
+        "MacToWinSupport": ['.linkedLibrary("shell32", .when(platforms: [.windows]))',
+                            '.linkedLibrary("user32", .when(platforms: [.windows]))',
+                            '.linkedLibrary("winmm", .when(platforms: [.windows]))'],
     }
     targets = []
     for m in modules:
         d = ", ".join(deps.get(m, []))
+        ls = ", ".join(links.get(m, []))
         targets.append(f'        .target(name: "{m}", dependencies: [{d}], path: "Runtime/{m}", '
-                       f'swiftSettings: [.unsafeFlags(["-suppress-warnings"])]),')
+                       f'swiftSettings: [.unsafeFlags(["-suppress-warnings"])], linkerSettings: [{ls}]),')
     app_deps = ", ".join([f'"{m}"' for m in modules if m != "MacToWinSupport"] +
                          [f'.product(name: "{prod}", package: "{p.identity}")' for p in packages for prod in p.products])
     extra_pkgs = "".join(f"\n        {p.swiftpm()}," for p in packages)
@@ -489,6 +591,9 @@ _ERR_RE = re.compile(r"^(?P<file>(?:[A-Za-z]:)?[^:\n]+\.swift):(?P<line>\d+):(?P
 
 
 def build_package(pkg: Path, release: bool = True) -> tuple:
+    env = dict(os.environ)
+    # Only build the backend for this OS (Swift Build would otherwise compile GTK on Windows).
+    env.setdefault("SCUI_DEFAULT_BACKEND", host_backend())
     swift = find_swift()
     if not swift:
         raise MacToWinError("The Swift toolchain was not found. Install it from https://www.swift.org/install/ "
@@ -496,7 +601,7 @@ def build_package(pkg: Path, release: bool = True) -> tuple:
     cmd = [swift, "build", "-c", "release" if release else "debug"]
     Log.info("Building with Swift (the first build downloads and compiles SwiftCrossUI; this takes a while) ...")
     proc = subprocess.run(cmd, cwd=pkg, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          encoding="utf-8", errors="replace")
+                          encoding="utf-8", errors="replace", env=env)
     out = re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout)
     errors = []
     seen = set()
