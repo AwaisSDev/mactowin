@@ -551,7 +551,7 @@ def generate_package(proj: SwiftProject, out: Path) -> Path:
     if pkg.exists():
         # keep the build cache (.build) so re-porting does not recompile dependencies
         for item in pkg.iterdir():
-            if item.name != ".build":
+            if item.name not in (".build",):
                 shutil.rmtree(item) if item.is_dir() else item.unlink()
     src_out = pkg / "Sources" / target
     src_out.mkdir(parents=True)
@@ -571,6 +571,61 @@ def generate_package(proj: SwiftProject, out: Path) -> Path:
                      for p in proj.packages],
     }, indent=2), "utf-8")
     return pkg
+
+
+# --------------------------------------------------------------------------- assets
+
+def _best_png(folder: Path) -> Optional[Path]:
+    """The largest PNG described by an .imageset/.appiconset Contents.json (or present in it)."""
+    pngs = [p for p in folder.glob("*.png")] + [p for p in folder.glob("*.PNG")]
+    if not pngs:
+        return None
+    from ..icons import png_size
+
+    def size(p: Path) -> int:
+        try:
+            w, h = png_size(p.read_bytes()[:32])
+            return w * h
+        except Exception:  # noqa: BLE001
+            return 0
+
+    return max(pngs, key=size)
+
+
+def export_assets(proj: SwiftProject, dest: Path) -> Dict[str, Path]:
+    """Copy image sets from asset catalogs to dest/<name>.png; returns {"AppIcon": path} too."""
+    out: Dict[str, Path] = {}
+    for catalog in proj.resources:
+        for imageset in catalog.rglob("*.imageset"):
+            png = _best_png(imageset)
+            if png:
+                dest.mkdir(parents=True, exist_ok=True)
+                target = dest / f"{imageset.stem}.png"
+                shutil.copy2(png, target)
+                out[imageset.stem] = target
+        for iconset in catalog.rglob("*.appiconset"):
+            png = _best_png(iconset)
+            if png and "AppIcon" not in out:
+                out["AppIcon"] = png
+    return out
+
+
+def brand_exe(exe: Path, proj: SwiftProject, icon_png: Optional[Path]) -> None:
+    """Give the Windows .exe the app's icon and version information."""
+    from .. import icons, pe
+
+    entries = None
+    if icon_png:
+        try:
+            entries = icons.png_to_ico_entries(icon_png)
+        except Exception as e:  # noqa: BLE001
+            Log.warn(f"App icon not converted: {e}")
+    version = {"product_name": proj.name, "file_description": proj.name, "version": "1.0.0",
+               "original_filename": exe.name}
+    try:
+        pe.edit_executable(exe, icon_entries=entries, version=version)
+    except Exception as e:  # noqa: BLE001
+        Log.warn(f"Could not brand {exe.name}: {e}")
 
 
 # --------------------------------------------------------------------------- building
@@ -667,6 +722,7 @@ def port(src: Path, out_root: Path, *, build: bool = False, name: Optional[str] 
     for mod, locs in sorted(proj.unsupported.items()):
         hint = UNSUPPORTED_HINTS.get(mod, "no Windows implementation in mactowin's runtime yet")
         res.warnings.append(f"import {mod} ({len(locs)}x, e.g. {locs[0]}): {hint}")
+    assets = export_assets(proj, pkg / "Assets")
     if build:
         ok, errors, log = build_package(pkg)
         (pkg / "build.log").write_text(log, "utf-8")
@@ -679,6 +735,10 @@ def port(src: Path, out_root: Path, *, build: bool = False, name: Optional[str] 
             suffix = "win-x64" if os.name == "nt" else f"{sys.platform}-build"
             res.dist_dir = out_root / f"{windows_safe_name(proj.name)}-{suffix}"
             res.exe = collect_dist(pkg, target, res.dist_dir)
+            if (pkg / "Assets").is_dir():
+                shutil.copytree(pkg / "Assets", res.dist_dir / "Assets", dirs_exist_ok=True)
+            if os.name == "nt":
+                brand_exe(res.exe, proj, assets.get("AppIcon"))
     return res
 
 
