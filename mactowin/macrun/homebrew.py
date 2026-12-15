@@ -154,7 +154,7 @@ def fetch_keg(formula: str) -> Path:
 def resolve_formula(spec: str) -> Path:
     """'jq' or 'brew:jq' or 'jq/jq' (formula/binary) -> the executable inside its keg."""
     spec = spec[5:] if spec.startswith("brew:") else spec
-    formula, _, binary = spec.partition("/")
+    formula, _, binary = spec.replace("\\", "/").partition("/")  # Path() on Windows turns / into \
     keg = Homebrew().keg(formula)
     if keg is None:
         raise MacToWinError(f"Could not get Homebrew formula {formula}")

@@ -482,6 +482,9 @@ class Machine:
             raise MacToWinError(f"CPU error {e} at pc={pc:#x} ({self.describe(pc)})") from None
         finally:
             self.libc.flush_all()
+            from .terminal import restore_terminal
+
+            restore_terminal(self.libc)
         return self.exit_code if self.exit_code is not None else 0
 
     def _push_string(self, s: str) -> int:

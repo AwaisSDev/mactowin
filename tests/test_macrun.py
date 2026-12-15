@@ -163,3 +163,12 @@ def test_homebrew_rust_multithreaded():
     r = run_mac("brew:tokei", str(ROOT / "mactowin" / "macrun"))
     assert r.returncode == 0, r.stderr
     assert b"Python" in r.stdout and b"Total" in r.stdout
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_ncurses_program():
+    # sl links Apple's /usr/lib/libncurses, which is replaced by Homebrew's ncurses
+    r = run_mac("brew:sl", env={"TERM": "xterm-256color", "COLUMNS": "80", "LINES": "24"}, stdin=b"")
+    assert r.returncode == 0, r.stderr
+    assert b"\x1b[?1049h" in r.stdout and b"(@@)" in r.stdout

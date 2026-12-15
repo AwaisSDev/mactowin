@@ -63,6 +63,8 @@ jobs:
           Check "bc" $out "3.1415926532"
           $out = (python -m mactowin run brew:ripgrep/rg -c "def preempt" mactowin/macrun) -join ""
           Check "ripgrep (Rust + pcre2)" $out "threads.py:1"
+          $out = (python -m mactowin run brew:sl) -join "`n"
+          Check "sl (full-screen ncurses)" $out "(@@)"
           "hello from windows" | Set-Content -NoNewline in.txt
           python -m mactowin run brew:xz -k -9 in.txt
           python -m mactowin run brew:xz -d -c in.txt.xz > roundtrip.txt
