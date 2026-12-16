@@ -364,8 +364,9 @@ class Win32Backend(Backend):
 
         user32.SendMessageW(v.native, CB_RESETCONTENT, 0, 0)
         for t in appkit.popup_titles(self.R, v):
-            user32.SendMessageW(v.native, CB_ADDSTRING, 0, ctypes.c_wchar_p(t))
-        user32.SendMessageW(v.native, CB_SETCURSEL, v.selected if v.selected >= 0 else -1, 0)
+            buf = ctypes.create_unicode_buffer(t)       # LPARAM is an integer: pass the string's address
+            user32.SendMessageW(v.native, CB_ADDSTRING, 0, ctypes.addressof(buf))
+        user32.SendMessageW(v.native, CB_SETCURSEL, v.selected if v.selected >= 0 else 0xFFFFFFFFFFFFFFFF, 0)
 
     def update_view(self, w, v, layout=False) -> None:
         from .. import appkit
