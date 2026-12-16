@@ -145,6 +145,30 @@ mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.
 mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
 ```
 
+### Compiled AppKit apps
+
+Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
+Objective-C runtime for Apple's arm64 ABI and a growing part of Foundation and AppKit (windows,
+views, buttons, text fields, menus, alerts, timers, user defaults, custom drawing). Windows and
+controls become real Win32 windows and controls. A custom view's `drawRect:` runs the app's own
+code and paints with GDI.
+
+![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
+
+*`Counter.app`, an arm64 macOS AppKit binary (window, label, buttons with target/action, a custom
+`NSView`), running on the Windows desktop of a GitHub runner after three clicks. The
+`macOS programs on Windows` workflow clicks it and checks the screenshot on every change.
+Download: release `macrun-preview`.*
+
+```bash
+mactowin run MyApp.app            # opens its windows
+mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
+```
+
+This is an early milestone, not full AppKit. Apps that load their UI from nib or storyboard files,
+or that use Auto Layout, table and outline views, Core Animation, Metal, Swift or SwiftUI, do not
+run yet.
+
 `mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
 

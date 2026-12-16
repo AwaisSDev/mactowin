@@ -284,3 +284,46 @@ the Darwin ABI details listed above.
 
 `fork`, sockets, C++ programs that need Apple's `libc++` (Homebrew's comes only with the whole LLVM bottle), and
 exception unwinding (a Rust panic aborts instead of unwinding).
+
+
+## 8. Part 4: compiled AppKit apps
+
+Running an arbitrary Mac GUI app means rebuilding macOS's userspace on Windows:
+
+| Layer | Needed for | Status in mactowin |
+|---|---|---|
+| CPU and loader | any binary | ✅ arm64 Mach-O, dyld fixups, `dlopen` (x86-64 binaries: not yet) |
+| libSystem | any binary | ✅ musl plus the Python layer: files, threads, processes, kqueue, terminals |
+| Objective-C runtime | every Cocoa app | ✅ Apple arm64 ABI: classes, categories, `objc_msgSend` tail calls, ARC, blocks |
+| Foundation | every Cocoa app | 🟡 strings, numbers, collections, notifications, timers, bundles, defaults |
+| AppKit | GUI apps | 🟡 windows, views, controls, drawing, menus, alerts → native Win32 |
+| nib/storyboard loading | most Xcode-made apps | ❌ next: NSKeyedUnarchiver plus the object graph |
+| libc++ and Swift runtime | C++ and Swift apps | ❌ |
+| Core Graphics, Core Text, Core Animation, Metal | rich drawing, games | ❌ (Metal would need translation to Direct3D or Vulkan) |
+| Core Audio, XPC, launchd, Keychain | services | ❌ |
+
+Reusing existing work is limited by licences. Darling (the macOS compatibility layer for Linux) is
+GPL-3.0, Apple's open-source components are APSL, and GNUstep is LGPL, so none of them can go into
+MIT-licensed mactowin. Cocotron is MIT, but it is an Objective-C codebase for a different runtime ABI.
+mactowin's runtime and frameworks are written from the public API and ABI documentation.
+
+How it works:
+
+- **Classes from both sides.** Compiled classes are read from `__objc_classlist` (class_t,
+  class_ro_t, method lists, ivars). Classes implemented in Python get real `class_t` structures in
+  emulated memory, so compiled code links against `_OBJC_CLASS_$_NSView`, subclasses it, and
+  calls `super`.
+- **`objc_msgSend` is a tail call.** The stub finds the method and, for compiled methods, moves the
+  program counter straight to it with every argument register untouched, exactly like Apple's assembly.
+- **Non-fragile ivars.** If a Python-implemented superclass is larger than the compiler assumed,
+  the subclass's ivar offset variables are slid, as Apple's runtime does.
+- **The GUI backend** turns the AppKit model into Win32: windows (style mask to caption buttons),
+  BUTTON/STATIC/EDIT controls, menus, and child windows for custom views. Their `WM_PAINT` runs
+  the app's `drawRect:` with a GDI painter (`NSRectFill`, `NSBezierPath`, text). Clicks arrive as
+  `WM_COMMAND` and go to target/action or the responder chain. An offscreen Pillow backend renders
+  the same model for tests.
+
+Test app: `tests/data/macrun/appkit/Counter.app`, an ordinary programmatic AppKit app built for
+arm64 macOS with clang and ld64.lld. On `windows-latest` CI it is run, clicked through its real
+Win32 buttons (`BM_CLICK`), screenshotted, and checked: the dots its `drawRect:` paints must match
+the clicks. The same check runs again through the `.exe` made by `mactowin wrap`.
