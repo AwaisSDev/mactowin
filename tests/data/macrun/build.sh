@@ -18,4 +18,13 @@ build suite.c suite_chained -fixup_chains
 build threadtest.c threadtest
 build libctest.c libctest
 build spawntest.c spawntest
+# C++: libc++ headers from tools/macrun-libcxx (run its build.py first)
+CXXB=../../../tools/macrun-libcxx/build
+if [ -d "$CXXB/sysroot" ]; then
+    ${CXX:-clang++-18} -target arm64-apple-macos13 -O1 -std=c++20 -U__APPLE__ -nostdinc -nostdinc++ \
+        -isystem "$CXXB/config" -isystem "$CXXB/llvm-toolchain-18_18.1.8/libcxx/include" -isystem "$CXXB/sysroot/include" \
+        -isystem "$RES/include" -D_GNU_SOURCE -c cxxtest.cpp -o cxxtest.o
+    $LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup -o cxxtest cxxtest.o libSystem.tbd libc++.tbd
+    rm -f cxxtest.o
+fi
 build kqtest.c kqtest

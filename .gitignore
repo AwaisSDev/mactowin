@@ -9,3 +9,4 @@ mactowin-out/
 
 # macrun libc build tree
 tools/macrun-libc/build/
+tools/macrun-libcxx/build/

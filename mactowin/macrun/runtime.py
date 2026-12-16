@@ -36,6 +36,10 @@ TLS_BASE = 0xF2_0000_0000
 TLS_SIZE = 0x10_0000             # 4 KB per thread, 256 threads
 DYLIB_BASE = 0x3_0000_0000
 LIBC_PATH = Path(__file__).resolve().parent / "libc.dylib"
+LIBUNWIND_PATH = LIBC_PATH.parent / "libunwind.dylib"
+LIBCXX_PATH = LIBC_PATH.parent / "libc++.1.dylib"
+# Apple system libraries mactowin ships its own build of
+BUNDLED = {"/usr/lib/libc++.1.dylib": LIBCXX_PATH, "/usr/lib/libc++abi.dylib": LIBCXX_PATH}
 MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
 MMAP_END = 0x80_0000_0000
 
@@ -360,6 +364,8 @@ class Machine:
         # Python layer answers what needs the operating system.
         if LIBC_PATH.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
             self._load_at_next_base(LIBC_PATH)
+            if LIBUNWIND_PATH.is_file():   # real exception unwinding (C++ exceptions, Rust panics)
+                self._load_at_next_base(LIBUNWIND_PATH)
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
         self._load_dependencies([(d, self.exe_path.parent) for d in exe.dylibs])
         if self.homebrew is not None:
@@ -382,7 +388,9 @@ class Machine:
             name, loader_dir = queue.pop(0)
             if name in self.loaded:
                 continue
-            if name.startswith(("/usr/lib/", "/System/")):
+            if name in BUNDLED and BUNDLED[name].is_file():
+                path = BUNDLED[name]
+            elif name.startswith(("/usr/lib/", "/System/")):
                 # libSystem is answered by Python; other system libraries may have a Homebrew build.
                 path = self.homebrew.library(name) if self.homebrew is not None else None
                 if path is None:

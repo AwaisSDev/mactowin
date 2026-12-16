@@ -143,6 +143,14 @@ def test_kqueue(slice_):
 
 
 @needs_unicorn
+def test_cxx_exceptions_and_standard_library():
+    # libc++, libc++abi and libunwind built from LLVM for arm64 macOS: real unwinding
+    r = run_mac(DATA / "cxxtest")
+    assert b"0 failure(s)" in r.stdout, r.stdout.decode() + r.stderr.decode()
+    assert r.returncode == 0
+
+
+@needs_unicorn
 def test_missing_function_is_reported(tmp_path):
     from mactowin.macrun.runtime import Machine
     from mactowin.util import MacToWinError
@@ -289,3 +297,19 @@ def test_homebrew_curl_over_sockets(tmp_path):
         server.shutdown()
     assert r.returncode == 0, r.stderr
     assert r.stdout == b"served by the host|200"
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_cxx_programs(tmp_path):
+    # built by Apple's clang against Apple's libc++ headers: our libc++ must match its ABI
+    r = run_mac("brew:cmake", "--version")
+    assert r.returncode == 0 and b"cmake version" in r.stdout, r.stderr
+    (tmp_path / "build.ninja").write_text("rule cp\n  command = cp $in $out\nbuild out.txt: cp in.txt\n")
+    (tmp_path / "in.txt").write_text("data")
+    e = dict(os.environ, PYTHONPATH=str(ROOT))
+    r = subprocess.run([sys.executable, "-m", "mactowin.macrun", "brew:ninja"], cwd=tmp_path, capture_output=True,
+                       env=e, timeout=600)
+    if os.name != "nt":   # the rule runs /bin/sh, which Windows does not have
+        assert r.returncode == 0, r.stderr
+        assert (tmp_path / "out.txt").read_text() == "data"

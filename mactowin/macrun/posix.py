@@ -1002,6 +1002,12 @@ def _sigmask(L):
     L.ret(0)
 
 
+@libc("sigpending")
+def _sigpending(L):
+    L.m.write(L.arg(0), struct.pack("<I", 0))   # nothing is ever pending
+    L.ret(0)
+
+
 @libc("sigismember")
 def _sigismember(L):
     L.ret(0)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import time
 from pathlib import Path
@@ -522,3 +523,93 @@ def _proc_pidpath(L):
     p = guest_path(Path(L.m.exe_path).resolve())[:L.arg(2) - 1]
     L.m.write(L.arg(1), p + b"\0")
     L.ret(len(p))
+
+
+# ======================================================================= C++ runtime support
+
+@libc("_dyld_find_unwind_sections")
+def _dyld_find_unwind_sections(L):
+    """libunwind asks where the unwind tables of the image containing an address are."""
+    m = L.m
+    addr, info = L.arg(0), L.arg(1)
+    for img in m.images:
+        slide = m.slides[id(img)]
+        if img.base + slide <= addr < img.vm_end + slide:
+            secs = {sect: (a + slide, size) for seg in img.segments for sect, a, size, _o in seg.sections}
+            eh, ui = secs.get("__eh_frame", (0, 0)), secs.get("__unwind_info", (0, 0))
+            m.write(info, struct.pack("<QQQQQ", img.base + slide, eh[0], eh[1], ui[0], ui[1]))
+            return L.ret(1)
+    L.ret(0)
+
+
+@libc("__assert_fail")
+def _assert_fail(L):
+    from .runtime import GuestExit
+
+    L.flush_all()
+    L.err.write(b"Assertion failed: %s (%s: %s: %d)\n" % (L.s(0), L.s(1), L.s(3), L.iarg(2)))
+    raise GuestExit(134)
+
+
+@libc("syscall")
+def _syscall(L):
+    """syscall(n, ...) from code built against musl (Linux numbers); arguments are variadic."""
+    n = L.sarg(0)
+    if n == 178:   # gettid
+        return L.ret(L.m.sched.current.tid)
+    if n == 98:    # futex: let other threads run; callers re-check their condition
+        L.ret(0)
+        L.m.sched.yield_()
+        return
+    if n == 278:   # getrandom(buf, len, flags)
+        buf, size = L.m.u64(L.m.sp), L.m.u64(L.m.sp + 8)
+        L.m.write(buf, os.urandom(size))
+        return L.ret(size)
+    L.set_errno(78)
+    L.ret(-1)
+
+
+@libc("strftime_l")
+def _strftime_l(L):
+    fn = L.m.exported.get("_strftime")
+    L.ret(L.m.call(fn, L.arg(0), L.arg(1), L.arg(2), L.arg(3)) if fn else 0)
+
+
+def _file(L, fp):
+    return L.files.get(fp)
+
+
+@libc("fputwc", "putwc")
+def _fputwc(L):
+    ch = L.iarg(0)
+    f = _file(L, L.arg(1))
+    if f is None or L.write_file(f, chr(ch & 0x1FFFFF).encode("utf-8", "replace")) < 0:
+        return L.ret(0xFFFFFFFF)
+    L.ret(ch)
+
+
+@libc("fgetwc", "getwc")
+def _fgetwc(L):
+    from .libsystem import _read_bytes
+
+    f = _file(L, L.arg(0))
+    if f is None:
+        return L.ret(0xFFFFFFFF)
+    first = _read_bytes(L, f, 1)
+    if not first:
+        return L.ret(0xFFFFFFFF)
+    need = 0 if first[0] < 0x80 else 1 if first[0] < 0xE0 else 2 if first[0] < 0xF0 else 3
+    raw = first + (_read_bytes(L, f, need) if need else b"")
+    L.ret(ord(raw.decode("utf-8", "replace")[0]))
+
+
+@libc("ungetwc")
+def _ungetwc(L):
+    ch = L.iarg(0)
+    f = _file(L, L.arg(1))
+    if f is None or ch == -1:
+        return L.ret(0xFFFFFFFF)
+    for b in reversed(chr(ch).encode("utf-8")):
+        f.unget.append(b)
+    f.eof = False
+    L.ret(ch)

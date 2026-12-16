@@ -69,6 +69,14 @@ jobs:
           Check "bc" $out "3.1415926532"
           $out = (python -m mactowin run brew:ripgrep/rg -c "def preempt" mactowin/macrun) -join ""
           Check "ripgrep (Rust + pcre2)" $out "threads.py:1"
+          $out = (python -m mactowin run brew:cmake --version) -join ""
+          Check "cmake (C++, Apple's libc++ ABI)" $out "cmake version"
+          $out = (python -m mactowin run brew:ninja --version) -join ""
+          Check "ninja (C++)" $out "1."
+          1..20000 | Set-Content nums.txt
+          python -m mactowin run brew:zstd/pzstd -q -f -p 2 nums.txt -o nums.pz
+          $out = (python -m mactowin run brew:zstd -d -q -c nums.pz) -join "`n"
+          Check "pzstd (C++, threads)" $out "19999"
           $out = ("apple`nbanana`ncherry" | python -m mactowin run brew:fzf --filter=an) -join ""
           Check "fzf (Go)" $out "banana"
           $out = ("a:`n  b: [1, 2]`n  c: hi" | python -m mactowin run brew:yq ".a.b | length") -join ""
@@ -109,7 +117,7 @@ jobs:
           Write-Host "ok: wrapped figlet.exe and jq.exe"
 
   rebuild-libc:
-    name: rebuild libc.dylib from musl source
+    name: rebuild libc.dylib and libc++ from source
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +127,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18
       - run: pip install -e ".[dev,run]"
       - run: python tools/macrun-libc/build.py
+      - run: python tools/macrun-libcxx/build.py
       - run: pytest -v tests/test_macrun.py
       - run: tests/data/macrun/build.sh && pytest -v tests/test_macrun.py
 
