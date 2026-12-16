@@ -169,6 +169,28 @@ jobs:
           }
           python tests/check_dots.py shots\counter-exe.png 2
 
+      - name: Run Tally.app (storyboard, nibs, Auto Layout) with mactowin run
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally.png;dump;menu:Quit Tally"
+          cmd /c "python -m mactowin run tests/data/macrun/appkit/Tally.app > tally.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content tally.log
+          if ($code -ne 0) { throw "Tally.app exited with $code" }
+          python tests/check_tally.py tally.log
+          if ($LASTEXITCODE -ne 0) { throw "Tally.app layout check failed" }
+
+      - name: Wrap it as Tally.exe and run that
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m mactowin wrap tests/data/macrun/appkit/Tally.app -o wrapped
+          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally-exe.png;dump;menu:Quit Tally"
+          $p = Start-Process -FilePath wrapped\Tally-win-x64\Tally.exe -PassThru -Wait
+          Get-Content "$env:TEMP\mactowin-Tally.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Tally.exe exited with $($p.ExitCode)" }
+          python tests/check_tally.py "$env:TEMP\mactowin-Tally.log"
+          if ($LASTEXITCODE -ne 0) { throw "Tally.exe layout check failed" }
+
       - name: Publish (release "macrun-preview")
         if: always() && github.ref == 'refs/heads/main'
         env:
@@ -178,6 +200,10 @@ jobs:
           if (Test-Path wrapped\Counter-win-x64\Counter.exe) {
             Compress-Archive -Path wrapped\Counter-win-x64\* -DestinationPath wrapped\Counter-win-x64.zip -Force
             $assets += "wrapped\Counter-win-x64.zip"
+          }
+          if (Test-Path wrapped\Tally-win-x64\Tally.exe) {
+            Compress-Archive -Path wrapped\Tally-win-x64\* -DestinationPath wrapped\Tally-win-x64.zip -Force
+            $assets += "wrapped\Tally-win-x64.zip"
           }
           if ($assets.Count -eq 0) { exit 0 }
           gh release view macrun-preview 2>$null

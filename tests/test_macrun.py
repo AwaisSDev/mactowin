@@ -219,7 +219,9 @@ def test_homebrew_python_interpreter():
 # ---------------------------------------------------------------------------- AppKit apps
 
 COUNTER = DATA / "appkit" / "Counter.app"
+TALLY = DATA / "appkit" / "Tally.app"
 HAVE_PIL = importlib.util.find_spec("PIL") is not None
+HAVE_KIWI = importlib.util.find_spec("kiwisolver") is not None
 
 
 def _orange_dots(png) -> int:
@@ -270,6 +272,67 @@ def test_appkit_app_runs_and_draws(tmp_path, clicks):
     assert b"Counter launched with 4 subviews" in r.stderr      # NSLog with %@ and %ld
     assert shot.exists()
     assert _orange_dots(shot) == clicks                            # drawn by the app's -drawRect:
+
+
+def test_nibarchive_round_trip(tmp_path):
+    """The NIBArchive encoder writes what the parser reads (and what Tally's storyboard uses)."""
+    from mactowin.macrun.nibarchive import NibBuilder, load_nib_file, parse_nibarchive, write_nibarchive
+
+    b = NibBuilder()
+    owner = b.add("NSCustomObject", NSClassName="NSObject")
+    label = b.add("NSTextField", NSFrame="{{20, 20}, {100, 22}}", NSEnabled=True, NSvFlags=268, Big=1 << 40,
+                  Neg=-70000, Ratio=0.5, Nothing=None, Data=b"\x00\xff")
+    data = b.finish(owner, [label], [b.add("NSNibOutletConnector", NSSource=owner, NSDestination=label,
+                                           NSLabel="field")])
+    (tmp_path / "x.nib").write_bytes(data)
+    a = load_nib_file(tmp_path / "x.nib")
+    field = a.objects[label.index]
+    assert field.class_name == "NSTextField"
+    assert a.objects[field.get("NSFrame").index].get("NS.bytes") == b"{{20, 20}, {100, 22}}"
+    assert (field.get("NSEnabled"), field.get("NSvFlags"), field.get("Big"), field.get("Neg")) == (True, 268, 1 << 40, -70000)
+    assert (field.get("Ratio"), field.get("Nothing"), field.get("Data")) == (0.5, None, b"\x00\xff")
+    again = parse_nibarchive(write_nibarchive(a.objects))
+    assert [(o.class_name, o.values) for o in again.objects] == [(o.class_name, o.values) for o in a.objects]
+
+
+def test_storyboard_fixture_is_current(tmp_path):
+    """Tally.app's Main.storyboardc matches what make_storyboard.py writes."""
+    built = TALLY / "Contents" / "Resources" / "Base.lproj" / "Main.storyboardc"
+    subprocess.run([sys.executable, str(DATA / "appkit" / "make_storyboard.py"), str(tmp_path / "sb")], check=True)
+    for f in built.iterdir():
+        assert (tmp_path / "sb" / f.name).read_bytes() == f.read_bytes(), f.name
+
+
+@needs_unicorn
+@pytest.mark.skipif(not (HAVE_PIL and HAVE_KIWI), reason="needs Pillow and kiwisolver")
+def test_storyboard_app_with_auto_layout(tmp_path):
+    """NSApplicationMain -> Main.storyboard: menu bar, app delegate, window controller, the program's
+    ViewController with nib outlets/actions/constraints, then NSStackView, anchors and VFL in code."""
+    shot = tmp_path / "tally.png"
+    script = ";".join(["click:Add item", "select:Newest first", "click:Add item", "menu:Add Item", f"shot:{shot}",
+                       "dump", "menu:Quit Tally"])
+    r = run_mac(TALLY, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    err = r.stderr.decode()
+    assert r.returncode == 0, err
+    assert "view loaded: heading=No items yet" in err             # outlet connected before viewDidLoad
+    assert "Tally launched from its storyboard" in err            # the delegate from MainMenu.nib
+    assert "stand-ins" not in err
+    assert "order: Newest first (1)" in err                       # NSPopUpButton action and selection
+    rows = {line.split("'")[1]: line for line in err.splitlines() if line.startswith(("  label", "  popup", "  button"))}
+    assert "3 items" in rows                                      # button action + nil-targeted menu action
+
+    def frame(text):
+        return tuple(float(n) for n in rows[text].split("(")[1].split(")")[0].split(","))
+    heading, item1, item3, footer = frame("3 items"), frame("Item number 1"), frame("Item number 3"), frame(
+        "Laid out by a storyboard and Auto Layout")
+    button, popup = frame("Add item"), frame("Newest first")
+    assert heading[:2] == (24.0, 20.0)                            # nib constraints: top 20, leading 24
+    assert popup[0] == button[0] + button[2] + 12                 # popup.leading = button.trailing + 12
+    assert popup[1] + popup[3] / 2 == button[1] + button[3] / 2   # centerY aligned
+    assert item3[0] == 24.0 and item3[1] == heading[1] + heading[3] + 56    # anchors; newest first
+    assert item1[1] > item3[1]                                    # stacked vertically, inserted at the top
+    assert footer[0] == 24.0 and footer[1] + footer[3] == 300 - 16          # VFL "V:[footer]-16-|"
+    assert shot.exists()
 
 
 @needs_unicorn

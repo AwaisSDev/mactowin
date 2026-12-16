@@ -7,6 +7,7 @@ LD=${LD:-ld64.lld-18}
 RES=$($CC -print-resource-dir)
 app() {
     name=$1
+    extra=$2
     $CC -target arm64-apple-macos13 -O2 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostdinc -isystem ../sdk \
         -isystem "$RES/include" -c "$name.m" -o "$name.o"
     mkdir -p "$name.app/Contents/MacOS"
@@ -23,8 +24,12 @@ app() {
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>$extra
 </dict></plist>
 PLIST
 }
 app Counter
+app Tally "
+<key>NSMainStoryboardFile</key><string>Main</string>"
+# Tally's storyboard, written with mactowin's own NIBArchive encoder (Interface Builder is macOS-only)
+python3 make_storyboard.py Tally.app/Contents/Resources/Base.lproj/Main.storyboardc

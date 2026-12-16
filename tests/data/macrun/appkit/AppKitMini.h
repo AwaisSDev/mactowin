@@ -139,3 +139,65 @@ extern NSApplication *NSApp;
 - (instancetype)initWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k;
 @property (strong) NSMenu *submenu;
 @end
+
+/* ---- used by Tally (storyboards, view controllers, Auto Layout) ---- */
+int NSApplicationMain(int argc, const char **argv);
+@interface NSDictionary : NSObject
++ (instancetype)dictionaryWithObjects:(const id *)objects forKeys:(const id *)keys count:(NSUInteger)n;
+@end
+@interface NSArray (Literals)
++ (instancetype)arrayWithObjects:(const id *)objects count:(NSUInteger)n;
+@end
+@class NSLayoutConstraint;
+@interface NSLayoutAnchor : NSObject
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintLessThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToAnchor:(NSLayoutAnchor *)anchor constant:(CGFloat)c;
+@end
+@interface NSLayoutXAxisAnchor : NSLayoutAnchor @end
+@interface NSLayoutYAxisAnchor : NSLayoutAnchor @end
+@interface NSLayoutDimension : NSLayoutAnchor
+- (NSLayoutConstraint *)constraintEqualToConstant:(CGFloat)c;
+- (NSLayoutConstraint *)constraintGreaterThanOrEqualToConstant:(CGFloat)c;
+@end
+@interface NSLayoutConstraint : NSObject
++ (void)activateConstraints:(NSArray *)constraints;
++ (NSArray *)constraintsWithVisualFormat:(NSString *)format options:(NSUInteger)opts metrics:(NSDictionary *)metrics
+                                   views:(NSDictionary *)views;
+@property (getter=isActive) BOOL active;
+@property CGFloat constant;
+@end
+@interface NSView (AutoLayout)
+@property BOOL translatesAutoresizingMaskIntoConstraints;
+@property (readonly) NSLayoutXAxisAnchor *leadingAnchor;
+@property (readonly) NSLayoutXAxisAnchor *trailingAnchor;
+@property (readonly) NSLayoutXAxisAnchor *centerXAnchor;
+@property (readonly) NSLayoutYAxisAnchor *topAnchor;
+@property (readonly) NSLayoutYAxisAnchor *bottomAnchor;
+@property (readonly) NSLayoutDimension *widthAnchor;
+@property (readonly) NSLayoutDimension *heightAnchor;
+@end
+#define NSUserInterfaceLayoutOrientationVertical 1
+#define NSLayoutAttributeLeading 5
+@interface NSStackView : NSView
++ (instancetype)stackViewWithViews:(NSArray *)views;
+- (void)addArrangedSubview:(NSView *)view;
+- (void)insertArrangedSubview:(NSView *)view atIndex:(NSInteger)index;
+@property NSInteger orientation;
+@property NSInteger alignment;
+@property CGFloat spacing;
+@property (readonly) NSArray *arrangedSubviews;
+@end
+@interface NSPopUpButton : NSButton
+@property (readonly) NSInteger indexOfSelectedItem;
+@property (readonly) NSString *titleOfSelectedItem;
+@end
+@interface NSViewController : NSResponder
+@property (strong) NSView *view;
+@property (copy) NSString *title;
+- (void)viewDidLoad;
+@end
+@interface NSWindowController : NSResponder
+@property (strong) NSWindow *window;
+@end
