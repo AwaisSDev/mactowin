@@ -173,6 +173,13 @@ app's own code and paints with GDI.
 test app, `Tally.app`, starts from a storyboard and lays out its window with Auto Layout and an
 `NSStackView`. Download both: release `macrun-preview`.*
 
+![A storyboard app with Auto Layout on Windows](docs/images/appkit-tally-on-windows.png)
+
+*`Tally.app` wrapped as `Tally.exe` on a GitHub Windows runner: its window, menu bar, view
+controller and constraints come from its compiled storyboard; the list is an `NSStackView`. The pop-up
+button set "Newest first", so new rows go on top. CI checks that every native control sits where the
+constraint solver put it.*
+
 ```bash
 mactowin run MyApp.app            # opens its windows
 mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
