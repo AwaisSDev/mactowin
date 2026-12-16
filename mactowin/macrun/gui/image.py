@@ -92,6 +92,14 @@ class ImageBackend(Backend):
         self.limit = float(os.environ.get("MACTOWIN_GUI_TIMEOUT", "30"))
         self.snapshot = os.environ.get("MACTOWIN_GUI_SNAPSHOT", "")
 
+    def measure_text(self, text, font):
+        from PIL import Image, ImageDraw
+
+        d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        l, t, r, b = d.multiline_textbbox((0, 0), text or " ", font=_font(font[0] * 1.1, font[1]))
+        lines = (text or " ").count("\n") + 1
+        return float(r), max(float(b), lines * font[0] * 1.25)
+
     # ---------------------------------------------------------------- loop (virtual time)
     def after(self, seconds: float, fn: Callable[[], None]):
         entry = [self.now + max(seconds, 0.0), next(self.counter), fn, True]

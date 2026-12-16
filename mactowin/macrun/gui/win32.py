@@ -72,6 +72,7 @@ _sig(user32.GetWindowTextLengthW, ctypes.c_int, W.HWND)
 _sig(user32.AdjustWindowRectEx, W.BOOL, ctypes.POINTER(W.RECT), W.DWORD, W.BOOL, W.DWORD)
 _sig(user32.GetClientRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
 _sig(user32.GetWindowRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
+_sig(gdi32.GetTextExtentPoint32W, W.BOOL, W.HDC, W.LPCWSTR, ctypes.c_int, ctypes.POINTER(W.SIZE))
 _sig(user32.MapWindowPoints, ctypes.c_int, W.HWND, W.HWND, ctypes.POINTER(W.RECT), W.UINT)
 _sig(user32.PrintWindow, W.BOOL, W.HWND, W.HDC, W.UINT)
 _sig(user32.GetDC, W.HDC, W.HWND)
@@ -605,6 +606,20 @@ class Win32Backend(Backend):
         v.text = text
         if v.native is not None:
             user32.SetWindowTextW(v.native, text)
+
+    def measure_text(self, text, font):
+        hdc = user32.GetDC(None)
+        old = gdi32.SelectObject(hdc, _font(*font))
+        try:
+            w = h = 0
+            for line in (text or " ").split("\n"):
+                sz = W.SIZE()
+                gdi32.GetTextExtentPoint32W(hdc, line or " ", len(line or " "), ctypes.byref(sz))
+                w, h = max(w, sz.cx), h + sz.cy
+            return float(w), float(h)
+        finally:
+            gdi32.SelectObject(hdc, old)
+            user32.ReleaseDC(None, hdc)
 
     def dump(self) -> None:
         """The model's frames, and where each native control really is (client coordinates)."""

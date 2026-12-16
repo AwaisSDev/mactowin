@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 
 def make_backend(R):
@@ -58,6 +58,10 @@ class Backend:
                 if w.visible and layout_window(self.R, w) and w.native is not None and w.content:
                     self.update_view(w, appkit.view(self.R, w.content), layout=True)
         self.after(0.0, run)
+
+    def measure_text(self, text: str, font) -> Optional[Tuple[float, float]]:
+        """(width, height) of text in this backend's font for (size, bold); None: estimate."""
+        return None
 
     def read_text(self, v) -> str:
         return v.text

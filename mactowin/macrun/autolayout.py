@@ -323,15 +323,30 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
             R.send(v.obj, "intrinsicContentSize", float_result=True)
             return R.d(0), R.d(1)
     size = v.font[0]
-    text_w = len(v.text) * size * 0.56
+    measured = None
+    if v.kind in ("button", "checkbox", "label", "field", "popup"):
+        from .appkit import app_state, popup_titles
+
+        backend = app_state(R).backend
+        text = v.text
+        if v.kind == "popup":   # wide enough for its longest item
+            text = max(popup_titles(R, v) + [v.text], key=len)
+        if backend is not None:
+            measured = backend.measure_text(text, v.font)
+    lines = v.text.count("\n") + 1
+    if measured is not None:
+        text_w, text_h = measured
+    else:   # an estimate when no backend can measure
+        text_w = max(len(line) for line in v.text.split("\n")) * size * 0.56
+        text_h = lines * size * 1.25
     if v.kind == "button":
-        return max(text_w + 28, 60.0), 32.0 if size >= 13 else 28.0
+        return max(text_w + 28, 60.0), max(32.0 if size >= 13 else 28.0, text_h + 14)
     if v.kind == "checkbox":
-        return text_w + 22, 18.0
+        return text_w + 22, max(18.0, text_h)
     if v.kind == "label":
-        return text_w + 4, size * 1.25 + 2
+        return text_w + 4, text_h + 2
     if v.kind == "field":
-        return max(text_w + 8, 96.0), size * 1.25 + 8
+        return max(text_w + 8, 96.0), text_h + 8
     if v.kind == "popup":
         return text_w + 36, 25.0
     if v.kind == "slider":
