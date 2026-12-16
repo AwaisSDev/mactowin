@@ -23,7 +23,7 @@ dependencies = []
 
 [project.optional-dependencies]
 icons = ["Pillow>=9"]
-run = ["unicorn>=2.1"]
+run = ["unicorn>=2.1", "Pillow>=9; sys_platform != 'win32'"]   # Pillow: GUI apps without a display
 dev = ["pytest>=7"]
 
 [project.scripts]
@@ -37,7 +37,7 @@ Homepage = "https://github.com/AwaisSDev/mactowin"
 Issues = "https://github.com/AwaisSDev/mactowin/issues"
 
 [tool.setuptools]
-packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun"]
+packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun", "mactowin.macrun.gui"]
 
 [tool.setuptools.package-data]
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",

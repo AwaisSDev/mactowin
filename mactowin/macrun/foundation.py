@@ -1,0 +1,1598 @@
+"""Foundation for emulated macOS programs: NSObject, NSString, collections, notifications,
+timers, bundles, user defaults... implemented in Python on top of objc.Runtime.
+
+Host objects keep their contents in Python (Runtime.state, keyed by the object's address);
+compiled code only ever sees pointers to them, as it would with Apple's (opaque) classes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import time
+from typing import List, Optional
+
+from .libsystem import libc
+from .objc import Runtime, classmethod_, data_provider, host_class, method
+
+# ======================================================================= helpers used everywhere
+
+host_class("__NSStackBlock", "NSObject")
+host_class("__NSMallocBlock", "NSObject")
+host_class("__NSGlobalBlock", "NSObject")
+for _n in ("NSString", "NSNumber", "NSArray", "NSDictionary", "NSSet", "NSProcessInfo", "NSNotification",
+           "NSNotificationCenter", "NSTimer", "NSRunLoop", "NSAutoreleasePool", "NSBundle", "NSUserDefaults",
+           "NSDate", "NSThread", "NSException", "NSError", "NSValue", "NSNull", "NSData", "NSFileManager",
+           "NSURL", "NSCharacterSet", "NSUUID", "NSOperationQueue", "NSLocale", "NSDateFormatter"):
+    host_class(_n, "NSObject")
+host_class("NSMutableString", "NSString")
+host_class("__NSCFConstantString", "NSString")
+host_class("NSMutableArray", "NSArray")
+host_class("NSMutableDictionary", "NSDictionary")
+host_class("NSMutableSet", "NSSet")
+host_class("NSMutableData", "NSData")
+
+
+def py_str(R: Runtime, obj: int) -> str:
+    """The Python text of an NSString (constant, created by Foundation, or anything with -description)."""
+    if not obj:
+        return ""
+    v = R.state.get(obj)
+    if isinstance(v, str):
+        return v
+    c = R.class_of(obj)
+    if c.name == "__NSCFConstantString":
+        m = R.m
+        flags = struct.unpack("<I", m.read(obj + 8, 4))[0]
+        ptr, length = m.u64(obj + 16), m.u64(obj + 24)
+        if flags & 0x10 and not flags & 0x8:   # UTF-16 constant (non-ASCII literal)
+            text = m.read(ptr, 2 * length).decode("utf-16-le", "replace")
+        else:
+            text = m.read(ptr, length).decode("utf-8", "replace")
+        R.state[obj] = text
+        return text
+    if R.is_kind(obj, "NSString") and obj in R.state:
+        return str(R.state[obj])
+    if R.responds(obj, "description"):
+        d = R.send(obj, "description")
+        if d and d != obj:
+            return py_str(R, d)
+    return f"<{c.name}: {obj:#x}>"
+
+
+def new_string(R: Runtime, text: str, cls: str = "NSString") -> int:
+    obj = R.alloc(R.host(cls))
+    R.state[obj] = text
+    return obj
+
+
+def cstring(R: Runtime, text: str) -> int:
+    """A C string kept alive for the program's lifetime (cached per text)."""
+    key = "cstr:" + text
+    addr = R.data_cells.get(key)
+    if addr is None:
+        b = text.encode("utf-8", "surrogateescape") + b"\0"
+        addr = R.m.libc.malloc_(len(b))
+        R.m.write(addr, b)
+        R.data_cells[key] = addr
+    return addr
+
+
+def new_number(R: Runtime, value, kind: str = "q") -> int:
+    obj = R.alloc(R.host("NSNumber"))
+    R.state[obj] = (value, kind)
+    return obj
+
+
+def new_array(R: Runtime, items: List[int], mutable: bool = False) -> int:
+    obj = R.alloc(R.host("NSMutableArray" if mutable else "NSArray"))
+    R.state[obj] = list(items)
+    return obj
+
+
+def py_value(R: Runtime, obj: int):
+    """A Python value for an object, for comparisons and dictionary keys."""
+    if not obj:
+        return None
+    if R.is_kind(obj, "NSString"):
+        return ("s", py_str(R, obj))
+    v = R.state.get(obj)
+    if R.is_kind(obj, "NSNumber"):
+        return ("n", v[0])
+    return ("o", obj)
+
+
+def to_python(R: Runtime, obj: int):
+    """Plain Python data for property lists (NSUserDefaults, descriptions)."""
+    if not obj:
+        return None
+    if R.is_kind(obj, "NSString"):
+        return py_str(R, obj)
+    if R.is_kind(obj, "NSNumber"):
+        return R.state[obj][0]
+    if R.is_kind(obj, "NSArray"):
+        return [to_python(R, o) for o in R.state.get(obj, [])]
+    if R.is_kind(obj, "NSDictionary"):
+        return {str(to_python(R, k)): to_python(R, v) for k, v in R.state.get(obj, {}).values()}
+    return py_str(R, obj)
+
+
+def from_python(R: Runtime, value) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return new_number(R, int(value), "c")
+    if isinstance(value, int):
+        return new_number(R, value, "q")
+    if isinstance(value, float):
+        return new_number(R, value, "d")
+    if isinstance(value, str):
+        return new_string(R, value)
+    if isinstance(value, list):
+        return new_array(R, [from_python(R, v) for v in value])
+    if isinstance(value, dict):
+        d = R.alloc(R.host("NSDictionary"))
+        R.state[d] = {("s", k): (new_string(R, k), from_python(R, v)) for k, v in value.items()}
+        return d
+    return 0
+
+
+_SPEC = re.compile(r"%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+)?)?(hh|h|ll|l|j|z|t|L|q)?([@diouxXeEfFgGaAcspC%])")
+
+
+def ns_format(R: Runtime, fmt: str, va: int) -> str:
+    """Format like +[NSString stringWithFormat:] (adds %@) with Apple-ABI variadic arguments at va."""
+    m = R.m
+    pos = [va]
+
+    def nxt() -> int:
+        v = m.u64(pos[0])
+        pos[0] += 8
+        return v
+
+    def nxt_f() -> float:
+        v = struct.unpack("<d", m.read(pos[0], 8))[0]
+        pos[0] += 8
+        return v
+
+    out: List[str] = []
+    last = 0
+    for mt in _SPEC.finditer(fmt):
+        out.append(fmt[last:mt.start()])
+        last = mt.end()
+        flags, width, prec, length, conv = mt.groups()
+        if conv == "%":
+            out.append("%")
+            continue
+        if width == "*":
+            width = str(struct.unpack("<i", struct.pack("<I", nxt() & 0xFFFFFFFF))[0])
+        if prec == "*":
+            prec = str(struct.unpack("<i", struct.pack("<I", nxt() & 0xFFFFFFFF))[0])
+        flags = (flags or "").replace("'", "")
+        spec = "%" + flags + (width or "") + (("." + prec) if prec is not None else "")
+        if conv == "@":
+            text = py_str(R, nxt())
+            out.append((("%" + flags.replace("0", "") + (width or "") + "s") % text))
+        elif conv in "di":
+            v = nxt()
+            bits = 64 if length in ("l", "ll", "q", "j", "z", "t") else 16 if length == "h" else 8 if length == "hh" \
+                else 32
+            v &= (1 << bits) - 1
+            if v >> (bits - 1):
+                v -= 1 << bits
+            out.append((spec + "d") % v)
+        elif conv in "ouxX":
+            v = nxt()
+            bits = 64 if length in ("l", "ll", "q", "j", "z", "t") else 16 if length == "h" else 8 if length == "hh" \
+                else 32
+            v &= (1 << bits) - 1
+            out.append((spec + ("d" if conv == "u" else conv)) % v)
+        elif conv in "eEfFgGaA":
+            v = nxt_f()
+            out.append(float.hex(v) if conv in "aA" else (spec + conv) % v)
+        elif conv in "cC":
+            out.append(chr(nxt() & 0x1FFFFF))
+        elif conv == "s":
+            p = nxt()
+            s = m.cstr(p).decode("utf-8", "replace") if p else "(null)"
+            out.append(((spec + "s") % s))
+        elif conv == "p":
+            out.append("0x%x" % nxt())
+    out.append(fmt[last:])
+    return "".join(out)
+
+
+# ======================================================================= NSObject
+
+@classmethod_("NSObject", "alloc", "allocWithZone:")
+def _alloc(R, cls, sel):
+    R.ret(R.alloc(R.by_addr[cls]))
+
+
+@classmethod_("NSObject", "new")
+def _new(R, cls, sel):
+    obj = R.send(cls, "alloc")
+    R.ret(R.send(obj, "init"))
+
+
+@classmethod_("NSObject", "class", "self")
+def _class_self(R, cls, sel):
+    R.ret(cls)
+
+
+@classmethod_("NSObject", "superclass")
+def _class_superclass(R, cls, sel):
+    c = R.by_addr[cls]
+    R.ret(c.superclass.addr if c.superclass else 0)
+
+
+@classmethod_("NSObject", "initialize", "load")
+def _initialize(R, cls, sel):
+    pass
+
+
+@classmethod_("NSObject", "instancesRespondToSelector:")
+def _instances_respond(R, cls, sel):
+    R.ret(1 if R.lookup(R.by_addr[cls], R.sel_name(R.x(2))) else 0)
+
+
+@classmethod_("NSObject", "description", "className")
+def _class_description(R, cls, sel):
+    R.ret(new_string(R, R.by_addr[cls].name))
+
+
+@classmethod_("NSObject", "isSubclassOfClass:")
+def _is_subclass(R, cls, sel):
+    k = R.by_addr[cls]
+    while k is not None:
+        if k.addr == R.x(2):
+            return R.ret(1)
+        k = k.superclass
+    R.ret(0)
+
+
+@method("NSObject", "init", "self", "retain", "autorelease", "copy", "mutableCopy", "copyWithZone:")
+def _init(R, obj, sel):
+    R.ret(obj)
+
+
+@method("NSObject", "release", "dealloc")
+def _release(R, obj, sel):
+    pass
+
+
+@method("NSObject", "class")
+def _class(R, obj, sel):
+    R.ret(R.class_of(obj).addr)
+
+
+@method("NSObject", "superclass")
+def _superclass(R, obj, sel):
+    c = R.class_of(obj).superclass
+    R.ret(c.addr if c else 0)
+
+
+@method("NSObject", "isKindOfClass:")
+def _is_kind(R, obj, sel):
+    target = R.x(2)
+    k = R.class_of(obj)
+    while k is not None:
+        if k.addr == target:
+            return R.ret(1)
+        k = k.superclass
+    R.ret(0)
+
+
+@method("NSObject", "isMemberOfClass:")
+def _is_member(R, obj, sel):
+    R.ret(1 if R.class_of(obj).addr == R.x(2) else 0)
+
+
+@method("NSObject", "respondsToSelector:")
+def _responds(R, obj, sel):
+    R.ret(1 if R.responds(obj, R.sel_name(R.x(2))) else 0)
+
+
+@method("NSObject", "conformsToProtocol:")
+def _conforms(R, obj, sel):
+    R.ret(1)
+
+
+@method("NSObject", "isEqual:")
+def _is_equal(R, obj, sel):
+    R.ret(1 if obj == R.x(2) else 0)
+
+
+@method("NSObject", "hash")
+def _hash(R, obj, sel):
+    R.ret(obj >> 4)
+
+
+@method("NSObject", "description", "debugDescription")
+def _description(R, obj, sel):
+    R.ret(new_string(R, f"<{R.class_of(obj).name}: {obj:#x}>"))
+
+
+@method("NSObject", "performSelector:", "performSelector:withObject:", "performSelector:withObject:withObject:")
+def _perform(R, obj, sel):
+    name = R.sel_name(R.x(2))
+    args = [R.x(3), R.x(4)][: sel.count(":") - 1]
+    R.ret(R.send(obj, name, *args))
+
+
+@method("NSObject", "performSelectorOnMainThread:withObject:waitUntilDone:", "performSelector:withObject:afterDelay:")
+def _perform_later(R, obj, sel):
+    name, arg = R.sel_name(R.x(2)), R.x(3)
+    delay = R.d(0) if "afterDelay" in sel else 0.0
+    from .appkit import gui
+
+    if "waitUntilDone" in sel and R.x(4) & 0xFF:
+        R.send(obj, name, *([arg] if name.endswith(":") else []))
+        return
+    gui(R).after(delay, lambda: R.send(obj, name, *([arg] if name.endswith(":") else [])))
+
+
+# ======================================================================= blocks as objects
+
+@method("__NSStackBlock", "copy")
+def _block_copy_msg(R, obj, sel):
+    R.ret(R.m.call(R.m.stub_for("__Block_copy"), obj))
+
+
+@method("__NSMallocBlock", "copy")
+@method("__NSGlobalBlock", "copy")
+def _block_copy_self(R, obj, sel):
+    R.ret(obj)
+
+
+# ======================================================================= NSString
+
+@classmethod_("NSString", "string")
+def _string_empty(R, cls, sel):
+    R.ret(new_string(R, "", R.by_addr[cls].name))
+
+
+@classmethod_("NSString", "stringWithUTF8String:", "stringWithCString:", "stringWithCString:encoding:")
+def _string_utf8(R, cls, sel):
+    p = R.x(2)
+    R.ret(new_string(R, R.m.cstr(p).decode("utf-8", "replace"), R.by_addr[cls].name) if p else 0)
+
+
+@classmethod_("NSString", "stringWithString:")
+def _string_with_string(R, cls, sel):
+    R.ret(new_string(R, py_str(R, R.x(2)), R.by_addr[cls].name))
+
+
+@classmethod_("NSString", "stringWithFormat:")
+def _string_format(R, cls, sel):
+    R.ret(new_string(R, ns_format(R, py_str(R, R.x(2)), R.m.sp), R.by_addr[cls].name))
+
+
+@classmethod_("NSString", "stringWithFormat:arguments:")
+def _string_format_va(R, cls, sel):
+    R.ret(new_string(R, ns_format(R, py_str(R, R.x(2)), R.x(3)), R.by_addr[cls].name))
+
+
+@method("NSString", "init")
+def _string_init(R, obj, sel):
+    R.state.setdefault(obj, "")
+    R.ret(obj)
+
+
+@method("NSString", "initWithUTF8String:", "initWithCString:encoding:")
+def _string_init_utf8(R, obj, sel):
+    R.state[obj] = R.m.cstr(R.x(2)).decode("utf-8", "replace")
+    R.ret(obj)
+
+
+@method("NSString", "initWithString:")
+def _string_init_string(R, obj, sel):
+    R.state[obj] = py_str(R, R.x(2))
+    R.ret(obj)
+
+
+@method("NSString", "initWithFormat:")
+def _string_init_format(R, obj, sel):
+    R.state[obj] = ns_format(R, py_str(R, R.x(2)), R.m.sp)
+    R.ret(obj)
+
+
+@method("NSString", "initWithFormat:arguments:")
+def _string_init_format_va(R, obj, sel):
+    R.state[obj] = ns_format(R, py_str(R, R.x(2)), R.x(3))
+    R.ret(obj)
+
+
+@method("NSString", "initWithBytes:length:encoding:")
+def _string_init_bytes(R, obj, sel):
+    enc = R.x(4)
+    data = R.m.read(R.x(2), R.x(3))
+    R.state[obj] = data.decode("utf-16-le" if enc in (10, 0x94000100) else "utf-8", "replace")
+    R.ret(obj)
+
+
+@method("NSString", "description", "copy", "copyWithZone:", "self")
+def _string_self(R, obj, sel):
+    if R.is_kind(obj, "NSMutableString") and sel != "description":
+        return R.ret(new_string(R, py_str(R, obj)))
+    R.ret(obj)
+
+
+@method("NSString", "mutableCopy")
+def _string_mutable_copy(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj), "NSMutableString"))
+
+
+@method("NSString", "UTF8String", "cString", "fileSystemRepresentation")
+def _string_utf8string(R, obj, sel):
+    R.ret(cstring(R, py_str(R, obj)))
+
+
+@method("NSString", "cStringUsingEncoding:")
+def _string_cstring_enc(R, obj, sel):
+    R.ret(cstring(R, py_str(R, obj)))
+
+
+@method("NSString", "getCString:maxLength:encoding:")
+def _string_get_cstring(R, obj, sel):
+    b = py_str(R, obj).encode()
+    if len(b) + 1 > R.x(3):
+        return R.ret(0)
+    R.m.write(R.x(2), b + b"\0")
+    R.ret(1)
+
+
+@method("NSString", "length")
+def _string_length(R, obj, sel):
+    R.ret(len(py_str(R, obj).encode("utf-16-le")) // 2)
+
+
+@method("NSString", "lengthOfBytesUsingEncoding:")
+def _string_bytes_len(R, obj, sel):
+    R.ret(len(py_str(R, obj).encode()))
+
+
+@method("NSString", "characterAtIndex:")
+def _string_char_at(R, obj, sel):
+    u = py_str(R, obj).encode("utf-16-le")
+    i = R.x(2)
+    R.ret(struct.unpack("<H", u[2 * i: 2 * i + 2])[0] if 2 * i < len(u) else 0)
+
+
+@method("NSString", "isEqualToString:", "isEqual:")
+def _string_equal(R, obj, sel):
+    other = R.x(2)
+    R.ret(1 if other and R.is_kind(other, "NSString") and py_str(R, obj) == py_str(R, other) else 0)
+
+
+@method("NSString", "hash")
+def _string_hash(R, obj, sel):
+    R.ret(hash(py_str(R, obj)) & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSString", "compare:", "caseInsensitiveCompare:", "localizedCompare:", "localizedCaseInsensitiveCompare:")
+def _string_compare(R, obj, sel):
+    a, b = py_str(R, obj), py_str(R, R.x(2))
+    if "aseInsensitive" in sel:
+        a, b = a.lower(), b.lower()
+    R.ret((-1 if a < b else 1 if a > b else 0) & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSString", "stringByAppendingString:")
+def _string_append(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj) + py_str(R, R.x(2))))
+
+
+@method("NSString", "stringByAppendingFormat:")
+def _string_append_format(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj) + ns_format(R, py_str(R, R.x(2)), R.m.sp)))
+
+
+@method("NSString", "stringByAppendingPathComponent:")
+def _string_append_path(R, obj, sel):
+    base, comp = py_str(R, obj), py_str(R, R.x(2))
+    R.ret(new_string(R, (base.rstrip("/") + "/" + comp.lstrip("/")) if base else comp))
+
+
+@method("NSString", "lastPathComponent")
+def _string_last_path(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj).rstrip("/").rsplit("/", 1)[-1]))
+
+
+@method("NSString", "stringByDeletingLastPathComponent")
+def _string_del_last(R, obj, sel):
+    s = py_str(R, obj).rstrip("/")
+    R.ret(new_string(R, s.rsplit("/", 1)[0] if "/" in s else ""))
+
+
+@method("NSString", "pathExtension")
+def _string_ext(R, obj, sel):
+    last = py_str(R, obj).rsplit("/", 1)[-1]
+    R.ret(new_string(R, last.rsplit(".", 1)[1] if "." in last else ""))
+
+
+@method("NSString", "stringByExpandingTildeInPath")
+def _string_tilde(R, obj, sel):
+    s = py_str(R, obj)
+    home = R.m.env.get("HOME", "/Users/user")
+    R.ret(new_string(R, home + s[1:] if s.startswith("~") else s))
+
+
+@method("NSString", "uppercaseString", "lowercaseString", "capitalizedString")
+def _string_case(R, obj, sel):
+    s = py_str(R, obj)
+    R.ret(new_string(R, s.upper() if sel.startswith("upper") else s.lower() if sel.startswith("lower") else s.title()))
+
+
+@method("NSString", "hasPrefix:")
+def _string_prefix(R, obj, sel):
+    R.ret(1 if py_str(R, obj).startswith(py_str(R, R.x(2))) else 0)
+
+
+@method("NSString", "hasSuffix:")
+def _string_suffix(R, obj, sel):
+    R.ret(1 if py_str(R, obj).endswith(py_str(R, R.x(2))) else 0)
+
+
+@method("NSString", "containsString:")
+def _string_contains(R, obj, sel):
+    R.ret(1 if py_str(R, R.x(2)) in py_str(R, obj) else 0)
+
+
+@method("NSString", "substringFromIndex:")
+def _string_sub_from(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj)[R.x(2):]))
+
+
+@method("NSString", "substringToIndex:")
+def _string_sub_to(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj)[:R.x(2)]))
+
+
+@method("NSString", "substringWithRange:")
+def _string_sub_range(R, obj, sel):
+    loc, n = R.x(2), R.x(3)
+    R.ret(new_string(R, py_str(R, obj)[loc:loc + n]))
+
+
+@method("NSString", "stringByReplacingOccurrencesOfString:withString:")
+def _string_replace(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj).replace(py_str(R, R.x(2)), py_str(R, R.x(3)))))
+
+
+@method("NSString", "stringByTrimmingCharactersInSet:")
+def _string_trim(R, obj, sel):
+    R.ret(new_string(R, py_str(R, obj).strip()))
+
+
+@method("NSString", "componentsSeparatedByString:")
+def _string_split(R, obj, sel):
+    R.ret(new_array(R, [new_string(R, p) for p in py_str(R, obj).split(py_str(R, R.x(2)))]))
+
+
+@method("NSString", "intValue", "integerValue", "longLongValue")
+def _string_int(R, obj, sel):
+    m = re.match(r"\s*[-+]?\d+", py_str(R, obj))
+    R.ret(int(m.group()) & 0xFFFFFFFFFFFFFFFF if m else 0)
+
+
+@method("NSString", "doubleValue", "floatValue")
+def _string_double(R, obj, sel):
+    m = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", py_str(R, obj))
+    v = float(m.group()) if m else 0.0
+    if sel == "floatValue":
+        R.m.set_s(0, v)
+    else:
+        R.ret_d(v)
+
+
+@method("NSString", "boolValue")
+def _string_bool(R, obj, sel):
+    R.ret(1 if py_str(R, obj).strip()[:1] in ("Y", "y", "T", "t", "1", "2", "3", "4", "5", "6", "7", "8", "9") else 0)
+
+
+@method("NSMutableString", "appendString:")
+def _mstring_append(R, obj, sel):
+    R.state[obj] = py_str(R, obj) + py_str(R, R.x(2))
+
+
+@method("NSMutableString", "appendFormat:")
+def _mstring_append_format(R, obj, sel):
+    R.state[obj] = py_str(R, obj) + ns_format(R, py_str(R, R.x(2)), R.m.sp)
+
+
+@method("NSMutableString", "setString:")
+def _mstring_set(R, obj, sel):
+    R.state[obj] = py_str(R, R.x(2))
+
+
+# ======================================================================= NSNumber
+
+def _num_ctor(kind: str, getter):
+    def ctor(R, cls, sel):
+        R.ret(new_number(R, getter(R), kind))
+    return ctor
+
+
+for _sel, _kind, _get in (
+        ("numberWithInt:", "i", lambda R: struct.unpack("<i", struct.pack("<I", R.x(2) & 0xFFFFFFFF))[0]),
+        ("numberWithInteger:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
+        ("numberWithLong:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
+        ("numberWithLongLong:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
+        ("numberWithUnsignedInteger:", "Q", lambda R: R.x(2)),
+        ("numberWithUnsignedInt:", "I", lambda R: R.x(2) & 0xFFFFFFFF),
+        ("numberWithBool:", "c", lambda R: R.x(2) & 0xFF),
+        ("numberWithChar:", "c", lambda R: R.x(2) & 0xFF),
+        ("numberWithDouble:", "d", lambda R: R.d(0)),
+        ("numberWithFloat:", "f", lambda R: struct.unpack("<f", struct.pack("<I", R.m.uc.reg_read(
+            __import__("unicorn.arm64_const", fromlist=["x"]).UC_ARM64_REG_S0) & 0xFFFFFFFF))[0])):
+    classmethod_("NSNumber", _sel)(_num_ctor(_kind, _get))
+
+
+@method("NSNumber", "intValue", "integerValue", "longValue", "longLongValue", "unsignedIntegerValue",
+        "unsignedIntValue", "boolValue", "charValue")
+def _num_int(R, obj, sel):
+    v = R.state.get(obj, (0, "q"))[0]
+    R.ret(int(v) & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSNumber", "doubleValue")
+def _num_double(R, obj, sel):
+    R.ret_d(float(R.state.get(obj, (0, "q"))[0]))
+
+
+@method("NSNumber", "floatValue")
+def _num_float(R, obj, sel):
+    R.m.set_s(0, float(R.state.get(obj, (0, "q"))[0]))
+
+
+@method("NSNumber", "description", "stringValue")
+def _num_description(R, obj, sel):
+    v, kind = R.state.get(obj, (0, "q"))
+    R.ret(new_string(R, repr(v) if kind in "df" else str(int(v))))
+
+
+@method("NSNumber", "isEqual:", "isEqualToNumber:")
+def _num_equal(R, obj, sel):
+    other = R.x(2)
+    R.ret(1 if other and R.is_kind(other, "NSNumber") and R.state[obj][0] == R.state[other][0] else 0)
+
+
+@method("NSNumber", "hash")
+def _num_hash(R, obj, sel):
+    R.ret(hash(R.state[obj][0]) & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSNumber", "compare:")
+def _num_compare(R, obj, sel):
+    a, b = R.state[obj][0], R.state[R.x(2)][0]
+    R.ret((-1 if a < b else 1 if a > b else 0) & 0xFFFFFFFFFFFFFFFF)
+
+
+# ======================================================================= collections
+
+@classmethod_("NSArray", "array")
+def _array_empty(R, cls, sel):
+    R.ret(new_array(R, [], R.by_addr[cls].name == "NSMutableArray"))
+
+
+@classmethod_("NSArray", "arrayWithObjects:count:")
+def _array_objects_count(R, cls, sel):
+    items = [R.m.u64(R.x(2) + 8 * i) for i in range(R.x(3))]
+    R.ret(new_array(R, items, R.by_addr[cls].name == "NSMutableArray"))
+
+
+@classmethod_("NSArray", "arrayWithObject:")
+def _array_one(R, cls, sel):
+    R.ret(new_array(R, [R.x(2)], R.by_addr[cls].name == "NSMutableArray"))
+
+
+@classmethod_("NSArray", "arrayWithObjects:")
+def _array_objects_nil(R, cls, sel):
+    items, p = [R.x(2)], R.m.sp
+    while True:
+        o = R.m.u64(p)
+        if not o:
+            break
+        items.append(o)
+        p += 8
+    R.ret(new_array(R, items, R.by_addr[cls].name == "NSMutableArray"))
+
+
+@classmethod_("NSArray", "arrayWithArray:")
+def _array_with_array(R, cls, sel):
+    R.ret(new_array(R, list(R.state.get(R.x(2), [])), R.by_addr[cls].name == "NSMutableArray"))
+
+
+@method("NSArray", "init")
+def _array_init(R, obj, sel):
+    R.state.setdefault(obj, [])
+    R.ret(obj)
+
+
+@method("NSMutableArray", "initWithCapacity:")
+def _array_init_cap(R, obj, sel):
+    R.state.setdefault(obj, [])
+    R.ret(obj)
+
+
+@method("NSArray", "count")
+def _array_count(R, obj, sel):
+    R.ret(len(R.state.get(obj, [])))
+
+
+@method("NSArray", "objectAtIndex:", "objectAtIndexedSubscript:")
+def _array_at(R, obj, sel):
+    items = R.state.get(obj, [])
+    i = R.x(2)
+    if i >= len(items):
+        from .objc import ObjCError
+
+        raise ObjCError(f"-[NSArray {sel}]: index {i} beyond bounds [0 .. {len(items) - 1}]")
+    R.ret(items[i])
+
+
+@method("NSArray", "firstObject")
+def _array_first(R, obj, sel):
+    items = R.state.get(obj, [])
+    R.ret(items[0] if items else 0)
+
+
+@method("NSArray", "lastObject")
+def _array_last(R, obj, sel):
+    items = R.state.get(obj, [])
+    R.ret(items[-1] if items else 0)
+
+
+@method("NSArray", "containsObject:")
+def _array_contains(R, obj, sel):
+    target = py_value(R, R.x(2))
+    R.ret(1 if any(py_value(R, o) == target for o in R.state.get(obj, [])) else 0)
+
+
+@method("NSArray", "indexOfObject:")
+def _array_index(R, obj, sel):
+    target = py_value(R, R.x(2))
+    for i, o in enumerate(R.state.get(obj, [])):
+        if py_value(R, o) == target:
+            return R.ret(i)
+    R.ret(0x7FFFFFFFFFFFFFFF)   # NSNotFound
+
+
+@method("NSArray", "copy", "copyWithZone:")
+def _array_copy(R, obj, sel):
+    R.ret(new_array(R, list(R.state.get(obj, []))))
+
+
+@method("NSArray", "mutableCopy")
+def _array_mutable_copy(R, obj, sel):
+    R.ret(new_array(R, list(R.state.get(obj, [])), True))
+
+
+@method("NSArray", "componentsJoinedByString:")
+def _array_join(R, obj, sel):
+    R.ret(new_string(R, py_str(R, R.x(2)).join(py_str(R, o) for o in R.state.get(obj, []))))
+
+
+@method("NSArray", "description")
+def _array_description(R, obj, sel):
+    inner = ",\n".join("    " + py_str(R, o) for o in R.state.get(obj, []))
+    R.ret(new_string(R, "(\n" + inner + "\n)" if inner else "()"))
+
+
+@method("NSArray", "enumerateObjectsUsingBlock:")
+def _array_enumerate(R, obj, sel):
+    from .objc import call_block
+
+    block = R.x(2)
+    stop = R.m.libc.malloc_(8)
+    R.m.put_u64(stop, 0)
+    for i, o in enumerate(list(R.state.get(obj, []))):
+        call_block(R, block, o, i, stop)
+        if R.m.read(stop, 1) != b"\0":
+            break
+
+
+@method("NSArray", "countByEnumeratingWithState:objects:count:")
+def _array_fast_enum(R, obj, sel):
+    fast_enumerate(R, R.state.get(obj, []), R.x(2), R.x(3), R.x(4))
+
+
+def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int) -> None:
+    """NSFastEnumeration (for ... in): hand out items in batches through the caller's buffer."""
+    m = R.m
+    start = m.u64(state)   # state->state: how many were handed out
+    batch = items[start:start + max(cap, 1)]
+    if not batch:
+        return R.ret(0)
+    for i, o in enumerate(batch):
+        m.put_u64(buf + 8 * i, o)
+    mutations = R.data_cells.get("mutations") or R.data_cells.setdefault("mutations", m.alloc_data(8))
+    m.put_u64(state, start + len(batch))
+    m.put_u64(state + 8, buf)          # itemsPtr
+    m.put_u64(state + 16, mutations)   # mutationsPtr
+    R.ret(len(batch))
+
+
+@method("NSMutableArray", "addObject:")
+def _marray_add(R, obj, sel):
+    R.state.setdefault(obj, []).append(R.x(2))
+
+
+@method("NSMutableArray", "insertObject:atIndex:")
+def _marray_insert(R, obj, sel):
+    R.state.setdefault(obj, []).insert(R.x(3), R.x(2))
+
+
+@method("NSMutableArray", "removeObjectAtIndex:")
+def _marray_remove_at(R, obj, sel):
+    del R.state.setdefault(obj, [])[R.x(2)]
+
+
+@method("NSMutableArray", "removeLastObject")
+def _marray_remove_last(R, obj, sel):
+    items = R.state.setdefault(obj, [])
+    if items:
+        items.pop()
+
+
+@method("NSMutableArray", "removeObject:")
+def _marray_remove(R, obj, sel):
+    target = py_value(R, R.x(2))
+    R.state[obj] = [o for o in R.state.setdefault(obj, []) if py_value(R, o) != target]
+
+
+@method("NSMutableArray", "removeAllObjects")
+def _marray_clear(R, obj, sel):
+    R.state[obj] = []
+
+
+@method("NSMutableArray", "addObjectsFromArray:")
+def _marray_extend(R, obj, sel):
+    R.state.setdefault(obj, []).extend(R.state.get(R.x(2), []))
+
+
+@method("NSMutableArray", "replaceObjectAtIndex:withObject:", "setObject:atIndexedSubscript:")
+def _marray_replace(R, obj, sel):
+    items = R.state.setdefault(obj, [])
+    i, o = (R.x(2), R.x(3)) if sel.startswith("replace") else (R.x(3), R.x(2))
+    if i == len(items):
+        items.append(o)
+    else:
+        items[i] = o
+
+
+def _dict(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(obj, {})
+
+
+@classmethod_("NSDictionary", "dictionary")
+def _dict_empty(R, cls, sel):
+    d = R.alloc(R.by_addr[cls])
+    R.state[d] = {}
+    R.ret(d)
+
+
+@classmethod_("NSDictionary", "dictionaryWithObjects:forKeys:count:")
+def _dict_literal(R, cls, sel):
+    d = R.alloc(R.by_addr[cls])
+    R.state[d] = {}
+    for i in range(R.x(4)):
+        k, v = R.m.u64(R.x(3) + 8 * i), R.m.u64(R.x(2) + 8 * i)
+        R.state[d][py_value(R, k)] = (k, v)
+    R.ret(d)
+
+
+@classmethod_("NSDictionary", "dictionaryWithObject:forKey:")
+def _dict_one(R, cls, sel):
+    d = R.alloc(R.by_addr[cls])
+    R.state[d] = {py_value(R, R.x(3)): (R.x(3), R.x(2))}
+    R.ret(d)
+
+
+@method("NSDictionary", "init")
+def _dict_init(R, obj, sel):
+    _dict(R, obj)
+    R.ret(obj)
+
+
+@method("NSDictionary", "count")
+def _dict_count(R, obj, sel):
+    R.ret(len(_dict(R, obj)))
+
+
+@method("NSDictionary", "objectForKey:", "objectForKeyedSubscript:", "valueForKey:")
+def _dict_get(R, obj, sel):
+    hit = _dict(R, obj).get(py_value(R, R.x(2)))
+    R.ret(hit[1] if hit else 0)
+
+
+@method("NSDictionary", "allKeys")
+def _dict_keys(R, obj, sel):
+    R.ret(new_array(R, [k for k, _v in _dict(R, obj).values()]))
+
+
+@method("NSDictionary", "allValues")
+def _dict_values(R, obj, sel):
+    R.ret(new_array(R, [v for _k, v in _dict(R, obj).values()]))
+
+
+@method("NSDictionary", "countByEnumeratingWithState:objects:count:")
+def _dict_fast_enum(R, obj, sel):
+    fast_enumerate(R, [k for k, _v in _dict(R, obj).values()], R.x(2), R.x(3), R.x(4))
+
+
+@method("NSDictionary", "copy", "mutableCopy")
+def _dict_copy(R, obj, sel):
+    d = R.alloc(R.host("NSMutableDictionary" if sel == "mutableCopy" else "NSDictionary"))
+    R.state[d] = dict(_dict(R, obj))
+    R.ret(d)
+
+
+@method("NSMutableDictionary", "setObject:forKey:", "setObject:forKeyedSubscript:", "setValue:forKey:")
+def _mdict_set(R, obj, sel):
+    key = R.x(3)
+    if R.x(2):
+        _dict(R, obj)[py_value(R, key)] = (key, R.x(2))
+    else:
+        _dict(R, obj).pop(py_value(R, key), None)
+
+
+@method("NSMutableDictionary", "removeObjectForKey:")
+def _mdict_remove(R, obj, sel):
+    _dict(R, obj).pop(py_value(R, R.x(2)), None)
+
+
+@method("NSMutableDictionary", "removeAllObjects")
+def _mdict_clear(R, obj, sel):
+    R.state[obj] = {}
+
+
+@classmethod_("NSNull", "null")
+def _null(R, cls, sel):
+    R.ret(R.data_cells.get("null") or R.data_cells.setdefault("null", R.alloc(R.by_addr[cls])))
+
+
+# ======================================================================= process, bundle, defaults
+
+@classmethod_("NSProcessInfo", "processInfo")
+def _process_info(R, cls, sel):
+    R.ret(R.data_cells.get("procinfo") or R.data_cells.setdefault("procinfo", R.alloc(R.by_addr[cls])))
+
+
+@method("NSProcessInfo", "processName")
+def _process_name(R, obj, sel):
+    R.ret(new_string(R, R.m.argv[0].replace("\\", "/").rsplit("/", 1)[-1]))
+
+
+@method("NSProcessInfo", "arguments")
+def _process_arguments(R, obj, sel):
+    R.ret(new_array(R, [new_string(R, a) for a in R.m.argv]))
+
+
+@method("NSProcessInfo", "environment")
+def _process_environment(R, obj, sel):
+    R.ret(from_python(R, dict(R.m.env)))
+
+
+@method("NSProcessInfo", "processIdentifier")
+def _process_pid(R, obj, sel):
+    R.ret(os.getpid())
+
+
+@method("NSProcessInfo", "operatingSystemVersionString")
+def _process_os(R, obj, sel):
+    R.ret(new_string(R, "Version 15.0 (Build 24A335)"))
+
+
+@method("NSProcessInfo", "operatingSystemVersion")
+def _process_os_version(R, obj, sel):
+    # struct NSOperatingSystemVersion {NSInteger major, minor, patch} returned in x0..x2? (24 bytes: via x8)
+    R.m.write(R.m.x(8), struct.pack("<qqq", 15, 0, 0))
+
+
+@method("NSProcessInfo", "isOperatingSystemAtLeastVersion:")
+def _process_at_least(R, obj, sel):
+    R.ret(1)
+
+
+@method("NSProcessInfo", "processorCount", "activeProcessorCount")
+def _process_cpus(R, obj, sel):
+    R.ret(os.cpu_count() or 1)
+
+
+@method("NSProcessInfo", "physicalMemory")
+def _process_mem(R, obj, sel):
+    R.ret(8 << 30)
+
+
+@method("NSProcessInfo", "systemUptime")
+def _process_uptime(R, obj, sel):
+    R.ret_d(time.monotonic())
+
+
+@method("NSProcessInfo", "hostName")
+def _process_host(R, obj, sel):
+    import platform
+
+    R.ret(new_string(R, platform.node() or "localhost"))
+
+
+@method("NSProcessInfo", "beginActivityWithOptions:reason:", "disableSuddenTermination",
+        "enableSuddenTermination", "disableAutomaticTermination:", "enableAutomaticTermination:")
+def _process_activity(R, obj, sel):
+    R.ret(obj)
+
+
+def bundle_dir(R: Runtime) -> Optional[str]:
+    """The .app bundle the program runs from (…/X.app/Contents/MacOS/X), if any."""
+    exe = str(R.m.exe_path).replace("\\", "/")
+    parts = exe.split("/")
+    if len(parts) >= 4 and parts[-2] == "MacOS" and parts[-3] == "Contents":
+        return "/".join(parts[:-3])
+    return None
+
+
+def info_plist(R: Runtime) -> dict:
+    if "info" in R.data_cells:
+        return R.data_cells["info"]
+    info = {}
+    b = bundle_dir(R)
+    if b:
+        import plistlib
+
+        try:
+            with open(os.path.join(b, "Contents", "Info.plist"), "rb") as fh:
+                info = plistlib.load(fh)
+        except (OSError, ValueError):
+            info = {}
+    R.data_cells["info"] = info
+    return info
+
+
+@classmethod_("NSBundle", "mainBundle")
+def _main_bundle(R, cls, sel):
+    R.ret(R.data_cells.get("bundle") or R.data_cells.setdefault("bundle", R.alloc(R.by_addr[cls])))
+
+
+def _guest(path: str) -> str:
+    from .libsystem import guest_path_str
+
+    return guest_path_str(path)
+
+
+@method("NSBundle", "bundlePath")
+def _bundle_path(R, obj, sel):
+    R.ret(new_string(R, _guest(bundle_dir(R) or os.path.dirname(str(R.m.exe_path)))))
+
+
+@method("NSBundle", "resourcePath")
+def _bundle_resources(R, obj, sel):
+    b = bundle_dir(R)
+    R.ret(new_string(R, _guest(os.path.join(b, "Contents", "Resources") if b else os.path.dirname(str(R.m.exe_path)))))
+
+
+@method("NSBundle", "executablePath")
+def _bundle_exe(R, obj, sel):
+    R.ret(new_string(R, _guest(str(R.m.exe_path))))
+
+
+@method("NSBundle", "bundleIdentifier")
+def _bundle_id(R, obj, sel):
+    v = info_plist(R).get("CFBundleIdentifier")
+    R.ret(new_string(R, v) if v else 0)
+
+
+@method("NSBundle", "infoDictionary")
+def _bundle_info(R, obj, sel):
+    R.ret(from_python(R, {k: v for k, v in info_plist(R).items() if isinstance(v, (str, int, float, bool, list, dict))}))
+
+
+@method("NSBundle", "objectForInfoDictionaryKey:")
+def _bundle_info_key(R, obj, sel):
+    v = info_plist(R).get(py_str(R, R.x(2)))
+    R.ret(from_python(R, v) if isinstance(v, (str, int, float, bool, list, dict)) else 0)
+
+
+@method("NSBundle", "pathForResource:ofType:")
+def _bundle_resource(R, obj, sel):
+    b = bundle_dir(R)
+    name = py_str(R, R.x(2))
+    ext = py_str(R, R.x(3)) if R.x(3) else ""
+    if ext and not name.endswith("." + ext):
+        name += "." + ext
+    path = os.path.join(b, "Contents", "Resources", name) if b else name
+    R.ret(new_string(R, _guest(path)) if os.path.exists(path) else 0)
+
+
+@method("NSBundle", "localizedStringForKey:value:table:")
+def _bundle_localized(R, obj, sel):
+    R.ret(R.x(3) or R.x(2))
+
+
+def _defaults_file(R: Runtime) -> str:
+    ident = info_plist(R).get("CFBundleIdentifier") or os.path.basename(str(R.m.exe_path))
+    base = os.environ.get("APPDATA") or os.path.expanduser("~/.config")
+    d = os.path.join(base, "mactowin", "defaults")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, re.sub(r"[^\w.-]", "_", ident) + ".json")
+
+
+def _defaults(R: Runtime) -> dict:
+    if "defaults" not in R.data_cells:
+        try:
+            with open(_defaults_file(R), encoding="utf-8") as fh:
+                R.data_cells["defaults"] = json.load(fh)
+        except (OSError, ValueError):
+            R.data_cells["defaults"] = {}
+        R.data_cells["registered"] = {}
+    return R.data_cells["defaults"]
+
+
+def _save_defaults(R: Runtime) -> None:
+    try:
+        with open(_defaults_file(R), "w", encoding="utf-8") as fh:
+            json.dump(_defaults(R), fh, indent=1)
+    except OSError:
+        pass
+
+
+def _default(R: Runtime, key: str):
+    d = _defaults(R)
+    return d[key] if key in d else R.data_cells["registered"].get(key)
+
+
+@classmethod_("NSUserDefaults", "standardUserDefaults")
+def _std_defaults(R, cls, sel):
+    R.ret(R.data_cells.get("ud") or R.data_cells.setdefault("ud", R.alloc(R.by_addr[cls])))
+
+
+@method("NSUserDefaults", "objectForKey:", "stringForKey:", "arrayForKey:", "dictionaryForKey:")
+def _ud_object(R, obj, sel):
+    R.ret(from_python(R, _default(R, py_str(R, R.x(2)))))
+
+
+@method("NSUserDefaults", "integerForKey:", "boolForKey:")
+def _ud_int(R, obj, sel):
+    v = _default(R, py_str(R, R.x(2)))
+    R.ret(int(v) & 0xFFFFFFFFFFFFFFFF if isinstance(v, (int, float, bool)) else 0)
+
+
+@method("NSUserDefaults", "doubleForKey:", "floatForKey:")
+def _ud_double(R, obj, sel):
+    v = _default(R, py_str(R, R.x(2)))
+    R.ret_d(float(v) if isinstance(v, (int, float)) else 0.0)
+
+
+@method("NSUserDefaults", "setObject:forKey:", "setValue:forKey:")
+def _ud_set_object(R, obj, sel):
+    _defaults(R)[py_str(R, R.x(3))] = to_python(R, R.x(2))
+    _save_defaults(R)
+
+
+@method("NSUserDefaults", "setInteger:forKey:", "setBool:forKey:")
+def _ud_set_int(R, obj, sel):
+    v = struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]
+    _defaults(R)[py_str(R, R.x(3))] = bool(v & 0xFF) if sel.startswith("setBool") else v
+    _save_defaults(R)
+
+
+@method("NSUserDefaults", "setDouble:forKey:")
+def _ud_set_double(R, obj, sel):
+    _defaults(R)[py_str(R, R.x(2))] = R.d(0)
+    _save_defaults(R)
+
+
+@method("NSUserDefaults", "removeObjectForKey:")
+def _ud_remove(R, obj, sel):
+    _defaults(R).pop(py_str(R, R.x(2)), None)
+    _save_defaults(R)
+
+
+@method("NSUserDefaults", "registerDefaults:")
+def _ud_register(R, obj, sel):
+    _defaults(R)
+    R.data_cells["registered"].update(to_python(R, R.x(2)) or {})
+
+
+@method("NSUserDefaults", "synchronize")
+def _ud_sync(R, obj, sel):
+    _save_defaults(R)
+    R.ret(1)
+
+
+# ======================================================================= notifications, timers, run loop
+
+@classmethod_("NSNotificationCenter", "defaultCenter")
+def _default_center(R, cls, sel):
+    R.ret(R.data_cells.get("nc") or R.data_cells.setdefault("nc", R.alloc(R.by_addr[cls])))
+
+
+def _observers(R: Runtime) -> list:
+    return R.data_cells.setdefault("observers", [])
+
+
+@method("NSNotificationCenter", "addObserver:selector:name:object:")
+def _nc_add(R, obj, sel):
+    _observers(R).append((R.x(2), R.sel_name(R.x(3)), py_str(R, R.x(4)) if R.x(4) else None, R.x(5), 0))
+
+
+@method("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:")
+def _nc_add_block(R, obj, sel):
+    block = R.m.call(R.m.stub_for("__Block_copy"), R.x(5))
+    token = R.alloc(R.host("NSObject"))
+    _observers(R).append((token, None, py_str(R, R.x(2)) if R.x(2) else None, R.x(3), block))
+    R.ret(token)
+
+
+@method("NSNotificationCenter", "removeObserver:", "removeObserver:name:object:")
+def _nc_remove(R, obj, sel):
+    R.data_cells["observers"] = [o for o in _observers(R) if o[0] != R.x(2)]
+
+
+def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0) -> None:
+    from .objc import call_block
+
+    note = R.alloc(R.host("NSNotification"))
+    R.state[note] = (new_string(R, name), sender, user_info)
+    for observer, selector, want, want_obj, block in list(_observers(R)):
+        if (want is None or want == name) and (not want_obj or want_obj == sender):
+            if block:
+                call_block(R, block, note)
+            else:
+                R.send(observer, selector, note)
+
+
+@method("NSNotificationCenter", "postNotificationName:object:", "postNotificationName:object:userInfo:")
+def _nc_post(R, obj, sel):
+    post_notification(R, py_str(R, R.x(2)), R.x(3), R.x(4) if "userInfo" in sel else 0)
+
+
+@method("NSNotificationCenter", "postNotification:")
+def _nc_post_note(R, obj, sel):
+    name, sender, info = R.state.get(R.x(2), (0, 0, 0))
+    post_notification(R, py_str(R, name), sender, info)
+
+
+@method("NSNotification", "name")
+def _note_name(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0, 0))[0])
+
+
+@method("NSNotification", "object")
+def _note_object(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0, 0))[1])
+
+
+@method("NSNotification", "userInfo")
+def _note_info(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0, 0))[2])
+
+
+class Timer:
+    def __init__(self, interval, repeats, target=0, selector=None, user_info=0, block=0):
+        self.interval, self.repeats = interval, repeats
+        self.target, self.selector, self.user_info, self.block = target, selector, user_info, block
+        self.valid = True
+        self.handle = None
+
+
+def _schedule(R: Runtime, timer_obj: int) -> None:
+    from .appkit import gui
+
+    t: Timer = R.state[timer_obj]
+
+    def fire():
+        if not t.valid:
+            return
+        _fire(R, timer_obj)
+        if t.repeats and t.valid:
+            t.handle = gui(R).after(t.interval, fire)
+        else:
+            t.valid = False
+    t.handle = gui(R).after(t.interval, fire)
+
+
+def _fire(R: Runtime, timer_obj: int) -> None:
+    from .objc import call_block
+
+    t: Timer = R.state[timer_obj]
+    if t.block:
+        call_block(R, t.block, timer_obj)
+    else:
+        R.send(t.target, t.selector, timer_obj)
+
+
+@classmethod_("NSTimer", "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
+              "timerWithTimeInterval:target:selector:userInfo:repeats:")
+def _timer_target(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = Timer(max(R.d(0), 0.0001), bool(R.x(5) & 0xFF), R.x(2), R.sel_name(R.x(3)), R.x(4))
+    if sel.startswith("scheduled"):
+        _schedule(R, obj)
+    R.ret(obj)
+
+
+@classmethod_("NSTimer", "scheduledTimerWithTimeInterval:repeats:block:", "timerWithTimeInterval:repeats:block:")
+def _timer_block(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    block = R.m.call(R.m.stub_for("__Block_copy"), R.x(3))
+    R.state[obj] = Timer(max(R.d(0), 0.0001), bool(R.x(2) & 0xFF), block=block)
+    if sel.startswith("scheduled"):
+        _schedule(R, obj)
+    R.ret(obj)
+
+
+@method("NSTimer", "invalidate")
+def _timer_invalidate(R, obj, sel):
+    t = R.state.get(obj)
+    if t:
+        t.valid = False
+
+
+@method("NSTimer", "fire")
+def _timer_fire(R, obj, sel):
+    _fire(R, obj)
+
+
+@method("NSTimer", "isValid")
+def _timer_valid(R, obj, sel):
+    t = R.state.get(obj)
+    R.ret(1 if t and t.valid else 0)
+
+
+@method("NSTimer", "userInfo")
+def _timer_info(R, obj, sel):
+    R.ret(R.state[obj].user_info)
+
+
+@classmethod_("NSRunLoop", "mainRunLoop", "currentRunLoop")
+def _runloop(R, cls, sel):
+    R.ret(R.data_cells.get("runloop") or R.data_cells.setdefault("runloop", R.alloc(R.by_addr[cls])))
+
+
+@method("NSRunLoop", "addTimer:forMode:")
+def _runloop_add(R, obj, sel):
+    t = R.state.get(R.x(2))
+    if t and t.handle is None:
+        _schedule(R, R.x(2))
+
+
+@method("NSRunLoop", "run")
+def _runloop_run(R, obj, sel):
+    from .appkit import gui
+
+    gui(R).run()
+
+
+@method("NSRunLoop", "runUntilDate:", "runMode:beforeDate:")
+def _runloop_until(R, obj, sel):
+    from .appkit import gui
+
+    date = R.x(2) if sel == "runUntilDate:" else R.x(3)
+    gui(R).run(until=R.state.get(date, time.time()))
+    R.ret(1)
+
+
+@classmethod_("NSDate", "date", "now")
+def _date_now(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = time.time()
+    R.ret(obj)
+
+
+@classmethod_("NSDate", "dateWithTimeIntervalSinceNow:")
+def _date_since_now(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = time.time() + R.d(0)
+    R.ret(obj)
+
+
+@classmethod_("NSDate", "distantFuture")
+def _date_future(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = time.time() + 10 ** 9
+    R.ret(obj)
+
+
+@classmethod_("NSDate", "timeIntervalSinceReferenceDate")
+def _date_ref_class(R, cls, sel):
+    R.ret_d(time.time() - 978307200.0)
+
+
+@method("NSDate", "timeIntervalSince1970")
+def _date_1970(R, obj, sel):
+    R.ret_d(R.state.get(obj, 0.0))
+
+
+@method("NSDate", "timeIntervalSinceNow")
+def _date_since(R, obj, sel):
+    R.ret_d(R.state.get(obj, 0.0) - time.time())
+
+
+@method("NSDate", "timeIntervalSinceReferenceDate")
+def _date_ref(R, obj, sel):
+    R.ret_d(R.state.get(obj, 0.0) - 978307200.0)
+
+
+@method("NSDate", "description")
+def _date_description(R, obj, sel):
+    R.ret(new_string(R, time.strftime("%Y-%m-%d %H:%M:%S +0000", time.gmtime(R.state.get(obj, 0.0)))))
+
+
+@classmethod_("NSThread", "isMainThread")
+def _thread_is_main(R, cls, sel):
+    R.ret(1 if R.m.sched.current is R.m.sched.main else 0)
+
+
+@method("NSThread", "isMainThread")
+def _thread_obj_is_main(R, obj, sel):
+    R.ret(1)
+
+
+@classmethod_("NSThread", "mainThread", "currentThread")
+def _thread_main(R, cls, sel):
+    R.ret(R.data_cells.get("thread") or R.data_cells.setdefault("thread", R.alloc(R.by_addr[cls])))
+
+
+@classmethod_("NSThread", "sleepForTimeInterval:")
+def _thread_sleep(R, cls, sel):
+    time.sleep(max(0.0, R.d(0)))
+
+
+@method("NSAutoreleasePool", "drain")
+def _pool_drain(R, obj, sel):
+    pass
+
+
+# ======================================================================= exceptions and errors
+
+@classmethod_("NSException", "exceptionWithName:reason:userInfo:")
+def _exc_make(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = (R.x(2), R.x(3))
+    R.ret(obj)
+
+
+@classmethod_("NSException", "raise:format:")
+def _exc_raise(R, cls, sel):
+    from .objc import ObjCError
+
+    raise ObjCError(f"{py_str(R, R.x(2))}: {ns_format(R, py_str(R, R.x(3)), R.m.sp)}")
+
+
+@method("NSException", "reason")
+def _exc_reason(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0))[1])
+
+
+@method("NSException", "name")
+def _exc_name(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0))[0])
+
+
+@method("NSException", "raise")
+def _exc_raise_obj(R, obj, sel):
+    from .objc import ObjCError
+
+    name, reason = R.state.get(obj, (0, 0))
+    raise ObjCError(f"{py_str(R, name)}: {py_str(R, reason)}")
+
+
+@classmethod_("NSError", "errorWithDomain:code:userInfo:")
+def _error_make(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = (R.x(2), R.x(3), R.x(4))
+    R.ret(obj)
+
+
+@method("NSError", "localizedDescription", "description")
+def _error_description(R, obj, sel):
+    domain, code, _info = R.state.get(obj, (0, 0, 0))
+    R.ret(new_string(R, f"The operation couldn't be completed. ({py_str(R, domain)} error {code}.)"))
+
+
+@method("NSError", "code")
+def _error_code(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0, 0))[1])
+
+
+# ======================================================================= functions
+
+@libc("NSLog")
+def _nslog(L):
+    R = L.m.objc
+    text = ns_format(R, py_str(R, L.arg(0)), L.m.sp)
+    _log(L, text)
+
+
+@libc("NSLogv")
+def _nslogv(L):
+    R = L.m.objc
+    _log(L, ns_format(R, py_str(R, L.arg(0)), L.arg(1)))
+
+
+def _log(L, text: str) -> None:
+    prog = L.m.argv[0].replace("\\", "/").rsplit("/", 1)[-1]
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S") + ".%03d" % (int(time.time() * 1000) % 1000)
+    L.flush_all()
+    L.err.write(f"{stamp} {prog}[{os.getpid()}:{L.m.sched.current.tid:x}] {text}\n".encode("utf-8", "replace"))
+    L.err.flush()
+
+
+@libc("NSStringFromClass")
+def _ns_string_from_class(L):
+    R = L.m.objc
+    c = R.by_addr.get(L.arg(0))
+    L.ret(new_string(R, c.name) if c else 0)
+
+
+@libc("NSStringFromSelector")
+def _ns_string_from_selector(L):
+    R = L.m.objc
+    L.ret(new_string(R, R.sel_name(L.arg(0))) if L.arg(0) else 0)
+
+
+@libc("NSSelectorFromString")
+def _ns_selector_from_string(L):
+    R = L.m.objc
+    L.ret(R.sel(py_str(R, L.arg(0))))
+
+
+@libc("NSClassFromString")
+def _ns_class_from_string(L):
+    R = L.m.objc
+    name = py_str(R, L.arg(0))
+    c = R.by_name.get(name)
+    L.ret(c.addr if c else 0)
+
+
+@libc("NSHomeDirectory")
+def _ns_home(L):
+    R = L.m.objc
+    L.ret(new_string(R, L.m.env.get("HOME", "/Users/user")))
+
+
+@libc("NSTemporaryDirectory")
+def _ns_tmp(L):
+    R = L.m.objc
+    L.ret(new_string(R, L.m.env.get("TMPDIR", "/tmp").rstrip("/") + "/"))
+
+
+@libc("NSUserName", "NSFullUserName")
+def _ns_user(L):
+    R = L.m.objc
+    L.ret(new_string(R, L.m.env.get("USER", "user")))
+
+
+@libc("NSSearchPathForDirectoriesInDomains")
+def _ns_search_path(L):
+    R = L.m.objc
+    home = L.m.env.get("HOME", "/Users/user")
+    sub = {5: "Library/Application Support", 9: "Documents", 13: "Library/Caches", 14: "Library/Application Support",
+           12: "Desktop", 15: "Downloads"}.get(L.iarg(0), "")
+    L.ret(new_array(R, [new_string(R, home + "/" + sub if sub else home)]))
+
+
+# ---------------------------------------------------------------- constant NSString globals (extern NSString *X)
+
+def _string_constant(text: str):
+    def provider(R: Runtime) -> int:
+        cell = R.m.alloc_data(8)
+        R.m.put_u64(cell, new_string(R, text))
+        return cell
+    return provider
+
+
+for _sym, _text in {
+        "_NSDefaultRunLoopMode": "kCFRunLoopDefaultMode", "_NSRunLoopCommonModes": "kCFRunLoopCommonModes",
+        "_NSInvalidArgumentException": "NSInvalidArgumentException",
+        "_NSGenericException": "NSGenericException", "_NSRangeException": "NSRangeException",
+        "_NSInternalInconsistencyException": "NSInternalInconsistencyException",
+        "_NSLocalizedDescriptionKey": "NSLocalizedDescription", "_NSCocoaErrorDomain": "NSCocoaErrorDomain"}.items():
+    data_provider(_sym)(_string_constant(_text))
+
+__all__ = ["py_str", "new_string", "new_number", "new_array", "ns_format", "cstring", "from_python",
+           "to_python", "post_notification"]

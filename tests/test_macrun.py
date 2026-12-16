@@ -206,3 +206,59 @@ def test_homebrew_python_interpreter():
     r = run_mac("brew:python@3.13/python3.13", "-c", code)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == [b"darwin", b"3628800", b"[1]"]
+
+
+# ---------------------------------------------------------------------------- AppKit apps
+
+COUNTER = DATA / "appkit" / "Counter.app"
+HAVE_PIL = importlib.util.find_spec("PIL") is not None
+
+
+def _orange_dots(png) -> int:
+    """How many orange dots (the app's own -drawRect:) are in the screenshot's busiest row."""
+    from PIL import Image
+
+    img = Image.open(png).convert("RGB")
+    best = 0
+    for y in range(img.height):
+        runs, inside = 0, False
+        for x in range(img.width):
+            r, g, b = img.getpixel((x, y))
+            orange = r > 230 and 120 < g < 175 and b < 60   # systemOrangeColor, not the title bar
+            if orange and not inside:
+                runs += 1
+            inside = orange
+        best = max(best, runs)
+    return best
+
+
+def test_objc_class_metadata():
+    from mactowin.macrun.cli import resolve_program
+    from mactowin.macrun.runtime import Machine
+
+    exe, _ = resolve_program(COUNTER)
+    assert exe.name == "Counter" and exe.parent.name == "MacOS"
+    img = load_macho(str(exe))
+    names = {i.symbol for i in img.imports}
+    assert {"_objc_msgSend", "_OBJC_CLASS_$_NSWindow", "_OBJC_CLASS_$_NSButton", "_NSApp"} <= names
+    if HAVE_UNICORN:
+        m = Machine(exe, ["Counter"])
+        m.load()
+        m.objc.load_images(m.images)
+        delegate = m.objc.by_name["AppDelegate"]
+        assert {"applicationDidFinishLaunching:", "clicked:", "reset:", "setClicks:"} <= set(delegate.methods)
+        dots = m.objc.by_name["DotsView"]
+        assert dots.superclass.name == "NSView" and "drawRect:" in dots.methods
+
+
+@needs_unicorn
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow for the offscreen GUI backend")
+@pytest.mark.parametrize("clicks", [0, 3])
+def test_appkit_app_runs_and_draws(tmp_path, clicks):
+    shot = tmp_path / "counter.png"
+    script = ";".join(["click:Click me"] * clicks + [f"shot:{shot}", "close"])
+    r = run_mac(COUNTER, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    assert r.returncode == 0, r.stderr.decode()
+    assert b"Counter launched with 4 subviews" in r.stderr      # NSLog with %@ and %ld
+    assert shot.exists()
+    assert _orange_dots(shot) == clicks                            # drawn by the app's -drawRect:
