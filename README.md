@@ -184,11 +184,12 @@ Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `
 | fzf, yq, hugo, glow | **Go** | ✅ |
 | sl, cmatrix | full-screen **ncurses** | ✅ draws (keyboard input is wired to the console) |
 | hyperfine, `fd -x` | programs that **start other programs** | ✅ |
+| curl (+ OpenSSL, nghttp2, brotli...) | **networking**: sockets, DNS, TLS | ✅ HTTP and HTTPS |
 | **Python 3.13** (Homebrew's macOS build) | an interpreter with compiled extension modules: sqlite3, hashlib/OpenSSL, decimal, threading | ✅ |
 
 Limits: this is for command-line programs. GUI apps need AppKit, Metal and the Objective‑C runtime,
 which mactowin does not emulate. Programs can start others with `posix_spawn` (each macOS child gets
-its own emulator), but `fork` is not supported, and neither is networking. C++ programs that need
+its own emulator), but `fork` is not supported. C++ programs that need
 Apple's `libc++` are not supported yet. Emulation is slower
 than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
 `mactowin wrap` bundles it, and its license applies to the folders it makes.

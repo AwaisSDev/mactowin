@@ -108,6 +108,7 @@ class GuestFile:
         self.error = False
         self.unget: List[int] = []
         self.stream = False   # pipe-like: reads return what is available
+        self.nonblock = False   # O_NONBLOCK
 
 
 class LibSystem:
@@ -625,6 +626,12 @@ def _read(L):
     if f is None:
         L.set_errno(EBADF)
         return L.ret(-1)
+    if getattr(f, "nonblock", False) and f.stream and L.arg(2):
+        from .terminal import _readable
+
+        if not _readable(L, f.fd):
+            L.set_errno(35)   # EAGAIN: a non-blocking pipe or socket with nothing to read
+            return L.ret(-1)
     data = _read_bytes(L, f, L.arg(2))
     L.m.write(L.arg(1), data)
     L.ret(len(data))
@@ -2172,7 +2179,8 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "objc", "foundation", "appkit"):
+for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "foundation",
+                "appkit"):
     importlib.import_module("." + _module, __package__)
 
 

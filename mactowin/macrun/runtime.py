@@ -330,7 +330,7 @@ class Machine:
             else:
                 addr = next(e for b, e in mapped if b <= addr <= e) + 1
 
-    def _find_dylib(self, install_name: str) -> Optional[Path]:
+    def _find_dylib(self, install_name: str, loader_dir: Optional[Path] = None) -> Optional[Path]:
         relative = install_name.startswith(("@rpath/", "@loader_path/", "@executable_path/"))
         if not relative:
             mapped = self.map_path(install_name)
@@ -341,7 +341,10 @@ class Machine:
                 if found is not None:
                     return found
         name = install_name.split("/", 1)[1] if relative else install_name
-        for base in [self.exe_path.parent] + self.search_paths:
+        bases = ([loader_dir, loader_dir.parent / "lib"] if loader_dir else []) + [self.exe_path.parent]
+        if relative and self.homebrew is not None:   # @rpath: the lib/ folders of the kegs in use
+            bases += [k / "lib" for k in self.homebrew.kegs.values()]
+        for base in bases + self.search_paths:
             for cand in (base / name.lstrip("/"), base / Path(name).name):
                 if cand.is_file() and cand.resolve() != self.exe_path.resolve():
                     return cand
@@ -358,7 +361,7 @@ class Machine:
         if LIBC_PATH.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
             self._load_at_next_base(LIBC_PATH)
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
-        self._load_dependencies(list(exe.dylibs))
+        self._load_dependencies([(d, self.exe_path.parent) for d in exe.dylibs])
         if self.homebrew is not None:
             for mac, host in self.homebrew.path_map().items():
                 self.path_map.setdefault(mac, host)
@@ -372,10 +375,11 @@ class Machine:
         self.next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
         return img
 
-    def _load_dependencies(self, queue: List[str], strict: bool = True) -> List[MachOImage]:
+    def _load_dependencies(self, queue: List[tuple], strict: bool = True) -> List[MachOImage]:
+        """Load (install name, directory of the image that needs it) pairs and what they need."""
         new = []
         while queue:
-            name = queue.pop(0)
+            name, loader_dir = queue.pop(0)
             if name in self.loaded:
                 continue
             if name.startswith(("/usr/lib/", "/System/")):
@@ -384,7 +388,7 @@ class Machine:
                 if path is None:
                     continue
             else:
-                path = self._find_dylib(name)
+                path = self._find_dylib(name, loader_dir)
             if not path:
                 if not strict:
                     continue
@@ -395,7 +399,7 @@ class Machine:
             self.loaded.add(str(path.resolve()))
             img = self._load_at_next_base(path)
             new.append(img)
-            queue += img.dylibs
+            queue += [(d, Path(path).parent) for d in img.dylibs]
         return new
 
     def _link(self, images: List[MachOImage]) -> None:
@@ -421,7 +425,7 @@ class Machine:
                 return self.image_handle(img)
         self.loaded.add(resolved)
         root = self._load_at_next_base(host)
-        new = [root] + self._load_dependencies(list(root.dylibs), strict=False)
+        new = [root] + self._load_dependencies([(d, host.parent) for d in root.dylibs], strict=False)
         self._link(new)
         self.objc.load_images(new)
         self.libc.run_initializers(list(reversed(new)))

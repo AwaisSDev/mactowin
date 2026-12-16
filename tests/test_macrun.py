@@ -262,3 +262,30 @@ def test_appkit_app_runs_and_draws(tmp_path, clicks):
     assert b"Counter launched with 4 subviews" in r.stderr      # NSLog with %@ and %ld
     assert shot.exists()
     assert _orange_dots(shot) == clicks                            # drawn by the app's -drawRect:
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_curl_over_sockets(tmp_path):
+    import http.server
+    import threading
+
+    (tmp_path / "hello.txt").write_text("served by the host")
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, directory=str(tmp_path), **kw)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/hello.txt"
+        r = run_mac("brew:curl", "-s", "-w", "|%{http_code}", url,
+                    env={"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"})
+    finally:
+        server.shutdown()
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == b"served by the host|200"

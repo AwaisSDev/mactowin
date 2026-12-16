@@ -63,9 +63,10 @@ _BY_NAME = {name: num for name, num, _msg in DARWIN}
 # host errno value -> Darwin errno value (matched by name; Linux and Windows differ above 34)
 FROM_HOST = {}
 for _name, _num in _BY_NAME.items():
-    _v = getattr(_host, _name, None)
-    if _v is not None:
-        FROM_HOST.setdefault(_v, _num)
+    for _host_name in (_name, "WSA" + _name):   # Windows socket errors are WSAE...
+        _v = getattr(_host, _host_name, None)
+        if _v is not None:
+            FROM_HOST.setdefault(_v, _num)
 FROM_HOST.setdefault(getattr(_host, "EWOULDBLOCK", -1), 35)
 
 

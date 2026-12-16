@@ -1,0 +1,431 @@
+"""Networking: BSD sockets for emulated programs, on top of the host's sockets.
+
+Darwin's address structures carry a length byte (sin_len) and use AF_INET6 = 30; both are
+translated here. Sockets are file descriptors like any other, so read/write/poll/select/kqueue
+work on them through the existing layers.
+"""
+
+from __future__ import annotations
+
+import socket
+import struct
+from typing import Optional, Tuple
+
+from .libsystem import EBADF, GuestFile, libc
+
+AF_UNSPEC, AF_UNIX, AF_INET, AF_INET6 = 0, 1, 2, 30
+SOCK_STREAM, SOCK_DGRAM = 1, 2
+EAGAIN, EINPROGRESS, ECONNREFUSED, ENOTCONN, ETIMEDOUT, EHOSTUNREACH = 35, 36, 61, 57, 60, 65
+O_NONBLOCK = 0x4
+EAI_NONAME, EAI_AGAIN, EAI_FAMILY = 8, 2, 5
+MSG_PEEK = 0x2
+
+
+class SocketFile:
+    """A socket that behaves like the file objects GuestFile expects."""
+
+    def __init__(self, sock: socket.socket):
+        self.sock = sock
+        self.closed = False
+
+    def read(self, n: int = -1) -> bytes:
+        return self.sock.recv(n if n > 0 else 65536)
+
+    read1 = read
+
+    def write(self, data: bytes) -> int:
+        self.sock.sendall(data)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def fileno(self) -> int:
+        return self.sock.fileno()
+
+    def isatty(self) -> bool:
+        return False
+
+    def seekable(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.sock.close()
+
+
+def _host_family(fam: int) -> int:
+    return {AF_INET: socket.AF_INET, AF_INET6: socket.AF_INET6}.get(fam, -1)
+
+
+def _darwin_family(fam: int) -> int:
+    return {socket.AF_INET: AF_INET, socket.AF_INET6: AF_INET6}.get(fam, 0)
+
+
+def read_sockaddr(L, addr: int) -> Tuple[int, tuple]:
+    """Darwin sockaddr -> (Darwin family, host address tuple)."""
+    _len, fam = struct.unpack("<BB", L.m.read(addr, 2))
+    if fam == AF_INET:
+        port = struct.unpack(">H", L.m.read(addr + 2, 2))[0]
+        ip = socket.inet_ntoa(L.m.read(addr + 4, 4))
+        return fam, (ip, port)
+    if fam == AF_INET6:
+        port, flow = struct.unpack(">HI", L.m.read(addr + 2, 6))
+        ip = socket.inet_ntop(socket.AF_INET6, L.m.read(addr + 8, 16))
+        scope = struct.unpack("<I", L.m.read(addr + 24, 4))[0]
+        return fam, (ip, port, flow, scope)
+    raise OSError(47, "Address family not supported")
+
+
+def sockaddr_bytes(host_fam: int, address) -> bytes:
+    if host_fam == socket.AF_INET:
+        return struct.pack("<BB", 16, AF_INET) + struct.pack(">H", address[1]) + socket.inet_aton(address[0]) + bytes(8)
+    if host_fam == socket.AF_INET6:
+        flow = address[2] if len(address) > 2 else 0
+        scope = address[3] if len(address) > 3 else 0
+        return (struct.pack("<BB", 28, AF_INET6) + struct.pack(">HI", address[1], flow)
+                + socket.inet_pton(socket.AF_INET6, address[0].split("%")[0]) + struct.pack("<I", scope))
+    return struct.pack("<BB", 2, 0)
+
+
+def write_sockaddr(L, out: int, lenp: int, host_fam: int, address) -> None:
+    if not out:
+        return
+    data = sockaddr_bytes(host_fam, address)
+    have = struct.unpack("<I", L.m.read(lenp, 4))[0] if lenp else len(data)
+    L.m.write(out, data[:have])
+    if lenp:
+        L.m.write(lenp, struct.pack("<I", len(data)))
+
+
+def _sock(L, fd: int) -> Optional[socket.socket]:
+    f = L.fds.get(fd)
+    if f is None or not isinstance(f.fh, SocketFile):
+        L.set_errno(EBADF if f is None else 38)   # ENOTSOCK
+        return None
+    return f.fh.sock
+
+
+def _fail(L, exc: OSError) -> None:
+    if isinstance(exc, BlockingIOError):
+        L.set_errno(EINPROGRESS if getattr(exc, "connecting", False) else EAGAIN)
+    elif isinstance(exc, socket.timeout):
+        L.set_errno(ETIMEDOUT)
+    elif isinstance(exc, ConnectionRefusedError):
+        L.set_errno(ECONNREFUSED)
+    else:
+        L.errno_from(exc)
+    L.ret(-1)
+
+
+def _new_fd(L, sock: socket.socket) -> int:
+    fd = L._next_fd()
+    f = GuestFile(SocketFile(sock), "<socket>", True, True, fd)
+    f.stream = True
+    L.fds[fd] = f
+    return fd
+
+
+@libc("socket")
+def _socket(L):
+    fam, typ = _host_family(L.iarg(0)), L.iarg(1) & 0xFFFF
+    if fam < 0:
+        L.set_errno(47)   # EAFNOSUPPORT
+        return L.ret(-1)
+    try:
+        s = socket.socket(fam, socket.SOCK_STREAM if typ == SOCK_STREAM else socket.SOCK_DGRAM)
+    except OSError as e:
+        return _fail(L, e)
+    L.ret(_new_fd(L, s))
+
+
+@libc("connect")
+def _connect(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    try:
+        _fam, address = read_sockaddr(L, L.arg(1))
+        err = s.connect_ex(address)
+        if err in (0,):
+            return L.ret(0)
+        if s.gettimeout() == 0.0 and err in (getattr(__import__("errno"), "EINPROGRESS", 115), 10035, 11, 115, 36):
+            L.set_errno(EINPROGRESS)
+            return L.ret(-1)
+        raise OSError(err, "connect")
+    except OSError as e:
+        _fail(L, e)
+
+
+@libc("bind")
+def _bind(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    try:
+        s.bind(read_sockaddr(L, L.arg(1))[1])
+        L.ret(0)
+    except OSError as e:
+        _fail(L, e)
+
+
+@libc("listen")
+def _listen(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    s.listen(max(1, L.iarg(1)))
+    L.ret(0)
+
+
+@libc("accept")
+def _accept(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    try:
+        conn, address = s.accept()
+    except OSError as e:
+        return _fail(L, e)
+    write_sockaddr(L, L.arg(1), L.arg(2), conn.family, address)
+    L.ret(_new_fd(L, conn))
+
+
+@libc("send", "sendto")
+def _send(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    data = L.m.read(L.arg(1), L.arg(2)) if L.arg(2) else b""
+    try:
+        if L.stub_kind == "sendto" and L.arg(4):
+            n = s.sendto(data, read_sockaddr(L, L.arg(4))[1])
+        else:
+            n = s.send(data)
+        L.ret(n)
+    except OSError as e:
+        _fail(L, e)
+
+
+@libc("recv", "recvfrom")
+def _recv(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    flags = socket.MSG_PEEK if L.iarg(3) & MSG_PEEK else 0
+    try:
+        if L.stub_kind == "recvfrom" and L.arg(4):
+            data, address = s.recvfrom(L.arg(2), flags)
+            write_sockaddr(L, L.arg(4), L.arg(5), s.family, address)
+        else:
+            data = s.recv(L.arg(2), flags)
+    except OSError as e:
+        return _fail(L, e)
+    L.m.write(L.arg(1), data)
+    L.ret(len(data))
+
+
+@libc("shutdown")
+def _shutdown(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    try:
+        s.shutdown(L.iarg(1))
+        L.ret(0)
+    except OSError as e:
+        _fail(L, e)
+
+
+@libc("getsockname", "getpeername")
+def _sockname(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    try:
+        address = s.getsockname() if L.stub_kind == "getsockname" else s.getpeername()
+    except OSError as e:
+        return _fail(L, e)
+    write_sockaddr(L, L.arg(1), L.arg(2), s.family, address)
+    L.ret(0)
+
+
+@libc("setsockopt")
+def _setsockopt(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    level, name = L.iarg(1), L.iarg(2)
+    val = struct.unpack("<i", L.m.read(L.arg(3), 4))[0] if L.arg(3) and L.iarg(4) >= 4 else 0
+    try:
+        if level == 0xFFFF and name == 0x4:          # SOL_SOCKET, SO_REUSEADDR
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, val)
+        elif level == 0xFFFF and name == 0x8:        # SO_KEEPALIVE
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, val)
+        elif level == 6 and name == 1:               # IPPROTO_TCP, TCP_NODELAY
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, val)
+    except OSError:
+        pass
+    L.ret(0)   # other options (SO_NOSIGPIPE, timeouts...) are accepted
+
+
+@libc("getsockopt")
+def _getsockopt(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    level, name, out, lenp = L.iarg(1), L.iarg(2), L.arg(3), L.arg(4)
+    val = 0
+    if level == 0xFFFF and name == 0x1007:   # SO_ERROR: result of a non-blocking connect
+        err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        from .errnos import from_host
+
+        val = from_host(err) if err else 0
+    elif level == 0xFFFF and name == 0x1008:  # SO_TYPE
+        val = SOCK_STREAM if s.type == socket.SOCK_STREAM else SOCK_DGRAM
+    elif level == 0xFFFF and name in (0x1001, 0x1002):   # SO_SNDBUF, SO_RCVBUF
+        val = 131072
+    if out:
+        L.m.write(out, struct.pack("<i", val))
+    if lenp:
+        L.m.write(lenp, struct.pack("<I", 4))
+    L.ret(0)
+
+
+def set_nonblocking(L, fd: int, on: bool) -> bool:
+    f = L.fds.get(fd)
+    if f is not None and isinstance(f.fh, SocketFile):
+        f.fh.sock.setblocking(not on)
+        return True
+    return False
+
+
+# ======================================================================= name resolution
+
+@libc("getaddrinfo")
+def _getaddrinfo(L):
+    node = L.s(0).decode() if L.arg(0) else None
+    service = L.s(1).decode() if L.arg(1) else None
+    fam, typ, flags = AF_UNSPEC, 0, 0
+    if L.arg(2):
+        flags, fam, typ, _proto = struct.unpack("<iiii", L.m.read(L.arg(2), 16))
+    try:
+        infos = socket.getaddrinfo(node, service, _host_family(fam) if fam else 0,
+                                   socket.SOCK_STREAM if typ == SOCK_STREAM else socket.SOCK_DGRAM if typ == SOCK_DGRAM
+                                   else 0, 0, socket.AI_PASSIVE if flags & 1 else 0)
+    except socket.gaierror:
+        return L.ret(EAI_NONAME)
+    except OSError:
+        return L.ret(EAI_AGAIN)
+    prev = 0
+    head = 0
+    for hfam, htype, proto, canon, address in infos:
+        dfam = _darwin_family(hfam)
+        if not dfam:
+            continue
+        sa = sockaddr_bytes(hfam, address)
+        sa_addr = L.malloc_(len(sa))
+        L.m.write(sa_addr, sa)
+        node_addr = L.malloc_(48)
+        L.m.write(node_addr, struct.pack("<iiiiI4xQQQ", 0, dfam, SOCK_STREAM if htype == socket.SOCK_STREAM else
+                                         SOCK_DGRAM, proto, len(sa), L.new_cstr(canon.encode()) if canon else 0,
+                                         sa_addr, 0))
+        if prev:
+            L.m.put_u64(prev + 40, node_addr)
+        else:
+            head = node_addr
+        prev = node_addr
+    if not head:
+        return L.ret(EAI_NONAME)
+    L.m.put_u64(L.arg(3), head)
+    L.ret(0)
+
+
+@libc("freeaddrinfo")
+def _freeaddrinfo(L):
+    pass
+
+
+@libc("gai_strerror")
+def _gai_strerror(L):
+    msgs = {EAI_NONAME: b"nodename nor servname provided, or not known", EAI_AGAIN:
+            b"temporary failure in name resolution", EAI_FAMILY: b"ai_family not supported"}
+    L.ret(L.new_cstr(msgs.get(L.iarg(0), b"unknown getaddrinfo error")))
+
+
+@libc("getnameinfo")
+def _getnameinfo(L):
+    try:
+        _fam, address = read_sockaddr(L, L.arg(0))
+        host, serv = socket.getnameinfo(address[:2], socket.NI_NUMERICHOST | socket.NI_NUMERICSERV
+                                        if L.iarg(6) & 0x2 else 0)
+    except OSError:
+        return L.ret(EAI_NONAME)
+    if L.arg(2):
+        L.m.write(L.arg(2), host.encode()[:L.arg(3) - 1] + b"\0")
+    if L.arg(4):
+        L.m.write(L.arg(4), serv.encode()[:L.arg(5) - 1] + b"\0")
+    L.ret(0)
+
+
+@libc("inet_pton")
+def _inet_pton(L):
+    fam = _host_family(L.iarg(0))
+    try:
+        L.m.write(L.arg(2), socket.inet_pton(fam, L.s(1).decode()))
+        L.ret(1)
+    except (OSError, ValueError):
+        L.ret(0)
+
+
+@libc("inet_ntop")
+def _inet_ntop(L):
+    fam = _host_family(L.iarg(0))
+    raw = L.m.read(L.arg(1), 4 if fam == socket.AF_INET else 16)
+    text = socket.inet_ntop(fam, raw).encode()
+    if len(text) + 1 > L.arg(3):
+        L.set_errno(28)
+        return L.ret(0)
+    L.m.write(L.arg(2), text + b"\0")
+    L.ret(L.arg(2))
+
+
+@libc("inet_addr")
+def _inet_addr(L):
+    try:
+        L.ret(struct.unpack("<I", socket.inet_aton(L.s(0).decode()))[0])
+    except OSError:
+        L.ret(0xFFFFFFFF)
+
+
+@libc("inet_ntoa")
+def _inet_ntoa(L):
+    L.ret(L.new_cstr(socket.inet_ntoa(struct.pack("<I", L.arg(0) & 0xFFFFFFFF)).encode()))
+
+
+@libc("htons", "ntohs")
+def _htons(L):
+    L.ret(struct.unpack(">H", struct.pack("<H", L.arg(0) & 0xFFFF))[0])
+
+
+@libc("htonl", "ntohl")
+def _htonl(L):
+    L.ret(struct.unpack(">I", struct.pack("<I", L.arg(0) & 0xFFFFFFFF))[0])
+
+
+@libc("gethostname")
+def _gethostname(L):
+    name = socket.gethostname().encode()[:L.arg(1) - 1]
+    L.m.write(L.arg(0), name + b"\0")
+    L.ret(0)
+
+
+@libc("if_nametoindex")
+def _if_nametoindex(L):
+    L.ret(0)
+
+
+@libc("res_9_init", "res_init")
+def _res_init(L):
+    L.ret(0)

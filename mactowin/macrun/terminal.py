@@ -268,6 +268,10 @@ def _ioctl(L):
         if fd not in L.fds:
             L.set_errno(EBADF)
             return L.ret(-1)
+        if req == 0x8004667E:
+            from .net import set_nonblocking
+
+            set_nonblocking(L, fd, bool(struct.unpack("<i", L.m.read(argp, 4))[0]))
         return L.ret(0)
     L.set_errno(ENOTTY)
     L.ret(-1)

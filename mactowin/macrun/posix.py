@@ -354,7 +354,7 @@ def _close(L):
     if f is None:
         return _fail(L, EBADF)
     shared = any(o is f for o in L.fds.values()) or any(o is f for o in L.files.values())
-    if n > 2 and not shared:
+    if n > 2 and not shared and f.fh is not None:   # directory fds have no file object
         try:
             f.fh.close()
         except OSError:
@@ -470,11 +470,21 @@ def _fcntl(L):
             n += 1
         L.fds[n] = f
         return L.ret(n)
+    if cmd == 4:  # F_SETFL: O_NONBLOCK switches a socket to non-blocking mode
+        from .net import set_nonblocking
+
+        f = L.fds.get(L.iarg(0))
+        if f is None:
+            return _fail(L, EBADF)
+        f.nonblock = bool(_va(L, 0) & 0x4)
+        set_nonblocking(L, L.iarg(0), f.nonblock)
+        return L.ret(0)
     if cmd == 3:  # F_GETFL
         f = L.fds.get(L.iarg(0))
         if f is None:
             return _fail(L, EBADF)
-        return L.ret(2 if f.readable and f.writable else 1 if f.writable else 0)
+        return L.ret((2 if f.readable and f.writable else 1 if f.writable else 0)
+                     | (0x4 if getattr(f, "nonblock", False) else 0))
     if cmd == 50:  # F_GETPATH
         f = L.fds.get(L.iarg(0))
         if f is None:
@@ -743,15 +753,13 @@ def _getfsstat(L):
 @libc("getattrlist", "fgetattrlist", "getxattr", "fgetxattr", "listxattr", "flistxattr", "setxattr",
       "removexattr", "fsetxattr", "fremovexattr", "fcopyfile", "copyfile", "clonefile", "sendfile",
       "execl", "execlp", "fork", "vfork",
-      "chroot", "socket", "connect", "bind", "listen", "accept", "getaddrinfo",
-      "getpeername", "getsockname", "getsockopt", "setsockopt", "mkfifo", "mknod", "socketpair",
-      "sendto", "recvfrom", "sendmsg", "recvmsg", "shutdown")
+      "chroot", "mkfifo", "mknod", "socketpair", "sendmsg", "recvmsg")
 def _unsupported(L):
     L.set_errno(ENOTSUP)
-    L.ret(ENOTSUP if L.stub_kind == "getaddrinfo" else -1)
+    L.ret(-1)
 
 
-@libc("freeaddrinfo", "kevent_qos")
+@libc("kevent_qos")
 def _noop_void(L):
     pass
 
@@ -1287,10 +1295,6 @@ def _ptrace(L):
     L.ret(0)
 
 
-@libc("gai_strerror")
-def _gai_strerror(L):
-    L.ret(L.data.get("gai_err") or L.data.setdefault("gai_err", L.new_cstr(b"nodename nor servname provided, "
-                                                                          b"or not known")))
 
 
 @libc("issetugid")
@@ -1738,3 +1742,18 @@ def _verrx(L):
 def _errc(L):
     _err_message(L, 2, None, L.iarg(1))
     _exit_with(L, L.iarg(0))
+
+
+@libc("memset_s")
+def _memset_s(L):
+    # memset_s(dest, destsz, ch, n): like memset, never optimized away
+    dest, destsz, ch, n = L.arg(0), L.arg(1), L.iarg(2) & 0xFF, L.arg(3)
+    if not dest:
+        return L.ret(22)
+    L.m.write(dest, bytes([ch]) * min(destsz, n))
+    L.ret(0 if n <= destsz else 84)
+
+
+@libc("timingsafe_bcmp")
+def _timingsafe_bcmp(L):
+    L.ret(0 if L.m.read(L.arg(0), L.arg(2)) == L.m.read(L.arg(1), L.arg(2)) else 1)
