@@ -291,9 +291,27 @@ def _bundle_icon(bundle: Path):
         return None
 
 
+def _ensure_stdio(program: str) -> None:
+    """A windowed launch (pythonw.exe) has no stdout/stderr: send the program's output to a log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    import io
+
+    name = re.sub(r"[^\w.-]", "_", Path(program).name.replace(".app", "")) or "app"
+    path = Path(tempfile.gettempdir()) / f"mactowin-{name}.log"
+    log = open(path, "w", buffering=1, encoding="utf-8", errors="replace")
+    if sys.stdout is None:
+        sys.stdout = log
+    if sys.stderr is None:
+        sys.stderr = log
+    if sys.stdin is None:
+        sys.stdin = io.TextIOWrapper(io.BytesIO())
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """python -m mactowin.macrun <program> [args...]"""
     argv = list(sys.argv[1:] if argv is None else argv)
+    _ensure_stdio(argv[0] if argv else "mactowin")
     if not argv:
         print("usage: python -m mactowin.macrun <macOS program> [args...]", file=sys.stderr)
         return 2

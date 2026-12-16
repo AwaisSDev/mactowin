@@ -147,7 +147,10 @@ jobs:
           python -m mactowin wrap tests/data/macrun/appkit/Counter.app -o wrapped
           $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Click me;click:Click me;wait:1000;shot:shots\counter-exe.png;close"
           $p = Start-Process -FilePath wrapped\Counter-win-x64\Counter.exe -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "Counter.exe exited with $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            Get-Content "$env:TEMP\mactowin-Counter.log" -ErrorAction SilentlyContinue
+            throw "Counter.exe exited with $($p.ExitCode)"
+          }
           python tests/check_dots.py shots\counter-exe.png 2
 
       - name: Publish (release "macrun-preview")
