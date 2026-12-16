@@ -72,6 +72,7 @@ _sig(user32.GetWindowTextLengthW, ctypes.c_int, W.HWND)
 _sig(user32.AdjustWindowRectEx, W.BOOL, ctypes.POINTER(W.RECT), W.DWORD, W.BOOL, W.DWORD)
 _sig(user32.GetClientRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
 _sig(user32.GetWindowRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
+_sig(user32.MapWindowPoints, ctypes.c_int, W.HWND, W.HWND, ctypes.POINTER(W.RECT), W.UINT)
 _sig(user32.PrintWindow, W.BOOL, W.HWND, W.HDC, W.UINT)
 _sig(user32.GetDC, W.HDC, W.HWND)
 _sig(user32.ReleaseDC, ctypes.c_int, W.HWND, W.HDC)
@@ -371,11 +372,7 @@ class Win32Backend(Backend):
     def update_view(self, w, v, layout=False) -> None:
         from .. import appkit
 
-        if v.native is None:
-            if v.window and w.native is not None:
-                self.add_view(w, v)
-            return
-        if layout:
+        if layout:   # move every native control in the subtree (v itself, e.g. a content view, may have none)
             for sub in self.walk(v.obj):
                 if sub.native is not None:
                     x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, sub))
@@ -387,6 +384,10 @@ class Win32Backend(Backend):
                     user32.ShowWindow(sub.native, 0 if sub.hidden else 5)
                     if sub.kind != "view":
                         user32.SendMessageW(sub.native, WM_SETFONT, _font(*sub.font), 1)
+        if v.native is None:
+            if v.window and w.native is not None and not layout:
+                self.add_view(w, v)
+            return
         if v.custom_draw:
             user32.InvalidateRect(v.native, None, False)
         elif v.kind == "popup":
@@ -604,6 +605,23 @@ class Win32Backend(Backend):
         v.text = text
         if v.native is not None:
             user32.SetWindowTextW(v.native, text)
+
+    def dump(self) -> None:
+        """The model's frames, and where each native control really is (client coordinates)."""
+        from .. import appkit
+
+        for w in self.windows():
+            sys.stderr.write(f"window {w.title!r} visible={w.visible} frame={w.frame}\n")
+            if not w.content:
+                continue
+            for v in self.walk(w.content):
+                native = ""
+                if v.native is not None and w.native is not None:
+                    rc = W.RECT()
+                    user32.GetWindowRect(v.native, ctypes.byref(rc))
+                    user32.MapWindowPoints(None, w.native, ctypes.byref(rc), 2)
+                    native = f" native=({rc.left}, {rc.top})"
+                sys.stderr.write(f"  {v.kind:8} {appkit.window_rect(self.R, v)} {v.text!r}{native}\n")
 
     def screenshot(self, w, path: str) -> None:
         if w.native is None:

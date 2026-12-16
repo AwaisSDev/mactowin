@@ -21,6 +21,12 @@ if "3 items" in rows:
     checks["nib constraints"] = heading[:2] == (24.0, 20.0)
     checks["popup after button"] = popup[0] == button[0] + button[2] + 12
     checks["stack below heading"] = item3[1] == heading[1] + heading[3] + 56 and item1[1] > item3[1]
+# the Win32 backend also reports where the native controls are: they must follow the solved layout
+for text, line in rows.items():
+    if " native=(" in line and line.startswith("  label"):
+        nx, ny = (int(n) for n in line.split("native=(")[1].split(")")[0].split(","))
+        fx, fy = frame(text)[:2]
+        checks[f"native {text!r} at the solved position"] = abs(nx - fx) <= 1 and abs(ny - fy) <= 1
 failed = [k for k, ok in checks.items() if not ok]
 for k, ok in checks.items():
     print(("ok   " if ok else "FAIL ") + k)
