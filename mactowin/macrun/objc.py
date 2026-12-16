@@ -1,0 +1,796 @@
+"""An Objective-C runtime for emulated macOS programs (Apple's arm64 ABI).
+
+Compiled Objective-C code keeps its classes in Mach-O sections (__objc_classlist, __objc_catlist,
+__objc_selrefs...) and calls the runtime: objc_msgSend, ARC entry points (objc_retain,
+objc_storeStrong...), property helpers and so on. This module reads those classes, dispatches
+messages and implements the runtime functions.
+
+Classes come from two places:
+- guest classes, compiled into the program (their methods are ARM code), and
+- host classes, implemented in Python (Foundation and AppKit, see foundation.py and appkit.py).
+Host classes get real class_t structures in emulated memory, so compiled code can subclass them,
+reference them (_OBJC_CLASS_$_NSWindow) and send them messages like any other class.
+
+objc_msgSend is a tail call, as in Apple's runtime: for a guest method the stub jumps straight to
+the method's code with every register untouched.
+"""
+
+from __future__ import annotations
+
+import struct
+from typing import Callable, Dict, List, Optional, Tuple
+
+from ..util import MacToWinError
+from .libsystem import libc
+
+# ---------------------------------------------------------------------------- host class registry
+_HOST_CLASSES: Dict[str, dict] = {}          # name -> {"super": name|None, "size": int}
+_HOST_METHODS: Dict[Tuple[str, bool], Dict[str, Callable]] = {}   # (class, is_meta) -> sel -> fn
+
+
+def host_class(name: str, superclass: Optional[str] = "NSObject", size: int = 0) -> None:
+    """Declare a class implemented in Python (size: instance bytes beyond the superclass's)."""
+    _HOST_CLASSES[name] = {"super": superclass, "size": size}
+
+
+def method(cls: str, *selectors: str):
+    """Decorator: implement instance methods of a host class. fn(R, self, sel_name)."""
+    def deco(fn):
+        for s in selectors:
+            _HOST_METHODS.setdefault((cls, False), {})[s] = fn
+        return fn
+    return deco
+
+
+def classmethod_(cls: str, *selectors: str):
+    """Decorator: implement class methods of a host class. fn(R, cls_addr, sel_name)."""
+    def deco(fn):
+        for s in selectors:
+            _HOST_METHODS.setdefault((cls, True), {})[s] = fn
+        return fn
+    return deco
+
+
+host_class("NSObject", None, 8)   # just isa
+
+
+class ObjCClass:
+    def __init__(self, addr: int, name: str, is_meta: bool):
+        self.addr = addr
+        self.name = name
+        self.is_meta = is_meta
+        self.superclass: Optional["ObjCClass"] = None
+        self.meta: Optional["ObjCClass"] = None       # for a class: its metaclass
+        self.methods: Dict[str, Tuple[str, object]] = {}   # sel -> ("guest", imp) | ("host", fn)
+        self.instance_size = 8
+        self.guest = False
+        self.ivars: Dict[str, int] = {}
+        self.protocols: List[str] = []
+
+    def __repr__(self):
+        return f"<{'meta' if self.is_meta else 'class'} {self.name}>"
+
+
+class ObjCError(MacToWinError):
+    pass
+
+
+class Runtime:
+    CLASS_SIZE = 40      # class_t: isa, superclass, cache, vtable, data
+    RO_SIZE = 72         # class_ro_t
+
+    def __init__(self, m):
+        self.m = m
+        self.by_addr: Dict[int, ObjCClass] = {}
+        self.by_name: Dict[str, ObjCClass] = {}
+        self.sel_by_name: Dict[str, int] = {}
+        self.sel_names: Dict[int, str] = {}
+        self.state: Dict[int, object] = {}          # host objects' Python state, by address
+        self.assoc: Dict[Tuple[int, int], int] = {}
+        self.empty_cache = m.alloc_data(16)
+        self.data_cells: Dict[str, int] = {}
+        self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
+
+    # ------------------------------------------------------------------ registers
+    def x(self, i: int) -> int:
+        return self.m.x(i)
+
+    def d(self, i: int) -> float:
+        return self.m.d(i)
+
+    def ret(self, v: int) -> None:
+        self.m.set_x(0, v or 0)
+
+    def ret_d(self, *vals: float) -> None:
+        for i, v in enumerate(vals):
+            self.m.set_d(i, float(v))
+
+    # ------------------------------------------------------------------ selectors
+    def sel(self, name: str) -> int:
+        """The canonical SEL (a pointer to the selector's name) for name."""
+        addr = self.sel_by_name.get(name)
+        if addr is None:
+            b = name.encode() + b"\0"
+            addr = self.m.alloc_data(len(b), 1)
+            self.m.write(addr, b)
+            self.sel_by_name[name] = addr
+            self.sel_names[addr] = name
+        return addr
+
+    def sel_name(self, addr: int) -> str:
+        name = self.sel_names.get(addr)
+        if name is None:
+            name = self.m.cstr(addr).decode("utf-8", "replace")
+            self.sel_names[addr] = name
+            self.sel_by_name.setdefault(name, addr)
+        return name
+
+    # ------------------------------------------------------------------ host classes
+    def host(self, name: str) -> ObjCClass:
+        """The ObjCClass of a host class, creating its structures on first use."""
+        c = self.by_name.get(name)
+        if c is not None:
+            return c
+        spec = _HOST_CLASSES.get(name)
+        if spec is None:
+            # A class the program references that mactowin does not implement: it still exists
+            # (so the program links), and any message to it reports exactly what is missing.
+            spec = {"super": "NSObject", "size": 0, "missing": True}
+            _HOST_CLASSES[name] = spec
+        sup = self.host(spec["super"]) if spec["super"] else None
+        m = self.m
+        cls_addr, meta_addr = m.alloc_data(self.CLASS_SIZE), m.alloc_data(self.CLASS_SIZE)
+        name_ptr = self._cstr(name)
+        cls, meta = ObjCClass(cls_addr, name, False), ObjCClass(meta_addr, name, True)
+        cls.meta = meta
+        cls.superclass, meta.superclass = sup, (sup.meta if sup else cls)   # root metaclass -> root class
+        cls.instance_size = (sup.instance_size if sup else 0) + spec["size"]
+        cls.missing = spec.get("missing", False)
+        for c, is_meta in ((cls, False), (meta, True)):
+            for sel_name, fn in _HOST_METHODS.get((name, is_meta), {}).items():
+                c.methods[sel_name] = ("host", fn)
+        root_meta = self.host("NSObject").meta if name != "NSObject" else meta
+        for c, isa, super_addr, is_meta in ((cls, meta_addr, sup.addr if sup else 0, False),
+                                             (meta, root_meta.addr, (sup.meta.addr if sup else cls_addr), True)):
+            ro = m.alloc_data(self.RO_SIZE)
+            m.write(ro, struct.pack("<IIII", 0x81 if is_meta else 0x80, c.instance_size, c.instance_size, 0))
+            m.put_u64(ro + 24, name_ptr)
+            m.write(c.addr, struct.pack("<QQQQQ", isa, super_addr, self.empty_cache, 0, ro))
+        self._register(cls)
+        self._register(meta)
+        return cls
+
+    def _cstr(self, s: str) -> int:
+        b = s.encode() + b"\0"
+        a = self.m.alloc_data(len(b), 1)
+        self.m.write(a, b)
+        return a
+
+    def _register(self, c: ObjCClass) -> None:
+        self.by_addr[c.addr] = c
+        if not c.is_meta:
+            self.by_name[c.name] = c
+
+    def data_symbol(self, sym: str) -> Optional[int]:
+        if sym.startswith("_OBJC_CLASS_$_"):
+            return self.host(sym[len("_OBJC_CLASS_$_"):]).addr
+        if sym.startswith("_OBJC_METACLASS_$_"):
+            return self.host(sym[len("_OBJC_METACLASS_$_"):]).meta.addr
+        if sym in ("__objc_empty_cache",):
+            return self.empty_cache
+        if sym == "__objc_empty_vtable":
+            return self.empty_cache
+        if sym == "___CFConstantStringClassReference":
+            return self.host("__NSCFConstantString").addr
+        if sym in ("__NSConcreteStackBlock", "__NSConcreteGlobalBlock", "__NSConcreteMallocBlock"):
+            return self.host({"__NSConcreteStackBlock": "__NSStackBlock", "__NSConcreteGlobalBlock":
+                              "__NSGlobalBlock", "__NSConcreteMallocBlock": "__NSMallocBlock"}[sym]).addr
+        provider = _DATA_PROVIDERS.get(sym)
+        if provider is not None:
+            if sym not in self.data_cells:
+                self.data_cells[sym] = provider(self)
+            return self.data_cells[sym]
+        return None
+
+    # ------------------------------------------------------------------ guest classes
+    def load_images(self, images) -> None:
+        """Realize the Objective-C classes and categories of newly loaded images."""
+        m = self.m
+        loads = []
+        for img in images:
+            slide = m.slides[id(img)]
+            sections = {sect: (addr + slide, size) for seg in img.segments for sect, addr, size, _o in seg.sections}
+            if "__objc_selrefs" in sections:
+                addr, size = sections["__objc_selrefs"]
+                for i in range(size // 8):
+                    ref = addr + 8 * i
+                    canonical = self.sel(self.sel_name(m.u64(ref)))
+                    m.put_u64(ref, canonical)   # equal selectors compare equal, as with dyld
+            if "__objc_classlist" in sections:
+                addr, size = sections["__objc_classlist"]
+                for i in range(size // 8):
+                    c = self.realize(m.u64(addr + 8 * i) & 0x0000FFFFFFFFFFFF)
+                    if "load" in c.meta.methods and c.meta.methods["load"][0] == "guest":
+                        loads.append((c, c.meta.methods["load"][1]))
+            if "__objc_catlist" in sections:
+                addr, size = sections["__objc_catlist"]
+                for i in range(size // 8):
+                    self._attach_category(m.u64(addr + 8 * i))
+        for c, imp in loads:
+            m.call(imp, c.addr, self.sel("load"))
+
+    def realize(self, addr: int) -> ObjCClass:
+        c = self.by_addr.get(addr)
+        if c is not None:
+            return c
+        m = self.m
+        isa, sup_addr, _cache, _vt, data = struct.unpack("<QQQQQ", m.read(addr, 40))
+        ro = data & 0x00007FFFFFFFFFF8
+        name = m.cstr(m.u64(ro + 24)).decode("utf-8", "replace")
+        sup = self._class_at(sup_addr) if sup_addr else None
+        cls = ObjCClass(addr, name, False)
+        cls.guest = True
+        cls.superclass = sup
+        self._register(cls)
+        # metaclass
+        meta = ObjCClass(isa, name, True)
+        meta.guest = True
+        m_isa, m_sup, _c, _v, m_data = struct.unpack("<QQQQQ", m.read(isa, 40))
+        meta.superclass = self._class_at(m_sup) if m_sup else cls
+        cls.meta = meta
+        self._register(meta)
+        self._read_ro(cls, ro)
+        self._read_ro(meta, m_data & 0x00007FFFFFFFFFF8)
+        return cls
+
+    def _class_at(self, addr: int) -> ObjCClass:
+        c = self.by_addr.get(addr)
+        if c is not None:
+            return c
+        # a guest class referenced before its own turn in the class list (superclass first)
+        return self.realize(addr) if self._looks_like_class(addr) else self.host("NSObject")
+
+    def _looks_like_class(self, addr: int) -> bool:
+        try:
+            data = self.m.u64(addr + 32) & 0x00007FFFFFFFFFF8
+            return data != 0
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _read_ro(self, c: ObjCClass, ro: int) -> None:
+        m = self.m
+        flags, start, size = struct.unpack("<III", m.read(ro, 12))
+        methods, protocols, ivars, props = m.u64(ro + 32), m.u64(ro + 40), m.u64(ro + 48), m.u64(ro + 64)
+        del props, protocols
+        if not c.is_meta:
+            # Non-fragile ivars: if the superclass is bigger than the compiler assumed, slide them.
+            sup_size = c.superclass.instance_size if c.superclass else 0
+            diff = sup_size - start if sup_size > start else 0
+            c.instance_size = size + diff
+            if ivars:
+                entsize, count = struct.unpack("<II", m.read(ivars, 8))
+                for i in range(count):
+                    e = ivars + 8 + i * entsize
+                    off_ptr, name_ptr = m.u64(e), m.u64(e + 8)
+                    if off_ptr:
+                        off = struct.unpack("<I", m.read(off_ptr, 4))[0] + diff
+                        if diff:
+                            m.write(off_ptr, struct.pack("<I", off))
+                        c.ivars[m.cstr(name_ptr).decode()] = off
+        if methods:
+            for name, imp in self._method_list(methods):
+                c.methods[name] = ("guest", imp)
+
+    def _method_list(self, ml: int):
+        m = self.m
+        entsize_flags, count = struct.unpack("<II", m.read(ml, 8))
+        entsize = entsize_flags & 0xFFFC
+        relative = bool(entsize_flags & 0x80000000)
+        for i in range(count):
+            e = ml + 8 + i * entsize
+            if relative:   # small method lists: int32 offsets to a selref, types, imp
+                n_off, _t_off, i_off = struct.unpack("<iii", m.read(e, 12))
+                sel_ref = e + n_off
+                name = self.sel_name(m.u64(sel_ref)) if not entsize_flags & 0x40000000 else \
+                    self.sel_name(sel_ref)
+                yield name, e + 8 + i_off
+            else:
+                name_ptr, _types, imp = struct.unpack("<QQQ", m.read(e, 24))
+                yield self.sel_name(name_ptr), imp
+
+    def _attach_category(self, cat: int) -> None:
+        m = self.m
+        name_ptr, cls_ptr, inst, klass = struct.unpack("<QQQQ", m.read(cat, 32))
+        if not cls_ptr:
+            return
+        target = self.by_addr.get(cls_ptr) or self.realize(cls_ptr)
+        for ml, c in ((inst, target), (klass, target.meta)):
+            if ml:
+                for name, imp in self._method_list(ml):
+                    c.methods[name] = ("guest", imp)
+        self.cache.clear()
+        del name_ptr
+
+    # ------------------------------------------------------------------ objects and dispatch
+    def class_of(self, obj: int) -> ObjCClass:
+        isa = self.m.u64(obj) & 0x00007FFFFFFFFFF8   # raw isa pointers (no nonpointer-isa bits)
+        c = self.by_addr.get(isa)
+        if c is None:
+            if self._looks_like_class(isa):
+                return self.realize(isa)
+            raise ObjCError(f"message sent to {obj:#x}, which is not an Objective-C object")
+        return c
+
+    def lookup(self, c: ObjCClass, sel: str) -> Optional[Tuple[str, object]]:
+        key = (c.addr, sel)
+        if key in self.cache:
+            return self.cache[key]
+        k: Optional[ObjCClass] = c
+        found = None
+        while k is not None:
+            found = k.methods.get(sel)
+            if found:
+                break
+            k = k.superclass
+        self.cache[key] = found
+        return found
+
+    def responds(self, obj: int, sel: str) -> bool:
+        return obj != 0 and self.lookup(self.class_of(obj), sel) is not None
+
+    def alloc(self, c: ObjCClass, extra: int = 0) -> int:
+        size = max(c.instance_size, 8) + extra
+        p = self.m.libc.malloc_(size)
+        self.m.write(p, bytes(size))
+        self.m.put_u64(p, c.addr)
+        return p
+
+    def unrecognized(self, obj: int, c: ObjCClass, sel: str) -> None:
+        kind = "+" if c.is_meta else "-"
+        cname = c.name
+        missing = getattr(self.by_name.get(cname), "missing", False)
+        hint = (f"{cname} is not implemented by mactowin's macOS frameworks yet" if missing else
+                "mactowin's macOS frameworks do not implement this method yet")
+        raise ObjCError(f"{kind}[{cname} {sel}]: unrecognized selector ({hint})")
+
+    def dispatch(self, obj: int, sel: str, start: Optional[ObjCClass] = None) -> None:
+        """objc_msgSend's job, inside a stub: registers hold the call."""
+        if obj == 0:
+            self.ret(0)
+            self.ret_d(0.0, 0.0, 0.0, 0.0)
+            return
+        c = start or self.class_of(obj)
+        found = self.lookup(c, sel)
+        if found is None:
+            other = 0
+            if self.lookup(c, "forwardingTargetForSelector:") and sel != "forwardingTargetForSelector:":
+                other = self.send(obj, "forwardingTargetForSelector:", self.sel(sel))
+            if other and other != obj:
+                self.m.set_x(0, other)
+                return self.dispatch(other, sel)
+            self.unrecognized(obj, c, sel)
+        kind, target = found
+        if kind == "guest":
+            self.m.redirect_pc = target   # tail call: arguments stay in place
+        else:
+            target(self, obj, sel)
+
+    def send(self, obj: int, sel: str, *args: int, fargs: Tuple[float, ...] = (), cls: Optional[ObjCClass] = None,
+             float_result: bool = False):
+        """Send a message from Python (host code calling into the program or other classes)."""
+        if obj == 0:
+            return 0.0 if float_result else 0
+        c = cls or self.class_of(obj)
+        found = self.lookup(c, sel)
+        if found is None:
+            self.unrecognized(obj, c, sel)
+        kind, target = found
+        m = self.m
+        if kind == "guest":
+            r = m.call_with_floats(target, (obj, self.sel(sel)) + tuple(args), fargs)
+            return m.d(0) if float_result else r
+        saved = [m.x(i) for i in range(8)], [m.d(i) for i in range(8)]
+        try:
+            m.set_x(0, obj)
+            m.set_x(1, self.sel(sel))
+            for i, a in enumerate(args):
+                m.set_x(2 + i, a)
+            for i, f in enumerate(fargs):
+                m.set_d(i, f)
+            target(self, obj, sel)
+            result = m.d(0) if float_result else m.x(0)
+        finally:
+            for i, v in enumerate(saved[0]):
+                m.set_x(i, v)
+            for i, v in enumerate(saved[1]):
+                m.set_d(i, v)
+        return result
+
+    def is_kind(self, obj: int, cls_name: str) -> bool:
+        if obj == 0:
+            return False
+        k: Optional[ObjCClass] = self.class_of(obj)
+        while k is not None:
+            if k.name == cls_name and not k.is_meta:
+                return True
+            k = k.superclass
+        return False
+
+
+_DATA_PROVIDERS: Dict[str, Callable[[Runtime], int]] = {}
+
+
+def data_provider(*symbols: str):
+    """Decorator: fn(R) -> address of a data symbol (e.g. a cell holding an NSString constant)."""
+    def deco(fn):
+        for s in symbols:
+            _DATA_PROVIDERS[s] = fn
+        return fn
+    return deco
+
+
+def _R(L) -> Runtime:
+    return L.m.objc
+
+
+# ======================================================================= messaging
+
+@libc("objc_msgSend")
+def _objc_msgSend(L):
+    R = _R(L)
+    R.dispatch(L.arg(0), R.sel_name(L.arg(1)))
+
+
+def _super_dispatch(L, skip_self: bool) -> None:
+    R = _R(L)
+    sup = L.arg(0)
+    recv, cls_addr = L.m.u64(sup), L.m.u64(sup + 8)
+    c = R.by_addr.get(cls_addr) or R.realize(cls_addr)
+    start = c.superclass if skip_self else c
+    L.m.set_x(0, recv)
+    if start is None:
+        R.unrecognized(recv, c, R.sel_name(L.arg(1)))
+    R.dispatch(recv, R.sel_name(L.arg(1)), start)
+
+
+@libc("objc_msgSendSuper2")
+def _objc_msgSendSuper2(L):
+    _super_dispatch(L, True)
+
+
+@libc("objc_msgSendSuper")
+def _objc_msgSendSuper(L):
+    _super_dispatch(L, False)
+
+
+@libc("objc_msgSend_stret", "objc_msgSend_fpret", "objc_msgSend_fp2ret")
+def _objc_msgSend_variants(L):
+    _objc_msgSend(L)
+
+
+@libc("objc_alloc", "objc_allocWithZone")
+def _objc_alloc(L):
+    R = _R(L)
+    L.ret(R.send(L.arg(0), "alloc"))
+
+
+@libc("objc_alloc_init")
+def _objc_alloc_init(L):
+    R = _R(L)
+    obj = R.send(L.arg(0), "alloc")
+    L.ret(R.send(obj, "init"))
+
+
+@libc("objc_opt_new")
+def _objc_opt_new(L):
+    R = _R(L)
+    L.ret(R.send(L.arg(0), "new"))
+
+
+@libc("objc_opt_class")
+def _objc_opt_class(L):
+    R = _R(L)
+    obj = L.arg(0)
+    if obj == 0:
+        return L.ret(0)
+    c = R.class_of(obj)
+    L.ret(obj if c.is_meta else c.addr)
+
+
+@libc("objc_opt_isKindOfClass")
+def _objc_opt_isKindOfClass(L):
+    R = _R(L)
+    obj, cls = L.arg(0), L.arg(1)
+    if obj == 0:
+        return L.ret(0)
+    k = R.class_of(obj)
+    while k is not None:
+        if k.addr == cls:
+            return L.ret(1)
+        k = k.superclass
+    L.ret(0)
+
+
+@libc("objc_opt_respondsToSelector")
+def _objc_opt_respondsToSelector(L):
+    R = _R(L)
+    L.ret(1 if R.responds(L.arg(0), R.sel_name(L.arg(1))) else 0)
+
+
+@libc("objc_opt_self")
+def _objc_opt_self(L):
+    L.ret(L.arg(0))
+
+
+# ======================================================================= memory management (ARC)
+# Objects are never freed (a converted app's lifetime is one session), so reference counting
+# reduces to returning the object.
+
+@libc("objc_retain", "objc_autorelease", "objc_retainAutorelease", "objc_retainAutoreleasedReturnValue",
+      "objc_autoreleaseReturnValue", "objc_retainAutoreleaseReturnValue", "objc_claimAutoreleasedReturnValue",
+      "objc_unsafeClaimAutoreleasedReturnValue", "objc_retain_autorelease")
+def _objc_retain(L):
+    L.ret(L.arg(0))
+
+
+@libc("objc_release", "objc_autoreleasePoolPop", "objc_sync_exit_noop")
+def _objc_release(L):
+    pass
+
+
+@libc("objc_autoreleasePoolPush")
+def _objc_pool_push(L):
+    L.ret(1)
+
+
+@libc("objc_storeStrong")
+def _objc_storeStrong(L):
+    L.m.put_u64(L.arg(0), L.arg(1))
+
+
+@libc("objc_storeWeak", "objc_initWeak", "objc_storeWeakOrNil", "objc_initWeakOrNil")
+def _objc_storeWeak(L):
+    L.m.put_u64(L.arg(0), L.arg(1))
+    L.ret(L.arg(1))
+
+
+@libc("objc_loadWeakRetained", "objc_loadWeak")
+def _objc_loadWeak(L):
+    L.ret(L.m.u64(L.arg(0)))
+
+
+@libc("objc_destroyWeak")
+def _objc_destroyWeak(L):
+    L.m.put_u64(L.arg(0), 0)
+
+
+@libc("objc_copyWeak")
+def _objc_copyWeak(L):
+    L.m.put_u64(L.arg(0), L.m.u64(L.arg(1)))
+
+
+@libc("objc_moveWeak")
+def _objc_moveWeak(L):
+    L.m.put_u64(L.arg(0), L.m.u64(L.arg(1)))
+    L.m.put_u64(L.arg(1), 0)
+
+
+@libc("objc_getProperty")
+def _objc_getProperty(L):
+    L.ret(L.m.u64(L.arg(0) + L.sarg(2)))
+
+
+def _set_property(L, obj: int, offset: int, value: int, copy: bool) -> None:
+    R = _R(L)
+    if copy and value:
+        value = R.send(value, "copy")
+    L.m.put_u64(obj + offset, value)
+
+
+@libc("objc_setProperty_atomic", "objc_setProperty_nonatomic")
+def _objc_setProperty_simple(L):
+    _set_property(L, L.arg(0), L.sarg(3), L.arg(2), False)
+
+
+@libc("objc_setProperty_atomic_copy", "objc_setProperty_nonatomic_copy")
+def _objc_setProperty_copy(L):
+    _set_property(L, L.arg(0), L.sarg(3), L.arg(2), True)
+
+
+@libc("objc_setProperty")
+def _objc_setProperty(L):
+    # objc_setProperty(self, _cmd, offset, newValue, atomic, shouldCopy)
+    _set_property(L, L.arg(0), L.sarg(2), L.arg(3), bool(L.arg(5) & 0xFF))
+
+
+@libc("objc_copyStruct", "objc_copyCppObjectAtomic")
+def _objc_copyStruct(L):
+    L.m.write(L.arg(0), L.m.read(L.arg(1), L.arg(2)))
+
+
+@libc("objc_sync_enter", "objc_sync_exit")
+def _objc_sync(L):
+    L.ret(0)
+
+
+@libc("objc_enumerationMutation")
+def _objc_enumerationMutation(L):
+    raise ObjCError("a collection was mutated while being enumerated")
+
+
+@libc("objc_setAssociatedObject")
+def _objc_setAssociatedObject(L):
+    _R(L).assoc[(L.arg(0), L.arg(1))] = L.arg(2)
+
+
+@libc("objc_getAssociatedObject")
+def _objc_getAssociatedObject(L):
+    L.ret(_R(L).assoc.get((L.arg(0), L.arg(1)), 0))
+
+
+@libc("objc_removeAssociatedObjects")
+def _objc_removeAssociatedObjects(L):
+    R = _R(L)
+    for k in [k for k in R.assoc if k[0] == L.arg(0)]:
+        del R.assoc[k]
+
+
+# ======================================================================= blocks
+
+BLOCK_HAS_COPY_DISPOSE = 1 << 25
+
+
+@libc("_Block_copy", "objc_retainBlock")
+def _block_copy(L):
+    R = _R(L)
+    b = L.arg(0)
+    if not b:
+        return L.ret(0)
+    if R.m.u64(b) != R.host("__NSStackBlock").addr:
+        return L.ret(b)   # global and heap blocks live forever
+    flags = struct.unpack("<i", R.m.read(b + 8, 4))[0]
+    desc = R.m.u64(b + 24)
+    size = R.m.u64(desc + 8)
+    heap = L.malloc_(size)
+    L.m.write(heap, L.m.read(b, size))
+    L.m.put_u64(heap, R.host("__NSMallocBlock").addr)
+    if flags & BLOCK_HAS_COPY_DISPOSE:
+        copy_helper = R.m.u64(desc + 16)
+        if copy_helper:
+            L.m.call(copy_helper, heap, b)
+    L.ret(heap)
+
+
+@libc("_Block_release")
+def _block_release(L):
+    pass
+
+
+@libc("_Block_object_assign")
+def _block_object_assign(L):
+    L.m.put_u64(L.arg(0), L.arg(1))
+
+
+@libc("_Block_object_dispose")
+def _block_object_dispose(L):
+    pass
+
+
+def call_block(R: Runtime, block: int, *args: int, fargs: Tuple[float, ...] = ()) -> int:
+    """Invoke an Objective-C block from Python."""
+    if not block:
+        return 0
+    return R.m.call_with_floats(R.m.u64(block + 16), (block,) + tuple(args), fargs)
+
+
+# ======================================================================= introspection
+
+@libc("objc_getClass", "objc_lookUpClass", "objc_getRequiredClass")
+def _objc_getClass(L):
+    R = _R(L)
+    name = L.s(0).decode()
+    c = R.by_name.get(name)
+    if c is None and name in _HOST_CLASSES:
+        c = R.host(name)
+    L.ret(c.addr if c else 0)
+
+
+@libc("objc_getMetaClass")
+def _objc_getMetaClass(L):
+    R = _R(L)
+    c = R.by_name.get(L.s(0).decode())
+    L.ret(c.meta.addr if c else 0)
+
+
+@libc("sel_registerName", "sel_getUid")
+def _sel_registerName(L):
+    L.ret(_R(L).sel(L.s(0).decode()))
+
+
+@libc("sel_getName")
+def _sel_getName(L):
+    L.ret(_R(L).sel(_R(L).sel_name(L.arg(0))))
+
+
+@libc("sel_isEqual")
+def _sel_isEqual(L):
+    R = _R(L)
+    L.ret(1 if R.sel_name(L.arg(0)) == R.sel_name(L.arg(1)) else 0)
+
+
+@libc("object_getClass")
+def _object_getClass(L):
+    R = _R(L)
+    L.ret(R.class_of(L.arg(0)).addr if L.arg(0) else 0)
+
+
+@libc("object_getClassName", "class_getName")
+def _class_getName(L):
+    R = _R(L)
+    obj = L.arg(0)
+    if not obj:
+        return L.ret(R._cstr("nil"))
+    c = R.by_addr.get(obj) if L.stub_kind == "class_getName" else R.class_of(obj)
+    key = "name:" + (c.name if c else "?")
+    if key not in R.data_cells:
+        R.data_cells[key] = R._cstr(c.name if c else "?")
+    L.ret(R.data_cells[key])
+
+
+@libc("class_getSuperclass")
+def _class_getSuperclass(L):
+    c = _R(L).by_addr.get(L.arg(0))
+    L.ret(c.superclass.addr if c and c.superclass else 0)
+
+
+@libc("class_isMetaClass")
+def _class_isMetaClass(L):
+    c = _R(L).by_addr.get(L.arg(0))
+    L.ret(1 if c and c.is_meta else 0)
+
+
+@libc("class_respondsToSelector")
+def _class_respondsToSelector(L):
+    R = _R(L)
+    c = R.by_addr.get(L.arg(0))
+    L.ret(1 if c and R.lookup(c, R.sel_name(L.arg(1))) else 0)
+
+
+@libc("class_getInstanceSize")
+def _class_getInstanceSize(L):
+    c = _R(L).by_addr.get(L.arg(0))
+    L.ret(c.instance_size if c else 0)
+
+
+@libc("class_createInstance")
+def _class_createInstance(L):
+    R = _R(L)
+    c = R.by_addr.get(L.arg(0))
+    L.ret(R.alloc(c, L.arg(1)) if c else 0)
+
+
+@libc("objc_exception_throw", "objc_exception_rethrow")
+def _objc_exception_throw(L):
+    from .runtime import GuestExit
+
+    R = _R(L)
+    exc = L.arg(0)
+    reason = ""
+    try:
+        if exc and R.responds(exc, "reason"):
+            from .foundation import py_str
+
+            reason = py_str(R, R.send(exc, "reason"))
+    except Exception:  # noqa: BLE001
+        pass
+    L.flush_all()
+    L.err.write(f"*** Terminating app due to uncaught exception: {reason}\n".encode())
+    raise GuestExit(134)
+
+
+@libc("objc_begin_catch", "objc_end_catch", "objc_terminate")
+def _objc_catch(L):
+    L.ret(L.arg(0))
+
+
+__all__ = ["Runtime", "host_class", "method", "classmethod_", "data_provider", "call_block", "ObjCError"]

@@ -104,6 +104,10 @@ class Machine:
 
         self.sched = Scheduler(self)
         self.libc = LibSystem(self)
+        from .objc import Runtime as ObjCRuntime
+
+        self.objc = ObjCRuntime(self)
+        self.redirect_pc: Optional[int] = None
         self.return_trap = self._make_stub("<return>", self._return_trap)
 
     # ------------------------------------------------------------------ memory
@@ -252,6 +256,15 @@ class Machine:
             return
         if self.resume_pc is not None:
             return  # the host function switched threads or asked to stop
+        if self.redirect_pc is not None:
+            # a tail call (objc_msgSend): continue in the target with the caller's registers
+            target, self.redirect_pc = self.redirect_pc, None
+            if self.nested_calls != before:
+                self.resume_pc = target
+                uc.emu_stop()
+            else:
+                uc.reg_write(UC_ARM64_REG_PC, target)
+            return
         if self.nested_calls != before:
             # The host function ran guest code (e.g. a qsort comparator); Unicorn's outer run
             # does not survive that, so stop and resume at the caller's return address.
@@ -410,6 +423,7 @@ class Machine:
         root = self._load_at_next_base(host)
         new = [root] + self._load_dependencies(list(root.dylibs), strict=False)
         self._link(new)
+        self.objc.load_images(new)
         self.libc.run_initializers(list(reversed(new)))
         return self.image_handle(root)
 
@@ -492,6 +506,12 @@ class Machine:
         finally:
             self.slice_armed = outer_armed
 
+    def call_with_floats(self, addr: int, args, fargs=()) -> int:
+        """Call guest code with integer arguments in x0.. and floating-point ones in d0.."""
+        for i, f in enumerate(fargs):
+            self.set_d(i, f)
+        return self.call(addr, *args)
+
     def call(self, addr: int, *args: int) -> int:
         """Call guest code at addr from a host function (qsort comparators, atexit handlers...)."""
         regs = (UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
@@ -532,6 +552,7 @@ class Machine:
         self.libc.set_process_info(argv_addr, env_addr)
         self.uc.reg_write(UC_ARM64_REG_SP, STACK_TOP - 0x1000)
         entry = exe.base + self.slides[id(exe)] + exe.entry_offset
+        self.objc.load_images(self.images)   # Objective-C classes, categories and +load
         self.libc.run_initializers()
         try:
             self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)

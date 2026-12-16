@@ -150,6 +150,11 @@ class LibSystem:
         return call
 
     def data_symbol(self, symbol: str) -> Optional[int]:
+        objc = getattr(self.m, "objc", None)
+        if objc is not None:
+            found = objc.data_symbol(symbol)
+            if found is not None:
+                return found
         return self.data.get(symbol.split("$", 1)[0])
 
     def _setup_data(self) -> None:
@@ -2167,7 +2172,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("threads", "posix", "darwin", "terminal", "process", "events"):
+for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "objc", "foundation", "appkit"):
     importlib.import_module("." + _module, __package__)
 
 

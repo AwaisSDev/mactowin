@@ -6,7 +6,7 @@ name: macOS programs on Windows (no source)
 on:
   push:
     branches: [main]
-    paths: ["mactowin/macrun/**", "mactowin/download.py", "tests/test_macrun.py", "tests/data/macrun/**",
+    paths: ["mactowin/macrun/**", "mactowin/download.py", "mactowin/launcher/**", "tests/test_macrun.py", "tests/data/macrun/**", "tests/check_dots.py",
             "tools/macrun-libc/**", ".github/workflows/macrun.yml"]
   pull_request:
     paths: ["mactowin/macrun/**", "tools/macrun-libc/**", "tests/test_macrun.py"]
@@ -114,3 +114,56 @@ jobs:
       - run: python tools/macrun-libc/build.py
       - run: pytest -v tests/test_macrun.py
       - run: tests/data/macrun/build.sh && pytest -v tests/test_macrun.py
+
+  appkit-windows:
+    name: a compiled macOS AppKit app on the Windows desktop
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # to publish screenshots and the wrapped app (release "macrun-preview")
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,run]" pillow
+
+      - name: Run Counter.app (arm64 macOS AppKit binary) with mactowin run
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;shot:shots\counter-start.png;click:Click me;click:Click me;click:Click me;wait:1000;shot:shots\counter-3-clicks.png;close"
+          python -m mactowin run tests/data/macrun/appkit/Counter.app
+          if ($LASTEXITCODE -ne 0) { throw "Counter.app exited with $LASTEXITCODE" }
+          python tests/check_dots.py shots\counter-start.png 0
+          python tests/check_dots.py shots\counter-3-clicks.png 3
+
+      - name: Wrap it as Counter.exe and run that
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m mactowin wrap tests/data/macrun/appkit/Counter.app -o wrapped
+          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Click me;click:Click me;wait:1000;shot:shots\counter-exe.png;close"
+          $p = Start-Process -FilePath wrapped\Counter-win-x64\Counter.exe -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Counter.exe exited with $($p.ExitCode)" }
+          python tests/check_dots.py shots\counter-exe.png 2
+
+      - name: Publish (release "macrun-preview")
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem shots\*.png -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+          if (Test-Path wrapped\Counter-win-x64\Counter.exe) {
+            Compress-Archive -Path wrapped\Counter-win-x64\* -DestinationPath wrapped\Counter-win-x64.zip -Force
+            $assets += "wrapped\Counter-win-x64.zip"
+          }
+          if ($assets.Count -eq 0) { exit 0 }
+          gh release view macrun-preview 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create macrun-preview --prerelease --title "macrun preview: compiled macOS apps on Windows" `
+              --notes "A compiled arm64 macOS AppKit app running on Windows through mactowin's emulator, Objective-C runtime and AppKit (CI build of ${{ github.sha }}). Unzip Counter-win-x64.zip and run Counter.exe."
+          }
+          gh release upload macrun-preview @assets --clobber

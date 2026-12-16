@@ -206,7 +206,8 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
 
     exe, _mapping = resolve_program(target)
     keg = exe.parent.parent if exe.parent.name == "bin" else exe.parent
-    app_name = windows_safe_name(name or exe.name)
+    bundle = next((p for p in exe.parents if p.suffix == ".app"), None)   # a GUI app bundle
+    app_name = windows_safe_name(name or (bundle.stem if bundle else exe.name))
     out = Path(out_root) / f"{app_name}-win-x64"
     if out.exists():
         shutil.rmtree(out)
@@ -214,7 +215,10 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
 
     # 1) the Mac program (with its keg: share/, lib/ ...) and the kegs of the libraries it uses
     mac_dir = out / "mac"
-    if exe.parent.name == "bin":
+    if bundle is not None:
+        shutil.copytree(bundle, mac_dir / bundle.name, symlinks=False)
+        rel_exe = Path("mac") / bundle.name / exe.relative_to(bundle)
+    elif exe.parent.name == "bin":
         copied = set()
         for k in [keg] + needed_kegs(exe, make_homebrew(exe)):
             if k.resolve() in copied:
@@ -259,8 +263,11 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     # 5) native launcher: <name>.exe -> python.exe -m mactowin.macrun <mac program> <args>
     win_rel = str(rel_exe).replace("/", "\\")
     # cwd "*": a command-line tool works in the directory it is started from
-    cfg = launch_config("python\\python.exe", ["-I", "-m", LAUNCH_MODULE, "{app}\\" + win_rel], cwd="*", wait=True)
-    make_launcher(out / f"{app_name}.exe", cfg, console=True,
+    gui_app = bundle is not None
+    cfg = launch_config("python\\pythonw.exe" if gui_app else "python\\python.exe",
+                        ["-I", "-m", LAUNCH_MODULE, "{app}\\" + win_rel], cwd="*", wait=True)
+    icons = _bundle_icon(bundle) if gui_app else None
+    make_launcher(out / f"{app_name}.exe", cfg, console=not gui_app, icon_entries=icons,
                   version={"product_name": app_name, "file_description": f"{app_name} (macOS program)",
                            "version": "1.0.0", "original_filename": f"{app_name}.exe"})
     (out / "README.txt").write_text(
@@ -270,6 +277,18 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
         "Unicorn is licensed under GPLv2 (https://www.unicorn-engine.org).\r\n", "utf-8")
     Log.info(f"Wrapped {exe.name} -> {out / (app_name + '.exe')}")
     return out / f"{app_name}.exe"
+
+
+def _bundle_icon(bundle: Path):
+    """The app's icon (from its .icns) for the Windows .exe, if it has one."""
+    try:
+        from ..bundle import MacBundle
+        from ..icons import build_ico_images, read_icns
+
+        icns = MacBundle.open(bundle).icon_file
+        return build_ico_images(read_icns(icns)) if icns else None
+    except Exception:  # noqa: BLE001 - an icon is a nicety
+        return None
 
 
 def main(argv: Optional[List[str]] = None) -> int:
