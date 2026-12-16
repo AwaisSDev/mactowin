@@ -43,6 +43,22 @@ class Backend:
     def update_view(self, w, v, layout=False): pass
     def set_menu(self, menu): pass
 
+    def layout_soon(self) -> None:
+        """Constraints changed: lay the visible windows out again (once, soon)."""
+        if getattr(self, "_layout_pending", False):
+            return
+        self._layout_pending = True
+
+        def run():
+            from .. import appkit
+            from ..autolayout import layout_window
+
+            self._layout_pending = False
+            for w in self.windows():
+                if w.visible and layout_window(self.R, w) and w.native is not None and w.content:
+                    self.update_view(w, appkit.view(self.R, w.content), layout=True)
+        self.after(0.0, run)
+
     def read_text(self, v) -> str:
         return v.text
 
@@ -84,6 +100,11 @@ class Backend:
             if v is None:
                 raise RuntimeError(f"GUI script: no button titled {arg!r}")
             self.click(v)
+        elif cmd == "select":       # select:<item title> in the pop-up button that has it
+            v = self.find(lambda v: v.kind == "popup" and arg in appkit.popup_titles(R, v))
+            if v is None:
+                raise RuntimeError(f"GUI script: no pop-up button with an item {arg!r}")
+            appkit.popup_select(R, v, appkit.popup_titles(R, v).index(arg), send_action=True)
         elif cmd == "type":
             v = self.find(lambda v: v.kind == "field" and v.editable)
             if v is None:

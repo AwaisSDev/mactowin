@@ -243,14 +243,18 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     site.mkdir(parents=True, exist_ok=True)
     (out / "python" / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nsite-packages\nimport site\n", "utf-8")
 
-    # 3) Unicorn (Windows wheel from PyPI, checksum-verified)
-    data = fetch_json("https://pypi.org/pypi/unicorn/2.1.4/json", cache_name="pypi-unicorn-2.1.4.json")
-    wheel = next((f for f in data["urls"] if f["filename"].endswith("win_amd64.whl")), None)
-    if not wheel:
-        raise MacToWinError("No Windows wheel of unicorn found on PyPI")
-    whl = download(wheel["url"], filename=wheel["filename"], sha256=wheel["digests"]["sha256"], subdir="wheels")
-    with zipfile.ZipFile(whl) as zf:
-        zf.extractall(site)
+    # 3) Unicorn, and for apps kiwisolver (Auto Layout): Windows wheels from PyPI, checksum-verified
+    wheels = [("unicorn", "2.1.4", "cp37-abi3-win_amd64.whl")]
+    if bundle is not None:
+        wheels.append(("kiwisolver", "1.5.1", f"cp{tag}-cp{tag}-win_amd64.whl"))
+    for project, version, suffix in wheels:
+        data = fetch_json(f"https://pypi.org/pypi/{project}/{version}/json", cache_name=f"pypi-{project}-{version}.json")
+        wheel = next((f for f in data["urls"] if f["filename"].endswith(suffix)), None)
+        if not wheel:
+            raise MacToWinError(f"No Windows wheel of {project} {version} for Python {minor} found on PyPI")
+        whl = download(wheel["url"], filename=wheel["filename"], sha256=wheel["digests"]["sha256"], subdir="wheels")
+        with zipfile.ZipFile(whl) as zf:
+            zf.extractall(site)
 
     # 4) mactowin's runtime (pure Python)
     pkg_src = Path(__file__).resolve().parent.parent
@@ -274,7 +278,9 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
         f"{app_name} for Windows\r\n\r\nThis folder runs the original macOS (Apple Silicon) program\r\n"
         f"{rel_exe.as_posix()} with mactowin's runtime: the Unicorn CPU emulator executes its ARM code\r\n"
         f"and mactowin answers its macOS system calls. Run {app_name}.exe from a terminal.\r\n\r\n"
-        "Unicorn is licensed under GPLv2 (https://www.unicorn-engine.org).\r\n", "utf-8")
+        "Unicorn is licensed under GPLv2 (https://www.unicorn-engine.org).\r\n"
+        + ("kiwisolver (Auto Layout's constraint solver) is BSD-licensed (https://github.com/nucleic/kiwi).\r\n"
+           if bundle is not None else ""), "utf-8")
     Log.info(f"Wrapped {exe.name} -> {out / (app_name + '.exe')}")
     return out / f"{app_name}.exe"
 

@@ -23,7 +23,7 @@ dependencies = []
 
 [project.optional-dependencies]
 icons = ["Pillow>=9"]
-run = ["unicorn>=2.1", "Pillow>=9; sys_platform != 'win32'"]   # Pillow: GUI apps without a display
+run = ["unicorn>=2.1", "kiwisolver>=1.4", "Pillow>=9; sys_platform != 'win32'"]   # Pillow: GUI apps without a display
 dev = ["pytest>=7"]
 
 [project.scripts]

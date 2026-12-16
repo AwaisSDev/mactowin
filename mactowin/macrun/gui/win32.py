@@ -125,6 +125,8 @@ WS_CLIPCHILDREN = 0x2000000
 WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
 SS_LEFT, ES_AUTOHSCROLL = 0, 0x80
+CBS_DROPDOWNLIST, WS_VSCROLL, CBN_SELCHANGE = 3, 0x200000, 1
+CB_ADDSTRING, CB_RESETCONTENT, CB_GETCURSEL, CB_SETCURSEL = 0x143, 0x14B, 0x147, 0x14E
 MF_STRING, MF_POPUP, MF_SEPARATOR = 0, 0x10, 0x800
 CS_HREDRAW, CS_VREDRAW = 2, 1
 SRCCOPY, PW_RENDERFULLCONTENT = 0xCC0020, 2
@@ -302,6 +304,11 @@ class Win32Backend(Backend):
         elif v.kind == "label":
             hwnd = user32.CreateWindowExW(0, "STATIC", v.text, style | SS_LEFT, x, y, vw, vh, w.native, cid,
                                           self.hinst, None)
+        elif v.kind == "popup":   # NSPopUpButton: a drop-down list (the height includes the open list)
+            hwnd = user32.CreateWindowExW(0, "COMBOBOX", None, style | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
+                                          x, y + 1, vw, 240, w.native, cid, self.hinst, None)
+            v.native = hwnd
+            self._fill_popup(v)
         else:
             return   # plain containers have no window of their own
         v.native = hwnd
@@ -352,6 +359,14 @@ class Win32Backend(Backend):
                 self.views_by_hwnd.pop(sub.native, None)
                 sub.native = None
 
+    def _fill_popup(self, v) -> None:
+        from .. import appkit
+
+        user32.SendMessageW(v.native, CB_RESETCONTENT, 0, 0)
+        for t in appkit.popup_titles(self.R, v):
+            user32.SendMessageW(v.native, CB_ADDSTRING, 0, ctypes.c_wchar_p(t))
+        user32.SendMessageW(v.native, CB_SETCURSEL, v.selected if v.selected >= 0 else -1, 0)
+
     def update_view(self, w, v, layout=False) -> None:
         from .. import appkit
 
@@ -365,12 +380,17 @@ class Win32Backend(Backend):
                     x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, sub))
                     if sub.kind == "button":
                         y, vh = y + 2, vh - 4
+                    elif sub.kind == "popup":
+                        y, vh = y + 1, 240
                     user32.MoveWindow(sub.native, x, y, vw, vh, True)
                     user32.ShowWindow(sub.native, 0 if sub.hidden else 5)
                     if sub.kind != "view":
                         user32.SendMessageW(sub.native, WM_SETFONT, _font(*sub.font), 1)
         if v.custom_draw:
             user32.InvalidateRect(v.native, None, False)
+        elif v.kind == "popup":
+            self._fill_popup(v)
+            user32.EnableWindow(v.native, bool(v.enabled))
         elif v.kind in ("button", "label", "field", "checkbox"):
             if v.kind != "field" or self.read_text(v) != v.text:
                 user32.SetWindowTextW(v.native, v.text)
@@ -488,6 +508,9 @@ class Win32Backend(Backend):
             v = self.controls_by_id.get(cid)
             if v is not None and code == 0 and v.kind == "button":    # BN_CLICKED
                 appkit.activate_control(R, v)
+            elif v is not None and code == CBN_SELCHANGE and v.kind == "popup":
+                index = user32.SendMessageW(v.native, CB_GETCURSEL, 0, 0)
+                appkit.popup_select(R, v, index if index < 0x80000000 else -1, send_action=True)
             elif v is not None and code == 0 and v.kind == "checkbox":
                 v.state = 1 if user32.SendMessageW(v.native, BM_GETCHECK, 0, 0) else 0   # it toggled itself
                 if v.action:
@@ -509,8 +532,11 @@ class Win32Backend(Backend):
             w = self.windows_by_hwnd[hwnd]
             cw, ch = lparam & 0xFFFF, (lparam >> 16) & 0xFFFF
             if cw and ch and w.content:
+                from ..autolayout import layout_window
+
                 w.frame = (w.frame[0], w.frame[1], float(cw), float(ch))
                 appkit.view(R, w.content).frame = (0.0, 0.0, float(cw), float(ch))
+                layout_window(R, w)
                 self.update_view(w, appkit.view(R, w.content), layout=True)
             return 0
         if msg == WM_DESTROY and hwnd in self.windows_by_hwnd:

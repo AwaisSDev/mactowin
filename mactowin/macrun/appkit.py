@@ -55,6 +55,11 @@ class ViewState:
         self.custom_draw = False            # the program overrides -drawRect:
         self.flipped = False
         self.tag = 0
+        self.translates = True              # translatesAutoresizingMaskIntoConstraints
+        self.autoresizing = 0
+        self.stack = None                   # NSStackView layout state
+        self.menu = 0                       # NSPopUpButton: its NSMenu
+        self.selected = -1                  # NSPopUpButton: index of the selected item
 
 
 class WindowState:
@@ -283,8 +288,10 @@ def _ns_application_main(L):
     cls = R.by_name.get(info.get("NSPrincipalClass", "NSApplication")) or R.host("NSApplication")
     app = R.send(cls.addr, "sharedApplication")
     if info.get("NSMainNibFile") or info.get("NSMainStoryboardFile"):
-        L.err.write(b"mactowin: this app describes its UI in a nib/storyboard file, which mactowin cannot "
-                    b"load yet; only windows created in code will appear\n")
+        from .nib import load_main_interface
+
+        if not load_main_interface(R, app):
+            L.err.write(b"mactowin: could not find the app's main nib or storyboard\n")
     R.send(app, "run")
     L.ret(0)
 
@@ -300,7 +307,9 @@ def perform_action(R: Runtime, action: str, target: int, sender: int) -> None:
     ws = [w for w in st.windows if window(R, w).visible and not window(R, w).closed]
     if ws:
         w = window(R, ws[-1])
-        candidates += [w.delegate, ws[-1]]
+        # the key window's view controller, the window, its delegate and controller (AppKit's order)
+        candidates += [R.state.get(("content-vc", ws[-1]), 0), ws[-1], w.delegate,
+                       R.state.get(("window-controller", ws[-1]), 0)]
     candidates += [st.app, st.delegate]
     for c in candidates:
         if c and R.responds(c, action):
@@ -361,8 +370,11 @@ def _window_set_content(R, obj, sel):
 @method("NSWindow", "makeKeyAndOrderFront:", "orderFront:", "orderFrontRegardless", "makeKeyWindow",
         "makeMainWindow", "display")
 def _window_show(R, obj, sel):
+    from .autolayout import layout_window
+
     w = window(R, obj)
     w.visible = True
+    layout_window(R, w)
     gui(R).show_window(w)
 
 
@@ -795,6 +807,162 @@ def _control_perform_click(R, obj, sel):
         "setLineBreakMode:", "setMaximumNumberOfLines:", "setUsesSingleLineMode:", "setContinuous:",
         "setControlSize:", "setPreferredMaxLayoutWidth:", "setImage:", "setImagePosition:", "setTextAlignment:")
 def _control_noop(R, obj, sel):
+    pass
+
+
+# ======================================================================= NSPopUpButton
+
+def popup_titles(R: Runtime, v: ViewState) -> List[str]:
+    if not v.menu:
+        return []
+    return [_item(R, i).title for i in _menu(R, v.menu).items if not _item(R, i).separator]
+
+
+def _popup_items(R: Runtime, v: ViewState) -> List[int]:
+    return [i for i in _menu(R, v.menu).items if not _item(R, i).separator] if v.menu else []
+
+
+def popup_select(R: Runtime, v: ViewState, index: int, send_action: bool = False) -> None:
+    items = _popup_items(R, v)
+    v.selected = index if 0 <= index < len(items) else -1
+    v.text = _item(R, items[v.selected]).title if v.selected >= 0 else ""
+    if v.native is not None and v.window:
+        gui(R).update_view(window(R, v.window), v)
+    if send_action:
+        it = _item(R, items[v.selected]) if v.selected >= 0 else None
+        if it is not None and it.action:          # the item's own action, then the popup's
+            perform_action(R, it.action, it.target, items[v.selected])
+        if v.action:
+            perform_action(R, v.action, v.target, v.obj)
+
+
+def _popup_menu(R: Runtime, v: ViewState) -> int:
+    if not v.menu:
+        v.menu = R.send(R.send(R.host("NSMenu").addr, "alloc"), "initWithTitle:", new_string(R, ""))
+    return v.menu
+
+
+@method("NSPopUpButton", "initWithFrame:pullsDown:")
+def _popup_init(R, obj, sel):
+    v = view(R, obj)
+    v.frame, v.kind = rect_args(R), "popup"
+    _popup_menu(R, v)
+    R.ret(obj)
+
+
+@method("NSPopUpButton", "addItemWithTitle:", "addItemsWithTitles:", "insertItemWithTitle:atIndex:")
+def _popup_add(R, obj, sel):
+    v = view(R, obj)
+    v.kind = "popup"
+    menu = _popup_menu(R, v)
+    titles = ([py_str(R, t) for t in R.state.get(R.x(2), [])] if sel == "addItemsWithTitles:"
+              else [py_str(R, R.x(2))])
+    for t in titles:
+        it = R.send(R.send(R.host("NSMenuItem").addr, "alloc"), "initWithTitle:action:keyEquivalent:",
+                    new_string(R, t), 0, new_string(R, ""))
+        if sel.startswith("insert"):
+            _menu(R, menu).items.insert(R.x(3), it)
+        else:
+            _menu(R, menu).items.append(it)
+    if v.selected < 0:
+        popup_select(R, v, 0)
+    elif v.native is not None and v.window:
+        gui(R).update_view(window(R, v.window), v)
+
+
+@method("NSPopUpButton", "removeAllItems")
+def _popup_clear(R, obj, sel):
+    v = view(R, obj)
+    _menu(R, _popup_menu(R, v)).items = []
+    popup_select(R, v, -1)
+
+
+@method("NSPopUpButton", "selectItemAtIndex:")
+def _popup_select_index(R, obj, sel):
+    popup_select(R, view(R, obj), R.x(2))
+
+
+@method("NSPopUpButton", "selectItemWithTitle:")
+def _popup_select_title(R, obj, sel):
+    v = view(R, obj)
+    titles = popup_titles(R, v)
+    t = py_str(R, R.x(2))
+    popup_select(R, v, titles.index(t) if t in titles else -1)
+
+
+@method("NSPopUpButton", "selectItemWithTag:")
+def _popup_select_tag(R, obj, sel):
+    v = view(R, obj)
+    tags = [_item(R, i).tag for i in _popup_items(R, v)]
+    found = R.x(2) in tags
+    popup_select(R, v, tags.index(R.x(2)) if found else -1)
+    R.ret(1 if found else 0)
+
+
+@method("NSPopUpButton", "selectItem:")
+def _popup_select_item(R, obj, sel):
+    v = view(R, obj)
+    items = _popup_items(R, v)
+    popup_select(R, v, items.index(R.x(2)) if R.x(2) in items else -1)
+
+
+@method("NSPopUpButton", "indexOfSelectedItem")
+def _popup_index(R, obj, sel):
+    R.ret(view(R, obj).selected & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSPopUpButton", "selectedItem")
+def _popup_selected_item(R, obj, sel):
+    v = view(R, obj)
+    items = _popup_items(R, v)
+    R.ret(items[v.selected] if 0 <= v.selected < len(items) else 0)
+
+
+@method("NSPopUpButton", "titleOfSelectedItem")
+def _popup_selected_title(R, obj, sel):
+    v = view(R, obj)
+    R.ret(new_string(R, v.text) if v.selected >= 0 else 0)
+
+
+@method("NSPopUpButton", "selectedTag")
+def _popup_selected_tag(R, obj, sel):
+    v = view(R, obj)
+    items = _popup_items(R, v)
+    R.ret(_item(R, items[v.selected]).tag & 0xFFFFFFFFFFFFFFFF if 0 <= v.selected < len(items) else -1 & 0xFFFFFFFFFFFFFFFF)
+
+
+@method("NSPopUpButton", "numberOfItems")
+def _popup_count(R, obj, sel):
+    R.ret(len(_popup_items(R, view(R, obj))))
+
+
+@method("NSPopUpButton", "itemTitles")
+def _popup_titles(R, obj, sel):
+    from .foundation import new_array
+
+    R.ret(new_array(R, [new_string(R, t) for t in popup_titles(R, view(R, obj))]))
+
+
+@method("NSPopUpButton", "itemAtIndex:")
+def _popup_item_at(R, obj, sel):
+    items = _popup_items(R, view(R, obj))
+    R.ret(items[R.x(2)] if 0 <= R.x(2) < len(items) else 0)
+
+
+@method("NSPopUpButton", "menu")
+def _popup_get_menu(R, obj, sel):
+    R.ret(_popup_menu(R, view(R, obj)))
+
+
+@method("NSPopUpButton", "setMenu:")
+def _popup_set_menu(R, obj, sel):
+    v = view(R, obj)
+    v.menu = R.x(2)
+    popup_select(R, v, 0 if _popup_items(R, v) else -1)
+
+
+@method("NSPopUpButton", "setPullsDown:", "setAutoenablesItems:", "synchronizeTitleAndSelectedItem")
+def _popup_noop(R, obj, sel):
     pass
 
 
@@ -1367,6 +1535,22 @@ def _item_submenu(R, obj, sel):
 @method("NSMenuItem", "setTarget:")
 def _item_set_target(R, obj, sel):
     _item(R, obj).target = R.x(2)
+
+
+@method("NSMenuItem", "setAction:")
+def _item_set_action(R, obj, sel):
+    _item(R, obj).action = R.sel_name(R.x(2)) if R.x(2) else ""
+
+
+@method("NSMenuItem", "action")
+def _item_action(R, obj, sel):
+    a = _item(R, obj).action
+    R.ret(R.sel(a) if a else 0)
+
+
+@method("NSMenuItem", "target")
+def _item_target(R, obj, sel):
+    R.ret(_item(R, obj).target)
 
 
 @method("NSMenuItem", "setTitle:")

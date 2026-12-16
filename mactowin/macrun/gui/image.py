@@ -129,7 +129,10 @@ class ImageBackend(Backend):
 
         from .. import appkit
 
+        from ..autolayout import layout_window
+
         R = self.R
+        layout_window(R, w)
         width, height = int(w.frame[2]), int(w.frame[3])
         img = Image.new("RGBA", (width, height + TITLE_BAR), BG)
         d = ImageDraw.Draw(img, "RGBA")
@@ -161,21 +164,29 @@ class ImageBackend(Backend):
         elif v.kind == "button":
             d.rounded_rectangle([x + 1, y + 3, x + w - 2, y + h - 4], radius=6, fill=(255, 255, 255, 255),
                                 outline=(190, 190, 190, 255))
-            tw = d.textlength(v.text, font=font)
-            d.text((x + (w - tw) / 2, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
+            l, t, r, b = d.multiline_textbbox((0, 0), v.text, font=font)
+            d.multiline_text((x + (w - (r - l)) / 2, y + (h - (b - t)) / 2 - t), v.text, fill=color, font=font,
+                             align="center")
         elif v.kind == "checkbox":
             d.rounded_rectangle([x, y + 2, x + 14, y + 16], radius=3, fill=(255, 255, 255, 255),
                                 outline=(150, 150, 150, 255))
             if v.state:
                 d.line([(x + 3, y + 9), (x + 6, y + 13), (x + 12, y + 4)], fill=(0, 122, 255, 255), width=2)
-            d.text((x + 20, y + 1), v.text, fill=color, font=font)
+            d.multiline_text((x + 20, y + 1), v.text, fill=color, font=font)
         elif v.kind == "field":
             d.rectangle([x, y, x + w - 1, y + h - 1], fill=(255, 255, 255, 255), outline=(180, 180, 180, 255))
             shown = v.text or v.placeholder
             d.text((x + 4, y + (h - size * 1.3) / 2), shown, fill=color if v.text else (160, 160, 160, 255),
                    font=font)
         elif v.kind == "label":
-            d.text((x, y + max(0.0, (h - size * 1.3) / 2)), v.text, fill=color, font=font)
+            d.multiline_text((x, y + max(0.0, (h - size * 1.3) / 2) if "\n" not in v.text else y), v.text,
+                             fill=color, font=font)
+        elif v.kind == "popup":
+            d.rounded_rectangle([x, y + 1, x + w - 1, y + h - 2], radius=5, fill=(255, 255, 255, 255),
+                                outline=(190, 190, 190, 255))
+            d.text((x + 8, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
+            d.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
+                      fill=(90, 90, 90, 255))
         elif v.kind == "slider":
             d.line([(x, y + h / 2), (x + w, y + h / 2)], fill=(170, 170, 170, 255), width=4)
             lo, hi = v.range

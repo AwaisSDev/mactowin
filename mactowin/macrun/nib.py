@@ -1,0 +1,789 @@
+"""Loading Interface Builder nibs (and storyboards) into a running program.
+
+Like AppKit's NSKeyedUnarchiver-based loader: every archived object is allocated from its class and
+sent -initWithCoder: with a coder over its archived keys, so a program's own NSView or NSWindow
+subclasses run their real -initWithCoder: (and their [super initWithCoder:] lands in mactowin's
+AppKit). Then outlets and target/action connections are made, -awakeFromNib is sent, and windows
+marked visible at launch are shown.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from .foundation import bundle_dir, info_plist, new_array, new_number, new_string, py_str
+from .nibarchive import ArchivedObject, NibArchive, ObjectRef, load_nib_file
+from .objc import _HOST_CLASSES, Runtime, classmethod_, host_class, method
+
+host_class("NSCoder", "NSObject")
+host_class("NSKeyedUnarchiver", "NSCoder")
+host_class("NSNib", "NSObject")
+host_class("NSWindowController", "NSResponder")
+host_class("NSLayoutConstraint", "NSObject")
+host_class("NSCell", "NSObject")
+host_class("NSActionCell", "NSCell")
+host_class("NSButtonCell", "NSActionCell")
+host_class("NSTextFieldCell", "NSActionCell")
+host_class("NSPopUpButtonCell", "NSButtonCell")
+host_class("NSImageCell", "NSCell")
+host_class("NSPopUpButton", "NSButton")
+host_class("NSStoryboard", "NSObject")
+
+_RECT = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
+PLACEHOLDER_CLASSES = {"FirstResponder": "first responder"}
+
+
+def parse_rect(text) -> tuple:
+    nums = [float(n) for n in _RECT.findall(text.decode() if isinstance(text, bytes) else str(text))]
+    if len(nums) == 4:
+        return tuple(nums)
+    if len(nums) == 2:
+        return (0.0, 0.0, nums[0], nums[1])
+    return (0.0, 0.0, 0.0, 0.0)
+
+
+class CoderState:
+    def __init__(self, loader: "NibLoader", arch: ArchivedObject):
+        self.loader, self.arch = loader, arch
+
+
+# Interface Builder's private stand-ins for framework classes (storyboards use them)
+_IB_ALIASES = {"IBNSWindowController": "NSWindowController", "IBNSViewController": "NSViewController",
+               "IBNSTabViewController": "NSViewController", "IBNSSplitViewController": "NSViewController"}
+
+
+class NibLoader:
+    def __init__(self, R: Runtime, archive: NibArchive, owner: int, bundle_path: Optional[str] = None,
+                 externals: Optional[Dict[str, int]] = None, nib_dir: Optional[str] = None):
+        self.R = R
+        self.a = archive
+        self.owner = owner
+        self.externals = dict(externals or {})      # NSNibExternalObjectPlaceholder identifier -> object
+        self.nib_dir = nib_dir                      # where sibling nibs live (a .storyboardc)
+        self.memo: Dict[int, int] = {}
+        self.order: List[int] = []
+        self.placeholders: List[str] = []
+        self.bundle_path = bundle_path
+
+    # ------------------------------------------------------------------ values
+    def value(self, v):
+        """An archived value as the program sees it (object pointer or plain number)."""
+        if isinstance(v, ObjectRef):
+            return self.decode(v.index)
+        if isinstance(v, bool):
+            return 1 if v else 0
+        return v
+
+    def text(self, v) -> str:
+        if isinstance(v, ObjectRef):
+            o = self.a.objects[v.index]
+            b = o.get("NS.bytes")
+            if isinstance(b, (bytes, bytearray)):
+                return bytes(b).decode("utf-8", "replace")
+            return ""
+        if isinstance(v, (bytes, bytearray)):
+            return bytes(v).decode("utf-8", "replace")
+        return "" if v is None else str(v)
+
+    def items(self, ref) -> List[int]:
+        o = self.a.obj(ref) if isinstance(ref, ObjectRef) else None
+        if o is None:
+            return []
+        out = []
+        for k, v in o.values:
+            if k in ("UINibEncoderEmptyKey", "NS.object.0") or k.startswith("NS.object."):
+                out.append(self.decode(v.index) if isinstance(v, ObjectRef) else 0)
+        return out
+
+    def raw_items(self, ref) -> List[ObjectRef]:
+        o = self.a.obj(ref) if isinstance(ref, ObjectRef) else None
+        return [v for k, v in (o.values if o else []) if k == "UINibEncoderEmptyKey" and isinstance(v, ObjectRef)]
+
+    # ------------------------------------------------------------------ objects
+    def decode(self, index: int) -> int:
+        if index in self.memo:
+            return self.memo[index]
+        R = self.R
+        arch = self.a.objects[index]
+        name = arch.class_name
+        simple = self._simple(arch)
+        if simple is not None:
+            self.memo[index] = simple
+            return simple
+        if name == "NSCustomObject":
+            obj = self._custom_object(index, arch)
+            self.memo[index] = obj
+            return obj
+        if name == "NSWindowTemplate":
+            obj = self._window(index, arch)
+            return obj
+        if name == "NSNibExternalObjectPlaceholder":
+            obj = self.externals.get(self.text(arch.get("NSExternalObjectPlaceholderIdentifier")), 0)
+            self.memo[index] = obj
+            return obj
+        if name == "NSClassSwapper":
+            return self._swapped(index, arch)
+        cls = self._class_for(arch)
+        obj = R.send(cls.addr, "alloc")
+        self.memo[index] = obj                     # before init: archives can be cyclic
+        coder = R.alloc(R.host("NSKeyedUnarchiver"))
+        R.state[coder] = CoderState(self, arch)
+        result = R.send(obj, "initWithCoder:", coder) or obj
+        self.memo[index] = result
+        self.order.append(result)
+        return result
+
+    def _swapped(self, index: int, arch: ArchivedObject) -> int:
+        """An object of the program's own class (often Swift: _TtC...) standing on a framework class."""
+        R = self.R
+        name = self.text(arch.get("NSClassName"))
+        original = self.text(arch.get("NSOriginalClassName")) or "NSObject"
+        original = _IB_ALIASES.get(original, original)
+        cls = R.by_name.get(name)
+        if (cls is None or getattr(cls, "missing", False)) and not _HOST_CLASSES.get(name, {"missing": True}).get("missing"):
+            cls = R.host(name)                       # a framework class mactowin implements
+        if cls is None or getattr(cls, "missing", False):
+            if name not in self.placeholders:
+                self.placeholders.append(name)
+            cls = R.by_name.get(original)
+            if cls is None or getattr(cls, "missing", False):
+                cls = R.host(original if original in _KNOWN_HOST or not _HOST_CLASSES.get(original, {"missing": True}).get("missing") else "NSObject")
+        obj = R.send(cls.addr, "alloc")
+        self.memo[index] = obj
+        if arch.get("NSInitializeWithInit"):
+            result = R.send(obj, "init") or obj
+        else:
+            coder = R.alloc(R.host("NSKeyedUnarchiver"))
+            R.state[coder] = CoderState(self, arch)
+            result = R.send(obj, "initWithCoder:", coder) or obj
+        self.memo[index] = result
+        self.order.append(result)
+        return result
+
+    def _class_for(self, arch: ArchivedObject):
+        R = self.R
+        names = [arch.class_name] + list(arch.fallback_classes)
+        for n in names:
+            c = R.by_name.get(n)
+            if c is not None and not getattr(c, "missing", False):
+                return c
+            if n in _KNOWN_HOST:
+                return R.host(n)
+        # A class mactowin does not implement: stand in with the closest thing that works.
+        stand_in = "NSView" if arch.get("NSFrame") is not None or arch.get("NSFrameSize") is not None else "NSObject"
+        if arch.class_name not in self.placeholders:
+            self.placeholders.append(arch.class_name)
+        return R.host(stand_in)
+
+    def _simple(self, arch: ArchivedObject) -> Optional[int]:
+        R = self.R
+        n = arch.class_name
+        if n in ("NSString", "NSMutableString", "NSLocalizableString", "NSLocalizedString"):
+            return new_string(R, self.text(arch.get("NS.bytes")), "NSMutableString" if n == "NSMutableString" else "NSString")
+        if n == "NSNumber":
+            for k, kind in (("NS.intval", "q"), ("NS.dblval", "d"), ("NS.boolval", "c")):
+                v = arch.get(k)
+                if v is not None:
+                    return new_number(R, float(v) if kind == "d" else int(v), kind)
+            return new_number(R, 0)
+        if n in ("NSArray", "NSMutableArray", "NSSet", "NSMutableSet", "NSOrderedSet"):
+            arr = new_array(R, [], mutable=n.startswith("NSMutable"))
+            R.state[arr] = [self.value(v) for k, v in arch.values if k == "UINibEncoderEmptyKey"]
+            return arr
+        if n in ("NSDictionary", "NSMutableDictionary"):
+            from .foundation import py_value
+
+            d = R.alloc(R.host("NSMutableDictionary" if "Mutable" in n else "NSDictionary"))
+            vals = [v for k, v in arch.values if k == "UINibEncoderEmptyKey"]
+            R.state[d] = {}
+            for i in range(0, len(vals) - 1, 2):
+                key, val = self.value(vals[i]), self.value(vals[i + 1])
+                R.state[d][py_value(R, key)] = (key, val)
+            return d
+        return None
+
+    def _custom_object(self, index: int, arch: ArchivedObject) -> int:
+        R = self.R
+        name = self.text(arch.get("NSClassName"))
+        ref = arch.get("IBClassReference")
+        if isinstance(ref, ObjectRef):
+            name = self.text(self.a.objects[ref.index].get("IBClassName")) or name
+        root = self.a.obj(self.objdata.get("NSRoot"))
+        if root is arch:
+            return self.owner                       # File's Owner
+        if name in PLACEHOLDER_CLASSES:
+            return 0                                # First Responder: nil target
+        if name == "NSApplication":
+            from .appkit import app_state
+
+            app = app_state(R).app or R.send(R.host("NSApplication").addr, "sharedApplication")
+            self.memo[index] = app
+            menu = arch.get("IBMainMenu")             # storyboards name the menu bar here
+            if isinstance(menu, ObjectRef):
+                R.send(app, "setMainMenu:", self.decode(menu.index))
+            return app
+        cls = R.by_name.get(name) or R.by_name.get(name.rsplit(".", 1)[-1])
+        if cls is None:
+            if name not in self.placeholders:
+                self.placeholders.append(name)
+            cls = R.host("NSObject")
+        obj = R.send(R.send(cls.addr, "alloc"), "init")
+        self.order.append(obj)
+        return obj
+
+    def _window(self, index: int, arch: ArchivedObject) -> int:
+        from .appkit import view as view_state
+
+        R = self.R
+        rect = parse_rect(self.text(arch.get("NSWindowRect")))
+        style = int(arch.get("NSWindowStyleMask") or 15)
+        cname = self.text(arch.get("NSWindowClass")) or "NSWindow"
+        cls = R.by_name.get(cname) or R.host("NSWindow")
+        win = R.send(cls.addr, "alloc")
+        self.memo[index] = win
+        win = R.send(win, "initWithContentRect:styleMask:backing:defer:", style, 2, 1, fargs=rect) or win
+        self.memo[index] = win
+        title = self.text(arch.get("NSWindowTitle"))
+        R.send(win, "setTitle:", new_string(R, title))
+        content_ref = arch.get("NSWindowView")
+        if isinstance(content_ref, ObjectRef):
+            content = self.decode(content_ref.index)
+            view_state(R, content).frame = (0.0, 0.0, rect[2], rect[3])
+            R.send(win, "setContentView:", content)
+        self.order.append(win)
+        return win
+
+    # ------------------------------------------------------------------ loading
+    def instantiate(self) -> List[int]:
+        R = self.R
+        root = self.a.objects[self.a.root]
+        od_ref = root.get("IB.objectdata")
+        self.objdata = self.a.obj(od_ref) if od_ref is not None else root
+        keys = self.raw_items(self.objdata.get("NSObjectsKeys"))
+        parents = self.raw_items(self.objdata.get("NSObjectsValues"))
+        root_ref = self.objdata.get("NSRoot")
+        top_level = [k for k, p in zip(keys, parents) if isinstance(root_ref, ObjectRef) and p.index == root_ref.index]
+        for k in keys:
+            self.decode(k.index)
+        # connections: outlets and target/action
+        for c in self.raw_items(self.objdata.get("NSConnections")):
+            conn = self.a.objects[c.index]
+            src, dst = conn.get("NSSource"), conn.get("NSDestination")
+            label = self.text(conn.get("NSLabel"))
+            if conn.class_name in ("NSNibOutletConnector", "NSIBOutletConnector"):
+                set_outlet(R, self.value(src), label, self.value(dst))
+            elif conn.class_name in ("NSNibControlConnector", "NSIBControlConnector"):
+                source = self.value(src)
+                target = self.value(dst) if isinstance(dst, ObjectRef) else 0
+                if source:
+                    if R.responds(source, "setTarget:"):
+                        R.send(source, "setTarget:", target)
+                    if R.responds(source, "setAction:"):
+                        R.send(source, "setAction:", R.sel(label))
+        top = [self.decode(k.index) for k in top_level]
+        top = [t for t in top if t and t != self.owner]
+        # -awakeFromNib, program objects included (as AppKit does)
+        for obj in list(dict.fromkeys(self.order + [self.owner])):
+            if obj and R.responds(obj, "awakeFromNib"):
+                found = R.lookup(R.class_of(obj), "awakeFromNib")
+                if found and found[0] == "guest":
+                    R.send(obj, "awakeFromNib")
+        for w in self.items(self.objdata.get("NSVisibleWindows")):
+            if w:
+                R.send(w, "makeKeyAndOrderFront:", 0)
+        if self.placeholders and os.environ.get("MACTOWIN_NIB_VERBOSE", "1") != "0":
+            sys.stderr.write(f"[nib] stand-ins for classes mactowin does not implement yet: "
+                             f"{', '.join(sorted(set(self.placeholders)))}\n")
+        return top
+
+
+_KNOWN_HOST = {"NSView", "NSControl", "NSButton", "NSTextField", "NSSecureTextField", "NSPopUpButton", "NSMenu",
+               "NSMenuItem", "NSFont", "NSColor", "NSButtonCell", "NSTextFieldCell", "NSPopUpButtonCell",
+               "NSCell", "NSActionCell", "NSLayoutConstraint", "NSBox", "NSImageView", "NSSlider",
+               "NSProgressIndicator", "NSStackView", "NSWindowController", "NSViewController", "NSObject",
+               "NSResponder", "NSImageCell"}
+
+
+def set_outlet(R: Runtime, source: int, name: str, value: int) -> None:
+    """Connect an outlet the way -setValue:forKey: does: setter, then ivar (name or _name)."""
+    if not source or not name:
+        return
+    setter = "set" + name[:1].upper() + name[1:] + ":"
+    if R.responds(source, setter):
+        R.send(source, setter, value)
+        return
+    c = R.class_of(source)
+    k = c
+    while k is not None:
+        for ivar in (name, "_" + name):
+            if ivar in k.ivars:
+                R.m.put_u64(source + k.ivars[ivar], value)
+                return
+        k = k.superclass
+    R.state.setdefault(("outlets", source), {})[name] = value
+
+
+def find_nib(R: Runtime, name: str, bundle: Optional[str] = None) -> Optional[Path]:
+    base = Path(bundle or bundle_dir(R) or os.path.dirname(str(R.m.exe_path)))
+    res = base / "Contents" / "Resources" if (base / "Contents").is_dir() else base
+    lang = [d for d in ("Base.lproj", "en.lproj", "English.lproj") if (res / d).is_dir()]
+    for d in [res] + [res / x for x in lang] + sorted(res.glob("*.lproj")):
+        for cand in (d / f"{name}.nib", d / name):
+            if cand.exists() and (cand.suffix == ".nib" or cand.is_dir() and cand.name.endswith(".nib")):
+                return cand
+    return None
+
+
+def load_nib(R: Runtime, name: str, owner: int, bundle: Optional[str] = None) -> Optional[List[int]]:
+    path = find_nib(R, name, bundle)
+    if path is None:
+        return None
+    return NibLoader(R, load_nib_file(path), owner, bundle).instantiate()
+
+
+def load_nib_at(R: Runtime, path: Path, owner: int, externals: Optional[Dict[str, int]] = None) -> List[int]:
+    """A nib at a known path (inside a .storyboardc), with its external objects."""
+    return NibLoader(R, load_nib_file(path), owner, externals=externals, nib_dir=str(path.parent)).instantiate()
+
+
+# ======================================================================= the coder
+
+def _coder(R: Runtime, obj: int) -> CoderState:
+    return R.state[obj]
+
+
+@method("NSKeyedUnarchiver", "allowsKeyedCoding")
+def _coder_keyed(R, obj, sel):
+    R.ret(1)
+
+
+@method("NSKeyedUnarchiver", "containsValueForKey:")
+def _coder_contains(R, obj, sel):
+    R.ret(1 if py_str(R, R.x(2)) in _coder(R, obj).arch.keys() else 0)
+
+
+@method("NSKeyedUnarchiver", "decodeObjectForKey:", "decodeObjectOfClass:forKey:", "decodeObjectOfClasses:forKey:")
+def _coder_object(R, obj, sel):
+    st = _coder(R, obj)
+    key = py_str(R, R.x(3) if sel.startswith("decodeObjectOf") else R.x(2))
+    v = st.arch.get(key)
+    R.ret(st.loader.value(v) if isinstance(v, ObjectRef) else 0)
+
+
+@method("NSKeyedUnarchiver", "decodeIntegerForKey:", "decodeIntForKey:", "decodeInt32ForKey:", "decodeInt64ForKey:",
+        "decodeBoolForKey:")
+def _coder_int(R, obj, sel):
+    v = _coder(R, obj).arch.get(py_str(R, R.x(2)))
+    R.ret(int(v) & 0xFFFFFFFFFFFFFFFF if isinstance(v, (int, float, bool)) else 0)
+
+
+@method("NSKeyedUnarchiver", "decodeDoubleForKey:", "decodeFloatForKey:")
+def _coder_double(R, obj, sel):
+    v = _coder(R, obj).arch.get(py_str(R, R.x(2)))
+    val = float(v) if isinstance(v, (int, float)) else 0.0
+    if sel == "decodeFloatForKey:":
+        R.m.set_s(0, val)
+    else:
+        R.ret_d(val)
+
+
+@method("NSKeyedUnarchiver", "decodeRectForKey:", "decodeSizeForKey:", "decodePointForKey:")
+def _coder_rect(R, obj, sel):
+    st = _coder(R, obj)
+    x, y, w, h = parse_rect(st.loader.text(st.arch.get(py_str(R, R.x(2)))))
+    R.ret_d(*((x, y, w, h) if sel == "decodeRectForKey:" else (w, h) if sel == "decodeSizeForKey:" else (x, y)))
+
+
+@method("NSKeyedUnarchiver", "requiresSecureCoding", "decodingFailurePolicy")
+def _coder_flags(R, obj, sel):
+    R.ret(0)
+
+
+@method("NSObject", "initWithCoder:")
+def _object_init_coder(R, obj, sel):
+    R.ret(R.send(obj, "init"))
+
+
+@method("NSObject", "awakeFromNib", "awakeAfterUsingCoder:")
+def _object_awake(R, obj, sel):
+    R.ret(obj if sel == "awakeAfterUsingCoder:" else 0)
+
+
+# ======================================================================= AppKit classes from a coder
+
+def _arch(R: Runtime, coder: int) -> CoderState:
+    return R.state[coder]
+
+
+@method("NSView", "initWithCoder:")
+def _view_init_coder(R, obj, sel):
+    from .appkit import _detect_custom, view
+
+    st = _arch(R, R.x(2))
+    a = st.arch
+    v = view(R, obj)
+    frame = a.get("NSFrame")
+    if frame is not None:
+        v.frame = parse_rect(st.loader.text(frame))
+    elif a.get("NSFrameSize") is not None:
+        v.frame = parse_rect(st.loader.text(a.get("NSFrameSize")))
+    flags = a.get("NSvFlags") or 0
+    v.hidden = bool(flags & 0x80000000)
+    v.autoresizing = flags & 0x3F
+    v.translates = not a.get("NSDoNotTranslateAutoresizingMask")
+    v.tag = int(a.get("NSTag") or 0)
+    for key, attr in (("NSHuggingPriority", "hug"), ("NSAntiCompressionPriority", "resist")):
+        pair = st.loader.text(a.get(key)) if a.get(key) is not None else ""
+        nums = re.findall(r"-?[\d.]+", pair)
+        if len(nums) == 2:
+            setattr(v, attr + "_h", float(nums[0]))
+            setattr(v, attr + "_v", float(nums[1]))
+    _detect_custom(R, v)
+    for sub in st.loader.items(a.get("NSSubviews")):
+        if sub:
+            R.send(obj, "addSubview:", sub)
+    for c in st.loader.items(a.get("NSViewConstraints")):
+        if c:
+            R.send(c, "setActive:", 1)
+    R.ret(obj)
+
+
+def _apply_cell(R: Runtime, v, cell: int) -> None:
+    cs = R.state.get(cell) or {}
+    if not isinstance(cs, dict):
+        return
+    v.text = cs.get("text", v.text)
+    if cs.get("font"):
+        v.font = cs["font"]
+    if cs.get("color"):
+        v.text_color = cs["color"]
+    if cs.get("action"):
+        v.action = cs["action"]
+    if cs.get("kind"):
+        v.kind = cs["kind"]
+    v.editable = cs.get("editable", v.editable)
+    v.state = cs.get("state", v.state)
+    if cs.get("menu"):
+        from .appkit import _popup_items, popup_select
+
+        v.menu = cs["menu"]
+        items = _popup_items(R, v)
+        chosen = cs.get("selected_item")
+        popup_select(R, v, items.index(chosen) if chosen in items else 0 if items else -1)
+
+
+@method("NSControl", "initWithCoder:")
+def _control_init_coder(R, obj, sel):
+    from .appkit import view
+
+    coder = R.x(2)
+    st = _arch(R, coder)
+    R.ret(R.send(obj, "initWithCoder:", coder, cls=R.host("NSView")))
+    v = view(R, obj)
+    k = R.class_of(obj)
+    while k is not None and k.name not in ("NSButton", "NSTextField", "NSPopUpButton", "NSSlider"):
+        k = k.superclass
+    v.kind = {"NSButton": "button", "NSTextField": "label", "NSPopUpButton": "popup", "NSSlider": "slider"}.get(
+        k.name if k else "", "view")
+    v.enabled = bool(st.arch.get("NSEnabled", True))
+    cell_ref = st.arch.get("NSCell")
+    if isinstance(cell_ref, ObjectRef):
+        cell = st.loader.decode(cell_ref.index)
+        R.state[("cell", obj)] = cell
+        _apply_cell(R, v, cell)
+    R.ret(obj)
+
+
+@method("NSCell", "initWithCoder:")
+def _cell_init_coder(R, obj, sel):
+    st = _arch(R, R.x(2))
+    a = st.arch
+    cs = {"text": st.loader.text(a.get("NSContents")) if isinstance(a.get("NSContents"), ObjectRef) else ""}
+    font = a.get("NSSupport")
+    if isinstance(font, ObjectRef):
+        fobj = st.loader.decode(font.index)
+        if isinstance(R.state.get(fobj), tuple):
+            cs["font"] = R.state[fobj]
+    color = a.get("NSTextColor")
+    if isinstance(color, ObjectRef):
+        cobj = st.loader.decode(color.index)
+        if isinstance(R.state.get(cobj), tuple) and len(R.state[cobj]) == 4:
+            cs["color"] = R.state[cobj]
+    name = R.class_of(obj).name
+    flags = a.get("NSCellFlags") or 0
+    if name == "NSTextFieldCell" or R.is_kind(obj, "NSTextFieldCell"):
+        editable = bool(flags & 0x10000000)
+        cs["kind"] = "field" if editable else "label"
+        cs["editable"] = editable
+    elif name == "NSPopUpButtonCell" or R.is_kind(obj, "NSPopUpButtonCell"):
+        cs["kind"] = "popup"
+        menu = a.get("NSMenu")
+        if isinstance(menu, ObjectRef):
+            cs["menu"] = st.loader.decode(menu.index)
+            chosen = a.get("NSMenuItem")             # the selected item
+            cs["selected_item"] = st.loader.value(chosen) if isinstance(chosen, ObjectRef) else 0
+    elif R.is_kind(obj, "NSButtonCell"):
+        # checkboxes and radio buttons: IB archives their image as an NSButtonImageSource named
+        # NSSwitch / NSRadioButton (checked against real nibs)
+        image = st.loader.a.obj(a.get("NSAlternateImage")) if isinstance(a.get("NSAlternateImage"), ObjectRef) else None
+        image_name = st.loader.text(image.get("NSImageName")) if image is not None else ""
+        cs["kind"] = "checkbox" if image_name in ("NSSwitch", "NSRadioButton") else "button"
+        cs["state"] = int(a.get("NSState") or 0)
+    R.state[obj] = cs
+    R.ret(obj)
+
+
+@method("NSFont", "initWithCoder:")
+def _font_init_coder(R, obj, sel):
+    st = _arch(R, R.x(2))
+    name = st.loader.text(st.arch.get("NSName"))
+    R.state[obj] = (float(st.arch.get("NSSize") or 13.0), "bold" in name.lower())
+    R.ret(obj)
+
+
+_CATALOG = {"controlColor": (0.93, 0.93, 0.93, 1), "labelColor": (0, 0, 0, .85), "controlTextColor": (0, 0, 0, .85),
+            "textColor": (0, 0, 0, 1), "textBackgroundColor": (1, 1, 1, 1), "windowBackgroundColor": (.925, .925, .925, 1),
+            "secondaryLabelColor": (0, 0, 0, .5), "disabledControlTextColor": (0, 0, 0, .25),
+            "controlBackgroundColor": (1, 1, 1, 1), "selectedTextBackgroundColor": (.7, .84, 1, 1),
+            "systemBlueColor": (0, .48, 1, 1), "systemRedColor": (1, .23, .19, 1), "gridColor": (.8, .8, .8, 1)}
+
+
+@method("NSColor", "initWithCoder:")
+def _color_init_coder(R, obj, sel):
+    st = _arch(R, R.x(2))
+    a = st.arch
+    space = a.get("NSColorSpace") or 0
+    rgba = (0.0, 0.0, 0.0, 1.0)
+    try:
+        if space in (1, 2) and a.get("NSRGB") is not None:
+            nums = [float(x) for x in bytes(a.get("NSRGB")).rstrip(b"\0").split()]
+            rgba = tuple((nums + [1.0])[:4])
+        elif space in (3, 4) and a.get("NSWhite") is not None:
+            nums = [float(x) for x in bytes(a.get("NSWhite")).rstrip(b"\0").split()]
+            rgba = (nums[0], nums[0], nums[0], nums[1] if len(nums) > 1 else 1.0)
+        elif space == 6:
+            rgba = _CATALOG.get(st.loader.text(a.get("NSColorName")), (0, 0, 0, 1))
+        elif a.get("NSComponents") is not None:
+            nums = [float(x) for x in bytes(a.get("NSComponents")).rstrip(b"\0").split()]
+            rgba = tuple((nums + [1.0, 1.0, 1.0])[:4]) if len(nums) >= 3 else (nums[0], nums[0], nums[0], nums[-1])
+    except (ValueError, IndexError):
+        pass
+    R.state[obj] = tuple(float(c) for c in rgba)
+    R.ret(obj)
+
+
+@method("NSMenu", "initWithCoder:")
+def _menu_init_coder(R, obj, sel):
+    from .appkit import _menu
+
+    st = _arch(R, R.x(2))
+    m = _menu(R, obj)
+    m.title = st.loader.text(st.arch.get("NSTitle"))
+    m.items = [i for i in st.loader.items(st.arch.get("NSMenuItems")) if i]
+    name = st.loader.text(st.arch.get("NSName")) if st.arch.get("NSName") is not None else ""
+    if name == "_NSMainMenu":   # MainMenu.nib's menu bar names itself instead of using an outlet
+        R.send(R.send(R.host("NSApplication").addr, "sharedApplication"), "setMainMenu:", obj)
+    R.ret(obj)
+
+
+@method("NSMenuItem", "initWithCoder:")
+def _item_init_coder(R, obj, sel):
+    from .appkit import _item
+
+    st = _arch(R, R.x(2))
+    a = st.arch
+    it = _item(R, obj)
+    it.title = st.loader.text(a.get("NSTitle"))
+    it.key = st.loader.text(a.get("NSKeyEquiv"))
+    it.separator = bool(a.get("NSIsSeparator"))
+    it.enabled = not a.get("NSIsDisabled")
+    it.tag = int(a.get("NSTag") or 0)
+    sub = a.get("NSSubmenu")
+    if isinstance(sub, ObjectRef):
+        it.submenu = st.loader.decode(sub.index)
+    R.ret(obj)
+
+
+@method("NSLayoutConstraint", "initWithCoder:")
+def _constraint_init_coder(R, obj, sel):
+    from .autolayout import constraint_from_coder
+
+    constraint_from_coder(R, obj, _arch(R, R.x(2)))
+    R.ret(obj)
+
+
+# ======================================================================= public API
+
+@classmethod_("NSBundle", "loadNibNamed:owner:")
+def _bundle_load_nib_class(R, cls, sel):
+    R.ret(1 if load_nib(R, py_str(R, R.x(2)), R.x(3)) is not None else 0)
+
+
+@method("NSBundle", "loadNibNamed:owner:topLevelObjects:")
+def _bundle_load_nib(R, obj, sel):
+    out = R.x(4)
+    top = load_nib(R, py_str(R, R.x(2)), R.x(3))
+    if top is None:
+        return R.ret(0)
+    if out:
+        R.m.put_u64(out, new_array(R, top))
+    R.ret(1)
+
+
+@method("NSNib", "initWithNibNamed:bundle:")
+def _nib_init(R, obj, sel):
+    R.state[obj] = py_str(R, R.x(2))
+    R.ret(obj if find_nib(R, R.state[obj]) else 0)
+
+
+@method("NSNib", "instantiateWithOwner:topLevelObjects:")
+def _nib_instantiate(R, obj, sel):
+    top = load_nib(R, R.state[obj], R.x(2))
+    if top is None:
+        return R.ret(0)
+    if R.x(3):
+        R.m.put_u64(R.x(3), new_array(R, top))
+    R.ret(1)
+
+
+def _wc(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(("wc", obj), {"nib": None, "window": 0, "owner": obj, "loaded": False})
+
+
+@method("NSWindowController", "initWithWindowNibName:", "initWithWindowNibName:owner:")
+def _wc_init_nib(R, obj, sel):
+    st = _wc(R, obj)
+    st["nib"] = py_str(R, R.x(2))
+    if sel.endswith("owner:") and R.x(3):
+        st["owner"] = R.x(3)
+    R.ret(obj)
+
+
+@method("NSWindowController", "initWithWindow:")
+def _wc_init_window(R, obj, sel):
+    st = _wc(R, obj)
+    st["window"], st["loaded"] = R.x(2), True
+    R.ret(obj)
+
+
+@method("NSWindowController", "init")
+def _wc_init(R, obj, sel):
+    _wc(R, obj)
+    R.ret(obj)
+
+
+@method("NSWindowController", "window")
+def _wc_window(R, obj, sel):
+    st = _wc(R, obj)
+    if not st["loaded"]:
+        st["loaded"] = True
+        nib = st["nib"]
+        if nib is None and R.responds(obj, "windowNibName"):
+            n = R.send(obj, "windowNibName")
+            nib = py_str(R, n) if n else None
+        if nib:
+            R.send(obj, "windowWillLoad")
+            load_nib(R, nib, st["owner"])
+            R.send(obj, "windowDidLoad")
+    R.ret(st["window"])
+
+
+@method("NSWindowController", "setWindow:")
+def _wc_set_window(R, obj, sel):
+    _wc(R, obj)["window"] = R.x(2)
+
+
+@method("NSWindowController", "showWindow:")
+def _wc_show(R, obj, sel):
+    w = R.send(obj, "window")
+    if w:
+        R.send(w, "makeKeyAndOrderFront:", R.x(2))
+
+
+@method("NSWindowController", "close")
+def _wc_close(R, obj, sel):
+    w = R.send(obj, "window")
+    if w:
+        R.send(w, "close")
+
+
+@method("NSWindowController", "windowWillLoad", "windowDidLoad", "setShouldCascadeWindows:",
+        "setWindowFrameAutosaveName:", "synchronizeWindowTitleWithDocumentName")
+def _wc_noop(R, obj, sel):
+    pass
+
+
+@method("NSWindowController", "windowNibName")
+def _wc_nib_name(R, obj, sel):
+    n = _wc(R, obj)["nib"]
+    R.ret(new_string(R, n) if n else 0)
+
+
+def _vc(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(("vc", obj), {"nib": None, "view": 0, "loaded": False, "title": ""})
+
+
+@method("NSViewController", "initWithNibName:bundle:")
+def _vc_init_nib(R, obj, sel):
+    st = _vc(R, obj)
+    st["nib"] = py_str(R, R.x(2)) if R.x(2) else R.class_of(obj).name
+    R.ret(obj)
+
+
+@method("NSViewController", "init")
+def _vc_init(R, obj, sel):
+    R.ret(R.send(obj, "initWithNibName:bundle:", 0, 0))
+
+
+@method("NSViewController", "view")
+def _vc_view(R, obj, sel):
+    st = _vc(R, obj)
+    if not st["loaded"]:
+        st["loaded"] = True
+        R.send(obj, "loadView")
+        R.send(obj, "viewDidLoad")
+    R.ret(st["view"])
+
+
+@method("NSViewController", "setView:")
+def _vc_set_view(R, obj, sel):
+    _vc(R, obj)["view"] = R.x(2)
+
+
+@method("NSViewController", "isViewLoaded")
+def _vc_loaded(R, obj, sel):
+    R.ret(1 if _vc(R, obj)["loaded"] else 0)
+
+
+@method("NSViewController", "viewDidLoad", "viewWillAppear", "viewDidAppear", "viewWillDisappear",
+        "viewDidDisappear", "viewWillLayout", "viewDidLayout", "setRepresentedObject:", "setPreferredContentSize:")
+def _vc_noop(R, obj, sel):
+    pass
+
+
+@method("NSViewController", "title")
+def _vc_title(R, obj, sel):
+    R.ret(new_string(R, _vc(R, obj)["title"]))
+
+
+@method("NSViewController", "setTitle:")
+def _vc_set_title(R, obj, sel):
+    _vc(R, obj)["title"] = py_str(R, R.x(2))
+
+
+def load_main_interface(R: Runtime, app: int) -> bool:
+    """NSApplicationMain's job: the Info.plist's main nib or storyboard, with NSApp as owner."""
+    info = info_plist(R)
+    nib = info.get("NSMainNibFile")
+    if nib and load_nib(R, nib, app) is not None:
+        return True
+    sb = info.get("NSMainStoryboardFile")
+    if sb:
+        from .storyboard import load_main_storyboard
+
+        return load_main_storyboard(R, sb, app)
+    return False
