@@ -149,25 +149,38 @@ mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everythin
 
 Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
 Objective-C runtime for Apple's arm64 ABI and a growing part of Foundation and AppKit (windows,
-views, buttons, text fields, menus, alerts, timers, user defaults, custom drawing). Windows and
-controls become real Win32 windows and controls. A custom view's `drawRect:` runs the app's own
-code and paints with GDI.
+views, buttons, text fields, pop-up buttons, menus, alerts, timers, user defaults, custom drawing).
+Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
+app's own code and paints with GDI.
+
+- **Nibs and storyboards**: the compiled `.nib` (NIBArchive and older keyed-archive) and
+  `.storyboardc` files Xcode puts in the app are read directly. `NSApplicationMain` loads the main
+  nib or storyboard: menu bar, app delegate, window and view controllers (including the app's own
+  subclasses), outlets, target/action connections and `awakeFromNib`. `NSStoryboard`,
+  `NSWindowController`, `NSViewController` and `loadNibNamed:owner:topLevelObjects:` work as on a Mac.
+  Tested against the real nibs and storyboards of Hex Fiend and Rectangle.
+- **Auto Layout**: constraints from nibs, layout anchors, `NSLayoutConstraint` (including the visual
+  format language), content hugging and compression resistance, intrinsic sizes and `NSStackView`,
+  solved with the Cassowary algorithm ([kiwisolver](https://github.com/nucleic/kiwi), BSD).
+- **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's arm64 ABI (see
+  `tools/macrun-libcxx`), so C++ programs compiled by Apple's toolchain run, exceptions included.
 
 ![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
 
 *`Counter.app`, an arm64 macOS AppKit binary (window, label, buttons with target/action, a custom
 `NSView`), running on the Windows desktop of a GitHub runner after three clicks. The
-`macOS programs on Windows` workflow clicks it and checks the screenshot on every change.
-Download: release `macrun-preview`.*
+`macOS programs on Windows` workflow clicks it and checks the screenshot on every change. A second
+test app, `Tally.app`, starts from a storyboard and lays out its window with Auto Layout and an
+`NSStackView`. Download both: release `macrun-preview`.*
 
 ```bash
 mactowin run MyApp.app            # opens its windows
 mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
 ```
 
-This is an early milestone, not full AppKit. Apps that load their UI from nib or storyboard files,
-or that use Auto Layout, table and outline views, Core Animation, Metal, Swift or SwiftUI, do not
-run yet.
+This is not full AppKit yet. Table and outline views, scroll and text views, Core Animation,
+Metal, Swift and SwiftUI apps do not run yet; a nib object of a class mactowin does not implement
+is replaced by a plain view and named in a `[nib] stand-ins for ...` message.
 
 `mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
@@ -186,13 +199,24 @@ Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `
 | hyperfine, `fd -x` | programs that **start other programs** | ✅ |
 | curl (+ OpenSSL, nghttp2, brotli...) | **networking**: sockets, DNS, TLS | ✅ HTTP and HTTPS |
 | **Python 3.13** (Homebrew's macOS build) | an interpreter with compiled extension modules: sqlite3, hashlib/OpenSSL, decimal, threading | ✅ |
+| cmake, ninja, pzstd | **C++** (Apple's libc++ ABI, exceptions, threads) | ✅ |
+| `Counter.app`, `Tally.app` (test apps) | **AppKit** GUI: Win32 windows; nibs, storyboard, Auto Layout | ✅ clicked and screenshot-checked |
 
-Limits: this is for command-line programs. GUI apps need AppKit, Metal and the Objective‑C runtime,
-which mactowin does not emulate. Programs can start others with `posix_spawn` (each macOS child gets
-its own emulator), but `fork` is not supported. C++ programs that need
-Apple's `libc++` are not supported yet. Emulation is slower
+Limits: Programs can start others with `posix_spawn` (each macOS child gets its own emulator),
+but `fork` is not supported. Emulation is slower
 than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
 `mactowin wrap` bundles it, and its license applies to the folders it makes.
+
+## Roadmap for running compiled apps
+
+| Milestone | Scope | Status |
+|---|---|---|
+| v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app on Windows | ✅ |
+| v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ |
+| v0.3 | Swift runtime, CoreGraphics and CoreText | next |
+| v0.4 | ten real, unmodified third-party macOS GUI apps | planned |
+| v0.5 | Intel (x86-64) binaries | planned |
+| v1.0 | Metal translation, audio and broader system services | planned |
 
 ## Install
 
