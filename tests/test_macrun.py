@@ -431,3 +431,20 @@ def test_coregraphics_and_coretext_drawing(tmp_path):
     assert b"title width" in r.stderr and b"ascent 20" in r.stderr    # CTLineGetTypographicBounds, 22 pt
     results = check(shot)
     assert all(results.values()), results
+
+
+@needs_unicorn
+@pytest.mark.skipif(not (HAVE_PIL and HAVE_KIWI), reason="needs Pillow and kiwisolver")
+def test_swift_appkit_app(tmp_path):
+    """A Swift AppKit app: NSView subclass drawing with CoreGraphics/CoreText, NSApplicationDelegate,
+    #selector actions, bridged strings/arrays/dictionaries, Auto Layout anchors."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from check_sketch import check
+
+    shot, log = tmp_path / "sketch.png", tmp_path / "sketch.log"
+    script = ";".join(["click:Add mark"] * 3 + [f"shot:{shot}", "dump", "close"])
+    r = run_mac(SWIFT / "Sketch.app", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    log.write_bytes(r.stderr)
+    assert r.returncode == 0, r.stderr.decode()
+    results = check(log, shot)
+    assert all(results.values()), results

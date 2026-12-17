@@ -1338,6 +1338,19 @@ def _nc_post_note(R, obj, sel):
     post_notification(R, py_str(R, name), sender, info)
 
 
+@method("NSNotification", "initWithName:object:userInfo:")
+def _note_init(R, obj, sel):
+    R.state[obj] = (R.x(2), R.x(3), R.x(4))
+    R.ret(obj)
+
+
+@classmethod_("NSNotification", "notificationWithName:object:", "notificationWithName:object:userInfo:")
+def _note_make(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = (R.x(2), R.x(3), R.x(4) if sel.endswith("userInfo:") else 0)
+    R.ret(obj)
+
+
 @method("NSNotification", "name")
 def _note_name(R, obj, sel):
     R.ret(R.state.get(obj, (0, 0, 0))[0])

@@ -239,3 +239,27 @@ public func _convertNSErrorToError(_ error: NSError?) -> Error {
 public func _convertErrorToNSError(_ error: Error) -> NSError {
   return unsafeDowncast(_bridgeErrorToNSError(error), to: NSError.self)
 }
+
+// MARK: - AnyHashable (dictionary keys and set elements of unknown type)
+
+extension AnyHashable: _ObjectiveCBridgeable {
+  public func _bridgeToObjectiveC() -> NSObject {
+    return unsafeBitCast(_bridgeAnythingToObjectiveC(base), to: NSObject.self)
+  }
+
+  public static func _forceBridgeFromObjectiveC(_ x: NSObject, result: inout AnyHashable?) {
+    result = AnyHashable(x)
+  }
+
+  public static func _conditionallyBridgeFromObjectiveC(_ x: NSObject, result: inout AnyHashable?) -> Bool {
+    self._forceBridgeFromObjectiveC(x, result: &result)
+    return result != nil
+  }
+
+  @_effects(readonly)
+  public static func _unconditionallyBridgeFromObjectiveC(_ source: NSObject?) -> AnyHashable {
+    var result: AnyHashable?
+    _forceBridgeFromObjectiveC(source!, result: &result)
+    return result!
+  }
+}

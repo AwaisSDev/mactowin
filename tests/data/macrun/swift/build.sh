@@ -4,8 +4,25 @@
 set -e
 cd "$(dirname "$0")"
 B="python3 ../../../../tools/macrun-swift/build.py --toolchain ${SWIFT_TOOLCHAIN:?set SWIFT_TOOLCHAIN}"
-for p in Basics Bridging; do
-    mkdir -p "tmp-$p" && cp "$p.swift" "tmp-$p/main.swift"
-    $B --compile "tmp-$p/main.swift" -o "$p"
-    rm -r "tmp-$p"
-done
+build() {   # build <source name> <output>
+    mkdir -p "tmp-$1" && cp "$1.swift" "tmp-$1/main.swift"
+    $B --compile "tmp-$1/main.swift" -o "$2"
+    rm -r "tmp-$1"
+}
+build Basics Basics
+build Bridging Bridging
+mkdir -p Sketch.app/Contents/MacOS
+build Sketch Sketch.app/Contents/MacOS/Sketch
+cat > Sketch.app/Contents/Info.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Sketch</string>
+<key>CFBundleIdentifier</key><string>com.example.Sketch</string>
+<key>CFBundleName</key><string>Sketch</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+</dict></plist>
+PLIST

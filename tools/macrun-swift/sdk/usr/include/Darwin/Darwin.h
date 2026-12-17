@@ -1,0 +1,130 @@
+/* The part of the C library (Apple's libSystem) mactowin's Swift SDK exposes as module Darwin. */
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+double acos(double);
+float acosf(float);
+double asin(double);
+float asinf(float);
+double atan(double);
+float atanf(float);
+double cos(double);
+float cosf(float);
+double sin(double);
+float sinf(float);
+double tan(double);
+float tanf(float);
+double acosh(double);
+float acoshf(float);
+double asinh(double);
+float asinhf(float);
+double atanh(double);
+float atanhf(float);
+double cosh(double);
+float coshf(float);
+double sinh(double);
+float sinhf(float);
+double tanh(double);
+float tanhf(float);
+double exp(double);
+float expf(float);
+double exp2(double);
+float exp2f(float);
+double expm1(double);
+float expm1f(float);
+double log(double);
+float logf(float);
+double log10(double);
+float log10f(float);
+double log1p(double);
+float log1pf(float);
+double log2(double);
+float log2f(float);
+double logb(double);
+float logbf(float);
+double cbrt(double);
+float cbrtf(float);
+double erf(double);
+float erff(float);
+double erfc(double);
+float erfcf(float);
+double tgamma(double);
+float tgammaf(float);
+double lgamma(double);
+float lgammaf(float);
+double sqrt(double);
+float sqrtf(float);
+double ceil(double);
+float ceilf(float);
+double floor(double);
+float floorf(float);
+double round(double);
+float roundf(float);
+double trunc(double);
+float truncf(float);
+double nearbyint(double);
+float nearbyintf(float);
+double rint(double);
+float rintf(float);
+double fabs(double);
+float fabsf(float);
+double atan2(double, double);
+float atan2f(float, float);
+double hypot(double, double);
+float hypotf(float, float);
+double pow(double, double);
+float powf(float, float);
+double copysign(double, double);
+float copysignf(float, float);
+double fmod(double, double);
+float fmodf(float, float);
+double remainder(double, double);
+float remainderf(float, float);
+double fmax(double, double);
+float fmaxf(float, float);
+double fmin(double, double);
+float fminf(float, float);
+double fdim(double, double);
+float fdimf(float, float);
+double nextafter(double, double);
+float nextafterf(float, float);
+double fma(double, double, double);
+float fmaf(float, float, float);
+double ldexp(double, int);
+double frexp(double, int *);
+double modf(double, double *);
+double scalbn(double, int);
+long lround(double);
+
+void exit(int) __attribute__((noreturn));
+void abort(void) __attribute__((noreturn));
+void *malloc(size_t);
+void free(void *);
+char *getenv(const char *);
+int atoi(const char *);
+unsigned int sleep(unsigned int);
+int usleep(unsigned int);
+int getpid(void);
+typedef long time_t;
+time_t time(time_t *);
+int rand(void);
+void srand(unsigned int);
+uint32_t arc4random(void);
+uint32_t arc4random_uniform(uint32_t);
+size_t strlen(const char *);
+int puts(const char *);
+int putchar(int);
+typedef struct __sFILE FILE;
+extern FILE *__stdinp;
+extern FILE *__stdoutp;
+extern FILE *__stderrp;
+int fputs(const char *, FILE *);
+int fflush(FILE *);
+#define stdin __stdinp
+#define stdout __stdoutp
+#define stderr __stderrp
+
+#define M_PI 3.14159265358979323846264338327950288
+#define M_E 2.71828182845904523536028747135266250

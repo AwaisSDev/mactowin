@@ -60,6 +60,74 @@ def classmethod_(cls: str, *selectors: str):
 host_class("NSObject", None, 8)   # just isa
 
 
+class ObjectState(dict):
+    """Python state of host objects, by address. A collection object the program made itself (Swift's
+    bridged arrays and dictionaries, NSArray subclasses) has none: asking for it reads the collection
+    through its own messages, so Foundation and AppKit code reading R.state works on those too."""
+
+    _KINDS = ("NSArray", "NSDictionary", "NSSet")
+
+    def __init__(self, runtime):
+        super().__init__()
+        self.R = runtime
+        self.reading = set()
+
+    def _foreign(self, obj):
+        if not isinstance(obj, int) or obj < 0x1000 or obj in self.reading:
+            return None
+        R = self.R
+        try:
+            c = R.class_of(obj)
+        except Exception:  # noqa: BLE001 - not an object
+            return None
+        if not c.guest:
+            return None
+        kind = next((k for k in self._KINDS if R.is_kind(obj, k)), None)
+        if kind is None:
+            return None
+        self.reading.add(obj)
+        try:
+            if kind == "NSArray":
+                return [R.send(obj, "objectAtIndex:", i) for i in range(R.send(obj, "count"))]
+            from .foundation import py_value
+
+            keys = []
+            e = R.send(obj, "keyEnumerator" if kind == "NSDictionary" else "objectEnumerator")
+            while e:
+                k = R.send(e, "nextObject")
+                if not k:
+                    break
+                keys.append(k)
+            if kind == "NSSet":
+                return {py_value(R, k): k for k in keys}
+            return {py_value(R, k): (k, R.send(obj, "objectForKey:", k)) for k in keys}
+        except Exception:  # noqa: BLE001 - not readable that way: no state
+            return None
+        finally:
+            self.reading.discard(obj)
+
+    def get(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        found = self._foreign(key)
+        return default if found is None else found
+
+    def __missing__(self, key):
+        found = self._foreign(key)
+        if found is None:
+            raise KeyError(key)
+        return found
+
+    def setdefault(self, key, default=None):
+        if dict.__contains__(self, key):
+            return dict.__getitem__(self, key)
+        found = self._foreign(key)
+        if found is not None:
+            return found          # a snapshot: the program's collection itself is not changed
+        dict.__setitem__(self, key, default)
+        return default
+
+
 class ObjCClass:
     def __init__(self, addr: int, name: str, is_meta: bool):
         self.addr = addr
@@ -91,7 +159,7 @@ class Runtime:
         self.by_name: Dict[str, ObjCClass] = {}
         self.sel_by_name: Dict[str, int] = {}
         self.sel_names: Dict[int, str] = {}
-        self.state: Dict[int, object] = {}          # host objects' Python state, by address
+        self.state: Dict[int, object] = ObjectState(self)   # host objects' Python state, by address
         self.assoc: Dict[Tuple[int, int], int] = {}
         self.empty_cache = m.alloc_data(16)
         self.data_cells: Dict[str, int] = {}

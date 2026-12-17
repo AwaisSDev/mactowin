@@ -189,6 +189,28 @@ jobs:
           python tests/check_quartz.py shots\quartz.png
           if ($LASTEXITCODE -ne 0) { throw "Quartz.app drawing check failed" }
 
+      - name: Run Sketch.app (Swift, AppKit, CoreGraphics, CoreText)
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch.png;dump;close"
+          cmd /c "python -m mactowin run tests/data/macrun/swift/Sketch.app > sketch.log 2>&1"
+          $code = $LASTEXITCODE
+          Get-Content sketch.log
+          if ($code -ne 0) { throw "Sketch.app exited with $code" }
+          python tests/check_sketch.py sketch.log shots\sketch.png
+          if ($LASTEXITCODE -ne 0) { throw "Sketch.app check failed" }
+
+      - name: Wrap Sketch.app as Sketch.exe and run that
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m mactowin wrap tests/data/macrun/swift/Sketch.app -o wrapped
+          $env:MACTOWIN_GUI_SCRIPT = "wait:4000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch-exe.png;dump;close"
+          $p = Start-Process -FilePath wrapped\Sketch-win-x64\Sketch.exe -PassThru -Wait
+          Get-Content "$env:TEMP\mactowin-Sketch.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Sketch.exe exited with $($p.ExitCode)" }
+          python tests/check_sketch.py "$env:TEMP\mactowin-Sketch.log" shots\sketch-exe.png
+          if ($LASTEXITCODE -ne 0) { throw "Sketch.exe check failed" }
+
       - name: Wrap it as Tally.exe and run that
         run: |
           $ErrorActionPreference = "Stop"
@@ -209,6 +231,10 @@ jobs:
           if (Test-Path wrapped\Counter-win-x64\Counter.exe) {
             Compress-Archive -Path wrapped\Counter-win-x64\* -DestinationPath wrapped\Counter-win-x64.zip -Force
             $assets += "wrapped\Counter-win-x64.zip"
+          }
+          if (Test-Path wrapped\Sketch-win-x64\Sketch.exe) {
+            Compress-Archive -Path wrapped\Sketch-win-x64\* -DestinationPath wrapped\Sketch-win-x64.zip -Force
+            $assets += "wrapped\Sketch-win-x64.zip"
           }
           if (Test-Path wrapped\Tally-win-x64\Tally.exe) {
             Compress-Archive -Path wrapped\Tally-win-x64\* -DestinationPath wrapped\Tally-win-x64.zip -Force

@@ -34,8 +34,10 @@ LD = os.environ.get("LD64", shutil.which("ld64.lld-18") or shutil.which("ld64.ll
 OVERLAYS = [
     ("ObjectiveC", ["overlays/ObjectiveC/ObjectiveC.swift"], "/usr/lib/swift/libswiftObjectiveC.dylib",
      ["-I", str(SDK / "usr/include/objc")]),
+    ("CoreGraphics", ["overlays/CoreGraphics/CGFloat.swift", "overlays/CoreGraphics/CoreGraphics.swift"],
+     "/usr/lib/swift/libswiftCoreGraphics.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
     ("Foundation", ["overlays/Foundation/Bridging.swift", "overlays/Foundation/Numbers.swift",
-                    "overlays/Foundation/API.swift"],
+                    "overlays/Foundation/API.swift", "overlays/Foundation/Notification.swift"],
      "/usr/lib/swift/libswiftFoundation.dylib", []),
 ]
 
@@ -45,10 +47,24 @@ LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
                                                  "terminal", "events", "swift"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc"}),
-    "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", {"foundation"}),
+    "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+                   {"foundation", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
+    "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG"}),
+    "CoreText": ("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", {"coregraphics:CT", "coregraphics:kCT"}),
+    "CoreFoundation": ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                       {"coregraphics:CF"}),
 }
+
+
+def _in(modules, module: str, name: str) -> bool:
+    """module "m" takes everything from m; "m:Prefix" only names starting with Prefix."""
+    for spec in modules:
+        mod, _, prefix = spec.partition(":")
+        if mod == module and name.lstrip("_").startswith(prefix):
+            return True
+    return False
 LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp", "_optind", "_opterr", "_optopt",
                   "_optreset", "_optarg", "_environ", "___progname", "_mach_task_self_", "__dispatch_main_q",
                   "__dispatch_queue_attr_concurrent", "__dispatch_source_type_timer", "__dispatch_source_type_read", "dyld_stub_binder"]
@@ -75,9 +91,9 @@ def write_sdk_libraries() -> None:
     from mactowin.macrun.runtime import LIBC_PATH, LIBUNWIND_PATH
 
     for lib, (install, modules) in LIBRARIES.items():
-        syms = ["_" + n for n, m in FUNC_MODULES.items() if m in modules and not n.startswith("$")]
-        syms += [d for d, m in DATA_MODULES.items() if m in modules]
-        classes = [c for c, spec in _HOST_CLASSES.items() if spec.get("module") in modules and not spec.get("missing")]
+        syms = ["_" + n for n, m in FUNC_MODULES.items() if _in(modules, m, n) and not n.startswith("$")]
+        syms += [d for d, m in DATA_MODULES.items() if _in(modules, m, d)]
+        classes = [c for c, spec in _HOST_CLASSES.items() if _in(modules, spec.get("module"), c) and not spec.get("missing")]
         if lib == "libSystem":
             for dylib in (LIBC_PATH, LIBUNWIND_PATH):
                 syms += [n for n in load_macho(str(dylib)).symbols if n.startswith("_")]
@@ -142,6 +158,8 @@ def build_overlays(toolchain: Path, res: Path) -> None:
         deps = [OUT / "libswiftObjectiveC.dylib"] if module != "ObjectiveC" else []
         if module == "Foundation":
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
+        if module == "CoreGraphics":
+            deps += ["-framework", "CoreGraphics"]
         run([LD, "-dylib", "-install_name", install, "-o", dylib, obj, *link_flags(res),
              res / "macosx" / "libswiftCore.dylib", *deps])
         print(f"built {dylib} ({dylib.stat().st_size // 1024} KB)")

@@ -12,7 +12,7 @@
 #define NS_SWIFT_NAME(x) __attribute__((swift_name(#x)))
 #define NS_REFINED_FOR_SWIFT __attribute__((swift_private))
 #define NS_ENUM(type, name) enum __attribute__((enum_extensibility(open))) name : type name; enum name : type
-#define NS_OPTIONS(type, name) type name; enum __attribute__((flag_enum, enum_extensibility(open))) : name
+#define NS_OPTIONS(type, name) enum __attribute__((flag_enum, enum_extensibility(open))) name : type name; enum name : type
 #define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))
 #define NS_SWIFT_SENDABLE __attribute__((swift_attr("@Sendable")))
 #define NS_FORMAT_FUNCTION(F, A) __attribute__((format(__NSString__, F, A)))
@@ -205,6 +205,20 @@ typedef NSString *NSErrorDomain;
 @end
 FOUNDATION_EXPORT NSString *const NSLocalizedDescriptionKey;
 
+/* ---- attributed strings ---- */
+typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
+@interface NSAttributedString : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
+@property (readonly, copy) NSString *string;
+@property (readonly) NSUInteger length;
+- (instancetype)initWithString:(NSString *)str;
+- (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary<NSAttributedStringKey, id> *)attrs;
+- (instancetype)initWithAttributedString:(NSAttributedString *)attrStr;
+@end
+@interface NSMutableAttributedString : NSAttributedString
+- (void)addAttribute:(NSAttributedStringKey)name value:(id)value range:(NSRange)range;
+- (void)appendAttributedString:(NSAttributedString *)attrString;
+@end
+
 /* ---- the rest of what mactowin's Foundation offers ---- */
 void NSLog(NSString *format, ...) NS_FORMAT_FUNCTION(1,2);
 void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION(1,0);
@@ -257,9 +271,12 @@ NS_SWIFT_NAME(UserDefaults)
 @end
 
 typedef NSString *NSNotificationName NS_EXTENSIBLE_STRING_ENUM NS_SWIFT_NAME(NSNotification.Name);
+__attribute__((swift_bridge("Foundation.Notification")))
 @interface NSNotification : NSObject
 @property (readonly, copy) NSNotificationName name;
 @property (nullable, readonly, retain) id object;
+@property (nullable, readonly, copy) NSDictionary<id, id> *userInfo;
+- (instancetype)initWithName:(NSNotificationName)name object:(nullable id)object userInfo:(nullable id)userInfo NS_DESIGNATED_INITIALIZER;
 @end
 NS_SWIFT_NAME(NotificationCenter)
 @interface NSNotificationCenter : NSObject

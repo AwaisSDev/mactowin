@@ -1,0 +1,137 @@
+/* The part of Apple's CoreGraphics headers that mactowin implements (mactowin's Swift SDK). Types,
+ * names and ABI match Apple's; Swift names follow Apple's API notes. */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+#define CG_EXTERN extern
+#define CF_BRIDGED_TYPE(T) __attribute__((objc_bridge(T)))
+#define CF_BRIDGED_MUTABLE_TYPE(T) __attribute__((objc_bridge_mutable(T)))
+#define CF_SWIFT_NAME(n) __attribute__((swift_name(#n)))
+#define CF_REFINED_FOR_SWIFT __attribute__((swift_private))
+#define CF_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
+#define CF_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
+#define CF_RETURNS_RETAINED __attribute__((cf_returns_retained))
+#define CF_ENUM(type, name) enum __attribute__((enum_extensibility(open))) name : type name; enum name : type
+
+CF_ASSUME_NONNULL_BEGIN
+
+/* CGBase / CGGeometry */
+typedef double CGFloat;
+#define CGFLOAT_IS_DOUBLE 1
+#define CGFLOAT_DEFINED 1
+struct CGPoint { CGFloat x; CGFloat y; };
+typedef struct CGPoint CGPoint;
+struct CGSize { CGFloat width; CGFloat height; };
+typedef struct CGSize CGSize;
+struct CGVector { CGFloat dx; CGFloat dy; };
+typedef struct CGVector CGVector;
+struct CGRect { CGPoint origin; CGSize size; };
+typedef struct CGRect CGRect;
+struct CGAffineTransform { CGFloat a, b, c, d; CGFloat tx, ty; };
+typedef struct CGAffineTransform CGAffineTransform;
+
+CG_EXTERN const CGPoint CGPointZero CF_SWIFT_NAME(CGPoint.zero);
+CG_EXTERN const CGSize CGSizeZero CF_SWIFT_NAME(CGSize.zero);
+CG_EXTERN const CGRect CGRectZero CF_SWIFT_NAME(CGRect.zero);
+CG_EXTERN const CGRect CGRectNull CF_SWIFT_NAME(CGRect.null);
+CG_EXTERN const CGRect CGRectInfinite CF_SWIFT_NAME(CGRect.infinite);
+CG_EXTERN const CGAffineTransform CGAffineTransformIdentity CF_SWIFT_NAME(CGAffineTransform.identity);
+
+static inline CGPoint CGPointMake(CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT { CGPoint p = {x, y}; return p; }
+static inline CGSize CGSizeMake(CGFloat w, CGFloat h) CF_REFINED_FOR_SWIFT { CGSize s = {w, h}; return s; }
+static inline CGRect CGRectMake(CGFloat x, CGFloat y, CGFloat w, CGFloat h) CF_REFINED_FOR_SWIFT {
+    CGRect r = {{x, y}, {w, h}}; return r; }
+
+CG_EXTERN CGFloat CGRectGetMinX(CGRect rect) CF_SWIFT_NAME(getter:CGRect.minX(self:));
+CG_EXTERN CGFloat CGRectGetMidX(CGRect rect) CF_SWIFT_NAME(getter:CGRect.midX(self:));
+CG_EXTERN CGFloat CGRectGetMaxX(CGRect rect) CF_SWIFT_NAME(getter:CGRect.maxX(self:));
+CG_EXTERN CGFloat CGRectGetMinY(CGRect rect) CF_SWIFT_NAME(getter:CGRect.minY(self:));
+CG_EXTERN CGFloat CGRectGetMidY(CGRect rect) CF_SWIFT_NAME(getter:CGRect.midY(self:));
+CG_EXTERN CGFloat CGRectGetMaxY(CGRect rect) CF_SWIFT_NAME(getter:CGRect.maxY(self:));
+CG_EXTERN CGFloat CGRectGetWidth(CGRect rect) CF_SWIFT_NAME(getter:CGRect.width(self:));
+CG_EXTERN CGFloat CGRectGetHeight(CGRect rect) CF_SWIFT_NAME(getter:CGRect.height(self:));
+CG_EXTERN bool CGRectIsEmpty(CGRect rect) CF_SWIFT_NAME(getter:CGRect.isEmpty(self:));
+CG_EXTERN bool CGRectIsNull(CGRect rect) CF_SWIFT_NAME(getter:CGRect.isNull(self:));
+CG_EXTERN CGRect CGRectStandardize(CGRect rect) CF_SWIFT_NAME(getter:CGRect.standardized(self:));
+CG_EXTERN CGRect CGRectIntegral(CGRect rect) CF_SWIFT_NAME(getter:CGRect.integral(self:));
+CG_EXTERN CGRect CGRectInset(CGRect rect, CGFloat dx, CGFloat dy) CF_SWIFT_NAME(CGRect.insetBy(self:dx:dy:));
+CG_EXTERN CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) CF_SWIFT_NAME(CGRect.offsetBy(self:dx:dy:));
+CG_EXTERN CGRect CGRectUnion(CGRect r1, CGRect r2) CF_SWIFT_NAME(CGRect.union(self:_:));
+CG_EXTERN CGRect CGRectIntersection(CGRect r1, CGRect r2) CF_SWIFT_NAME(CGRect.intersection(self:_:));
+CG_EXTERN bool CGRectIntersectsRect(CGRect r1, CGRect r2) CF_SWIFT_NAME(CGRect.intersects(self:_:));
+CG_EXTERN bool CGRectContainsPoint(CGRect rect, CGPoint point) CF_SWIFT_NAME(CGRect.contains(self:_:));
+CG_EXTERN bool CGRectContainsRect(CGRect rect1, CGRect rect2) CF_SWIFT_NAME(CGRect.contains(self:_:));
+CG_EXTERN bool CGRectEqualToRect(CGRect r1, CGRect r2) CF_SWIFT_NAME(CGRect.equalTo(self:_:));
+CG_EXTERN bool CGPointEqualToPoint(CGPoint p1, CGPoint p2) CF_SWIFT_NAME(CGPoint.equalTo(self:_:));
+CG_EXTERN bool CGSizeEqualToSize(CGSize s1, CGSize s2) CF_SWIFT_NAME(CGSize.equalTo(self:_:));
+
+CG_EXTERN CGAffineTransform CGAffineTransformMakeTranslation(CGFloat tx, CGFloat ty) CF_SWIFT_NAME(CGAffineTransform.init(translationX:y:));
+CG_EXTERN CGAffineTransform CGAffineTransformMakeScale(CGFloat sx, CGFloat sy) CF_SWIFT_NAME(CGAffineTransform.init(scaleX:y:));
+CG_EXTERN CGAffineTransform CGAffineTransformMakeRotation(CGFloat angle) CF_SWIFT_NAME(CGAffineTransform.init(rotationAngle:));
+CG_EXTERN CGAffineTransform CGAffineTransformConcat(CGAffineTransform t1, CGAffineTransform t2) CF_SWIFT_NAME(CGAffineTransform.concatenating(self:_:));
+CG_EXTERN CGAffineTransform CGAffineTransformInvert(CGAffineTransform t) CF_SWIFT_NAME(CGAffineTransform.inverted(self:));
+CG_EXTERN CGPoint CGPointApplyAffineTransform(CGPoint point, CGAffineTransform t) CF_SWIFT_NAME(CGPoint.applying(self:_:));
+CG_EXTERN CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) CF_SWIFT_NAME(CGRect.applying(self:_:));
+
+/* CGColor, CGColorSpace */
+typedef struct CF_BRIDGED_TYPE(id) CGColor *CGColorRef;
+typedef struct CF_BRIDGED_TYPE(id) CGColorSpace *CGColorSpaceRef;
+CG_EXTERN CGColorRef CGColorCreateGenericRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) CF_SWIFT_NAME(CGColor.init(red:green:blue:alpha:));
+CG_EXTERN CGColorRef CGColorCreateGenericGray(CGFloat gray, CGFloat alpha) CF_SWIFT_NAME(CGColor.init(gray:alpha:));
+CG_EXTERN CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) CF_SWIFT_NAME(CGColor.init(srgbRed:green:blue:alpha:));
+CG_EXTERN CGColorRef _Nullable CGColorCreateCopyWithAlpha(CGColorRef color, CGFloat alpha) CF_SWIFT_NAME(CGColor.copy(self:alpha:));
+CG_EXTERN CGFloat CGColorGetAlpha(CGColorRef color) CF_SWIFT_NAME(getter:CGColor.alpha(self:));
+CG_EXTERN CGColorSpaceRef _Nullable CGColorSpaceCreateDeviceRGB(void) CF_SWIFT_NAME(CGColorSpaceCreateDeviceRGB());
+
+/* CGPath */
+typedef const struct CF_BRIDGED_TYPE(id) CGPath *CGPathRef;
+typedef struct CF_BRIDGED_MUTABLE_TYPE(id) CGPath *CGMutablePathRef;
+CG_EXTERN CGMutablePathRef CGPathCreateMutable(void) CF_SWIFT_NAME(CGMutablePath.init());
+CG_EXTERN void CGPathMoveToPoint(CGMutablePathRef _Nullable path, const CGAffineTransform * _Nullable m, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddLineToPoint(CGMutablePathRef _Nullable path, const CGAffineTransform * _Nullable m, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddRect(CGMutablePathRef _Nullable path, const CGAffineTransform * _Nullable m, CGRect rect) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddEllipseInRect(CGMutablePathRef _Nullable path, const CGAffineTransform * _Nullable m, CGRect rect) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathCloseSubpath(CGMutablePathRef _Nullable path) CF_SWIFT_NAME(CGMutablePath.closeSubpath(self:));
+CG_EXTERN CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform * _Nullable transform) CF_SWIFT_NAME(CGPath.init(rect:transform:));
+CG_EXTERN CGPathRef CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform * _Nullable transform) CF_SWIFT_NAME(CGPath.init(ellipseIn:transform:));
+CG_EXTERN CGRect CGPathGetBoundingBox(CGPathRef _Nullable path) CF_SWIFT_NAME(getter:CGPath.boundingBox(self:));
+
+/* CGContext */
+typedef struct CF_BRIDGED_TYPE(id) CGContext *CGContextRef;
+typedef CF_ENUM(int32_t, CGPathDrawingMode) { kCGPathFill, kCGPathEOFill, kCGPathStroke, kCGPathFillStroke, kCGPathEOFillStroke };
+CG_EXTERN void CGContextSaveGState(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.saveGState(self:));
+CG_EXTERN void CGContextRestoreGState(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.restoreGState(self:));
+CG_EXTERN void CGContextScaleCTM(CGContextRef _Nullable c, CGFloat sx, CGFloat sy) CF_SWIFT_NAME(CGContext.scaleBy(self:x:y:));
+CG_EXTERN void CGContextTranslateCTM(CGContextRef _Nullable c, CGFloat tx, CGFloat ty) CF_SWIFT_NAME(CGContext.translateBy(self:x:y:));
+CG_EXTERN void CGContextRotateCTM(CGContextRef _Nullable c, CGFloat angle) CF_SWIFT_NAME(CGContext.rotate(self:by:));
+CG_EXTERN void CGContextConcatCTM(CGContextRef _Nullable c, CGAffineTransform transform) CF_SWIFT_NAME(CGContext.concatenate(self:_:));
+CG_EXTERN void CGContextSetLineWidth(CGContextRef _Nullable c, CGFloat width) CF_SWIFT_NAME(CGContext.setLineWidth(self:_:));
+CG_EXTERN void CGContextSetAlpha(CGContextRef _Nullable c, CGFloat alpha) CF_SWIFT_NAME(CGContext.setAlpha(self:_:));
+CG_EXTERN void CGContextBeginPath(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.beginPath(self:));
+CG_EXTERN void CGContextMoveToPoint(CGContextRef _Nullable c, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextAddLineToPoint(CGContextRef _Nullable c, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextAddCurveToPoint(CGContextRef _Nullable c, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextAddArc(CGContextRef _Nullable c, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat endAngle, int clockwise) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextClosePath(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.closePath(self:));
+CG_EXTERN void CGContextAddRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.addRect(self:_:));
+CG_EXTERN void CGContextAddEllipseInRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.addEllipse(self:in:));
+CG_EXTERN void CGContextAddPath(CGContextRef _Nullable c, CGPathRef _Nullable path) CF_SWIFT_NAME(CGContext.addPath(self:_:));
+CG_EXTERN void CGContextDrawPath(CGContextRef _Nullable c, CGPathDrawingMode mode) CF_SWIFT_NAME(CGContext.drawPath(self:using:));
+CG_EXTERN void CGContextFillPath(CGContextRef _Nullable c) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextStrokePath(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.strokePath(self:));
+CG_EXTERN void CGContextFillRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.fill(self:_:));
+CG_EXTERN void CGContextStrokeRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.stroke(self:_:));
+CG_EXTERN void CGContextFillEllipseInRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.fillEllipse(self:in:));
+CG_EXTERN void CGContextStrokeEllipseInRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.strokeEllipse(self:in:));
+CG_EXTERN void CGContextClearRect(CGContextRef _Nullable c, CGRect rect) CF_SWIFT_NAME(CGContext.clear(self:_:));
+CG_EXTERN void CGContextSetFillColorWithColor(CGContextRef _Nullable c, CGColorRef _Nullable color) CF_SWIFT_NAME(CGContext.setFillColor(self:_:));
+CG_EXTERN void CGContextSetStrokeColorWithColor(CGContextRef _Nullable c, CGColorRef _Nullable color) CF_SWIFT_NAME(CGContext.setStrokeColor(self:_:));
+CG_EXTERN void CGContextSetRGBFillColor(CGContextRef _Nullable c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) CF_SWIFT_NAME(CGContext.setFillColor(self:red:green:blue:alpha:));
+CG_EXTERN void CGContextSetRGBStrokeColor(CGContextRef _Nullable c, CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) CF_SWIFT_NAME(CGContext.setStrokeColor(self:red:green:blue:alpha:));
+CG_EXTERN void CGContextSetGrayFillColor(CGContextRef _Nullable c, CGFloat gray, CGFloat alpha) CF_SWIFT_NAME(CGContext.setFillColor(self:gray:alpha:));
+CG_EXTERN void CGContextSetTextPosition(CGContextRef _Nullable c, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN CGPoint CGContextGetTextPosition(CGContextRef _Nullable c) CF_REFINED_FOR_SWIFT;
+
+CF_ASSUME_NONNULL_END
