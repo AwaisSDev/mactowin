@@ -12,6 +12,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..util import MacToWinError
 from .loader import Import, MachOImage, load_macho
+from .swift import FOUNDATION_FRAMEWORK, runtime_library as swift_runtime_library
 
 try:
     from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_ALL, Uc,
@@ -367,7 +368,10 @@ class Machine:
             if LIBUNWIND_PATH.is_file():   # real exception unwinding (C++ exceptions, Rust panics)
                 self._load_at_next_base(LIBUNWIND_PATH)
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
-        self._load_dependencies([(d, self.exe_path.parent) for d in exe.dylibs])
+        deps = list(exe.dylibs)
+        if any(d.startswith("/usr/lib/swift/") for d in deps) and FOUNDATION_FRAMEWORK in deps:
+            deps.append("/usr/lib/swift/libswiftFoundation.dylib")   # Foundation's Swift layer
+        self._load_dependencies([(d, self.exe_path.parent) for d in deps])
         if self.homebrew is not None:
             for mac, host in self.homebrew.path_map().items():
                 self.path_map.setdefault(mac, host)
@@ -390,6 +394,8 @@ class Machine:
                 continue
             if name in BUNDLED and BUNDLED[name].is_file():
                 path = BUNDLED[name]
+            elif name.startswith("/usr/lib/swift/") and swift_runtime_library(name) is not None:
+                path = swift_runtime_library(name)     # the Swift project's runtime (see swift.py)
             elif name.startswith(("/usr/lib/", "/System/")):
                 # libSystem is answered by Python; other system libraries may have a Homebrew build.
                 path = self.homebrew.library(name) if self.homebrew is not None else None

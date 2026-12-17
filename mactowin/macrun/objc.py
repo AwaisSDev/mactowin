@@ -30,7 +30,13 @@ _HOST_METHODS: Dict[Tuple[str, bool], Dict[str, Callable]] = {}   # (class, is_m
 
 def host_class(name: str, superclass: Optional[str] = "NSObject", size: int = 0) -> None:
     """Declare a class implemented in Python (size: instance bytes beyond the superclass's)."""
-    _HOST_CLASSES[name] = {"super": superclass, "size": size}
+    import sys
+
+    module = sys._getframe(1).f_globals.get("__name__", "")   # which framework: for the SDK's .tbd files
+    _HOST_CLASSES[name] = {"super": superclass, "size": size, "module": module.rsplit(".", 1)[-1]}
+
+
+host_class("Protocol", "NSObject")
 
 
 def method(cls: str, *selectors: str):
@@ -243,6 +249,19 @@ class Runtime:
         self._read_ro(meta, m_data & 0x00007FFFFFFFFFF8)
         return cls
 
+    def forget(self, addr: int) -> None:
+        """Drop what is known about a guest class (its metadata is being rewritten)."""
+        c = self.by_addr.pop(addr, None)
+        if c is not None and c.guest:
+            if self.by_name.get(c.name) is c:
+                del self.by_name[c.name]
+            if c.meta is not None:
+                self.by_addr.pop(c.meta.addr, None)
+            self.cache.clear()
+
+    def class_at(self, addr: int) -> ObjCClass:
+        return self._class_at(addr)
+
     def _class_at(self, addr: int) -> ObjCClass:
         c = self.by_addr.get(addr)
         if c is not None:
@@ -261,7 +280,9 @@ class Runtime:
         m = self.m
         flags, start, size = struct.unpack("<III", m.read(ro, 12))
         methods, protocols, ivars, props = m.u64(ro + 32), m.u64(ro + 40), m.u64(ro + 48), m.u64(ro + 64)
-        del props, protocols
+        del props
+        if protocols:
+            c.protocols += self._protocol_names(protocols)
         if not c.is_meta:
             # Non-fragile ivars: if the superclass is bigger than the compiler assumed, slide them.
             sup_size = c.superclass.instance_size if c.superclass else 0
@@ -280,6 +301,21 @@ class Runtime:
         if methods:
             for name, imp in self._method_list(methods):
                 c.methods[name] = ("guest", imp)
+
+    def _protocol_names(self, plist: int) -> List[str]:
+        """Names in a protocol_list_t, with the protocols they inherit."""
+        m = self.m
+        out = []
+        try:
+            for i in range(min(m.u64(plist), 256)):
+                proto = m.u64(plist + 8 + 8 * i)
+                name = m.cstr(m.u64(proto + 8)).decode("utf-8", "replace")
+                out.append(name)
+                if m.u64(proto + 16):
+                    out += self._protocol_names(m.u64(proto + 16))
+        except Exception:  # noqa: BLE001 - malformed lists are ignored
+            pass
+        return out
 
     def _method_list(self, ml: int):
         m = self.m
@@ -418,6 +454,7 @@ class Runtime:
 
 
 _DATA_PROVIDERS: Dict[str, Callable[[Runtime], int]] = {}
+DATA_MODULES: Dict[str, str] = {}
 
 
 def data_provider(*symbols: str):
@@ -425,6 +462,7 @@ def data_provider(*symbols: str):
     def deco(fn):
         for s in symbols:
             _DATA_PROVIDERS[s] = fn
+            DATA_MODULES[s] = fn.__module__.rsplit(".", 1)[-1]
         return fn
     return deco
 
@@ -794,3 +832,206 @@ def _objc_catch(L):
 
 
 __all__ = ["Runtime", "host_class", "method", "classmethod_", "data_provider", "call_block", "ObjCError"]
+
+
+# ======================================================================= reflection (libobjc)
+
+def _method_record(R: Runtime, c: ObjCClass, sel: str) -> int:
+    """A method_t {SEL name, const char *types, IMP imp} for (class, selector), made once."""
+    records = R.data_cells.setdefault("method_records", {})
+    key = (c.addr, sel)
+    if key in records:
+        return records[key]
+    found = R.lookup(c, sel)
+    if found is None:
+        return 0
+    kind, impl = found
+    imp = impl if kind == "guest" else (R.m.stub_for("_objc_msgSend") or 0)
+    rec = R.m.alloc_data(24)
+    R.m.put_u64(rec, R.sel(sel))
+    R.m.put_u64(rec + 8, R.data_cells.get("empty_types") or R.data_cells.setdefault("empty_types", R._cstr("v16@0:8")))
+    R.m.put_u64(rec + 16, imp)
+    records[key] = rec
+    R.data_cells.setdefault("method_owner", {})[rec] = (c, sel)
+    return rec
+
+
+@libc("class_getInstanceMethod", "class_getClassMethod")
+def _class_get_method(L):
+    R = _R(L)
+    if not L.arg(0):
+        return L.ret(0)
+    c = R.class_at(L.arg(0))
+    if L.stub_kind == "class_getClassMethod" and not c.is_meta and c.meta is not None:
+        c = c.meta
+    L.ret(_method_record(R, c, R.sel_name(L.arg(1))))
+
+
+@libc("class_getMethodImplementation", "class_getMethodImplementation_stret")
+def _class_get_imp(L):
+    R = _R(L)
+    found = R.lookup(R.class_at(L.arg(0)), R.sel_name(L.arg(1))) if L.arg(0) else None
+    # host methods (and unknown ones, like _objc_msgForward) are reached through objc_msgSend itself
+    L.ret(found[1] if found and found[0] == "guest" else (L.m.stub_for("_objc_msgSend") or 0))
+
+
+@libc("method_getImplementation")
+def _method_get_imp(L):
+    L.ret(L.m.u64(L.arg(0) + 16) if L.arg(0) else 0)
+
+
+@libc("method_getName")
+def _method_get_name(L):
+    L.ret(L.m.u64(L.arg(0)) if L.arg(0) else 0)
+
+
+@libc("method_getTypeEncoding")
+def _method_get_types(L):
+    L.ret(L.m.u64(L.arg(0) + 8) if L.arg(0) else 0)
+
+
+@libc("method_setImplementation")
+def _method_set_imp(L):
+    R = _R(L)
+    rec, imp = L.arg(0), L.arg(1)
+    if not rec:
+        return L.ret(0)
+    old = L.m.u64(rec + 16)
+    L.m.put_u64(rec + 16, imp)
+    owner = R.data_cells.get("method_owner", {}).get(rec)
+    if owner:
+        owner[0].methods[owner[1]] = ("guest", imp)
+        R.cache.clear()
+    L.ret(old)
+
+
+@libc("class_addMethod", "class_replaceMethod")
+def _class_add_method(L):
+    R = _R(L)
+    c = R.class_at(L.arg(0))
+    sel = R.sel_name(L.arg(1))
+    old = c.methods.get(sel)
+    if L.stub_kind == "class_addMethod" and old is not None:
+        return L.ret(0)
+    c.methods[sel] = ("guest", L.arg(2))
+    R.cache.clear()
+    R.data_cells.get("method_records", {}).pop((c.addr, sel), None)
+    if L.stub_kind == "class_addMethod":
+        return L.ret(1)
+    L.ret(old[1] if old and old[0] == "guest" else 0)
+
+
+# --- protocols: an object per name (guest protocol_t records carry their name at +8)
+
+def _protocol_name(R: Runtime, proto: int) -> str:
+    names = R.data_cells.get("protocol_names", {})
+    if proto in names:
+        return names[proto]
+    try:
+        return R.m.cstr(R.m.u64(proto + 8)).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+@libc("objc_getProtocol")
+def _objc_get_protocol(L):
+    R = _R(L)
+    name = L.s(0).decode("utf-8", "replace")
+    protos = R.data_cells.setdefault("protocols", {})
+    if name not in protos:
+        p = R.m.alloc_data(96)
+        R.m.put_u64(p, R.host("Protocol").addr)
+        R.m.put_u64(p + 8, R._cstr(name))
+        protos[name] = p
+        R.data_cells.setdefault("protocol_names", {})[p] = name
+    L.ret(protos[name])
+
+
+@libc("protocol_getName")
+def _protocol_get_name(L):
+    L.ret(L.m.u64(L.arg(0) + 8) if L.arg(0) else 0)   # both kinds keep their name pointer at +8
+
+
+@libc("protocol_isEqual")
+def _protocol_equal(L):
+    R = _R(L)
+    L.ret(1 if L.arg(0) == L.arg(1) or _protocol_name(R, L.arg(0)) == _protocol_name(R, L.arg(1)) else 0)
+
+
+@libc("protocol_conformsToProtocol")
+def _protocol_conforms(L):
+    R = _R(L)
+    a, b = L.arg(0), L.arg(1)
+    if not a or not b:
+        return L.ret(0)
+    want = _protocol_name(R, b)
+    names = [_protocol_name(R, a)]
+    if a not in R.data_cells.get("protocol_names", {}) and L.m.u64(a + 16):
+        names += R._protocol_names(L.m.u64(a + 16))
+    L.ret(1 if want in names else 0)
+
+
+# the protocols Foundation's own (host) classes adopt
+_HOST_PROTOCOLS = {"NSObject": ["NSObject"], "NSString": ["NSCopying", "NSMutableCopying", "NSSecureCoding", "NSCoding"],
+                   "NSArray": ["NSCopying", "NSMutableCopying", "NSSecureCoding", "NSCoding", "NSFastEnumeration"],
+                   "NSDictionary": ["NSCopying", "NSMutableCopying", "NSSecureCoding", "NSCoding", "NSFastEnumeration"],
+                   "NSSet": ["NSCopying", "NSMutableCopying", "NSSecureCoding", "NSCoding", "NSFastEnumeration"],
+                   "NSNumber": ["NSCopying", "NSSecureCoding", "NSCoding"], "NSValue": ["NSCopying", "NSSecureCoding"],
+                   "NSData": ["NSCopying", "NSMutableCopying", "NSSecureCoding"], "NSDate": ["NSCopying", "NSSecureCoding"],
+                   "NSURL": ["NSCopying", "NSSecureCoding"], "NSError": ["NSCopying", "NSSecureCoding"],
+                   "NSEnumerator": ["NSFastEnumeration"]}
+
+
+def class_conforms(R: Runtime, c: Optional[ObjCClass], name: str) -> bool:
+    while c is not None:
+        if name in c.protocols or name in _HOST_PROTOCOLS.get(c.name, ()):
+            return True
+        c = c.superclass
+    return False
+
+
+@libc("class_conformsToProtocol")
+def _class_conforms(L):
+    R = _R(L)
+    if not L.arg(0) or not L.arg(1):
+        return L.ret(0)
+    L.ret(1 if class_conforms(R, R.class_at(L.arg(0)), _protocol_name(R, L.arg(1))) else 0)
+
+
+# --- ivars: ivar_t {int32 *offset; const char *name; const char *type; uint32 align, size}
+
+@libc("class_copyIvarList")
+def _class_copy_ivars(L):
+    R = _R(L)
+    c = R.class_at(L.arg(0)) if L.arg(0) else None
+    ivars = list(c.ivars.items()) if c is not None else []
+    if L.arg(1):
+        L.m.write(L.arg(1), struct.pack("<I", len(ivars)))
+    if not ivars:
+        return L.ret(0)
+    arr = L.malloc_(8 * len(ivars))
+    for i, (name, off) in enumerate(ivars):
+        rec = L.m.alloc_data(32)
+        cell = L.m.alloc_data(4)
+        L.m.write(cell, struct.pack("<i", off))
+        L.m.put_u64(rec, cell)
+        L.m.put_u64(rec + 8, R._cstr(name))
+        L.m.put_u64(rec + 16, R._cstr("@"))
+        L.m.write(rec + 24, struct.pack("<II", 3, 8))
+        L.m.put_u64(arr + 8 * i, rec)
+    L.ret(arr)
+
+
+@libc("ivar_getOffset")
+def _ivar_offset(L):
+    L.ret(struct.unpack("<i", L.m.read(L.m.u64(L.arg(0)), 4))[0] & 0xFFFFFFFFFFFFFFFF if L.arg(0) else 0)
+
+
+@libc("ivar_getName")
+def _ivar_name(L):
+    L.ret(L.m.u64(L.arg(0) + 8) if L.arg(0) else 0)
+
+
+@libc("ivar_getTypeEncoding")
+def _ivar_type(L):
+    L.ret(L.m.u64(L.arg(0) + 16) if L.arg(0) else 0)

@@ -22,11 +22,15 @@ from .errnos import strerror as darwin_strerror
 _FUNCS: Dict[str, Callable] = {}
 
 
+FUNC_MODULES: Dict[str, str] = {}
+
+
 def libc(*names):
     """Register a host implementation for one or more C symbols (without leading underscore)."""
     def deco(fn):
         for n in names or (fn.__name__.rstrip("_"),):
             _FUNCS[n] = fn
+            FUNC_MODULES[n] = fn.__module__.rsplit(".", 1)[-1]   # which library: for the SDK's .tbd files
         return fn
     return deco
 
@@ -140,7 +144,8 @@ class LibSystem:
     # ------------------------------------------------------------ registry
     def lookup(self, symbol: str) -> Optional[Callable]:
         name = symbol[1:] if symbol.startswith("_") else symbol
-        name = name.split("$", 1)[0]
+        if not name.startswith("$"):            # Swift symbols start with "$s"; C ones may end in $UNIX2003
+            name = name.split("$", 1)[0]
         fn = _FUNCS.get(name)
         if fn is None:
             return None
@@ -156,7 +161,7 @@ class LibSystem:
             found = objc.data_symbol(symbol)
             if found is not None:
                 return found
-        return self.data.get(symbol.split("$", 1)[0])
+        return self.data.get(symbol if symbol.startswith("_$s") else symbol.split("$", 1)[0])
 
     def _setup_data(self) -> None:
         m = self.m
@@ -2180,7 +2185,7 @@ def _sscanf(L):
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "foundation",
-                "appkit", "autolayout", "nib", "storyboard"):
+                "appkit", "autolayout", "nib", "storyboard", "swift"):
     importlib.import_module("." + _module, __package__)
 
 

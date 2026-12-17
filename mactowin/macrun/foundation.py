@@ -55,6 +55,17 @@ def py_str(R: Runtime, obj: int) -> str:
         return text
     if R.is_kind(obj, "NSString") and obj in R.state:
         return str(R.state[obj])
+    if c.guest and R.is_kind(obj, "NSString"):
+        # a string object of the program's own (e.g. Swift's native strings): ask it for its characters
+        n = R.send(obj, "length")
+        if n == 0:
+            return ""
+        buf = R.m.libc.malloc_(2 * n)
+        try:
+            R.send(obj, "getCharacters:range:", buf, 0, n)
+            return R.m.read(buf, 2 * n).decode("utf-16-le", "replace")
+        finally:
+            R.m.libc.free_(buf)
     if R.responds(obj, "description"):
         d = R.send(obj, "description")
         if d and d != obj:
@@ -454,6 +465,29 @@ def _string_bytes_len(R, obj, sel):
     R.ret(len(py_str(R, obj).encode()))
 
 
+@method("NSString", "getCharacters:range:")
+def _string_get_chars(R, obj, sel):
+    # NSRange arrives in two registers (location, length)
+    u = py_str(R, obj).encode("utf-16-le")
+    loc, n = R.x(3), R.x(4)
+    R.m.write(R.x(2), u[2 * loc: 2 * (loc + n)])
+
+
+@method("NSString", "getCharacters:")
+def _string_get_all_chars(R, obj, sel):
+    R.m.write(R.x(2), py_str(R, obj).encode("utf-16-le"))
+
+
+@method("NSString", "_fastCStringContents:", "_fastCharacterContents", "_fastUTF8StringContents:")
+def _string_no_fast_path(R, obj, sel):
+    R.ret(0)   # no interior pointer: callers (the Swift standard library) copy the characters instead
+
+
+@method("NSString", "fastestEncoding", "_fastestEncodingInSwift", "smallestEncoding")
+def _string_fastest_encoding(R, obj, sel):
+    R.ret(1 if py_str(R, obj).isascii() else 10)   # NSASCIIStringEncoding / NSUnicodeStringEncoding
+
+
 @method("NSString", "characterAtIndex:")
 def _string_char_at(R, obj, sel):
     u = py_str(R, obj).encode("utf-16-le")
@@ -610,32 +644,80 @@ def _mstring_set(R, obj, sel):
 
 # ======================================================================= NSNumber
 
+def _signed(v: int, bits: int) -> int:
+    v &= (1 << bits) - 1
+    return v - (1 << bits) if v >> (bits - 1) else v
+
+
+def _float_arg(R) -> float:
+    from unicorn.arm64_const import UC_ARM64_REG_S0
+
+    return struct.unpack("<f", struct.pack("<I", R.m.uc.reg_read(UC_ARM64_REG_S0) & 0xFFFFFFFF))[0]
+
+
+# (type in the selector, objCType, how to read the argument)
+_NUMBER_TYPES = (
+    ("Char", "c", lambda R: _signed(R.x(2), 8)), ("UnsignedChar", "C", lambda R: R.x(2) & 0xFF),
+    ("Short", "s", lambda R: _signed(R.x(2), 16)), ("UnsignedShort", "S", lambda R: R.x(2) & 0xFFFF),
+    ("Int", "i", lambda R: _signed(R.x(2), 32)), ("UnsignedInt", "I", lambda R: R.x(2) & 0xFFFFFFFF),
+    ("Long", "q", lambda R: _signed(R.x(2), 64)), ("UnsignedLong", "Q", lambda R: R.x(2)),
+    ("LongLong", "q", lambda R: _signed(R.x(2), 64)), ("UnsignedLongLong", "Q", lambda R: R.x(2)),
+    ("Integer", "q", lambda R: _signed(R.x(2), 64)), ("UnsignedInteger", "Q", lambda R: R.x(2)),
+    ("Float", "f", _float_arg), ("Double", "d", lambda R: R.d(0)),
+    ("Bool", "c", lambda R: 1 if R.x(2) & 0xFF else 0),
+)
+
+
 def _num_ctor(kind: str, getter):
     def ctor(R, cls, sel):
         R.ret(new_number(R, getter(R), kind))
     return ctor
 
 
-for _sel, _kind, _get in (
-        ("numberWithInt:", "i", lambda R: struct.unpack("<i", struct.pack("<I", R.x(2) & 0xFFFFFFFF))[0]),
-        ("numberWithInteger:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
-        ("numberWithLong:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
-        ("numberWithLongLong:", "q", lambda R: struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]),
-        ("numberWithUnsignedInteger:", "Q", lambda R: R.x(2)),
-        ("numberWithUnsignedInt:", "I", lambda R: R.x(2) & 0xFFFFFFFF),
-        ("numberWithBool:", "c", lambda R: R.x(2) & 0xFF),
-        ("numberWithChar:", "c", lambda R: R.x(2) & 0xFF),
-        ("numberWithDouble:", "d", lambda R: R.d(0)),
-        ("numberWithFloat:", "f", lambda R: struct.unpack("<f", struct.pack("<I", R.m.uc.reg_read(
-            __import__("unicorn.arm64_const", fromlist=["x"]).UC_ARM64_REG_S0) & 0xFFFFFFFF))[0])):
-    classmethod_("NSNumber", _sel)(_num_ctor(_kind, _get))
+def _num_init(kind: str, getter):
+    def init(R, obj, sel):
+        R.state[obj] = (getter(R), kind)
+        R.ret(obj)
+    return init
 
 
-@method("NSNumber", "intValue", "integerValue", "longValue", "longLongValue", "unsignedIntegerValue",
-        "unsignedIntValue", "boolValue", "charValue")
-def _num_int(R, obj, sel):
-    v = R.state.get(obj, (0, "q"))[0]
-    R.ret(int(v) & 0xFFFFFFFFFFFFFFFF)
+for _t, _kind, _get in _NUMBER_TYPES:
+    classmethod_("NSNumber", f"numberWith{_t}:")(_num_ctor(_kind, _get))
+    method("NSNumber", f"initWith{_t}:")(_num_init(_kind, _get))
+
+
+def _num_value(R, obj):
+    return R.state.get(obj, (0, "q"))[0]
+
+
+# getters: the value converted (and truncated) to the getter's C type
+for _sel, _bits, _signed_result in (("charValue", 8, True), ("unsignedCharValue", 8, False), ("shortValue", 16, True),
+                                   ("unsignedShortValue", 16, False), ("intValue", 32, True),
+                                   ("unsignedIntValue", 32, False), ("longValue", 64, True),
+                                   ("unsignedLongValue", 64, False), ("longLongValue", 64, True),
+                                   ("unsignedLongLongValue", 64, False), ("integerValue", 64, True),
+                                   ("unsignedIntegerValue", 64, False)):
+    def _getter(R, obj, sel, bits=_bits, signed=_signed_result):
+        v = int(_num_value(R, obj))
+        v &= (1 << bits) - 1
+        if signed and v >> (bits - 1):
+            v -= 1 << bits
+        R.ret(v & 0xFFFFFFFFFFFFFFFF)
+    method("NSNumber", _sel)(_getter)
+
+
+@method("NSNumber", "boolValue")
+def _num_bool(R, obj, sel):
+    R.ret(1 if _num_value(R, obj) else 0)
+
+
+@method("NSNumber", "objCType")
+def _num_objctype(R, obj, sel):
+    kind = R.state.get(obj, (0, "q"))[1]
+    cells = R.data_cells.setdefault("objctypes", {})
+    if kind not in cells:
+        cells[kind] = R._cstr(kind)
+    R.ret(cells[kind])
 
 
 @method("NSNumber", "doubleValue")
@@ -1488,10 +1570,34 @@ def _error_make(R, cls, sel):
     R.ret(obj)
 
 
+@method("NSError", "initWithDomain:code:userInfo:")
+def _error_init(R, obj, sel):
+    R.state[obj] = (R.x(2), R.x(3), R.x(4))
+    R.ret(obj)
+
+
+@method("NSError", "domain")
+def _error_domain(R, obj, sel):
+    R.ret(R.state.get(obj, (0, 0, 0))[0])
+
+
+@method("NSError", "userInfo")
+def _error_user_info(R, obj, sel):
+    info = R.state.get(obj, (0, 0, 0))[2]
+    if not info:
+        info = R.alloc(R.host("NSDictionary"))
+        R.state[info] = {}
+    R.ret(info)
+
+
 @method("NSError", "localizedDescription", "description")
 def _error_description(R, obj, sel):
-    domain, code, _info = R.state.get(obj, (0, 0, 0))
-    R.ret(new_string(R, f"The operation couldn't be completed. ({py_str(R, domain)} error {code}.)"))
+    domain, code, info = R.state.get(obj, (0, 0, 0))
+    if info and isinstance(R.state.get(info), dict):
+        hit = R.state[info].get("NSLocalizedDescription")
+        if hit:
+            return R.ret(hit[1])
+    R.ret(new_string(R, f"The operation couldn’t be completed. ({py_str(R, domain)} error {code}.)"))
 
 
 @method("NSError", "code")
@@ -1596,3 +1702,212 @@ for _sym, _text in {
 
 __all__ = ["py_str", "new_string", "new_number", "new_array", "ns_format", "cstring", "from_python",
            "to_python", "post_notification"]
+
+
+# ======================================================================= NSSet, NSEnumerator
+
+host_class("NSEnumerator", "NSObject")
+
+
+def new_enumerator(R: Runtime, items: List[int]) -> int:
+    e = R.alloc(R.host("NSEnumerator"))
+    R.state[e] = {"items": list(items), "next": 0}
+    return e
+
+
+@method("NSEnumerator", "nextObject")
+def _enum_next(R, obj, sel):
+    st = R.state.get(obj) or {"items": [], "next": 0}
+    if st["next"] >= len(st["items"]):
+        return R.ret(0)
+    st["next"] += 1
+    R.ret(st["items"][st["next"] - 1])
+
+
+@method("NSEnumerator", "allObjects")
+def _enum_all(R, obj, sel):
+    st = R.state.get(obj) or {"items": [], "next": 0}
+    rest, st["next"] = st["items"][st["next"]:], len(st["items"])
+    R.ret(new_array(R, rest))
+
+
+@method("NSEnumerator", "countByEnumeratingWithState:objects:count:")
+def _enum_fast(R, obj, sel):
+    st = R.state.get(obj) or {"items": [], "next": 0}
+    fast_enumerate(R, st["items"][st["next"]:], R.x(2), R.x(3), R.x(4))
+
+
+@method("NSArray", "objectEnumerator")
+def _array_enum(R, obj, sel):
+    R.ret(new_enumerator(R, R.state.get(obj, [])))
+
+
+@method("NSArray", "reverseObjectEnumerator")
+def _array_reverse_enum(R, obj, sel):
+    R.ret(new_enumerator(R, list(reversed(R.state.get(obj, [])))))
+
+
+@method("NSDictionary", "keyEnumerator")
+def _dict_key_enum(R, obj, sel):
+    R.ret(new_enumerator(R, [k for k, _v in _dict(R, obj).values()]))
+
+
+@method("NSDictionary", "objectEnumerator")
+def _dict_obj_enum(R, obj, sel):
+    R.ret(new_enumerator(R, [v for _k, v in _dict(R, obj).values()]))
+
+
+def _set(R: Runtime, obj: int) -> dict:
+    s = R.state.get(obj)
+    if not isinstance(s, dict):
+        s = R.state[obj] = {}
+    return s   # py_value(key) -> object
+
+
+def new_set(R: Runtime, items: List[int], mutable: bool = False) -> int:
+    obj = R.alloc(R.host("NSMutableSet" if mutable else "NSSet"))
+    s = _set(R, obj)
+    for o in items:
+        s.setdefault(py_value(R, o), o)
+    return obj
+
+
+@method("NSSet", "init")
+def _set_init(R, obj, sel):
+    _set(R, obj)
+    R.ret(obj)
+
+
+@method("NSSet", "initWithObjects:count:")
+def _set_init_objects(R, obj, sel):
+    s = _set(R, obj)
+    for i in range(R.x(3)):
+        o = R.m.u64(R.x(2) + 8 * i)
+        s.setdefault(py_value(R, o), o)
+    R.ret(obj)
+
+
+@method("NSSet", "initWithArray:")
+def _set_init_array(R, obj, sel):
+    s = _set(R, obj)
+    for o in R.state.get(R.x(2), []):
+        s.setdefault(py_value(R, o), o)
+    R.ret(obj)
+
+
+@classmethod_("NSSet", "set")
+def _set_empty(R, cls, sel):
+    R.ret(new_set(R, [], R.by_addr[cls].name == "NSMutableSet"))
+
+
+@classmethod_("NSSet", "setWithArray:")
+def _set_with_array(R, cls, sel):
+    R.ret(new_set(R, list(R.state.get(R.x(2), [])), R.by_addr[cls].name == "NSMutableSet"))
+
+
+@classmethod_("NSSet", "setWithObjects:count:")
+def _set_with_objects(R, cls, sel):
+    R.ret(new_set(R, [R.m.u64(R.x(2) + 8 * i) for i in range(R.x(3))], R.by_addr[cls].name == "NSMutableSet"))
+
+
+@method("NSSet", "count")
+def _set_count(R, obj, sel):
+    R.ret(len(_set(R, obj)))
+
+
+@method("NSSet", "member:")
+def _set_member(R, obj, sel):
+    R.ret(_set(R, obj).get(py_value(R, R.x(2)), 0))
+
+
+@method("NSSet", "containsObject:")
+def _set_contains(R, obj, sel):
+    R.ret(1 if py_value(R, R.x(2)) in _set(R, obj) else 0)
+
+
+@method("NSSet", "allObjects")
+def _set_all(R, obj, sel):
+    R.ret(new_array(R, list(_set(R, obj).values())))
+
+
+@method("NSSet", "anyObject")
+def _set_any(R, obj, sel):
+    R.ret(next(iter(_set(R, obj).values()), 0))
+
+
+@method("NSSet", "objectEnumerator")
+def _set_enum(R, obj, sel):
+    R.ret(new_enumerator(R, list(_set(R, obj).values())))
+
+
+@method("NSSet", "countByEnumeratingWithState:objects:count:")
+def _set_fast_enum(R, obj, sel):
+    fast_enumerate(R, list(_set(R, obj).values()), R.x(2), R.x(3), R.x(4))
+
+
+@method("NSSet", "copy", "copyWithZone:")
+def _set_copy(R, obj, sel):
+    R.ret(new_set(R, list(_set(R, obj).values())))
+
+
+@method("NSSet", "mutableCopy")
+def _set_mutable_copy(R, obj, sel):
+    R.ret(new_set(R, list(_set(R, obj).values()), True))
+
+
+@method("NSMutableSet", "addObject:")
+def _set_add(R, obj, sel):
+    _set(R, obj).setdefault(py_value(R, R.x(2)), R.x(2))
+
+
+@method("NSMutableSet", "removeObject:")
+def _set_remove(R, obj, sel):
+    _set(R, obj).pop(py_value(R, R.x(2)), None)
+
+
+@method("NSMutableSet", "removeAllObjects")
+def _set_clear(R, obj, sel):
+    _set(R, obj).clear()
+
+
+@method("NSMutableSet", "copy", "copyWithZone:")
+def _mset_copy(R, obj, sel):
+    R.ret(new_set(R, list(_set(R, obj).values())))
+
+
+_PY_ENCODINGS = {1: "ascii", 4: "utf-8", 5: "latin-1", 10: "utf-16-le", 12: "cp1252", 30: "mac_roman",
+                 0x90000100: "utf-16-be", 0x94000100: "utf-16-le", 0x8C000100: "utf-32", 0x98000100: "utf-32-be",
+                 0x9C000100: "utf-32-le"}
+
+
+@method("NSString", "getBytes:maxLength:usedLength:encoding:options:range:remainingRange:")
+def _string_get_bytes(R, obj, sel):
+    # buffer x2, maxLength x3, usedLength* x4, encoding x5, options x6; the NSRange (16 bytes) does not fit
+    # in x7, so it and remainingRange* are on the stack
+    m = R.m
+    buf, cap, used_p, enc = R.x(2), R.x(3), R.x(4), R.x(5)
+    sp = m.sp
+    loc, length, rest_p = m.u64(sp), m.u64(sp + 8), m.u64(sp + 16)
+    units = py_str(R, obj).encode("utf-16-le")[2 * loc: 2 * (loc + length)].decode("utf-16-le", "surrogatepass")
+    codec = _PY_ENCODINGS.get(enc)
+    if codec is None:
+        return R.ret(0)
+    out = bytearray()
+    consumed = 0                                   # UTF-16 units converted
+    for ch in units:
+        try:
+            b = ch.encode(codec, "surrogatepass")
+        except UnicodeEncodeError:
+            break
+        if buf and len(out) + len(b) > cap:
+            break
+        out += b
+        consumed += 2 if ord(ch) > 0xFFFF else 1
+    if buf:
+        m.write(buf, bytes(out))
+    if used_p:
+        m.put_u64(used_p, len(out))
+    if rest_p:
+        m.put_u64(rest_p, loc + consumed)
+        m.put_u64(rest_p + 8, length - consumed)
+    R.ret(1 if consumed or not length else 0)

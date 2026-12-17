@@ -1,0 +1,4 @@
+module _SwiftObjectiveCOverlayShims {
+  header "ObjectiveCOverlayShims.h"
+  export *
+}

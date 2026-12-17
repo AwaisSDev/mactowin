@@ -1,0 +1,179 @@
+"""Build mactowin's Swift overlays for arm64 macOS, and compile Swift test programs.
+
+macOS ships Swift "overlays" next to the Swift runtime (/usr/lib/swift/libswiftObjectiveC.dylib, the
+Swift layer of Foundation, ...). The open-source Swift toolchain does not include them, so mactowin
+builds its own from Swift source with a Linux Swift toolchain cross-compiling to arm64-apple-macos:
+
+    python tools/macrun-swift/build.py --toolchain ~/swift-6.4.4-ubuntu24.04 \\
+        --macos-pkg swift-6.4.4-RELEASE-osx.pkg
+
+needs: the Linux Swift toolchain (swift.org), the macOS toolchain package (for the macOS standard
+library modules), and ld64.lld (LLVM). Output: mactowin/macrun/swift/*.dylib, and the compiled
+.swiftmodule files in build/swift-sdk (to compile Swift programs against mactowin's SDK:
+`build.py --compile main.swift -o prog`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+SDK = HERE / "sdk"
+OUT = REPO / "mactowin" / "macrun" / "swift"
+BUILD = REPO / "build" / "swift-sdk"
+TARGET = "arm64-apple-macos13"
+LD = os.environ.get("LD64", shutil.which("ld64.lld-18") or shutil.which("ld64.lld") or "ld64.lld")
+
+# (module, sources, install name, extra swiftc flags)
+OVERLAYS = [
+    ("ObjectiveC", ["overlays/ObjectiveC/ObjectiveC.swift"], "/usr/lib/swift/libswiftObjectiveC.dylib",
+     ["-I", str(SDK / "usr/include/objc")]),
+    ("Foundation", ["overlays/Foundation/Bridging.swift", "overlays/Foundation/Numbers.swift",
+                    "overlays/Foundation/API.swift"],
+     "/usr/lib/swift/libswiftFoundation.dylib", []),
+]
+
+
+# which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
+LIBRARIES = {
+    "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
+                                                 "terminal", "events", "swift"}),
+    "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc"}),
+    "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", {"foundation"}),
+    "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+               {"appkit", "nib", "autolayout", "storyboard"}),
+}
+LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp", "_optind", "_opterr", "_optopt",
+                  "_optreset", "_optarg", "_environ", "___progname", "_mach_task_self_", "__dispatch_main_q",
+                  "__dispatch_queue_attr_concurrent", "__dispatch_source_type_timer", "__dispatch_source_type_read", "dyld_stub_binder"]
+
+
+def _tbd(path: Path, install: str, symbols, classes=()) -> None:
+    def wrap(items):
+        return ", ".join(sorted(set(items)))
+    lines = ["--- !tapi-tbd", "tbd-version:     4", "targets:         [ arm64-macos ]", f"install-name:    '{install}'",
+             "exports:", "  - targets:         [ arm64-macos ]", f"    symbols:         [ {wrap(symbols)} ]"]
+    if classes:
+        lines.append(f"    objc-classes:    [ {wrap(classes)} ]")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines + ["..."]) + "\n")
+
+
+def write_sdk_libraries() -> None:
+    """Link stubs (.tbd) listing exactly what mactowin's macOS layer implements."""
+    sys.path.insert(0, str(REPO))
+    import mactowin.macrun  # noqa: F401  (registers everything)
+    from mactowin.macrun.libsystem import FUNC_MODULES
+    from mactowin.macrun.loader import load_macho
+    from mactowin.macrun.objc import _HOST_CLASSES, DATA_MODULES
+    from mactowin.macrun.runtime import LIBC_PATH, LIBUNWIND_PATH
+
+    for lib, (install, modules) in LIBRARIES.items():
+        syms = ["_" + n for n, m in FUNC_MODULES.items() if m in modules and not n.startswith("$")]
+        syms += [d for d, m in DATA_MODULES.items() if m in modules]
+        classes = [c for c, spec in _HOST_CLASSES.items() if spec.get("module") in modules and not spec.get("missing")]
+        if lib == "libSystem":
+            for dylib in (LIBC_PATH, LIBUNWIND_PATH):
+                syms += [n for n in load_macho(str(dylib)).symbols if n.startswith("_")]
+            syms += LIBSYSTEM_DATA
+        if lib == "libobjc":
+            syms += ["__objc_empty_cache", "__objc_empty_vtable", "__objc_realizeClassFromSwift"]
+            classes += ["NSObject", "Protocol"]
+        if lib in ("libSystem", "libobjc"):
+            _tbd(BUILD / "lib" / f"{lib}.tbd", install, syms, classes)
+        else:
+            _tbd(BUILD / "Frameworks" / f"{lib}.framework" / f"{lib}.tbd", install, syms, classes)
+
+
+def run(cmd):
+    print("+", " ".join(str(c) for c in cmd)[:300], flush=True)
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True)
+    out = "\n".join(line for line in (r.stdout + r.stderr).splitlines() if "SDKSettings" not in line)
+    if r.returncode:
+        sys.exit(out + f"\nfailed: exit {r.returncode}")
+    if "error" in out:
+        print(out)
+
+
+def resource_dir(toolchain: Path, pkg: Path) -> Path:
+    """usr/lib/swift of the macOS toolchain (standard library modules), with the Linux clang headers."""
+    res = BUILD / "resource-dir"
+    if not (res / "macosx" / "Swift.swiftmodule").is_dir():
+        sys.path.insert(0, str(HERE))
+        import extract
+
+        extract.extract_tree(str(pkg), "usr/lib/swift/", str(res))
+    clang = res / "clang"
+    if clang.is_symlink() or clang.exists():
+        clang.unlink()
+    clang.symlink_to((toolchain / "usr" / "lib" / "clang").resolve() / os.listdir(toolchain / "usr" / "lib" / "clang")[0])
+    return res
+
+
+def swiftc(toolchain: Path, res: Path):
+    return [toolchain / "usr" / "bin" / "swiftc", "-swift-version", "5", "-target", TARGET, "-resource-dir", res,
+            "-sdk", SDK, "-I", BUILD / "modules", "-I", SDK / "usr/include/swift-shims",
+            "-F", SDK / "System/Library/Frameworks", "-L", res / "macosx", "-L", OUT]
+
+
+def link_flags(res: Path):
+    return ["-arch", "arm64", "-platform_version", "macos", "13.0", "13.0", "-L", res / "macosx", "-L", OUT,
+            "-L", BUILD / "lib", "-F", BUILD / "Frameworks", "-lSystem", "-lobjc"]
+
+
+
+def build_overlays(toolchain: Path, res: Path) -> None:
+    (BUILD / "modules").mkdir(parents=True, exist_ok=True)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for module, sources, install, flags in OVERLAYS:
+        obj = BUILD / f"{module}.o"
+        run(swiftc(toolchain, res) + flags + [
+            "-module-name", module, "-module-link-name", "swift" + module, "-import-underlying-module", "-parse-as-library", "-enable-library-evolution",
+            "-emit-module", "-emit-module-path", BUILD / "modules" / f"{module}.swiftmodule",
+            "-Xfrontend", "-disable-objc-attr-requires-foundation-module", "-O", "-wmo", "-c",
+            *[HERE / s for s in sources], "-o", obj])
+        dylib = OUT / Path(install).name
+        deps = [OUT / "libswiftObjectiveC.dylib"] if module != "ObjectiveC" else []
+        if module == "Foundation":
+            deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
+        run([LD, "-dylib", "-install_name", install, "-o", dylib, obj, *link_flags(res),
+             res / "macosx" / "libswiftCore.dylib", *deps])
+        print(f"built {dylib} ({dylib.stat().st_size // 1024} KB)")
+
+
+def compile_program(toolchain: Path, res: Path, sources, output: Path, extra_libs=()) -> None:
+    obj = output.with_suffix(".o")
+    run(swiftc(toolchain, res) + ["-module-name", output.stem.replace("-", "_"), "-O", "-wmo", "-c",
+                                  *sources, "-o", obj])
+    run([LD, "-o", output, obj, *link_flags(res), "-rpath", "/usr/lib/swift", *extra_libs])
+    obj.unlink()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--toolchain", required=True, type=Path, help="Linux Swift toolchain (has usr/bin/swiftc)")
+    ap.add_argument("--macos-pkg", type=Path, help="swift.org macOS toolchain .pkg (for the stdlib modules)")
+    ap.add_argument("--compile", nargs="*", type=Path, help="compile these Swift files into a program")
+    ap.add_argument("-o", type=Path, help="program to write (with --compile)")
+    ap.add_argument("--lib", action="append", default=[], help="extra .tbd/.dylib to link (with --compile)")
+    a = ap.parse_args()
+    res = BUILD / "resource-dir"
+    if a.macos_pkg:
+        res = resource_dir(a.toolchain, a.macos_pkg)
+    if not (res / "macosx").is_dir():
+        sys.exit("needs --macos-pkg once (to extract the macOS standard library modules)")
+    write_sdk_libraries()
+    if a.compile:
+        compile_program(a.toolchain, res, a.compile, a.o, a.lib)
+    else:
+        build_overlays(a.toolchain, res)
+
+
+if __name__ == "__main__":
+    main()

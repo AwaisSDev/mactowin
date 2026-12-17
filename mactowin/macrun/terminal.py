@@ -252,9 +252,11 @@ def _check_fd_set(L):
 
 @libc("ioctl")
 def _ioctl(L):
-    req = L.arg(1) & 0xFFFFFFFF
-    fd = L.iarg(0)
-    argp = L.m.u64(L.m.sp)  # the third argument is variadic: on the stack
+    # the third argument is variadic: on the stack
+    do_ioctl(L, L.iarg(0), L.arg(1) & 0xFFFFFFFF, L.m.u64(L.m.sp))
+
+
+def do_ioctl(L, fd: int, req: int, argp: int) -> None:
     if req == 0x40087468:  # TIOCGWINSZ
         if not _host_is_tty(L, fd) and not os.environ.get("COLUMNS"):
             L.set_errno(ENOTTY)

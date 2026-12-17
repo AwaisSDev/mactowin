@@ -376,3 +376,43 @@ def test_homebrew_cxx_programs(tmp_path):
     if os.name != "nt":   # the rule runs /bin/sh, which Windows does not have
         assert r.returncode == 0, r.stderr
         assert (tmp_path / "out.txt").read_text() == "data"
+
+
+SWIFT = DATA / "swift"
+
+
+@needs_unicorn
+def test_swift_runtime_basics():
+    """A Swift program compiled for arm64 macOS on swift.org's runtime: generics, protocols, classes,
+    closures, dictionaries, string interpolation and errors."""
+    r = run_mac(SWIFT / "Basics")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "Hello from Swift on macOS ABI: [(1, 1), (2, 4), (3, 9)]",
+        "end=1,lazy=1,quick=1,the=3",
+        '["...", "Woof"]',
+        "caught bad(42)",
+    ]
+
+
+@needs_unicorn
+def test_swift_foundation_bridging():
+    """String/Array/Dictionary/NSNumber/NSError bridging through mactowin's Swift Foundation overlay."""
+    r = run_mac(SWIFT / "Bridging")
+    assert r.returncode == 0, r.stderr.decode()
+    out = r.stdout.decode().splitlines()
+    assert out == ["HOME set: true count>0: true", "5 HELLO", "NSArray count 3", "[10, 20, 30]", "dict 2 2",
+                   '[(key: "a", value: 1), (key: "b", value: 2)]', "number 3.5 3.5", "NSError demo 7"]
+    assert b"hi there 42" in r.stderr                       # NSLog(_:_:) with Swift arguments
+
+
+def test_swift_runtime_archive_matches_pins(tmp_path, monkeypatch):
+    """The bundled Swift runtime unpacks and every library matches its pinned checksum."""
+    from mactowin.macrun import swift
+
+    monkeypatch.delenv("MACTOWIN_SWIFT_RUNTIME", raising=False)
+    monkeypatch.setattr("mactowin.download.cache_dir", lambda: tmp_path)
+    d = swift.runtime_dir()
+    assert d is not None and (d / "libswiftCore.dylib").is_file() and (d / "LICENSE.txt").is_file()
+    assert swift.runtime_library("/usr/lib/swift/libswiftCompatibilitySpan.dylib").name == "libswiftCore.dylib"
+    assert swift.runtime_library("/usr/lib/swift/libswiftObjectiveC.dylib").parent == swift.OVERLAY_DIR

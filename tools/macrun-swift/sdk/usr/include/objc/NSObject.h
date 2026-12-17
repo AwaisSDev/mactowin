@@ -1,0 +1,46 @@
+/* NSObject as declared in Apple's <objc/NSObject.h> (mactowin's Swift SDK). */
+#pragma once
+#include <objc/objc.h>
+
+@class NSString, NSMethodSignature, NSInvocation, Protocol;
+
+@protocol NSObject
+- (BOOL)isEqual:(id)object;
+@property (readonly) NSUInteger hash;
+@property (readonly) Class superclass;
+- (Class)class __attribute__((availability(swift, unavailable, message="use 'type(of:)' instead")));
+- (instancetype)self;
+- (id)performSelector:(SEL)aSelector;
+- (id)performSelector:(SEL)aSelector withObject:(id)object;
+- (BOOL)isProxy;
+- (BOOL)isKindOfClass:(Class)aClass;
+- (BOOL)isMemberOfClass:(Class)aClass;
+- (BOOL)conformsToProtocol:(Protocol *)aProtocol;
+- (BOOL)respondsToSelector:(SEL)aSelector;
+@property (readonly, copy) NSString *description;
+@optional
+@property (readonly, copy) NSString *debugDescription;
+@end
+
+__attribute__((objc_root_class))
+@interface NSObject <NSObject> {
+    Class isa __attribute__((deprecated));
+}
++ (void)load;
++ (void)initialize;
+- (instancetype)init;
++ (instancetype)new;
++ (instancetype)allocWithZone:(struct _NSZone *)zone;
++ (instancetype)alloc;
+- (void)dealloc;
+- (id)copy;
+- (id)mutableCopy;
++ (BOOL)instancesRespondToSelector:(SEL)aSelector;
++ (BOOL)conformsToProtocol:(Protocol *)protocol;
+- (IMP)methodForSelector:(SEL)aSelector;
+- (void)doesNotRecognizeSelector:(SEL)aSelector;
++ (BOOL)isSubclassOfClass:(Class)aClass;
++ (Class)superclass;
++ (Class)class __attribute__((availability(swift, unavailable, message="use 'self' instead")));
++ (NSString *)description;
+@end
