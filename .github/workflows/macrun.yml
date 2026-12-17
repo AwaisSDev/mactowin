@@ -180,6 +180,15 @@ jobs:
           python tests/check_tally.py tally.log
           if ($LASTEXITCODE -ne 0) { throw "Tally.app layout check failed" }
 
+      - name: Run Quartz.app (CoreGraphics and CoreText drawing)
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;shot:shots\quartz.png;close"
+          python -m mactowin run tests/data/macrun/appkit/Quartz.app
+          if ($LASTEXITCODE -ne 0) { throw "Quartz.app exited with $LASTEXITCODE" }
+          python tests/check_quartz.py shots\quartz.png
+          if ($LASTEXITCODE -ne 0) { throw "Quartz.app drawing check failed" }
+
       - name: Wrap it as Tally.exe and run that
         run: |
           $ErrorActionPreference = "Stop"

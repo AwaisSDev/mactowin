@@ -8,5 +8,5 @@ exports:
     objc-classes:    [ NSApplication, NSWindow, NSView, NSControl, NSTextField, NSButton, NSColor, NSFont,
                        NSBezierPath, NSResponder, NSMenu, NSMenuItem, NSLayoutConstraint, NSLayoutAnchor,
                        NSLayoutXAxisAnchor, NSLayoutYAxisAnchor, NSLayoutDimension, NSStackView,
-                       NSViewController, NSWindowController, NSPopUpButton ]
+                       NSViewController, NSWindowController, NSPopUpButton, NSGraphicsContext ]
 ...

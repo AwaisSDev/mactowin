@@ -414,7 +414,7 @@ def _malloc_zone_noop(L):
 @libc("CFPreferencesCopyAppValue", "CFLocaleCopyPreferredLanguages", "CFLocaleCopyCurrent",
       "CFLocaleGetIdentifier", "CFArrayGetValueAtIndex", "CFGetTypeID", "CFStringGetCString",
       "CFArrayGetCount", "CFStringGetLength", "CFBundleGetMainBundle", "CFBundleCopyBundleURL",
-      "CFLocaleCopyPreferredLanguages", "CFStringCreateWithCString")
+      "CFLocaleCopyPreferredLanguages")
 def _cf_none(L):
     L.ret(0)
 

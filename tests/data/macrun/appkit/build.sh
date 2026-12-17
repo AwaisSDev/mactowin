@@ -12,7 +12,7 @@ app() {
         -isystem "$RES/include" -c "$name.m" -o "$name.o"
     mkdir -p "$name.app/Contents/MacOS"
     $LD -arch arm64 -platform_version macos 13.0 13.0 -o "$name.app/Contents/MacOS/$name" "$name.o" \
-        AppKit.tbd Foundation.tbd libobjc.tbd ../libSystem.tbd -undefined dynamic_lookup
+        AppKit.tbd Foundation.tbd libobjc.tbd ../libSystem.tbd $LIBS -undefined dynamic_lookup
     rm -f "$name.o"
     cat > "$name.app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,6 +29,7 @@ app() {
 PLIST
 }
 app Counter
+LIBS="CoreGraphics.tbd CoreText.tbd CoreFoundation.tbd" app Quartz
 app Tally "
 <key>NSMainStoryboardFile</key><string>Main</string>"
 # Tally's storyboard, written with mactowin's own NIBArchive encoder (Interface Builder is macOS-only)

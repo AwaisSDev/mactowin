@@ -1594,7 +1594,7 @@ def _error_user_info(R, obj, sel):
 def _error_description(R, obj, sel):
     domain, code, info = R.state.get(obj, (0, 0, 0))
     if info and isinstance(R.state.get(info), dict):
-        hit = R.state[info].get("NSLocalizedDescription")
+        hit = R.state[info].get(("s", "NSLocalizedDescription"))
         if hit:
             return R.ret(hit[1])
     R.ret(new_string(R, f"The operation couldn’t be completed. ({py_str(R, domain)} error {code}.)"))

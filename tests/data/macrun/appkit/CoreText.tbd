@@ -1,0 +1,10 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText'
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ _CTFontCreateWithName, _kCTFontAttributeName, _kCTForegroundColorAttributeName,
+                       _CTLineCreateWithAttributedString, _CTLineDraw, _CTLineGetTypographicBounds,
+                       _CTFramesetterCreateWithAttributedString, _CTFramesetterCreateFrame, _CTFrameDraw ]
+...

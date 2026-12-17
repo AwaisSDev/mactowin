@@ -1,0 +1,14 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics'
+exports:
+  - targets:         [ arm64-macos ]
+    symbols:         [ _CGContextSaveGState, _CGContextRestoreGState, _CGContextSetRGBFillColor, _CGContextSetRGBStrokeColor,
+                       _CGContextSetFillColorWithColor, _CGContextSetLineWidth, _CGContextFillRect,
+                       _CGContextFillEllipseInRect, _CGContextStrokeRect, _CGContextBeginPath, _CGContextMoveToPoint,
+                       _CGContextAddLineToPoint, _CGContextAddArc, _CGContextClosePath, _CGContextFillPath,
+                       _CGContextStrokePath, _CGContextAddPath, _CGContextTranslateCTM, _CGContextRotateCTM,
+                       _CGContextSetTextPosition, _CGPathCreateMutable, _CGPathAddRect, _CGPathRelease,
+                       _CGColorCreateGenericRGB, _CGColorRelease, _CGRectGetMidX, _CGRectGetMidY, _CGRectInset ]
+...

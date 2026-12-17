@@ -416,3 +416,18 @@ def test_swift_runtime_archive_matches_pins(tmp_path, monkeypatch):
     assert d is not None and (d / "libswiftCore.dylib").is_file() and (d / "LICENSE.txt").is_file()
     assert swift.runtime_library("/usr/lib/swift/libswiftCompatibilitySpan.dylib").name == "libswiftCore.dylib"
     assert swift.runtime_library("/usr/lib/swift/libswiftObjectiveC.dylib").parent == swift.OVERLAY_DIR
+
+
+@needs_unicorn
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow for the offscreen GUI backend")
+def test_coregraphics_and_coretext_drawing(tmp_path):
+    """-drawRect: through a CGContext (paths, arcs, CTM, save/restore) and CoreText (CTLine, CTFramesetter)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from check_quartz import check
+
+    shot = tmp_path / "quartz.png"
+    r = run_mac(DATA / "appkit" / "Quartz.app", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"shot:{shot};close"})
+    assert r.returncode == 0, r.stderr.decode()
+    assert b"title width" in r.stderr and b"ascent 20" in r.stderr    # CTLineGetTypographicBounds, 22 pt
+    results = check(shot)
+    assert all(results.values()), results
