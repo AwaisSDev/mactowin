@@ -278,7 +278,7 @@ class Win32Backend(Backend):
         self.windows_by_hwnd[hwnd] = w
         if w.content:
             for v in self.walk(w.content):
-                if v.obj != w.content:
+                if v.obj != w.content or v.custom_draw:   # a content view that draws itself needs a window too
                     self._create_view(w, v)
 
     def _create_view(self, w, v) -> None:
@@ -347,7 +347,7 @@ class Win32Backend(Backend):
     def rebuild(self, w) -> None:
         if w.native is not None and w.content:
             for v in self.walk(w.content):
-                if v.native is None and v.obj != w.content:
+                if v.native is None and (v.obj != w.content or v.custom_draw):
                     self._create_view(w, v)
 
     def add_view(self, w, v) -> None:
