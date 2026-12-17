@@ -189,6 +189,10 @@ controller and constraints come from its compiled storyboard; the list is an `NS
 button set "Newest first", so new rows go on top. CI checks that every native control sits where the
 constraint solver put it.*
 
+| ![A Swift AppKit app on Windows](docs/images/swift-sketch-on-windows.png) | ![CoreGraphics and CoreText on Windows](docs/images/quartz-on-windows.png) |
+|---|---|
+| *`Sketch.app`, written in Swift, as `Sketch.exe` on Windows: its `NSView` subclass draws with `CGContext` and CoreText on the real Swift runtime.* | *`Quartz.app`: paths, arcs, a rotated CTM, `CTLine` and a wrapped `CTFramesetter` paragraph, painted with GDI.* |
+
 ```bash
 mactowin run MyApp.app            # opens its windows
 mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
