@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 [dependencies]
 metal2vulkan = { git = "https://github.com/steelbrain/metal2vulkan", rev = "2868a1c5a469ece9941a7c93ea940999e08739cd" }
 metal2vulkan-runtime = { git = "https://github.com/steelbrain/metal2vulkan", rev = "2868a1c5a469ece9941a7c93ea940999e08739cd" }
+ash = { version = "0.38", default-features = false, features = ["std", "loaded"] }
 
 [profile.release]
 opt-level = 2

@@ -100,11 +100,23 @@ pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
             t.instance = Some(Instance::new(&[]).map_err(|e| format!("Vulkan: {e}"))?);
         }
         let instance = t.instance.as_ref().unwrap();
+        let debug = std::env::var_os("MACTOWIN_METAL_DEBUG").is_some();
+        let allow_dozen = std::env::var_os("MACTOWIN_METAL_ALLOW_DOZEN").is_some();
         let mut last = String::from("no Vulkan device");
         for (i, physical) in instance.physical_devices().map_err(|e| format!("{e}"))?.into_iter().enumerate() {
+            let (device_name, driver) = describe(instance, &physical);
+            if debug {
+                eprintln!("[metal] Vulkan device {i}: {device_name} (driver id {})", driver.as_raw());
+            }
+            // Microsoft's Vulkan-on-Direct3D 12 driver ("Dozen"), on many Windows PCs without a GPU
+            // driver of their own, has crashed metal2vulkan's device creation: use another device.
+            if driver == ash::vk::DriverId::MESA_DOZEN && !allow_dozen {
+                last = format!("{device_name}: skipped (Dozen)");
+                continue;
+            }
             match Device::new(&physical, DeviceOptions::default()) {
                 Ok(device) => {
-                    let n = format!("Metal on Vulkan (device {i})");
+                    let n = device_name.clone();
                     if !name.is_null() && name_len > 0 {
                         let k = n.len().min(name_len - 1);
                         // SAFETY: the caller gives a buffer of `name_len` bytes.
@@ -120,6 +132,21 @@ pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
         }
         Err(last)
     })
+}
+
+/// A physical device's name and driver (Vulkan 1.2 driver properties).
+fn describe(instance: &Instance, physical: &metal2vulkan_runtime::PhysicalDevice) -> (String, ash::vk::DriverId) {
+    let (_entry, raw) = instance.raw();
+    let mut driver = ash::vk::PhysicalDeviceDriverProperties::default();
+    let mut props = ash::vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
+    // SAFETY: a live instance and one of its physical devices.
+    unsafe { raw.get_physical_device_properties2(physical.raw(), &mut props) };
+    let name = props
+        .properties
+        .device_name_as_c_str()
+        .map(|c| c.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "Vulkan device".into());
+    (name, driver.driver_id)
 }
 
 /// A Shared buffer of `len` bytes (a block of its own), zeroed.
