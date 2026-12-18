@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18
+      - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18 mesa-vulkan-drivers libvulkan1
       - run: pip install -e ".[dev,run]"
       - run: python tools/macrun-libc/build.py
       - run: python tools/macrun-libcxx/build.py
@@ -210,6 +210,22 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Sketch.exe exited with $($p.ExitCode)" }
           python tests/check_sketch.py "$env:TEMP\mactowin-Sketch.log" shots\sketch-exe.png
           if ($LASTEXITCODE -ne 0) { throw "Sketch.exe check failed" }
+
+      - name: Metal compute through metal2vulkan (Mesa's lavapipe as the Vulkan device)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force vk | Out-Null
+          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" -D vk
+          7z x (Get-ChildItem vk\mesa3d-*.7z)[0].FullName -ovk\mesa -y | Out-Null
+          curl.exe -sSL -o vk\rt.zip "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-runtime-components.zip"
+          Expand-Archive vk\rt.zip vk\rt -Force
+          Copy-Item (Get-ChildItem vk\rt -Recurse -Filter vulkan-1.dll | Where-Object { $_.FullName -match '\\x64\\' })[0].FullName vk\
+          $env:VK_DRIVER_FILES = (Get-ChildItem vk\mesa -Recurse -Filter "lvp_icd.x86_64.json")[0].FullName
+          $env:PATH = "$((Resolve-Path vk).Path);$env:PATH"
+          python -m mactowin run tests/data/macrun/metal/MetalAdd
+          if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
 
       - name: Wrap it as Tally.exe and run that
         run: |

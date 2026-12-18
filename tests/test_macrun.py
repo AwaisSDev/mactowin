@@ -448,3 +448,16 @@ def test_swift_appkit_app(tmp_path):
     assert r.returncode == 0, r.stderr.decode()
     results = check(log, shot)
     assert all(results.values()), results
+
+
+@needs_unicorn
+def test_metal_compute_through_metal2vulkan():
+    """A program's Metal compute work (default device, default.metallib, pipeline, buffers, dispatch,
+    completed handler) runs on Vulkan through metal2vulkan; skipped where no Vulkan device exists."""
+    r = run_mac(DATA / "metal" / "MetalAdd")
+    out = r.stdout.decode()
+    if r.returncode == 2 and "no Metal device" in out:
+        pytest.skip("no Vulkan device (install Mesa's lavapipe: mesa-vulkan-drivers)")
+    assert r.returncode == 0, r.stderr.decode() + out
+    assert "functions: 1, kernel: add_arrays" in out
+    assert "status 4, handler saw 4, out[1]=1.50 out[4095]=4098.50, wrong: 0" in out
