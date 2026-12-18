@@ -31,6 +31,7 @@ class Backend:
                                   if s.strip()]
         self.script_started = False
         self.error: Optional[BaseException] = None
+        self.status_items: List[int] = []     # NSStatusItems in the menu bar (the notification area)
 
     # ---------------------------------------------------------------- model changes (no-ops by default)
     def show_window(self, w): pass
@@ -42,6 +43,28 @@ class Backend:
     def remove_view(self, w, v): pass
     def update_view(self, w, v, layout=False): pass
     def set_menu(self, menu): pass
+
+    def set_status_item(self, item) -> None:
+        """A status item appeared or changed (its image, title, tooltip or visibility)."""
+        if item not in self.status_items:
+            self.status_items.append(item)
+
+    def remove_status_item(self, item) -> None:
+        if item in self.status_items:
+            self.status_items.remove(item)
+
+    def click_status_item(self, item) -> None:
+        """What a click on the status item does: its menu pops up (scripts pick from it with menu:),
+        or its button sends its action."""
+        from .. import appkit_extras
+
+        appkit_extras.status_item_clicked(self.R, item, show_menu=self.show_status_menu)
+
+    def show_status_menu(self, item, menu) -> None:
+        from .. import appkit
+
+        sys.stderr.write("[gui] status menu: " + " | ".join(
+            appkit._item(self.R, i).title for i in appkit._menu(self.R, menu).items) + "\n")
 
     def layout_soon(self) -> None:
         """Constraints changed: lay the visible windows out again (once, soon)."""
@@ -131,6 +154,14 @@ class Backend:
             appkit.terminate(R)
         elif cmd == "dump":
             self.dump()
+        elif cmd == "status":       # status:<n> clicks the n-th status item (from 1), status: the first
+            from .. import appkit_extras
+
+            items = [i for i in self.status_items if appkit_extras.status_item_visible(R, i)]
+            n = int(arg) - 1 if arg.strip() else 0
+            if not 0 <= n < len(items):
+                raise RuntimeError(f"GUI script: no status item {arg!r} ({len(items)} shown)")
+            self.click_status_item(items[n])
 
     def windows(self):
         from .. import appkit
@@ -174,11 +205,22 @@ class Backend:
                     if hit:
                         return hit
             return None
-        return search(st.main_menu) if st.main_menu else None
+        found = search(st.main_menu) if st.main_menu else None
+        if found is None:
+            from .. import appkit_extras
+
+            for item in self.status_items:
+                menu = appkit_extras.status_item_menu(R, item)
+                found = search(menu) if menu else None
+                if found:
+                    break
+        return found
 
     def dump(self) -> None:
-        from .. import appkit
+        from .. import appkit, appkit_extras
 
+        for item in self.status_items:
+            sys.stderr.write(f"status item {appkit_extras.status_item_summary(self.R, item)}\n")
         for w in self.windows():
             sys.stderr.write(f"window {w.title!r} visible={w.visible} frame={w.frame}\n")
             if w.content:

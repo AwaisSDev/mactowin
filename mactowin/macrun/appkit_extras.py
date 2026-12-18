@@ -1,0 +1,2266 @@
+"""AppKit for real apps: images (NSImage from files, data and asset catalogs, drawn by both GUI
+backends), image views, status items (menu-bar extras, shown in the Windows notification area), and
+the many smaller classes and methods apps touch while they start: NSWorkspace, NSRunningApplication,
+NSAlert's extras, NSMenu's extras, NSUserDefaultsController, NSDocumentController, NSCursor,
+NSAppearance, NSSound, NSPasteboard, event monitors, and AppKit's container views as plain views.
+
+AppKit objects also accept configuration they cannot act on yet: an unknown -setX: on an AppKit
+object is kept, and -x / -isX answer it back (see _property_bag)."""
+
+from __future__ import annotations
+
+import io
+import os
+import sys
+from typing import List, Optional, Tuple
+
+from . import appkit
+from .appkit import ViewState, app_state, gui, rect_args, view
+from .foundation import new_array, new_string, py_str
+from .foundation_collections import _cls_new, _new
+from .libsystem import libc
+from .objc import _HOST_CLASSES, Runtime, call_block, host_class, message_fallback
+
+_CLASSES = [
+    ("NSStatusBar", "NSObject"), ("NSStatusItem", "NSObject"), ("NSStatusBarButton", "NSButton"),
+    ("NSImageRep", "NSObject"), ("NSBitmapImageRep", "NSImageRep"), ("NSController", "NSObject"),
+    ("NSUserDefaultsController", "NSController"), ("NSObjectController", "NSController"),
+    ("NSArrayController", "NSObjectController"), ("NSDocumentController", "NSObject"), ("NSDocument", "NSObject"),
+    ("NSSound", "NSObject"), ("NSCursor", "NSObject"), ("NSAppearance", "NSObject"), ("NSHelpManager", "NSObject"),
+    ("NSTrackingArea", "NSObject"), ("NSAnimationContext", "NSObject"), ("NSHapticFeedbackManager", "NSObject"),
+    ("NSFontManager", "NSObject"), ("NSColorPanel", "NSPanel"), ("NSOpenPanel", "NSPanel"), ("NSSavePanel", "NSPanel"),
+    ("NSToolbar", "NSObject"), ("NSToolbarItem", "NSObject"), ("NSPopover", "NSResponder"),
+    ("NSVisualEffectView", "NSView"), ("NSScrollView", "NSView"), ("NSClipView", "NSView"), ("NSScroller", "NSControl"),
+    ("NSTableView", "NSControl"), ("NSOutlineView", "NSTableView"), ("NSTableColumn", "NSObject"),
+    ("NSTableHeaderView", "NSView"), ("NSTableCellView", "NSView"), ("NSTableRowView", "NSView"),
+    ("NSSplitView", "NSView"), ("NSTabView", "NSView"), ("NSTabViewItem", "NSObject"),
+    ("NSSegmentedControl", "NSControl"), ("NSDatePicker", "NSControl"), ("NSColorWell", "NSControl"),
+    ("NSLevelIndicator", "NSControl"), ("NSPathControl", "NSControl"), ("NSStepper", "NSControl"),
+    ("NSSearchField", "NSTextField"), ("NSTokenField", "NSTextField"), ("NSComboBox", "NSTextField"),
+    ("NSText", "NSView"), ("NSTextView", "NSText"), ("NSCollectionView", "NSView"), ("NSGridView", "NSView"),
+    ("NSSplitViewController", "NSViewController"), ("NSTabViewController", "NSViewController"),
+    ("NSSplitViewItem", "NSObject"), ("NSTitlebarAccessoryViewController", "NSViewController"),
+    ("NSWindowTab", "NSObject"), ("NSDockTile", "NSObject"), ("NSPrintInfo", "NSObject"),
+    ("NSSharingServicePicker", "NSObject"), ("NSTouchBar", "NSObject"), ("NSGestureRecognizer", "NSObject"),
+    ("NSClickGestureRecognizer", "NSGestureRecognizer"), ("NSPanGestureRecognizer", "NSGestureRecognizer"),
+    ("NSTextContainer", "NSObject"), ("NSLayoutManager", "NSObject"), ("NSTextStorage", "NSObject"),
+    ("NSWorkspaceOpenConfiguration", "NSObject"), ("UNUserNotificationCenter", "NSObject"),
+    ("UNNotificationAction", "NSObject"), ("UNNotificationCategory", "NSObject"),
+    ("UNMutableNotificationContent", "NSObject"), ("UNNotificationRequest", "NSObject"),
+    ("NSUserNotificationCenter", "NSObject"), ("NSUserNotification", "NSObject"),
+]
+for _name, _super in _CLASSES:
+    if _name not in _HOST_CLASSES:
+        host_class(_name, _super)
+
+APPKIT_MODULES = {"appkit", "appkit_extras", "nib", "autolayout", "storyboard"}
+
+
+def _register_with_nibs() -> None:
+    """Nibs may now instantiate these classes themselves instead of a stand-in."""
+    from . import nib
+
+    for name, _super in _CLASSES:
+        if not name.startswith("UN") and name not in ("NSUserNotificationCenter", "NSUserNotification"):
+            nib._KNOWN_HOST.add(name)
+
+
+_register_with_nibs()
+
+
+# ======================================================================= configuration apps set
+
+def _host_ancestor(R: Runtime, c) -> Optional[str]:
+    k = c
+    while k is not None:
+        if not k.guest and not getattr(k, "dynamic", False) and not getattr(k, "missing", False):
+            return k.name
+        k = k.superclass
+    return None
+
+
+@message_fallback
+def _property_bag(R: Runtime, obj: int, c, sel: str) -> bool:
+    """-setX: on an AppKit object keeps x; -x and -isX answer it (only once set)."""
+    if c.is_meta:
+        return False
+    base = _host_ancestor(R, c)
+    if base is None or _HOST_CLASSES.get(base, {}).get("module") not in APPKIT_MODULES:
+        return False
+    bag = R.state.get(("props", obj))
+    if sel.startswith("set") and sel.endswith(":") and sel.count(":") == 1 and len(sel) > 4:
+        if bag is None:
+            bag = R.state[("props", obj)] = {}
+        bag[sel[3].lower() + sel[4:-1]] = (R.m.x(2), R.m.d(0))
+        return True
+    if bag is None or ":" in sel:
+        return False
+    key = sel[2].lower() + sel[3:] if sel.startswith("is") and len(sel) > 2 and sel[2].isupper() else sel
+    if key in bag:
+        x, d = bag[key]
+        R.ret(x)
+        R.ret_d(d)
+        return True
+    return False
+
+
+def bag_value(R: Runtime, obj: int, key: str, default: int = 0) -> int:
+    v = R.state.get(("props", obj), {}).get(key)
+    return v[0] if v else default
+
+
+# ======================================================================= images
+
+class ImageState:
+    def __init__(self, name: str = "", size: Tuple[float, float] = (0.0, 0.0)):
+        self.name = name
+        self.size = size
+        self.path: Optional[str] = None
+        self.data: Optional[bytes] = None
+        self.rendition = None              # an asset catalog rendition
+        self.rgba: Optional[Tuple[int, int, bytes]] = None
+        self.loaded = False
+        self.template = False
+        self.handler = 0                   # imageWithSize:flipped:drawingHandler: block
+        self.flipped = False
+
+
+def _img(R: Runtime, obj: int) -> ImageState:
+    st = R.state.get(obj)
+    if not isinstance(st, ImageState):
+        st = R.state[obj] = ImageState()
+    return st
+
+
+def _new_image(R: Runtime, st: ImageState, cls: str = "NSImage") -> int:
+    obj = R.alloc(R.host(cls))
+    R.state[obj] = st
+    return obj
+
+
+def _decode(data: bytes) -> Optional[Tuple[int, int, bytes, float]]:
+    """(width, height, RGBA, scale guess) for image file data, through Pillow when it is installed."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        im = Image.open(io.BytesIO(data))
+        if getattr(im, "format", "") == "ICNS":
+            sizes = sorted(im.info.get("sizes", []), key=lambda s: s[0] * s[2])
+            pick = [s for s in sizes if s[0] * s[2] <= 256] or sizes
+            if pick:
+                im.size = pick[-1][:2]
+                im.load(scale=pick[-1][2]) if len(pick[-1]) > 2 else im.load()
+        im = im.convert("RGBA")
+        return im.width, im.height, im.tobytes(), 1.0
+    except Exception:  # noqa: BLE001 - unreadable (PDF, HEIC...): no pixels
+        return None
+
+
+def image_rgba(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
+    st = _img(R, obj)
+    if not st.loaded:
+        st.loaded = True
+        if st.rendition is not None:
+            try:
+                st.rgba = st.rendition.rgba()
+            except Exception:  # noqa: BLE001
+                st.rgba = None
+        else:
+            data = st.data
+            if data is None and st.path:
+                try:
+                    with open(st.path, "rb") as f:
+                        data = f.read()
+                except OSError:
+                    data = None
+            decoded = _decode(data) if data else None
+            if decoded:
+                st.rgba = decoded[:3]
+    return st.rgba
+
+
+def _from_file(R: Runtime, host_path: str, name: str = "") -> Optional[ImageState]:
+    if not os.path.isfile(host_path):
+        return None
+    st = ImageState(name)
+    st.path = host_path
+    base = os.path.splitext(os.path.basename(host_path))[0]
+    scale = 2.0 if base.endswith("@2x") else 3.0 if base.endswith("@3x") else 1.0
+    if host_path.lower().endswith(".pdf"):
+        st.size = _pdf_size(host_path)
+        st.template = base.endswith("Template")
+        return st
+    px = image_rgba_of(st)
+    if px is None:
+        return None
+    st.size = (px[0] / scale, px[1] / scale)
+    st.template = base.replace("@2x", "").replace("@3x", "").endswith("Template")
+    return st
+
+
+def image_rgba_of(st: ImageState) -> Optional[Tuple[int, int, bytes]]:
+    if not st.loaded:
+        st.loaded = True
+        try:
+            with open(st.path, "rb") as f:
+                decoded = _decode(f.read())
+        except OSError:
+            decoded = None
+        st.rgba = decoded[:3] if decoded else None
+    return st.rgba
+
+
+def _pdf_size(path: str) -> Tuple[float, float]:
+    try:
+        import re
+
+        with open(path, "rb") as f:
+            head = f.read(65536)
+        m = re.search(rb"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]", head)
+        if m:
+            x0, y0, x1, y1 = (float(v) for v in m.groups())
+            return (x1 - x0, y1 - y0)
+    except OSError:
+        pass
+    return (16.0, 16.0)
+
+
+_IMAGE_EXTS = ("png", "tiff", "tif", "icns", "jpg", "jpeg", "gif", "bmp", "pdf")
+
+
+def _resources_dirs(R: Runtime) -> List[str]:
+    from .foundation_extras import _preferred_lprojs, _resources, bundle_root
+
+    main = R.send(R.host("NSBundle").addr, "mainBundle")
+    root = bundle_root(R, main)
+    res = _resources(root)
+    return [res] + _preferred_lprojs(root)
+
+
+def _catalogs(R: Runtime) -> list:
+    cats = R.data_cells.get("asset_catalogs")
+    if cats is None:
+        cats = []
+        try:
+            from .assets_car import AssetCatalog
+        except ImportError:
+            AssetCatalog = None
+        if AssetCatalog is not None:
+            for d in _resources_dirs(R)[:1]:
+                p = os.path.join(d, "Assets.car")
+                if os.path.isfile(p):
+                    try:
+                        cats.append(AssetCatalog(p))
+                    except Exception as e:  # noqa: BLE001 - a catalog we cannot read
+                        sys.stderr.write(f"[appkit] cannot read {p}: {e}\n")
+        R.data_cells["asset_catalogs"] = cats
+    return cats
+
+
+SYSTEM_IMAGES = {
+    "NSApplicationIcon": None, "NSActionTemplate": (14, 14), "NSAddTemplate": (11, 11),
+    "NSRemoveTemplate": (11, 11), "NSRefreshTemplate": (10, 12), "NSStopProgressTemplate": (10, 10),
+    "NSGoLeftTemplate": (9, 12), "NSGoRightTemplate": (9, 12), "NSMenuOnStateTemplate": (12, 12),
+    "NSStatusAvailable": (16, 16), "NSStatusPartiallyAvailable": (16, 16), "NSStatusUnavailable": (16, 16),
+    "NSStatusNone": (16, 16), "NSCaution": (32, 32), "NSInfo": (32, 32), "NSFolder": (32, 32),
+    "NSUser": (32, 32), "NSUserGuest": (32, 32), "NSEveryone": (32, 32), "NSNetwork": (32, 32),
+    "NSAdvanced": (32, 32), "NSPreferencesGeneral": (32, 32), "NSComputer": (32, 32), "NSTrashEmpty": (32, 32),
+    "NSTrashFull": (32, 32), "NSSmartBadgeTemplate": (14, 14), "NSShareTemplate": (14, 14),
+    "NSLockLockedTemplate": (10, 14), "NSLockUnlockedTemplate": (14, 14), "NSFollowLinkFreestandingTemplate": (14, 14),
+    "NSQuickLookTemplate": (19, 12), "NSRevealFreestandingTemplate": (14, 14), "NSTouchBarAddTemplate": (14, 14),
+}
+
+
+def _app_icon(R: Runtime) -> Optional[ImageState]:
+    from .foundation import info_plist
+
+    name = info_plist(R).get("CFBundleIconFile") or info_plist(R).get("CFBundleIconName") or "AppIcon"
+    for d in _resources_dirs(R)[:1]:
+        for cand in (name, name + ".icns"):
+            st = _from_file(R, os.path.join(d, cand), "NSApplicationIcon")
+            if st is not None:
+                st.size = (128.0, 128.0)
+                return st
+    for cat in _catalogs(R):
+        st = _from_catalog(cat, name, "NSApplicationIcon")
+        if st is not None:
+            return st
+    st = ImageState("NSApplicationIcon", (128.0, 128.0))
+    return st
+
+
+def _from_catalog(cat, name: str, as_name: str) -> Optional[ImageState]:
+    try:
+        rend = cat.image(name)
+    except Exception:  # noqa: BLE001
+        rend = None
+    if rend is None:
+        return None
+    st = ImageState(as_name)
+    st.rendition = rend
+    scale = float(getattr(rend, "scale", 1) or 1)
+    st.size = (rend.width / scale, rend.height / scale)
+    st.template = bool(getattr(rend, "is_template", False))
+    return st
+
+
+def named_image(R: Runtime, name: str) -> int:
+    cache = R.data_cells.setdefault("named_images", {})
+    if name in cache:
+        return cache[name]
+    st: Optional[ImageState] = None
+    if name == "NSApplicationIcon":
+        st = _app_icon(R)
+    if st is None:
+        base, ext = os.path.splitext(name)
+        candidates = [name] if ext[1:].lower() in _IMAGE_EXTS else []
+        for e in _IMAGE_EXTS:
+            candidates += [f"{name}@2x.{e}", f"{name}.{e}"]
+        for d in _resources_dirs(R):
+            for cand in candidates:
+                st = _from_file(R, os.path.join(d, cand), name)
+                if st is not None:
+                    break
+            if st is not None:
+                break
+    if st is None:
+        for cat in _catalogs(R):
+            st = _from_catalog(cat, name, name)
+            if st is not None:
+                break
+    if st is None and name in SYSTEM_IMAGES:
+        st = ImageState(name, tuple(float(v) for v in (SYSTEM_IMAGES[name] or (32, 32))))
+        st.template = name.endswith("Template")
+    obj = _new_image(R, st) if st is not None else 0
+    cache[name] = obj
+    return obj
+
+
+@_cls_new("NSImage", "imageNamed:")
+def _image_named(R, cls, sel):
+    R.ret(named_image(R, py_str(R, R.x(2))) if R.x(2) else 0)
+
+
+@_cls_new("NSImage", "imageWithSystemSymbolName:accessibilityDescription:", "imageWithSystemSymbolName:variableValue:"
+          "accessibilityDescription:")
+def _image_symbol(R, cls, sel):
+    st = ImageState(py_str(R, R.x(2)), (16.0, 16.0))
+    st.template = True
+    R.ret(_new_image(R, st))
+
+
+@_cls_new("NSImage", "imageWithSize:flipped:drawingHandler:")
+def _image_with_handler(R, cls, sel):
+    st = ImageState("", (R.d(0), R.d(1)))
+    st.flipped = bool(R.x(2) & 0xFF)
+    st.handler = R.x(3)
+    R.ret(_new_image(R, st))
+
+
+@_new("NSImage", "initWithSize:")
+def _image_init_size(R, obj, sel):
+    R.state[obj] = ImageState("", (R.d(0), R.d(1)))
+    R.ret(obj)
+
+
+@_new("NSImage", "init")
+def _image_init(R, obj, sel):
+    _img(R, obj)
+    R.ret(obj)
+
+
+@_new("NSImage", "initWithContentsOfFile:", "initByReferencingFile:", "initWithContentsOfURL:",
+      "initByReferencingURL:")
+def _image_init_file(R, obj, sel):
+    from .foundation_extras import url_path
+
+    if not R.x(2):
+        return R.ret(0)
+    path = url_path(R, R.x(2)) if "URL" in sel else py_str(R, R.x(2))
+    st = _from_file(R, R.m.map_path(path), os.path.splitext(os.path.basename(path))[0])
+    if st is None:
+        return R.ret(0)
+    R.state[obj] = st
+    R.ret(obj)
+
+
+@_new("NSImage", "initWithData:")
+def _image_init_data(R, obj, sel):
+    from .foundation_extras import data_bytes
+
+    data = data_bytes(R, R.x(2)) if R.x(2) else b""
+    decoded = _decode(data)
+    if decoded is None:
+        return R.ret(0)
+    st = ImageState("", (float(decoded[0]), float(decoded[1])))
+    st.data, st.rgba, st.loaded = data, decoded[:3], True
+    R.state[obj] = st
+    R.ret(obj)
+
+
+@_new("NSImage", "initWithCGImage:size:")
+def _image_init_cg(R, obj, sel):
+    st = ImageState("", (R.d(0), R.d(1)))
+    R.state[obj] = st
+    R.ret(obj)
+
+
+@_new("NSImage", "size")
+def _image_size(R, obj, sel):
+    w, h = _img(R, obj).size
+    R.ret_d(w, h)
+
+
+@_new("NSImage", "setSize:")
+def _image_set_size(R, obj, sel):
+    _img(R, obj).size = (R.d(0), R.d(1))
+
+
+@_new("NSImage", "isTemplate")
+def _image_is_template(R, obj, sel):
+    R.ret(1 if _img(R, obj).template else 0)
+
+
+@_new("NSImage", "setTemplate:")
+def _image_set_template(R, obj, sel):
+    _img(R, obj).template = bool(R.x(2) & 0xFF)
+
+
+@_new("NSImage", "name")
+def _image_name(R, obj, sel):
+    n = _img(R, obj).name
+    R.ret(new_string(R, n) if n else 0)
+
+
+@_new("NSImage", "setName:")
+def _image_set_name(R, obj, sel):
+    _img(R, obj).name = py_str(R, R.x(2)) if R.x(2) else ""
+    if R.x(2):
+        R.data_cells.setdefault("named_images", {})[_img(R, obj).name] = obj
+    R.ret(1)
+
+
+@_new("NSImage", "isValid")
+def _image_valid(R, obj, sel):
+    st = _img(R, obj)
+    R.ret(1 if st.size[0] > 0 or image_rgba(R, obj) else 0)
+
+
+@_new("NSImage", "copy", "copyWithZone:", "mutableCopy")
+def _image_copy(R, obj, sel):
+    st = _img(R, obj)
+    new = ImageState(st.name, st.size)
+    new.__dict__.update(st.__dict__)
+    R.ret(_new_image(R, new, R.class_of(obj).name if not R.class_of(obj).guest else "NSImage"))
+
+
+@_new("NSImage", "lockFocus", "unlockFocus", "lockFocusFlipped:", "recache", "setCacheMode:",
+      "addRepresentation:", "removeRepresentation:", "setAccessibilityDescription:", "setMatchesOnMultipleResolution:",
+      "setResizingMode:", "setCapInsets:", "setAlignmentRect:", "setBackgroundColor:")
+def _image_noop(R, obj, sel):
+    pass
+
+
+@_new("NSImage", "representations")
+def _image_reps(R, obj, sel):
+    rep = R.alloc(R.host("NSBitmapImageRep"))
+    R.state[rep] = obj
+    R.ret(new_array(R, [rep]))
+
+
+@_new("NSImage", "bestRepresentationForRect:context:hints:")
+def _image_best_rep(R, obj, sel):
+    rep = R.alloc(R.host("NSBitmapImageRep"))
+    R.state[rep] = obj
+    R.ret(rep)
+
+
+@_new("NSImage", "TIFFRepresentation", "TIFFRepresentationUsingCompression:factor:")
+def _image_tiff(R, obj, sel):
+    from .foundation_extras import new_data
+
+    px = image_rgba(R, obj)
+    out = b""
+    if px is not None:
+        try:
+            from PIL import Image
+
+            buf = io.BytesIO()
+            Image.frombytes("RGBA", (px[0], px[1]), px[2]).save(buf, "TIFF")
+            out = buf.getvalue()
+        except ImportError:
+            pass
+    R.ret(new_data(R, out))
+
+
+@_new("NSImage", "CGImageForProposedRect:context:hints:")
+def _image_cg(R, obj, sel):
+    R.ret(obj)                   # an opaque handle: CGImage calls on it answer its size
+
+
+@_new("NSBitmapImageRep", "pixelsWide", "pixelsHigh")
+def _rep_pixels(R, obj, sel):
+    img = R.state.get(obj)
+    px = image_rgba(R, img) if img else None
+    R.ret((px[0] if sel == "pixelsWide" else px[1]) if px else 0)
+
+
+@_new("NSBitmapImageRep", "size")
+def _rep_size(R, obj, sel):
+    img = R.state.get(obj)
+    w, h = _img(R, img).size if img else (0.0, 0.0)
+    R.ret_d(w, h)
+
+
+@_new("NSBitmapImageRep", "representationUsingType:properties:")
+def _rep_data(R, obj, sel):
+    from .foundation_extras import new_data
+
+    img = R.state.get(obj)
+    px = image_rgba(R, img) if img else None
+    out = b""
+    if px is not None:
+        try:
+            from PIL import Image
+
+            buf = io.BytesIO()
+            fmt = {0: "TIFF", 1: "BMP", 2: "GIF", 3: "JPEG", 4: "PNG"}.get(R.x(2), "PNG")
+            im = Image.frombytes("RGBA", (px[0], px[1]), px[2])
+            (im.convert("RGB") if fmt in ("JPEG", "BMP") else im).save(buf, fmt)
+            out = buf.getvalue()
+        except ImportError:
+            pass
+    R.ret(new_data(R, out))
+
+
+# ---------------------------------------------------------------- drawing images
+
+def _tinted(rgba: bytes, color) -> bytes:
+    """A template image: its alpha, in one color."""
+    r, g, b, a = (int(max(0.0, min(1.0, c)) * 255) for c in (list(color) + [1.0] * 4)[:4])
+    out = bytearray(len(rgba))
+    out[0::4], out[1::4], out[2::4] = bytes([r]) * (len(rgba) // 4), bytes([g]) * (len(rgba) // 4), \
+        bytes([b]) * (len(rgba) // 4)
+    out[3::4] = bytes(v * a // 255 for v in rgba[3::4])
+    return bytes(out)
+
+
+def draw_image(R: Runtime, obj: int, device_rect, painter, alpha: float = 1.0, tint=None) -> None:
+    if painter is None or not hasattr(painter, "image") or not obj:
+        return
+    st = _img(R, obj)
+    if st.handler:
+        return                         # drawn by a block into a context: not rendered yet
+    px = image_rgba(R, obj)
+    if px is None:
+        return
+    w, h, data = px
+    if st.template:
+        data = _tinted(data, tint or (0.0, 0.0, 0.0, 0.85))
+    painter.image(device_rect, w, h, data, alpha)
+
+
+def _current_rect(R: Runtime, r) -> tuple:
+    return appkit.device_rect(R, r)
+
+
+@_new("NSImage", "drawInRect:")
+def _image_draw_in(R, obj, sel):
+    draw_image(R, obj, _current_rect(R, rect_args(R)), appkit.painter(R))
+
+
+@_new("NSImage", "drawInRect:fromRect:operation:fraction:", "drawInRect:fromRect:operation:fraction:respectFlipped:"
+      "hints:")
+def _image_draw_in_from(R, obj, sel):
+    draw_image(R, obj, _current_rect(R, rect_args(R)), appkit.painter(R))
+
+
+@_new("NSImage", "drawAtPoint:fromRect:operation:fraction:")
+def _image_draw_at(R, obj, sel):
+    w, h = _img(R, obj).size
+    draw_image(R, obj, _current_rect(R, (R.d(0), R.d(1), w, h)), appkit.painter(R), max(0.0, min(1.0, R.d(6))))
+
+
+@_new("NSImage", "compositeToPoint:operation:", "dissolveToPoint:fraction:")
+def _image_composite(R, obj, sel):
+    w, h = _img(R, obj).size
+    draw_image(R, obj, _current_rect(R, (R.d(0), R.d(1), w, h)), appkit.painter(R))
+
+
+# ---------------------------------------------------------------- image views
+
+@_new("NSImageView", "setImage:")
+def _image_view_set(R, obj, sel):
+    v = view(R, obj)
+    if v.kind == "view":
+        v.kind = "image"
+    R.state[("image", obj)] = R.x(2)
+    appkit._changed(R, v)
+
+
+@_new("NSImageView", "image")
+def _image_view_get(R, obj, sel):
+    R.ret(R.state.get(("image", obj), 0))
+
+
+@_cls_new("NSImageView", "imageViewWithImage:")
+def _image_view_with(R, cls, sel):
+    obj = R.send(R.send(cls, "alloc"), "initWithFrame:", fargs=(0.0, 0.0, 0.0, 0.0))
+    w, h = _img(R, R.x(2)).size if R.x(2) else (0.0, 0.0)
+    v = view(R, obj)
+    v.frame = (0.0, 0.0, w, h)
+    v.kind = "image"
+    R.state[("image", obj)] = R.x(2)
+    R.ret(obj)
+
+
+@_new("NSImageView", "setImageScaling:", "setImageAlignment:", "setImageFrameStyle:", "setEditable:",
+      "setAnimates:", "setContentTintColor:")
+def _image_view_noop(R, obj, sel):
+    pass
+
+
+@_new("NSButton", "setImage:")
+def _button_set_image(R, obj, sel):
+    R.state[("image", obj)] = R.x(2)
+
+
+@_new("NSButton", "image")
+def _button_image(R, obj, sel):
+    R.ret(R.state.get(("image", obj), 0))
+
+
+def draw_image_view(R: Runtime, v: ViewState, painter) -> None:
+    img = R.state.get(("image", v.obj), 0)
+    if not img:
+        return
+    iw, ih = _img(R, img).size
+    w, h = v.frame[2], v.frame[3]
+    if iw and ih and w and h:
+        s = min(1.0, w / iw, h / ih)            # NSImageScaleProportionallyDown, centered
+        dw, dh = iw * s, ih * s
+        draw_image(R, img, ((w - dw) / 2, (h - dh) / 2, dw, dh), painter)
+
+
+# ======================================================================= status items
+
+class StatusItemState:
+    def __init__(self, length: float):
+        self.length = length
+        self.button = 0
+        self.menu = 0
+        self.visible = True
+        self.title = ""
+        self.image = 0
+        self.tooltip = ""
+        self.action: Optional[str] = None
+        self.target = 0
+        self.autosave = ""
+
+
+def _si(R: Runtime, obj: int) -> StatusItemState:
+    st = R.state.get(obj)
+    if not isinstance(st, StatusItemState):
+        st = R.state[obj] = StatusItemState(-1.0)
+    return st
+
+
+def _status_changed(R: Runtime, item: int) -> None:
+    gui(R).set_status_item(item)
+
+
+def _button_item(R: Runtime, button: int) -> int:
+    return R.state.get(("status-item", button), 0)
+
+
+@_cls_new("NSStatusBar", "systemStatusBar")
+def _status_bar(R, cls, sel):
+    bar = R.data_cells.get("status_bar")
+    if bar is None:
+        bar = R.data_cells["status_bar"] = R.alloc(R.by_addr[cls])
+    R.ret(bar)
+
+
+@_new("NSStatusBar", "statusItemWithLength:")
+def _status_item_new(R, obj, sel):
+    item = R.alloc(R.host("NSStatusItem"))
+    st = R.state[item] = StatusItemState(R.d(0))
+    button = R.send(R.send(R.host("NSStatusBarButton").addr, "alloc"), "initWithFrame:",
+                    fargs=(0.0, 0.0, 22.0, 22.0))
+    st.button = button
+    R.state[("status-item", button)] = item
+    _status_changed(R, item)
+    R.ret(item)
+
+
+@_new("NSStatusBar", "removeStatusItem:")
+def _status_item_remove(R, obj, sel):
+    gui(R).remove_status_item(R.x(2))
+
+
+@_new("NSStatusBar", "thickness")
+def _status_bar_thickness(R, obj, sel):
+    R.ret_d(24.0)
+
+
+@_new("NSStatusBar", "isVertical")
+def _status_bar_vertical(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSStatusItem", "button")
+def _si_button(R, obj, sel):
+    R.ret(_si(R, obj).button)
+
+
+@_new("NSStatusItem", "statusBar")
+def _si_bar(R, obj, sel):
+    R.ret(R.send(R.host("NSStatusBar").addr, "systemStatusBar"))
+
+
+@_new("NSStatusItem", "menu")
+def _si_menu(R, obj, sel):
+    R.ret(_si(R, obj).menu)
+
+
+@_new("NSStatusItem", "setMenu:")
+def _si_set_menu(R, obj, sel):
+    _si(R, obj).menu = R.x(2)
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "length")
+def _si_length(R, obj, sel):
+    R.ret_d(_si(R, obj).length)
+
+
+@_new("NSStatusItem", "setLength:")
+def _si_set_length(R, obj, sel):
+    _si(R, obj).length = R.d(0)
+
+
+@_new("NSStatusItem", "isVisible")
+def _si_visible(R, obj, sel):
+    R.ret(1 if _si(R, obj).visible else 0)
+
+
+@_new("NSStatusItem", "setVisible:")
+def _si_set_visible(R, obj, sel):
+    _si(R, obj).visible = bool(R.x(2) & 0xFF)
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "setTitle:")
+def _si_set_title(R, obj, sel):
+    _si(R, obj).title = py_str(R, R.x(2)) if R.x(2) else ""
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "title")
+def _si_title(R, obj, sel):
+    R.ret(new_string(R, status_item_title(R, obj)))
+
+
+@_new("NSStatusItem", "setImage:")
+def _si_set_image(R, obj, sel):
+    _si(R, obj).image = R.x(2)
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "image")
+def _si_image(R, obj, sel):
+    R.ret(status_item_image(R, obj))
+
+
+@_new("NSStatusItem", "setToolTip:")
+def _si_set_tooltip(R, obj, sel):
+    _si(R, obj).tooltip = py_str(R, R.x(2)) if R.x(2) else ""
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "setAction:")
+def _si_set_action(R, obj, sel):
+    _si(R, obj).action = R.sel_name(R.x(2)) if R.x(2) else None
+
+
+@_new("NSStatusItem", "setTarget:")
+def _si_set_target(R, obj, sel):
+    _si(R, obj).target = R.x(2)
+
+
+@_new("NSStatusItem", "setAutosaveName:")
+def _si_set_autosave(R, obj, sel):
+    _si(R, obj).autosave = py_str(R, R.x(2)) if R.x(2) else ""
+
+
+@_new("NSStatusItem", "autosaveName")
+def _si_autosave(R, obj, sel):
+    R.ret(new_string(R, _si(R, obj).autosave))
+
+
+@_new("NSStatusItem", "setHighlightMode:", "setBehavior:", "setEnabled:", "setDoubleAction:",
+      "sendActionOn:", "setView:", "setAlternateImage:", "setAttributedTitle:")
+def _si_noop(R, obj, sel):
+    pass
+
+
+@_new("NSStatusItem", "behavior")
+def _si_behavior(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSStatusItem", "popUpStatusItemMenu:")
+def _si_pop_up(R, obj, sel):
+    gui(R).show_status_menu(obj, R.x(2))
+
+
+# the status item's button: image, title and tooltip changes show in the notification area
+def _status_button_changed(R: Runtime, button: int) -> None:
+    item = _button_item(R, button)
+    if item:
+        _status_changed(R, item)
+
+
+@_new("NSStatusBarButton", "setImage:")
+def _sb_set_image(R, obj, sel):
+    R.state[("image", obj)] = R.x(2)
+    _status_button_changed(R, obj)
+
+
+@_new("NSStatusBarButton", "setTitle:")
+def _sb_set_title(R, obj, sel):
+    view(R, obj).text = py_str(R, R.x(2)) if R.x(2) else ""
+    _status_button_changed(R, obj)
+
+
+@_new("NSStatusBarButton", "setToolTip:")
+def _sb_set_tooltip(R, obj, sel):
+    R.state[("tooltip", obj)] = py_str(R, R.x(2)) if R.x(2) else ""
+    _status_button_changed(R, obj)
+
+
+@_new("NSStatusBarButton", "setAppearsDisabled:")
+def _sb_disabled(R, obj, sel):
+    R.state[("disabled", obj)] = bool(R.x(2) & 0xFF)
+
+
+@_new("NSStatusBarButton", "appearsDisabled")
+def _sb_appears_disabled(R, obj, sel):
+    R.ret(1 if R.state.get(("disabled", obj)) else 0)
+
+
+@_new("NSStatusBarButton", "window")
+def _sb_window(R, obj, sel):
+    R.ret(0)
+
+
+def status_item_visible(R: Runtime, item: int) -> bool:
+    return _si(R, item).visible
+
+
+def status_item_menu(R: Runtime, item: int) -> int:
+    return _si(R, item).menu
+
+
+def status_item_image(R: Runtime, item: int) -> int:
+    st = _si(R, item)
+    return (R.state.get(("image", st.button), 0) if st.button else 0) or st.image
+
+
+def status_item_title(R: Runtime, item: int) -> str:
+    st = _si(R, item)
+    return (view(R, st.button).text if st.button else "") or st.title
+
+
+def status_item_tooltip(R: Runtime, item: int) -> str:
+    st = _si(R, item)
+    from .foundation import info_plist
+
+    return (R.state.get(("tooltip", st.button), "") if st.button else "") or st.tooltip or \
+        status_item_title(R, item) or info_plist(R).get("CFBundleName", "")
+
+
+def status_item_summary(R: Runtime, item: int) -> str:
+    st = _si(R, item)
+    img = status_item_image(R, item)
+    parts = [f"title={status_item_title(R, item)!r}"]
+    if img:
+        i = _img(R, img)
+        parts.append(f"image={i.name or 'unnamed'!r} {i.size[0]:g}x{i.size[1]:g}"
+                     f"{' template' if i.template else ''}{' (pixels)' if image_rgba(R, img) else ''}")
+    if st.menu:
+        parts.append("menu=[" + ", ".join(appkit._item(R, i).title for i in appkit._menu(R, st.menu).items
+                                          if not appkit._item(R, i).separator) + "]")
+    parts.append(f"tooltip={status_item_tooltip(R, item)!r}")
+    if not st.visible:
+        parts.append("hidden")
+    return " ".join(parts)
+
+
+def status_item_icon(R: Runtime, item: int, size: int) -> bytes:
+    """size x size RGBA pixels for the notification area: the item's image (templates in white, as the
+    Windows taskbar is dark), or its title's first letters."""
+    img = status_item_image(R, item)
+    px = image_rgba(R, img) if img else None
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        Image = None
+    if Image is None:
+        return bytes([255, 255, 255, 255 if px else 0]) * (size * size)
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    if px is not None:
+        data = _tinted(px[2], (1.0, 1.0, 1.0, 1.0)) if _img(R, img).template else px[2]
+        im = Image.frombytes("RGBA", (px[0], px[1]), data)
+        im.thumbnail((size, size), Image.LANCZOS)
+        canvas.alpha_composite(im, ((size - im.width) // 2, (size - im.height) // 2))
+    else:
+        title = status_item_title(R, item) or "?"
+        d = ImageDraw.Draw(canvas)
+        from .gui.image import _font
+
+        f = _font(size * 0.8, True)
+        text = title.strip()[:2]
+        l, t, r, b = d.textbbox((0, 0), text, font=f)
+        d.text(((size - (r - l)) / 2 - l, (size - (b - t)) / 2 - t), text, fill=(255, 255, 255, 255), font=f)
+    return canvas.tobytes()
+
+
+def status_item_clicked(R: Runtime, item: int, show_menu) -> None:
+    st = _si(R, item)
+    if st.menu:
+        delegate = appkit._menu(R, st.menu).__dict__.get("delegate", 0)
+        for sel_name in ("menuNeedsUpdate:", "menuWillOpen:"):
+            if delegate and R.responds(delegate, sel_name):
+                R.send(delegate, sel_name, st.menu)
+        show_menu(item, st.menu)
+        if delegate and R.responds(delegate, "menuDidClose:"):
+            R.send(delegate, "menuDidClose:", st.menu)
+        return
+    button = st.button
+    bv = view(R, button) if button else None
+    if bv is not None and bv.action:
+        appkit.perform_action(R, bv.action, bv.target, button)
+    elif st.action:
+        appkit.perform_action(R, st.action, st.target, item)
+
+
+# ======================================================================= menus
+
+@_new("NSMenu", "insertItem:atIndex:")
+def _menu_insert(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    items.insert(min(R.x(3), len(items)), R.x(2))
+
+
+@_new("NSMenu", "insertItemWithTitle:action:keyEquivalent:atIndex:")
+def _menu_insert_titled(R, obj, sel):
+    it = R.send(R.send(R.host("NSMenuItem").addr, "alloc"), "initWithTitle:action:keyEquivalent:",
+                R.x(2), R.x(3), R.x(4))
+    items = appkit._menu(R, obj).items
+    items.insert(min(R.x(5), len(items)), it)
+    R.ret(it)
+
+
+@_new("NSMenu", "removeItem:")
+def _menu_remove(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    if R.x(2) in items:
+        items.remove(R.x(2))
+
+
+@_new("NSMenu", "removeItemAtIndex:")
+def _menu_remove_at(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    if R.x(2) < len(items):
+        del items[R.x(2)]
+
+
+@_new("NSMenu", "itemAtIndex:")
+def _menu_item_at(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    R.ret(items[R.x(2)] if R.x(2) < len(items) else 0)
+
+
+@_new("NSMenu", "numberOfItems")
+def _menu_count(R, obj, sel):
+    R.ret(len(appkit._menu(R, obj).items))
+
+
+@_new("NSMenu", "itemWithTitle:")
+def _menu_item_titled(R, obj, sel):
+    title = py_str(R, R.x(2))
+    R.ret(next((i for i in appkit._menu(R, obj).items if appkit._item(R, i).title == title), 0))
+
+
+@_new("NSMenu", "itemWithTag:")
+def _menu_item_tagged(R, obj, sel):
+    R.ret(next((i for i in appkit._menu(R, obj).items if appkit._item(R, i).tag == R.x(2)), 0))
+
+
+@_new("NSMenu", "indexOfItem:")
+def _menu_index(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    R.ret(items.index(R.x(2)) if R.x(2) in items else 0xFFFFFFFFFFFFFFFF)
+
+
+@_new("NSMenu", "indexOfItemWithTitle:", "indexOfItemWithTag:", "indexOfItemWithSubmenu:",
+      "indexOfItemWithTarget:andAction:")
+def _menu_index_with(R, obj, sel):
+    items = appkit._menu(R, obj).items
+    for i, it_obj in enumerate(items):
+        it = appkit._item(R, it_obj)
+        if ((sel == "indexOfItemWithTitle:" and it.title == py_str(R, R.x(2)))
+                or (sel == "indexOfItemWithTag:" and it.tag == R.x(2))
+                or (sel == "indexOfItemWithSubmenu:" and it.submenu == R.x(2))
+                or (sel.startswith("indexOfItemWithTarget") and it.target == R.x(2)
+                    and it.action == (R.sel_name(R.x(3)) if R.x(3) else None))):
+            return R.ret(i)
+    R.ret(0xFFFFFFFFFFFFFFFF)
+
+
+@_new("NSMenu", "setDelegate:")
+def _menu_set_delegate(R, obj, sel):
+    appkit._menu(R, obj).delegate = R.x(2)
+
+
+@_new("NSMenu", "delegate")
+def _menu_delegate(R, obj, sel):
+    R.ret(getattr(appkit._menu(R, obj), "delegate", 0))
+
+
+@_new("NSMenu", "title")
+def _menu_title(R, obj, sel):
+    R.ret(new_string(R, appkit._menu(R, obj).title))
+
+
+@_new("NSMenu", "setTitle:")
+def _menu_set_title(R, obj, sel):
+    appkit._menu(R, obj).title = py_str(R, R.x(2)) if R.x(2) else ""
+
+
+@_new("NSMenu", "setItemArray:")
+def _menu_set_items(R, obj, sel):
+    from .foundation_collections import _items
+
+    appkit._menu(R, obj).items = _items(R, R.x(2))
+
+
+@_new("NSMenu", "update", "setShowsStateColumn:", "setMinimumWidth:", "setFont:", "cancelTracking",
+      "cancelTrackingWithoutAnimation", "setAllowsContextMenuPlugIns:", "performActionForItemAtIndex:",
+      "setUserInterfaceLayoutDirection:", "setAppearance:", "itemChanged:")
+def _menu_noop2(R, obj, sel):
+    if sel == "performActionForItemAtIndex:":
+        items = appkit._menu(R, obj).items
+        if R.x(2) < len(items):
+            appkit.menu_activated(R, items[R.x(2)])
+
+
+@_new("NSMenu", "autoenablesItems")
+def _menu_autoenables(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSMenu", "supermenu")
+def _menu_supermenu(R, obj, sel):
+    R.ret(getattr(appkit._menu(R, obj), "supermenu", 0))
+
+
+@_new("NSMenu", "popUpMenuPositioningItem:atLocation:inView:")
+def _menu_pop_up(R, obj, sel):
+    gui(R).show_status_menu(0, obj)
+    R.ret(1)
+
+
+@_new("NSMenu", "highlightedItem")
+def _menu_highlighted(R, obj, sel):
+    R.ret(0)
+
+
+@_cls_new("NSMenu", "menuBarVisible")
+def _menu_bar_visible(R, cls, sel):
+    R.ret(1)
+
+
+@_new("NSMenuItem", "setState:")
+def _mi_set_state(R, obj, sel):
+    appkit._item(R, obj).state = R.x(2)
+
+
+@_new("NSMenuItem", "state")
+def _mi_state(R, obj, sel):
+    R.ret(getattr(appkit._item(R, obj), "state", 0) & 0xFFFFFFFFFFFFFFFF)
+
+
+@_new("NSMenuItem", "setEnabled:")
+def _mi_set_enabled(R, obj, sel):
+    appkit._item(R, obj).enabled = bool(R.x(2) & 0xFF)
+
+
+@_new("NSMenuItem", "isEnabled")
+def _mi_enabled(R, obj, sel):
+    R.ret(1 if appkit._item(R, obj).enabled else 0)
+
+
+@_new("NSMenuItem", "setHidden:")
+def _mi_set_hidden(R, obj, sel):
+    appkit._item(R, obj).hidden = bool(R.x(2) & 0xFF)
+
+
+@_new("NSMenuItem", "isHidden")
+def _mi_hidden(R, obj, sel):
+    R.ret(1 if getattr(appkit._item(R, obj), "hidden", False) else 0)
+
+
+@_new("NSMenuItem", "setRepresentedObject:")
+def _mi_set_represented(R, obj, sel):
+    appkit._item(R, obj).represented = R.x(2)
+
+
+@_new("NSMenuItem", "representedObject")
+def _mi_represented(R, obj, sel):
+    R.ret(getattr(appkit._item(R, obj), "represented", 0))
+
+
+@_new("NSMenuItem", "isSeparatorItem")
+def _mi_is_separator(R, obj, sel):
+    R.ret(1 if appkit._item(R, obj).separator else 0)
+
+
+@_new("NSMenuItem", "hasSubmenu")
+def _mi_has_submenu(R, obj, sel):
+    R.ret(1 if appkit._item(R, obj).submenu else 0)
+
+
+@_new("NSMenuItem", "keyEquivalent")
+def _mi_key(R, obj, sel):
+    R.ret(new_string(R, appkit._item(R, obj).key))
+
+
+@_new("NSMenuItem", "setKeyEquivalent:")
+def _mi_set_key(R, obj, sel):
+    appkit._item(R, obj).key = py_str(R, R.x(2)) if R.x(2) else ""
+
+
+@_new("NSMenuItem", "menu")
+def _mi_menu(R, obj, sel):
+    R.ret(getattr(appkit._item(R, obj), "menu", 0))
+
+
+@_new("NSMenuItem", "setImage:")
+def _mi_set_image(R, obj, sel):
+    appkit._item(R, obj).image = R.x(2)
+
+
+@_new("NSMenuItem", "image")
+def _mi_image(R, obj, sel):
+    R.ret(getattr(appkit._item(R, obj), "image", 0))
+
+
+@_new("NSMenuItem", "setToolTip:", "setKeyEquivalentModifierMask:", "setIndentationLevel:", "setAlternate:",
+      "setView:", "setAttributedTitle:", "setOnStateImage:", "setOffStateImage:", "setMixedStateImage:",
+      "setAllowsKeyEquivalentWhenHidden:")
+def _mi_noop(R, obj, sel):
+    pass
+
+
+@_new("NSMenuItem", "init")
+def _mi_init(R, obj, sel):
+    appkit._item(R, obj)
+    R.ret(obj)
+
+
+# ======================================================================= alerts
+
+def _alert(R: Runtime, obj: int) -> dict:
+    a = R.state.get(obj)
+    if not isinstance(a, dict):
+        a = R.state[obj] = {"message": "", "info": "", "buttons": []}
+    return a
+
+
+@_cls_new("NSAlert", "alertWithMessageText:defaultButton:alternateButton:otherButton:informativeTextWithFormat:")
+def _alert_legacy(R, cls, sel):
+    from .foundation import ns_format
+
+    obj = R.send(R.send(cls, "alloc"), "init")
+    a = _alert(R, obj)
+    a["message"] = py_str(R, R.x(2)) if R.x(2) else ""
+    a["buttons"] = [py_str(R, b) for b in (R.x(3), R.x(4), R.x(5)) if b] or ["OK"]
+    a["legacy"] = True
+    a["info"] = ns_format(R, py_str(R, R.x(6)), R.m.sp) if R.x(6) else ""
+    R.ret(obj)
+
+
+@_cls_new("NSAlert", "alertWithError:")
+def _alert_error(R, cls, sel):
+    obj = R.send(R.send(cls, "alloc"), "init")
+    err = R.x(2)
+    desc = R.send(err, "localizedDescription") if err else 0
+    _alert(R, obj)["message"] = py_str(R, desc) if desc else "An error occurred."
+    R.ret(obj)
+
+
+@_new("NSAlert", "messageText")
+def _alert_message_text(R, obj, sel):
+    R.ret(new_string(R, _alert(R, obj)["message"]))
+
+
+@_new("NSAlert", "informativeText")
+def _alert_info_text(R, obj, sel):
+    R.ret(new_string(R, _alert(R, obj)["info"]))
+
+
+@_new("NSAlert", "suppressionButton")
+def _alert_suppression(R, obj, sel):
+    a = _alert(R, obj)
+    if "suppression" not in a:
+        a["suppression"] = R.send(R.host("NSButton").addr, "checkboxWithTitle:target:action:",
+                                  new_string(R, "Do not show this message again"), 0, 0)
+    R.ret(a["suppression"])
+
+
+@_new("NSAlert", "buttons")
+def _alert_buttons(R, obj, sel):
+    a = _alert(R, obj)
+    objs = a.setdefault("button_objs", [])
+    while len(objs) < len(a["buttons"]):
+        objs.append(R.send(R.host("NSButton").addr, "buttonWithTitle:target:action:",
+                           new_string(R, a["buttons"][len(objs)]), 0, 0))
+    R.ret(new_array(R, objs))
+
+
+@_new("NSAlert", "window")
+def _alert_window(R, obj, sel):
+    a = _alert(R, obj)
+    if "window" not in a:
+        a["window"] = R.send(R.host("NSPanel").addr, "alloc")
+        R.send(a["window"], "init")
+    R.ret(a["window"])
+
+
+@_new("NSAlert", "setShowsHelp:", "setDelegate:", "setHelpAnchor:", "layout", "setAccessoryView:")
+def _alert_noop2(R, obj, sel):
+    pass
+
+
+@_new("NSAlert", "beginSheetModalForWindow:completionHandler:")
+def _alert_sheet(R, obj, sel):
+    a = _alert(R, obj)
+    index = gui(R).message_box(a["message"], a["info"], a["buttons"] or ["OK"])
+    if R.x(3):
+        call_block(R, R.x(3), 1000 + index)
+
+
+@_new("NSAlert", "beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:")
+def _alert_sheet_legacy(R, obj, sel):
+    a = _alert(R, obj)
+    index = gui(R).message_box(a["message"], a["info"], a["buttons"] or ["OK"])
+    if R.x(3) and R.x(4):
+        R.send(R.x(3), R.sel_name(R.x(4)), obj, 1000 + index, R.x(5))
+
+
+# ======================================================================= the application, fonts, workspace
+
+@_new("NSApplication", "isActive")
+def _app_is_active(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSApplication", "isHidden", "isRunning")
+def _app_is_hidden(R, obj, sel):
+    R.ret(1 if sel == "isRunning" and app_state(R).running else 0)
+
+
+@_new("NSApplication", "activationPolicy")
+def _app_activation_policy(R, obj, sel):
+    R.ret(R.state.get(("policy", obj), 0))
+
+
+@_new("NSApplication", "currentEvent")
+def _app_current_event(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSApplication", "applicationIconImage")
+def _app_icon_image(R, obj, sel):
+    R.ret(named_image(R, "NSApplicationIcon"))
+
+
+@_new("NSApplication", "orderFrontStandardAboutPanel:", "orderFrontStandardAboutPanelWithOptions:")
+def _app_about(R, obj, sel):
+    from .foundation import info_plist
+
+    info = info_plist(R)
+    name = info.get("CFBundleName") or info.get("CFBundleExecutable", "")
+    version = info.get("CFBundleShortVersionString", "")
+    build = info.get("CFBundleVersion", "")
+    text = f"Version {version}" + (f" ({build})" if build and build != version else "")
+    copyright_ = info.get("NSHumanReadableCopyright", "")
+    gui(R).message_box(name, (text + ("\n" + copyright_ if copyright_ else "")).strip(), ["OK"])
+
+
+@_new("NSApplication", "servicesMenu", "windowsMenu", "helpMenu")
+def _app_menus(R, obj, sel):
+    R.ret(R.state.get(("menu", sel, obj), 0))
+
+
+@_new("NSApplication", "effectiveAppearance", "appearance")
+def _app_appearance(R, obj, sel):
+    R.ret(_appearance(R, "NSAppearanceNameAqua"))
+
+
+@_new("NSApplication", "presentationOptions", "currentSystemPresentationOptions")
+def _app_presentation(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSApplication", "dockTile")
+def _app_dock_tile(R, obj, sel):
+    tile = R.data_cells.get("dock_tile")
+    if tile is None:
+        tile = R.data_cells["dock_tile"] = R.alloc(R.host("NSDockTile"))
+    R.ret(tile)
+
+
+@_new("NSApplication", "beginModalSessionForWindow:")
+def _app_modal_session(R, obj, sel):
+    R.send(R.x(2), "makeKeyAndOrderFront:", 0)
+    R.ret(1)
+
+
+@_new("NSApplication", "runModalSession:")
+def _app_run_modal_session(R, obj, sel):
+    R.ret(0xFFFFFFFFFFFFFFFD)        # NSModalResponseContinue (-1002)
+
+
+@_new("NSApplication", "endModalSession:", "abortModal", "stopModal", "stopModalWithCode:", "setWindowsNeedUpdate:",
+      "updateWindows", "registerServicesMenuSendTypes:returnTypes:", "registerUserInterfaceItemSearchHandler:",
+      "setAutomaticCustomizeTouchBarMenuItemEnabled:", "replyToApplicationShouldTerminate:",
+      "replyToOpenOrPrint:", "disableRelaunchOnLogin", "enableRelaunchOnLogin", "cancelUserAttentionRequest:",
+      "orderFrontCharacterPalette:", "orderFrontColorPanel:", "unhideWithoutActivation", "hideOtherApplications:",
+      "unhideAllApplications:", "yieldActivationToApplication:", "setDockTile:", "deactivate", "preventWindowOrdering")
+def _app_noop2(R, obj, sel):
+    pass
+
+
+@_new("NSApplication", "nextEventMatchingMask:untilDate:inMode:dequeue:")
+def _app_next_event(R, obj, sel):
+    from .foundation_time import date_value
+    import time as _time
+
+    until = date_value(R, R.x(3)) if R.x(3) else _time.time()
+    gui(R).run(until=min(until, _time.time() + 0.05))
+    R.ret(0)
+
+
+@_new("NSApplication", "postEvent:atStart:", "sendEvent:", "discardEventsMatchingMask:beforeEvent:")
+def _app_events(R, obj, sel):
+    pass
+
+
+@_new("NSApplication", "modalWindow", "attachedSheet", "mainWindow")
+def _app_no_window(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSApplication", "userInterfaceLayoutDirection")
+def _app_layout_direction(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSApplication", "isFullKeyboardAccessEnabled", "isAutomaticCustomizeTouchBarMenuItemEnabled")
+def _app_no(R, obj, sel):
+    R.ret(0)
+
+
+@_cls_new("NSFont", "smallSystemFontSize")
+def _font_small(R, cls, sel):
+    R.ret_d(11.0)
+
+
+@_cls_new("NSFont", "labelFontSize")
+def _font_label_size(R, cls, sel):
+    R.ret_d(10.0)
+
+
+@_cls_new("NSFont", "menuFontOfSize:", "menuBarFontOfSize:", "toolTipsFontOfSize:", "titleBarFontOfSize:",
+          "paletteFontOfSize:")
+def _font_ui(R, cls, sel):
+    R.ret(appkit._font(R, R.d(0) or 13.0, sel.startswith("titleBar")))
+
+
+@_new("NSFont", "fontName", "familyName", "displayName")
+def _font_name(R, obj, sel):
+    st = R.state.get(obj)
+    bold = isinstance(st, tuple) and len(st) > 1 and st[1]
+    name = {"fontName": ".AppleSystemUIFont" + ("Bold" if bold else ""), "familyName": ".AppleSystemUIFont",
+            "displayName": "System Font" + (" Bold" if bold else "")}[sel]
+    R.ret(new_string(R, name))
+
+
+def _font_size_of(R: Runtime, obj: int) -> float:
+    st = R.state.get(obj)
+    return float(st[0]) if isinstance(st, tuple) and st else 13.0
+
+
+@_new("NSFont", "ascender", "descender", "capHeight", "xHeight", "leading", "underlinePosition",
+      "underlineThickness")
+def _font_metric(R, obj, sel):
+    s = _font_size_of(R, obj)
+    R.ret_d({"ascender": 0.95, "descender": -0.24, "capHeight": 0.70, "xHeight": 0.52, "leading": 0.0,
+             "underlinePosition": -0.12, "underlineThickness": 0.05}[sel] * s)
+
+
+@_new("NSFont", "boundingRectForFont")
+def _font_bounds(R, obj, sel):
+    s = _font_size_of(R, obj)
+    R.ret_d(-0.3 * s, -0.3 * s, 1.6 * s, 1.3 * s)
+
+
+@_new("NSFont", "fontDescriptor", "screenFont", "printerFont")
+def _font_self(R, obj, sel):
+    R.ret(obj)
+
+
+@_new("NSFont", "isFixedPitch")
+def _font_fixed(R, obj, sel):
+    R.ret(0)
+
+
+def _workspace_center(R: Runtime) -> int:
+    nc = R.data_cells.get("workspace_nc")
+    if nc is None:
+        nc = R.data_cells["workspace_nc"] = R.alloc(R.host("NSNotificationCenter"))
+    return nc
+
+
+@_new("NSWorkspace", "notificationCenter")
+def _ws_center(R, obj, sel):
+    R.ret(_workspace_center(R))
+
+
+@_new("NSWorkspace", "openFile:", "openFile:withApplication:", "openURL:", "selectFile:inFileViewerRootedAtPath:",
+      "launchApplication:", "openURLs:withAppBundleIdentifier:options:additionalEventParamDescriptor:"
+      "launchIdentifiers:")
+def _ws_open(R, obj, sel):
+    from .foundation_extras import url_text
+
+    target = R.x(2)
+    if not target:
+        return R.ret(0)
+    if sel.startswith("openURLs"):
+        return R.ret(0)
+    text = url_text(R, target) if R.is_kind(target, "NSURL") else py_str(R, target)
+    if sel == "selectFile:inFileViewerRootedAtPath:" or text.startswith("/") or text.startswith("file:"):
+        if text.startswith("file://"):
+            text = text[7:]
+        text = R.m.map_path(text)
+    R.ret(1 if _host_open(text, select=sel.startswith("selectFile")) else 0)
+
+
+def _host_open(target: str, select: bool = False) -> bool:
+    """Open a URL or file with the host's own handler (Explorer, the browser) — never during tests."""
+    if os.environ.get("MACTOWIN_GUI") == "image" or os.environ.get("MACTOWIN_NO_OPEN"):
+        sys.stderr.write(f"[appkit] open {target}\n")
+        return True
+    try:
+        if os.name == "nt":
+            if select:
+                import subprocess
+
+                subprocess.Popen(["explorer", "/select,", target])
+            else:
+                os.startfile(target)  # type: ignore[attr-defined]
+            return True
+        import webbrowser
+
+        return webbrowser.open(target)
+    except OSError:
+        return False
+
+
+@_new("NSWorkspace", "openURL:configuration:completionHandler:", "openApplicationAtURL:configuration:"
+      "completionHandler:")
+def _ws_open_config(R, obj, sel):
+    from .foundation_extras import url_text
+
+    if R.x(2) and sel.startswith("openURL"):
+        _host_open(url_text(R, R.x(2)))
+    if R.x(4):
+        call_block(R, R.x(4), 0, 0)
+
+
+@_new("NSWorkspace", "activateFileViewerSelectingURLs:")
+def _ws_reveal(R, obj, sel):
+    from .foundation_collections import _items
+    from .foundation_extras import url_path
+
+    for u in _items(R, R.x(2))[:1]:
+        _host_open(R.m.map_path(url_path(R, u)), select=True)
+
+
+@_new("NSWorkspace", "URLForApplicationWithBundleIdentifier:", "fullPathForApplication:",
+      "absolutePathForAppBundleWithIdentifier:", "URLForApplicationToOpenURL:")
+def _ws_app_url(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSWorkspace", "iconForFile:", "iconForFileType:", "iconForFiles:", "iconForContentType:")
+def _ws_icon(R, obj, sel):
+    st = ImageState("NSFolder", (32.0, 32.0))
+    R.ret(_new_image(R, st))
+
+
+@_new("NSWorkspace", "frontmostApplication", "menuBarOwningApplication")
+def _ws_front(R, obj, sel):
+    R.ret(_current_app(R))
+
+
+@_new("NSWorkspace", "runningApplications")
+def _ws_running(R, obj, sel):
+    R.ret(new_array(R, [_current_app(R)]))
+
+
+@_new("NSWorkspace", "isFilePackageAtPath:")
+def _ws_is_package(R, obj, sel):
+    p = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(1 if os.path.splitext(p)[1].lower() in (".app", ".bundle", ".framework", ".plugin", ".rtfd") else 0)
+
+
+@_new("NSWorkspace", "setIcon:forFile:options:", "recycleURLs:completionHandler:",
+      "accessibilityDisplayShouldReduceMotion", "accessibilityDisplayShouldIncreaseContrast",
+      "accessibilityDisplayShouldReduceTransparency", "accessibilityDisplayShouldDifferentiateWithoutColor",
+      "isSwitchControlEnabled", "isVoiceOverEnabled", "noteFileSystemChanged:", "showSearchResultsForQueryString:")
+def _ws_misc(R, obj, sel):
+    if sel == "recycleURLs:completionHandler:" and R.x(3):
+        call_block(R, R.x(3), 0, 0)
+    R.ret(0)
+
+
+@_new("NSWorkspace", "typeOfFile:error:")
+def _ws_type(R, obj, sel):
+    p = py_str(R, R.x(2)) if R.x(2) else ""
+    ext = os.path.splitext(p)[1].lstrip(".").lower()
+    uti = {"txt": "public.plain-text", "png": "public.png", "jpg": "public.jpeg", "jpeg": "public.jpeg",
+           "pdf": "com.adobe.pdf", "html": "public.html", "app": "com.apple.application-bundle",
+           "torrent": "org.bittorrent.torrent"}.get(ext, "public.data" if ext else "public.folder")
+    R.ret(new_string(R, uti))
+
+
+def _current_app(R: Runtime) -> int:
+    app = R.data_cells.get("current_running_app")
+    if app is None:
+        app = R.send(R.host("NSRunningApplication").addr, "currentApplication")
+        R.data_cells["current_running_app"] = app
+    return app
+
+
+@_cls_new("NSRunningApplication", "runningApplicationsWithBundleIdentifier:")
+def _ra_with_id(R, cls, sel):
+    from .foundation import info_plist
+
+    want = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(new_array(R, [_current_app(R)] if want and want == info_plist(R).get("CFBundleIdentifier") else []))
+
+
+@_cls_new("NSRunningApplication", "runningApplicationWithProcessIdentifier:")
+def _ra_with_pid(R, cls, sel):
+    R.ret(_current_app(R) if R.x(2) & 0xFFFFFFFF == os.getpid() else 0)
+
+
+@_cls_new("NSRunningApplication", "terminateAutomaticallyTerminableApplications")
+def _ra_terminate_all(R, cls, sel):
+    pass
+
+
+@_new("NSRunningApplication", "bundleIdentifier", "localizedName")
+def _ra_info(R, obj, sel):
+    from .foundation import info_plist
+
+    info = info_plist(R)
+    v = info.get("CFBundleIdentifier") if sel == "bundleIdentifier" else (
+        info.get("CFBundleDisplayName") or info.get("CFBundleName") or info.get("CFBundleExecutable"))
+    R.ret(new_string(R, v) if v else 0)
+
+
+@_new("NSRunningApplication", "processIdentifier")
+def _ra_pid(R, obj, sel):
+    R.ret(os.getpid())
+
+
+@_new("NSRunningApplication", "bundleURL", "executableURL")
+def _ra_urls(R, obj, sel):
+    bundle = R.send(R.host("NSBundle").addr, "mainBundle")
+    R.ret(R.send(bundle, "bundleURL" if sel == "bundleURL" else "executableURL"))
+
+
+@_new("NSRunningApplication", "icon")
+def _ra_icon(R, obj, sel):
+    R.ret(named_image(R, "NSApplicationIcon"))
+
+
+@_new("NSRunningApplication", "isActive", "isFinishedLaunching", "ownsMenuBar")
+def _ra_yes(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSRunningApplication", "isHidden", "isTerminated", "activationPolicy", "executableArchitecture")
+def _ra_no(R, obj, sel):
+    R.ret(0x0100000C if sel == "executableArchitecture" else 0)
+
+
+@_new("NSRunningApplication", "terminate", "forceTerminate", "hide", "unhide")
+def _ra_act(R, obj, sel):
+    if sel in ("terminate", "forceTerminate") and obj == _current_app(R):
+        appkit.terminate(R)
+    R.ret(1)
+
+
+@_new("NSRunningApplication", "launchDate")
+def _ra_launch(R, obj, sel):
+    from .foundation_time import new_date
+    import time as _time
+
+    started = R.data_cells.setdefault("launch_time", _time.time())
+    R.ret(new_date(R, started))
+
+
+# ======================================================================= controllers, documents, misc classes
+
+@_cls_new("NSUserDefaultsController", "sharedUserDefaultsController")
+def _udc_shared(R, cls, sel):
+    c = R.data_cells.get("udc")
+    if c is None:
+        c = R.data_cells["udc"] = R.alloc(R.by_addr[cls])
+    R.ret(c)
+
+
+@_new("NSUserDefaultsController", "defaults")
+def _udc_defaults(R, obj, sel):
+    R.ret(R.send(R.host("NSUserDefaults").addr, "standardUserDefaults"))
+
+
+@_new("NSUserDefaultsController", "values")
+def _udc_values(R, obj, sel):
+    R.ret(R.send(R.host("NSUserDefaults").addr, "standardUserDefaults"))   # valueForKey: reads defaults
+
+
+@_new("NSUserDefaultsController", "setAppliesImmediately:", "setInitialValues:", "save:", "revert:",
+      "revertToInitialValues:")
+def _udc_noop(R, obj, sel):
+    pass
+
+
+@_new("NSUserDefaultsController", "appliesImmediately", "hasUnappliedChanges")
+def _udc_applies(R, obj, sel):
+    R.ret(1 if sel == "appliesImmediately" else 0)
+
+
+@_new("NSUserDefaults", "valueForKey:")
+def _ud_value_for_key(R, obj, sel):
+    R.ret(R.send(obj, "objectForKey:", R.x(2)))
+
+
+@_new("NSUserDefaults", "setValue:forKey:")
+def _ud_set_value(R, obj, sel):
+    if R.x(2):
+        R.send(obj, "setObject:forKey:", R.x(2), R.x(3))
+    else:
+        R.send(obj, "removeObjectForKey:", R.x(3))
+
+
+@_new("NSUserDefaults", "valueForKeyPath:")
+def _ud_value_for_key_path(R, obj, sel):
+    path = py_str(R, R.x(2))
+    if path.startswith("values."):
+        path = path[len("values."):]
+    first, _, rest = path.partition(".")
+    v = R.send(obj, "objectForKey:", new_string(R, first))
+    R.ret(R.send(v, "valueForKeyPath:", new_string(R, rest)) if rest and v else v)
+
+
+@_cls_new("NSDocumentController", "sharedDocumentController")
+def _dc_shared(R, cls, sel):
+    c = R.data_cells.get("document_controller")
+    if c is None:
+        c = R.data_cells["document_controller"] = R.alloc(R.by_addr[cls])
+        R.send(c, "init")
+    R.ret(c)
+
+
+@_new("NSDocumentController", "init")
+def _dc_init(R, obj, sel):
+    R.data_cells.setdefault("document_controller", obj)
+    R.ret(obj)
+
+
+@_new("NSDocumentController", "documents", "recentDocumentURLs")
+def _dc_documents(R, obj, sel):
+    R.ret(new_array(R, list(R.data_cells.get("recent_documents", [])) if sel == "recentDocumentURLs" else []))
+
+
+@_new("NSDocumentController", "currentDocument")
+def _dc_current(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSDocumentController", "noteNewRecentDocumentURL:", "noteNewRecentDocument:")
+def _dc_note(R, obj, sel):
+    lst = R.data_cells.setdefault("recent_documents", [])
+    if R.x(2) and R.x(2) not in lst:
+        lst.insert(0, R.x(2))
+
+
+@_new("NSDocumentController", "clearRecentDocuments:")
+def _dc_clear(R, obj, sel):
+    R.data_cells["recent_documents"] = []
+
+
+@_new("NSDocumentController", "maximumRecentDocumentCount")
+def _dc_max(R, obj, sel):
+    R.ret(10)
+
+
+@_new("NSDocumentController", "setAutosavingDelay:", "addDocument:", "removeDocument:")
+def _dc_noop(R, obj, sel):
+    pass
+
+
+@_new("NSDocumentController", "autosavingDelay")
+def _dc_autosave(R, obj, sel):
+    R.ret_d(0.0)
+
+
+@_cls_new("NSSound", "soundNamed:")
+def _sound_named(R, cls, sel):
+    snd = R.alloc(R.by_addr[cls])
+    R.state[snd] = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(snd)
+
+
+@_new("NSSound", "initWithContentsOfFile:byReference:", "initWithContentsOfURL:byReference:", "initWithData:")
+def _sound_init(R, obj, sel):
+    R.state[obj] = "file"
+    R.ret(obj)
+
+
+@_new("NSSound", "play")
+def _sound_play(R, obj, sel):
+    if os.name == "nt" and os.environ.get("MACTOWIN_GUI") != "image":
+        try:
+            import winsound
+
+            winsound.MessageBeep()
+        except (ImportError, RuntimeError):
+            pass
+    R.ret(1)
+
+
+@_new("NSSound", "stop", "pause", "resume", "setVolume:", "setLoops:", "setDelegate:", "setName:")
+def _sound_noop(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSSound", "isPlaying")
+def _sound_playing(R, obj, sel):
+    R.ret(0)
+
+
+@libc("NSBeep")
+def _ns_beep(L):
+    L.ret(0)
+
+
+@_cls_new("NSCursor", "arrowCursor", "IBeamCursor", "pointingHandCursor", "closedHandCursor", "openHandCursor",
+          "resizeLeftRightCursor", "resizeUpDownCursor", "crosshairCursor", "operationNotAllowedCursor",
+          "dragCopyCursor", "currentCursor", "currentSystemCursor", "contextualMenuCursor", "disappearingItemCursor",
+          "resizeLeftCursor", "resizeRightCursor", "resizeUpCursor", "resizeDownCursor", "dragLinkCursor",
+          "IBeamCursorForVerticalLayout")
+def _cursor(R, cls, sel):
+    cache = R.data_cells.setdefault("cursors", {})
+    if sel not in cache:
+        cache[sel] = R.alloc(R.by_addr[cls])
+    R.ret(cache[sel])
+
+
+@_cls_new("NSCursor", "hide", "unhide", "setHiddenUntilMouseMoves:", "pop")
+def _cursor_class_noop(R, cls, sel):
+    pass
+
+
+@_new("NSCursor", "set", "push", "pop", "setOnMouseEntered:", "setOnMouseExited:", "mouseEntered:", "mouseExited:")
+def _cursor_noop(R, obj, sel):
+    pass
+
+
+@_new("NSCursor", "initWithImage:hotSpot:")
+def _cursor_init(R, obj, sel):
+    R.ret(obj)
+
+
+def _appearance(R: Runtime, name: str) -> int:
+    cache = R.data_cells.setdefault("appearances", {})
+    if name not in cache:
+        obj = R.alloc(R.host("NSAppearance"))
+        R.state[obj] = name
+        cache[name] = obj
+    return cache[name]
+
+
+@_cls_new("NSAppearance", "appearanceNamed:")
+def _appearance_named(R, cls, sel):
+    R.ret(_appearance(R, py_str(R, R.x(2)) if R.x(2) else "NSAppearanceNameAqua"))
+
+
+@_cls_new("NSAppearance", "currentAppearance", "currentDrawingAppearance")
+def _appearance_current(R, cls, sel):
+    R.ret(_appearance(R, "NSAppearanceNameAqua"))
+
+
+@_cls_new("NSAppearance", "setCurrentAppearance:")
+def _appearance_set_current(R, cls, sel):
+    pass
+
+
+@_new("NSAppearance", "name")
+def _appearance_name(R, obj, sel):
+    R.ret(new_string(R, R.state.get(obj, "NSAppearanceNameAqua")))
+
+
+@_new("NSAppearance", "bestMatchFromAppearancesWithNames:")
+def _appearance_best(R, obj, sel):
+    from .foundation_collections import _items
+
+    names = _items(R, R.x(2))
+    mine = R.state.get(obj, "NSAppearanceNameAqua")
+    R.ret(next((n for n in names if py_str(R, n) == mine), names[0] if names else 0))
+
+
+@_new("NSAppearance", "performAsCurrentDrawingAppearance:")
+def _appearance_perform(R, obj, sel):
+    call_block(R, R.x(2))
+
+
+@_new("NSAppearance", "allowsVibrancy")
+def _appearance_vibrancy(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSView", "effectiveAppearance", "appearance")
+@_new("NSWindow", "effectiveAppearance", "appearance")
+def _view_appearance(R, obj, sel):
+    R.ret(_appearance(R, "NSAppearanceNameAqua"))
+
+
+@_cls_new("NSHelpManager", "sharedHelpManager")
+def _help_manager(R, cls, sel):
+    R.ret(R.data_cells.get("help") or R.data_cells.setdefault("help", R.alloc(R.by_addr[cls])))
+
+
+@_new("NSHelpManager", "registerBooksInBundle:", "openHelpAnchor:inBook:", "setContextHelp:forObject:")
+def _help_noop(R, obj, sel):
+    R.ret(1)
+
+
+@_cls_new("NSAnimationContext", "runAnimationGroup:completionHandler:", "runAnimationGroup:")
+def _anim_group(R, cls, sel):
+    ctx = R.data_cells.get("anim_ctx") or R.data_cells.setdefault("anim_ctx", R.alloc(R.by_addr[cls]))
+    call_block(R, R.x(2), ctx)
+    if sel.endswith("completionHandler:") and R.x(3):
+        call_block(R, R.x(3))
+
+
+@_cls_new("NSAnimationContext", "currentContext")
+def _anim_current(R, cls, sel):
+    R.ret(R.data_cells.get("anim_ctx") or R.data_cells.setdefault("anim_ctx", R.alloc(R.by_addr[cls])))
+
+
+@_cls_new("NSAnimationContext", "beginGrouping", "endGrouping")
+def _anim_grouping(R, cls, sel):
+    pass
+
+
+@_new("NSTrackingArea", "initWithRect:options:owner:userInfo:")
+def _tracking_init(R, obj, sel):
+    R.state[obj] = (R.d(0), R.d(1), R.d(2), R.d(3), R.x(2), R.x(3))
+    R.ret(obj)
+
+
+@_new("NSView", "addTrackingArea:", "removeTrackingArea:", "updateTrackingAreas", "addCursorRect:cursor:",
+      "discardCursorRects", "resetCursorRects", "setWantsLayer:", "setLayerContentsRedrawPolicy:",
+      "setCanDrawSubviewsIntoLayer:", "setAppearance:", "registerForDraggedTypes:", "unregisterDraggedTypes",
+      "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
+      "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
+      "setAlphaValue:", "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
+      "setUserInterfaceLayoutDirection:", "setClipsToBounds:", "setLayer:", "setMenu:", "scrollRectToVisible:",
+      "setBoundsOrigin:", "setBoundsSize:", "setFrameRotation:", "setBoundsRotation:")
+def _view_noop2(R, obj, sel):
+    if sel == "setToolTip:":
+        R.state[("tooltip", obj)] = py_str(R, R.x(2)) if R.x(2) else ""
+    elif sel == "setMenu:":
+        R.state[("menu", obj)] = R.x(2)
+    R.ret(0)
+
+
+@_new("NSView", "trackingAreas")
+def _view_tracking(R, obj, sel):
+    R.ret(new_array(R, []))
+
+
+@_new("NSView", "menu")
+def _view_menu(R, obj, sel):
+    R.ret(R.state.get(("menu", obj), 0))
+
+
+@_new("NSView", "toolTip")
+def _view_tooltip(R, obj, sel):
+    t = R.state.get(("tooltip", obj))
+    R.ret(new_string(R, t) if t else 0)
+
+
+@_new("NSView", "wantsLayer", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsLayout", "needsDisplay")
+def _view_no(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSView", "alphaValue")
+def _view_alpha(R, obj, sel):
+    R.ret_d(1.0)
+
+
+@_new("NSView", "layer")
+def _view_layer(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSView", "userInterfaceLayoutDirection", "focusRingType")
+def _view_zero(R, obj, sel):
+    R.ret(0)
+
+
+# ---------------------------------------------------------------- event monitors
+
+@_cls_new("NSEvent", "addLocalMonitorForEventsMatchingMask:handler:",
+          "addGlobalMonitorForEventsMatchingMask:handler:")
+def _event_monitor(R, cls, sel):
+    mon = R.alloc(R.host("NSObject"))
+    R.data_cells.setdefault("event_monitors", {})[mon] = (R.x(2), R.x(3), "Global" in sel)
+    R.ret(mon)
+
+
+@_cls_new("NSEvent", "removeMonitor:")
+def _event_remove_monitor(R, cls, sel):
+    R.data_cells.setdefault("event_monitors", {}).pop(R.x(2), None)
+
+
+@_cls_new("NSEvent", "mouseLocation")
+def _event_mouse(R, cls, sel):
+    R.ret_d(0.0, 0.0)
+
+
+@_cls_new("NSEvent", "doubleClickInterval", "keyRepeatDelay", "keyRepeatInterval")
+def _event_intervals(R, cls, sel):
+    R.ret_d({"doubleClickInterval": 0.5, "keyRepeatDelay": 0.5, "keyRepeatInterval": 0.083}[sel])
+
+
+@_cls_new("NSEvent", "pressedMouseButtons")
+def _event_buttons(R, cls, sel):
+    R.ret(0)
+
+
+@_cls_new("NSEvent", "isSwipeTrackingFromScrollEventsEnabled", "isMouseCoalescingEnabled")
+def _event_flags(R, cls, sel):
+    R.ret(0)
+
+
+@_cls_new("NSEvent", "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:"
+          "data2:", "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:"
+          "charactersIgnoringModifiers:isARepeat:keyCode:", "mouseEventWithType:location:modifierFlags:timestamp:"
+          "windowNumber:context:eventNumber:clickCount:pressure:")
+def _event_make(R, cls, sel):
+    ev = R.alloc(R.by_addr[cls])
+    R.state[ev] = {"type": R.x(2)}
+    R.ret(ev)
+
+
+# ---------------------------------------------------------------- pasteboard (in this process; the Windows
+# clipboard for plain text)
+
+def _board(R: Runtime, obj: int) -> dict:
+    b = R.state.get(obj)
+    if not isinstance(b, dict):
+        b = R.state[obj] = {"items": {}, "count": 0}
+    return b
+
+
+@_cls_new("NSPasteboard", "generalPasteboard", "pasteboardWithName:", "pasteboardWithUniqueName")
+def _pb_general(R, cls, sel):
+    key = py_str(R, R.x(2)) if sel == "pasteboardWithName:" and R.x(2) else sel
+    boards = R.data_cells.setdefault("pasteboards", {})
+    if key not in boards or sel == "pasteboardWithUniqueName":
+        boards[key] = R.alloc(R.by_addr[cls])
+        _board(R, boards[key])
+    R.ret(boards[key])
+
+
+@_new("NSPasteboard", "clearContents", "declareTypes:owner:")
+def _pb_clear(R, obj, sel):
+    b = _board(R, obj)
+    b["items"] = {}
+    b["count"] += 1
+    R.ret(b["count"])
+
+
+@_new("NSPasteboard", "setString:forType:", "setData:forType:", "setPropertyList:forType:")
+def _pb_set(R, obj, sel):
+    b = _board(R, obj)
+    t = py_str(R, R.x(3)) if R.x(3) else "public.utf8-plain-text"
+    b["items"][t] = R.x(2)
+    if sel == "setString:forType:" and t in ("public.utf8-plain-text", "NSStringPboardType"):
+        _host_clipboard_set(py_str(R, R.x(2)) if R.x(2) else "")
+    R.ret(1)
+
+
+@_new("NSPasteboard", "stringForType:", "dataForType:", "propertyListForType:")
+def _pb_get(R, obj, sel):
+    b = _board(R, obj)
+    t = py_str(R, R.x(2)) if R.x(2) else "public.utf8-plain-text"
+    v = b["items"].get(t, 0)
+    if not v and sel == "stringForType:" and t in ("public.utf8-plain-text", "NSStringPboardType"):
+        text = _host_clipboard_get()
+        v = new_string(R, text) if text is not None else 0
+    R.ret(v)
+
+
+@_new("NSPasteboard", "writeObjects:")
+def _pb_write(R, obj, sel):
+    from .foundation_collections import _items
+
+    b = _board(R, obj)
+    for o in _items(R, R.x(2)):
+        if R.is_kind(o, "NSString"):
+            b["items"]["public.utf8-plain-text"] = o
+            _host_clipboard_set(py_str(R, o))
+        elif R.is_kind(o, "NSURL"):
+            b["items"]["public.url"] = o
+    R.ret(1)
+
+
+@_new("NSPasteboard", "readObjectsForClasses:options:")
+def _pb_read(R, obj, sel):
+    b = _board(R, obj)
+    v = b["items"].get("public.utf8-plain-text") or b["items"].get("public.url")
+    R.ret(new_array(R, [v] if v else []))
+
+
+@_new("NSPasteboard", "types")
+def _pb_types(R, obj, sel):
+    R.ret(new_array(R, [new_string(R, t) for t in _board(R, obj)["items"]]))
+
+
+@_new("NSPasteboard", "availableTypeFromArray:")
+def _pb_available(R, obj, sel):
+    from .foundation_collections import _items
+
+    have = _board(R, obj)["items"]
+    R.ret(next((t for t in _items(R, R.x(2)) if py_str(R, t) in have), 0))
+
+
+@_new("NSPasteboard", "canReadObjectForClasses:options:")
+def _pb_can_read(R, obj, sel):
+    R.ret(1 if _board(R, obj)["items"] else 0)
+
+
+@_new("NSPasteboard", "changeCount")
+def _pb_change_count(R, obj, sel):
+    R.ret(_board(R, obj)["count"])
+
+
+@_new("NSPasteboard", "name")
+def _pb_name(R, obj, sel):
+    R.ret(new_string(R, "Apple CFPasteboard general"))
+
+
+def _host_clipboard_set(text: str) -> None:
+    if os.name != "nt" or os.environ.get("MACTOWIN_GUI") == "image":
+        return
+    try:
+        import ctypes
+
+        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        k32.GlobalAlloc.restype = ctypes.c_void_p
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        data = (text + "\0").encode("utf-16-le")
+        if not u32.OpenClipboard(None):
+            return
+        try:
+            u32.EmptyClipboard()
+            h = k32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
+            p = k32.GlobalLock(h)
+            ctypes.memmove(p, data, len(data))
+            k32.GlobalUnlock(h)
+            u32.SetClipboardData(13, h)                     # CF_UNICODETEXT
+        finally:
+            u32.CloseClipboard()
+    except (OSError, AttributeError):
+        pass
+
+
+def _host_clipboard_get() -> Optional[str]:
+    if os.name != "nt" or os.environ.get("MACTOWIN_GUI") == "image":
+        return None
+    try:
+        import ctypes
+
+        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+        u32.GetClipboardData.restype = ctypes.c_void_p
+        k32.GlobalLock.restype = ctypes.c_void_p
+        k32.GlobalLock.argtypes = [ctypes.c_void_p]
+        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        if not u32.OpenClipboard(None):
+            return None
+        try:
+            h = u32.GetClipboardData(13)
+            if not h:
+                return None
+            p = k32.GlobalLock(h)
+            text = ctypes.wstring_at(p)
+            k32.GlobalUnlock(h)
+            return text
+        finally:
+            u32.CloseClipboard()
+    except (OSError, AttributeError):
+        return None
+
+
+# ---------------------------------------------------------------- notifications (shown in the log)
+
+@_cls_new("UNUserNotificationCenter", "currentNotificationCenter")
+def _un_center(R, cls, sel):
+    R.ret(R.data_cells.get("un_center") or R.data_cells.setdefault("un_center", R.alloc(R.by_addr[cls])))
+
+
+@_new("UNUserNotificationCenter", "requestAuthorizationWithOptions:completionHandler:")
+def _un_request(R, obj, sel):
+    if R.x(3):
+        call_block(R, R.x(3), 1, 0)
+
+
+@_new("UNUserNotificationCenter", "getNotificationSettingsWithCompletionHandler:",
+      "getDeliveredNotificationsWithCompletionHandler:", "getPendingNotificationRequestsWithCompletionHandler:")
+def _un_get(R, obj, sel):
+    if R.x(2):
+        call_block(R, R.x(2), new_array(R, []) if "Delivered" in sel or "Pending" in sel else 0)
+
+
+@_new("UNUserNotificationCenter", "addNotificationRequest:withCompletionHandler:")
+def _un_add(R, obj, sel):
+    sys.stderr.write("[notification] delivered\n")
+    if R.x(3):
+        call_block(R, R.x(3), 0)
+
+
+@_new("UNUserNotificationCenter", "setDelegate:", "setNotificationCategories:", "removeAllDeliveredNotifications",
+      "removeAllPendingNotificationRequests", "removeDeliveredNotificationsWithIdentifiers:",
+      "removePendingNotificationRequestsWithIdentifiers:")
+def _un_noop(R, obj, sel):
+    pass
+
+
+@_cls_new("UNNotificationAction", "actionWithIdentifier:title:options:")
+@_cls_new("UNNotificationCategory", "categoryWithIdentifier:actions:intentIdentifiers:options:")
+@_cls_new("UNNotificationRequest", "requestWithIdentifier:content:trigger:")
+def _un_make(R, cls, sel):
+    R.ret(R.alloc(R.by_addr[cls]))
+
+
+@_cls_new("NSUserNotificationCenter", "defaultUserNotificationCenter")
+def _nsun_center(R, cls, sel):
+    R.ret(R.data_cells.get("nsun_center") or R.data_cells.setdefault("nsun_center", R.alloc(R.by_addr[cls])))
+
+
+@_new("NSUserNotificationCenter", "deliverNotification:", "scheduleNotification:", "removeAllDeliveredNotifications",
+      "setDelegate:", "removeDeliveredNotification:")
+def _nsun_noop(R, obj, sel):
+    if sel == "deliverNotification:":
+        sys.stderr.write("[notification] delivered\n")
+
+
+@_new("NSUserNotificationCenter", "deliveredNotifications", "scheduledNotifications")
+def _nsun_list(R, obj, sel):
+    R.ret(new_array(R, []))
+
+
+# ======================================================================= Carbon events, hot keys, disks
+
+@libc("GetApplicationEventTarget", "GetEventDispatcherTarget", "GetEventMonitorTarget", "GetUserFocusEventTarget")
+def _event_target(L):
+    L.ret(0x1000)
+
+
+@libc("InstallEventHandler")
+def _install_event_handler(L):
+    if L.arg(5):
+        L.m.put_u64(L.arg(5), 0x2000)
+    L.ret(0)
+
+
+@libc("RegisterEventHotKey")
+def _register_hot_key(L):
+    if L.arg(5):
+        L.m.put_u64(L.arg(5), 0x3000 + (L.arg(0) & 0xFFFF))
+    sys.stderr.write(f"[appkit] global hot key {L.arg(0)} (modifiers {L.arg(1):#x}) not registered on this host\n") \
+        if os.environ.get("MACTOWIN_TRACE") else None
+    L.ret(0)
+
+
+@libc("UnregisterEventHotKey", "RemoveEventHandler", "GetEventParameter", "CallNextEventHandler",
+      "SendEventToEventTarget", "ReleaseEvent")
+def _carbon_noop(L):
+    L.ret(0)
+
+
+@libc("GetEventClass", "GetEventKind")
+def _event_kind(L):
+    L.ret(0)
+
+
+@libc("GetCurrentEventKeyModifiers", "GetCurrentKeyModifiers")
+def _key_modifiers(L):
+    L.ret(0)
+
+
+@libc("DASessionCreate", "DAApprovalSessionCreate")
+def _da_session(L):
+    R = L.m.objc
+    L.ret(R.alloc(R.host("NSObject")))
+
+
+@libc("DARegisterDiskAppearedCallback", "DARegisterDiskDisappearedCallback", "DARegisterDiskDescriptionChangedCallback",
+      "DARegisterDiskMountApprovalCallback", "DARegisterDiskUnmountApprovalCallback", "DASessionScheduleWithRunLoop",
+      "DASessionUnscheduleFromRunLoop", "DASessionSetDispatchQueue", "DAUnregisterCallback",
+      "DAUnregisterApprovalCallback")
+def _da_noop(L):
+    L.ret(0)
+
+
+@libc("DADiskCreateFromBSDName", "DADiskCreateFromVolumePath", "DADiskCopyDescription", "DADiskGetBSDName",
+      "DADiskCopyWholeDisk")
+def _da_disk(L):
+    L.ret(0)
+
+
+@libc("DADiskUnmount", "DADiskMount", "DADiskEject", "DADiskRename", "DADiskClaim", "DADiskUnclaim")
+def _da_op(L):
+    L.ret(0)
+
+
+__all__ = ["named_image", "image_rgba", "draw_image", "draw_image_view", "status_item_clicked",
+           "status_item_icon", "status_item_menu", "status_item_summary", "status_item_tooltip",
+           "status_item_visible", "bag_value"]

@@ -18,6 +18,7 @@ the method's code with every register untouched.
 from __future__ import annotations
 
 import os
+import re
 import struct
 import sys
 from typing import Callable, Dict, List, Optional, Tuple
@@ -129,6 +130,20 @@ class ObjectState(dict):
         dict.__setitem__(self, key, default)
         return default
 
+
+# fn(R, obj, cls, sel) -> True when it answered a message no class implements (registers hold the call)
+_FALLBACKS: List[Callable] = []
+
+
+def message_fallback(fn):
+    _FALLBACKS.append(fn)
+    return fn
+
+
+_STRING_CONSTANT = re.compile(
+    r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|CA|AV|MTL|UT|WK|UN)[A-Za-z0-9_]*"
+    r"(Key|Name|Names|Notification|Type|Identifier|Attribute|Mode|Domain|Option|Exception|Value|Role|"
+    r"Subrole|Action|Orientation|Format|Style|Scheme|Label|Kind|Level|Binding|Event|Appearance)$")
 
 # MACTOWIN_TRACE_MSG=NSUserDefaults,stringForKey: logs matching messages (class name or selector)
 _MSG_TRACE = [t for t in os.environ.get("MACTOWIN_TRACE_MSG", "").split(",") if t]
@@ -272,6 +287,16 @@ class Runtime:
         if provider is not None:
             if sym not in self.data_cells:
                 self.data_cells[sym] = provider(self)
+            return self.data_cells[sym]
+        if _STRING_CONSTANT.match(sym):
+            # an extern NSString *const of a framework (a notification name, a dictionary key...):
+            # most of Apple's have their own name as their value
+            if sym not in self.data_cells:
+                from .foundation import new_string
+
+                cell = self.m.alloc_data(8)
+                self.m.put_u64(cell, new_string(self, sym[1:]))
+                self.data_cells[sym] = cell
             return self.data_cells[sym]
         return None
 
@@ -436,7 +461,10 @@ class Runtime:
         if c is None:
             if self._looks_like_class(isa):
                 return self.realize(isa)
-            raise ObjCError(f"message sent to {obj:#x}, which is not an Objective-C object")
+            where = self.m.describe(obj) if hasattr(self.m, "describe") else "?"
+            hint = f" (it is {where}: an imported symbol mactowin does not provide as data)" \
+                if where.startswith("stub ") else ""
+            raise ObjCError(f"message sent to {obj:#x}, which is not an Objective-C object{hint}")
         return c
 
     def lookup(self, c: ObjCClass, sel: str) -> Optional[Tuple[str, object]]:
@@ -518,6 +546,9 @@ class Runtime:
             if other and other != obj:
                 self.m.set_x(0, other)
                 return self.dispatch(other, sel)
+            for fallback in _FALLBACKS:
+                if fallback(self, obj, c, sel):
+                    return
             self.unrecognized(obj, c, sel)
             self.ret(0)                      # (MACTOWIN_LENIENT only: otherwise it raised)
             self.ret_d(0.0, 0.0, 0.0, 0.0)
@@ -563,6 +594,23 @@ class Runtime:
             self._initialize_in_stub(k)
         found = self.lookup(c, sel)
         if found is None:
+            for fallback in _FALLBACKS:
+                m = self.m
+                saved = [m.x(i) for i in range(8)], [m.d(i) for i in range(8)]
+                m.set_x(0, obj)
+                m.set_x(1, self.sel(sel))
+                for i, a in enumerate(args):
+                    m.set_x(2 + i, a)
+                for i, f in enumerate(fargs):
+                    m.set_d(i, f)
+                try:
+                    if fallback(self, obj, c, sel):
+                        return m.d(0) if float_result else m.x(0)
+                finally:
+                    for i, v in enumerate(saved[0]):
+                        m.set_x(i, v)
+                    for i, v in enumerate(saved[1]):
+                        m.set_d(i, v)
             self.unrecognized(obj, c, sel)
             return 0.0 if float_result else 0          # (MACTOWIN_LENIENT only)
         kind, target = found

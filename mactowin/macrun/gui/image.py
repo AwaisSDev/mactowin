@@ -81,6 +81,21 @@ class PilPainter:
     def text(self, x, y, s, size, bold, color):
         self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size * 1.1, bold))
 
+    def image(self, r, width, height, rgba, alpha=1.0):
+        """Draw RGBA pixels (straight alpha, top row first) scaled into rect r."""
+        from PIL import Image
+
+        x, y, w, h = r
+        if w < 1 or h < 1 or not width or not height:
+            return
+        src = Image.frombytes("RGBA", (width, height), bytes(rgba))
+        src = src.resize((max(1, int(round(w))), max(1, int(round(h)))), Image.LANCZOS)
+        if alpha < 1.0:
+            src.putalpha(src.getchannel("A").point(lambda a: int(a * alpha)))
+        target = getattr(self.d, "_image", None)
+        if target is not None:
+            target.alpha_composite(src.convert("RGBA"), (int(round(self.ox + x)), int(round(self.oy + y))))
+
 
 class ImageBackend(Backend):
     def __init__(self, R):
@@ -209,6 +224,10 @@ class ImageBackend(Backend):
             d.text((x + 8, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
             d.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
                       fill=(90, 90, 90, 255))
+        elif v.kind == "image":
+            from .. import appkit_extras
+
+            appkit_extras.draw_image_view(R, v, PilPainter(d, x, y))
         elif v.kind == "slider":
             d.line([(x, y + h / 2), (x + w, y + h / 2)], fill=(170, 170, 170, 255), width=4)
             lo, hi = v.range

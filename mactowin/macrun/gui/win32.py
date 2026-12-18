@@ -116,6 +116,18 @@ _sig(gdi32.BitBlt, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctyp
 _sig(gdi32.DeleteDC, W.BOOL, W.HDC)
 _sig(gdi32.GetDIBits, ctypes.c_int, W.HDC, W.HBITMAP, W.UINT, W.UINT, W.LPVOID, ctypes.c_void_p, W.UINT)
 _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
+_sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
+     W.DWORD)
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte), ("SourceConstantAlpha", ctypes.c_ubyte),
+                ("AlphaFormat", ctypes.c_ubyte)]
+
+
+msimg32 = ctypes.WinDLL("msimg32")
+_sig(msimg32.AlphaBlend, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC, ctypes.c_int,
+     ctypes.c_int, ctypes.c_int, ctypes.c_int, BLENDFUNCTION)
 
 WM_DESTROY, WM_SIZE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND = 0x2, 0x5, 0xF, 0x10, 0x14
 WM_COMMAND, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x113, 0x201, 0x202, 0x200
@@ -207,6 +219,30 @@ class GdiPainter:
         gdi32.SetTextColor(self.hdc, _rgb(color))
         gdi32.TextOutW(self.hdc, int(x), int(y), s, len(s))
 
+    def image(self, r, width, height, rgba, alpha=1.0):
+        """Draw RGBA pixels (straight alpha, top row first) scaled into rect r, blended (AlphaBlend)."""
+        x, y, w, h = self._box(r)
+        if w <= x or h <= y or not width or not height:
+            return
+        premult = bytearray(width * height * 4)
+        for i in range(0, len(premult), 4):
+            rr, gg, bb, aa = rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]
+            premult[i], premult[i + 1], premult[i + 2], premult[i + 3] = (bb * aa // 255, gg * aa // 255,
+                                                                          rr * aa // 255, aa)
+        bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        dib = gdi32.CreateDIBSection(self.hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        if not dib:
+            return
+        ctypes.memmove(bits, bytes(premult), len(premult))
+        mem = gdi32.CreateCompatibleDC(self.hdc)
+        old = gdi32.SelectObject(mem, dib)
+        blend = BLENDFUNCTION(0, 0, max(0, min(255, int(alpha * 255))), 1)    # AC_SRC_OVER, AC_SRC_ALPHA
+        msimg32.AlphaBlend(self.hdc, x, y, w - x, h - y, mem, 0, 0, width, height, blend)
+        gdi32.SelectObject(mem, old)
+        gdi32.DeleteDC(mem)
+        gdi32.DeleteObject(dib)
+
     def close(self):
         for o in self.objects:
             gdi32.DeleteObject(o)
@@ -245,6 +281,9 @@ class Win32Backend(Backend):
                              self.bg_brush if name == "MacToWinWindow" else None, None, name, None)
             user32.RegisterClassExW(ctypes.byref(wc))
         self.screen_h = user32.GetSystemMetrics(1) or 900
+        from .win32_tray import Tray
+
+        self.tray = Tray(self)
 
     # ---------------------------------------------------------------- windows
     def _style(self, w) -> int:
@@ -447,6 +486,21 @@ class Win32Backend(Backend):
                 user32.AppendMenuW(popup, MF_STRING, mid, label)
         return popup
 
+    def set_status_item(self, item) -> None:
+        super().set_status_item(item)
+        self.tray.update(item)
+
+    def remove_status_item(self, item) -> None:
+        super().remove_status_item(item)
+        self.tray.remove(item)
+
+    def show_status_menu(self, item, menu) -> None:
+        from .. import appkit
+
+        chosen = self.tray.pop_up(self._build_popup(menu))
+        if chosen in self.menu_items:
+            appkit.menu_activated(self.R, self.menu_items[chosen])
+
     def set_menu(self, menu) -> None:
         for hwnd in list(self.windows_by_hwnd):
             user32.SetMenu(hwnd, self._build_menubar(menu))
@@ -474,6 +528,9 @@ class Win32Backend(Backend):
         from .. import appkit
 
         R = self.R
+        if hwnd == self.tray.hwnd and msg == self.tray.message:
+            self.tray.on_message(wparam, lparam)
+            return 0
         if msg == WM_PAINT and hwnd in self.views_by_hwnd:
             v = self.views_by_hwnd[hwnd]
             ps = PAINTSTRUCT()
@@ -593,6 +650,7 @@ class Win32Backend(Backend):
 
     def quit(self) -> None:
         self.quitting = True
+        self.tray.remove_all()          # icons outlive their process in the notification area otherwise
         user32.PostQuitMessage(0)
 
     # ---------------------------------------------------------------- automation
@@ -623,8 +681,11 @@ class Win32Backend(Backend):
 
     def dump(self) -> None:
         """The model's frames, and where each native control really is (client coordinates)."""
-        from .. import appkit
+        from .. import appkit, appkit_extras
 
+        for item in self.status_items:
+            sys.stderr.write(f"status item {appkit_extras.status_item_summary(self.R, item)}"
+                             f"{' (tray icon)' if item in self.tray.icons else ''}\n")
         for w in self.windows():
             sys.stderr.write(f"window {w.title!r} visible={w.visible} frame={w.frame}\n")
             if not w.content:
