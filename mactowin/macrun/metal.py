@@ -53,6 +53,8 @@ def library_path() -> Optional[Path]:
     env = os.environ.get("MACTOWIN_METAL_LIB")
     if env:
         return Path(env)
+    if sys.platform == "win32" and os.environ.get("MACTOWIN_METAL") != "1":
+        return None        # the Windows build is still being validated: opt in with MACTOWIN_METAL=1
     plat = _platform()
     manifest_file = PACKAGED / "MANIFEST.json"
     if plat is None or not manifest_file.is_file():

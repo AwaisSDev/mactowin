@@ -74,6 +74,7 @@ class Machine:
         self.argv = argv
         self.env = dict(env if env is not None else os.environ)
         self.search_paths = [Path(p) for p in (search_paths or [])]
+        self.lenient_seen: set = set()   # MACTOWIN_LENIENT: what was missing
         self.path_map = dict(path_map or {})
         self.homebrew = homebrew          # homebrew.Homebrew: finds (and fetches) libraries
         self.images: List[MachOImage] = []
@@ -516,6 +517,12 @@ class Machine:
 
     def _missing_stub(self, symbol: str) -> int:
         def missing():
+            if os.environ.get("MACTOWIN_LENIENT"):     # diagnostics: note it, answer 0, go on
+                if symbol not in self.lenient_seen:
+                    self.lenient_seen.add(symbol)
+                    sys.stderr.write(f"[lenient] missing function {symbol.lstrip('_')}()\n")
+                self.set_x(0, 0)
+                return
             raise MacToWinError(f"the program called {symbol.lstrip('_')}(), which mactowin's macOS layer "
                                 f"does not implement yet")
         return self._make_stub(symbol, missing)

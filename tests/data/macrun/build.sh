@@ -28,3 +28,4 @@ if [ -d "$CXXB/sysroot" ]; then
     rm -f cxxtest.o
 fi
 build kqtest.c kqtest
+build dispatchtest.c dispatchtest

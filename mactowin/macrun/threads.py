@@ -680,7 +680,7 @@ def _dispatch_semaphore_signal(L):
     L.ret(0)
 
 
-@libc("dispatch_semaphore_wait", "dispatch_group_wait")
+@libc("dispatch_semaphore_wait")
 def _dispatch_semaphore_wait(L):
     S = _S(L)
     sem = S.sems.setdefault(L.arg(0), [0])
@@ -700,7 +700,7 @@ def _dispatch_semaphore_wait(L):
     S.block(deadline)
 
 
-@libc("dispatch_release", "dispatch_retain", "dispatch_activate", "dispatch_resume", "dispatch_suspend")
+@libc("dispatch_release", "dispatch_retain")
 def _dispatch_retain(L):
     pass
 

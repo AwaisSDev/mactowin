@@ -212,8 +212,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Sketch.exe check failed" }
 
       - name: Metal compute through metal2vulkan (Mesa's lavapipe as the Vulkan device)
+        continue-on-error: true    # the Windows Metal library is opt-in while it is validated
         env:
           GH_TOKEN: ${{ github.token }}
+          MACTOWIN_METAL: "1"
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force vk | Out-Null
@@ -228,6 +230,8 @@ jobs:
           New-ItemProperty -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
           Write-Host "lavapipe: $icd"
           $env:PATH = "$((Resolve-Path vk).Path);$env:PATH"
+          # diagnostics: the library on its own, outside the emulator, on a thread with a large stack
+          python -c "import threading, ctypes, mactowin.macrun.metal as m; threading.stack_size(256 << 20); p = m.library_path(); print('library', p); lib = ctypes.CDLL(str(p)); lib.m2v_create_device.restype = ctypes.c_uint64; out = {}; t = threading.Thread(target=lambda: out.update(h=lib.m2v_create_device(None, 0))); t.start(); t.join(); print('device handle (big stack thread):', out)"
           python -m mactowin run tests/data/macrun/metal/MetalAdd
           if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
 

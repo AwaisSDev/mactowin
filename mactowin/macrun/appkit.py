@@ -108,6 +108,9 @@ def gui(R: Runtime):
         from .gui import make_backend
 
         st.backend = make_backend(R)
+        from .dispatch import on_backend_ready
+
+        on_backend_ready(R)                # main-queue work queued before the run loop existed
     return st.backend
 
 

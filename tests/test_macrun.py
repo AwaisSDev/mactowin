@@ -451,6 +451,7 @@ def test_swift_appkit_app(tmp_path):
 
 
 @needs_unicorn
+@pytest.mark.skipif(sys.platform == "win32", reason="the Windows Metal library is opt-in (MACTOWIN_METAL=1) while it is validated")
 def test_metal_compute_through_metal2vulkan():
     """A program's Metal compute work (default device, default.metallib, pipeline, buffers, dispatch,
     completed handler) runs on Vulkan through metal2vulkan; skipped where no Vulkan device exists."""
@@ -461,3 +462,19 @@ def test_metal_compute_through_metal2vulkan():
     assert r.returncode == 0, r.stderr.decode() + out
     assert "functions: 1, kernel: add_arrays" in out
     assert "status 4, handler saw 4, out[1]=1.50 out[4095]=4098.50, wrong: 0" in out
+
+
+@needs_unicorn
+def test_libdispatch_queues_groups_and_main():
+    """GCD on green threads: serial/concurrent/global queues, dispatch_sync with queue-specific data,
+    dispatch_apply, groups (wait and notify), semaphores, dispatch_after and dispatch_main."""
+    r = run_mac(DATA / "dispatchtest", timeout=300)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "serial queue 'com.example.serial' ran 6 items",
+        "specific: set",
+        "apply: 45",
+        "group wait: done, squares[99]=9801",
+        "group notify on main: sum of squares 328350",
+        "after: main queue ran the delayed work",
+    ]

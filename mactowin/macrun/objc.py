@@ -17,7 +17,9 @@ the method's code with every register untouched.
 
 from __future__ import annotations
 
+import os
 import struct
+import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ..util import MacToWinError
@@ -452,6 +454,13 @@ class Runtime:
     def unrecognized(self, obj: int, c: ObjCClass, sel: str) -> None:
         kind = "+" if c.is_meta else "-"
         cname = c.name
+        if os.environ.get("MACTOWIN_LENIENT"):     # diagnostics: note it once, answer nil, go on
+            key = f"{kind}[{cname} {sel}]"
+            seen = self.data_cells.setdefault("lenient_seen", set())
+            if key not in seen:
+                seen.add(key)
+                sys.stderr.write(f"[lenient] missing method {key}\n")
+            return
         missing = getattr(self.by_name.get(cname), "missing", False)
         hint = (f"{cname} is not implemented by mactowin's macOS frameworks yet" if missing else
                 "mactowin's macOS frameworks do not implement this method yet")
@@ -473,6 +482,9 @@ class Runtime:
                 self.m.set_x(0, other)
                 return self.dispatch(other, sel)
             self.unrecognized(obj, c, sel)
+            self.ret(0)                      # (MACTOWIN_LENIENT only: otherwise it raised)
+            self.ret_d(0.0, 0.0, 0.0, 0.0)
+            return
         kind, target = found
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
@@ -488,6 +500,7 @@ class Runtime:
         found = self.lookup(c, sel)
         if found is None:
             self.unrecognized(obj, c, sel)
+            return 0.0 if float_result else 0          # (MACTOWIN_LENIENT only)
         kind, target = found
         m = self.m
         if kind == "guest":
