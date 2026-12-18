@@ -36,7 +36,7 @@ LIB_NAME = {"win32": "mactowin_metal.dll", "darwin": "libmactowin_metal.dylib"}.
 _U64, _U32 = ctypes.c_uint64, ctypes.c_uint32
 
 
-PACKAGED = Path(__file__).resolve().parent / "metal"     # <platform>-<library>.xz and MANIFEST.json
+PACKAGED = Path(__file__).resolve().parent / "metal-lib"   # <platform>-<library>.xz and MANIFEST.json
 
 
 def _platform() -> Optional[str]:
@@ -103,9 +103,23 @@ class Backend:
         return buf.value.decode("utf-8", "replace")
 
 
+def vulkan_loader_present() -> bool:
+    """Whether the system has a Vulkan loader (GPU drivers install it). Without one, Metal is
+    absent, as on a Mac without it; metal2vulkan is not asked."""
+    names = {"win32": ["vulkan-1.dll"], "darwin": ["libvulkan.dylib", "libvulkan.1.dylib"]}.get(
+        sys.platform, ["libvulkan.so.1", "libvulkan.so"])
+    for name in names:
+        try:
+            ctypes.CDLL(name)
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def backend(R: Runtime) -> Optional[Backend]:
     if "metal_backend" not in R.data_cells:
-        path = library_path()
+        path = library_path() if vulkan_loader_present() else None
         b = None
         if path is not None:
             try:

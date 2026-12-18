@@ -347,6 +347,8 @@ class Machine:
                     return found
         name = install_name.split("/", 1)[1] if relative else install_name
         bases = ([loader_dir, loader_dir.parent / "lib"] if loader_dir else []) + [self.exe_path.parent]
+        if install_name.startswith("@rpath/"):
+            bases = self.rpath_dirs + bases          # the run paths of the images loaded so far
         if relative and self.homebrew is not None:   # @rpath: the lib/ folders of the kegs in use
             bases += [k / "lib" for k in self.homebrew.kegs.values()]
         for base in bases + self.search_paths:
@@ -355,8 +357,26 @@ class Machine:
                     return cand
         return None
 
+    def _note_rpaths(self, img: MachOImage, path: Path) -> None:
+        """An image's LC_RPATH entries, as directories (dyld searches them for @rpath/ names)."""
+        for r in img.rpaths:
+            if r.startswith("@executable_path"):
+                d = Path(str(self.exe_path.parent) + r[len("@executable_path"):])
+            elif r.startswith("@loader_path"):
+                d = Path(str(Path(path).parent) + r[len("@loader_path"):])
+            else:
+                d = Path(self.map_path(r))
+            try:
+                d = d.resolve()
+            except OSError:
+                continue
+            if d.is_dir() and d not in self.rpath_dirs:
+                self.rpath_dirs.append(d)
+
     def load(self) -> MachOImage:
         exe = self.load_image(self.exe_path)
+        self.rpath_dirs: List[Path] = []
+        self._note_rpaths(exe, self.exe_path)
         if exe.entry_offset is None:
             raise MacToWinError("This binary has no LC_MAIN entry point (not a modern macOS executable)")
         self.next_base = DYLIB_BASE
@@ -382,6 +402,8 @@ class Machine:
         probe = load_macho(str(path))
         slide = self.next_base - probe.base
         img = self.load_image(path, slide)
+        if hasattr(self, "rpath_dirs"):
+            self._note_rpaths(img, Path(path))
         self.next_base = _align(img.vm_end + slide + 0x100000, 0x100000)
         return img
 

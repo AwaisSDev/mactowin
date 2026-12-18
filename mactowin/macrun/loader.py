@@ -22,6 +22,7 @@ LC_SYMTAB = 0x2
 LC_LOAD_DYLIB = 0xC
 LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_REEXPORT_DYLIB = 0x8000001F
+LC_RPATH = 0x8000001C
 LC_ID_DYLIB = 0xD
 LC_DYLD_INFO = 0x22
 LC_DYLD_INFO_ONLY = 0x80000022
@@ -64,6 +65,7 @@ class MachOImage:
     symbols: Dict[str, int]            # defined symbol -> address (unslid)
     is_dylib: bool = False
     install_name: str = ""
+    rpaths: List[str] = field(default_factory=list)   # LC_RPATH entries (@executable_path/../Frameworks...)
 
     @property
     def base(self) -> int:
@@ -138,6 +140,7 @@ def load_macho(path: str, data: Optional[bytes] = None) -> MachOImage:
     chained = None
     symtab = None
     install_name = ""
+    rpaths: List[str] = []
     off = 32
     for _ in range(ncmds):
         cmd, size = struct.unpack_from("<II", data, off)
@@ -155,6 +158,9 @@ def load_macho(path: str, data: Optional[bytes] = None) -> MachOImage:
         elif cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB):
             name_off = struct.unpack_from("<I", data, off + 8)[0]
             dylibs.append(_cstr(data[off + name_off: off + size]))
+        elif cmd == LC_RPATH:
+            path_off = struct.unpack_from("<I", data, off + 8)[0]
+            rpaths.append(_cstr(data[off + path_off: off + size]))
         elif cmd == LC_ID_DYLIB:
             name_off = struct.unpack_from("<I", data, off + 8)[0]
             install_name = _cstr(data[off + name_off: off + size])
@@ -169,7 +175,7 @@ def load_macho(path: str, data: Optional[bytes] = None) -> MachOImage:
         off += size
 
     img = MachOImage(path, data, segments, entry, dylibs, [], [], {}, is_dylib=(filetype == 6),
-                     install_name=install_name)
+                     install_name=install_name, rpaths=rpaths)
     if symtab:
         _read_symbols(img, *symtab)
     if dyld_info:

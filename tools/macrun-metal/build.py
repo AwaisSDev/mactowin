@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE.parent.parent / "mactowin" / "macrun" / "metal"
+OUT = HERE.parent.parent / "mactowin" / "macrun" / "metal-lib"
 TARGETS = [
     ("x86_64-unknown-linux-gnu", "libmactowin_metal.so", "linux-x86_64"),
     ("x86_64-pc-windows-gnu", "mactowin_metal.dll", "windows-x86_64"),

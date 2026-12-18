@@ -57,7 +57,9 @@ def _run_7z(archive: Path, dest: Path) -> None:
             break
         last = proc.stdout
         errors = [line for line in proc.stdout.splitlines() if line.startswith("ERROR")]
-        if errors and all("symbolic link" in e for e in errors):
+        # 7-Zip refuses links that leave the image (a DMG's "Applications" shortcut to /Applications)
+        # and skips them: the rest was extracted
+        if errors and all("symbolic link" in e or "Dangerous link path was ignored" in e for e in errors):
             Log.debug("7-Zip skipped some symbolic links")
             break
     else:

@@ -43,7 +43,7 @@ packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.m
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
             "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/LICENSE.musl", "macrun/libc++.1.dylib", "macrun/libunwind.dylib",
             "macrun/LICENSE.llvm", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.swift.txt",
-            "macrun/metal/*.xz", "macrun/metal/*.json", "macrun/metal/*.txt"]
+            "macrun/metal-lib/*.xz", "macrun/metal-lib/*.json", "macrun/metal-lib/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
