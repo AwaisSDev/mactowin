@@ -1706,20 +1706,128 @@ def _hash_fast(R, obj, sel):
 
 # ======================================================================= key-value coding and observing
 
+def split_types(enc: str) -> List[str]:
+    """An Objective-C type encoding's types: "v24@0:8q16" -> ["v", "@", ":", "q"]."""
+    out, i = [], 0
+    while i < len(enc):
+        j = i
+        while j < len(enc) and enc[j] in "rnNoORVA":
+            j += 1                                   # qualifiers (const, in, out, ...)
+        start = j
+        if j < len(enc) and enc[j] in "{([":
+            close = {"{": "}", "(": ")", "[": "]"}[enc[j]]
+            depth = 0
+            while j < len(enc):
+                depth += enc[j] == enc[start]
+                depth -= enc[j] == close
+                j += 1
+                if depth == 0:
+                    break
+        elif j < len(enc) and enc[j] == "^":
+            j += 1
+            while j < len(enc) and enc[j] == "^":
+                j += 1
+            if j < len(enc) and enc[j] in "{([":
+                rest = split_types(enc[j:])
+                j += len(rest[0]) if rest else 1
+            else:
+                j += 1
+        elif j < len(enc) and enc[j] == "@":
+            j += 1
+            if j < len(enc) and enc[j] == '"':
+                j = enc.index('"', j + 1) + 1
+            elif j < len(enc) and enc[j] == "?":
+                j += 1
+        else:
+            j += 1
+        out.append(enc[start:j])
+        while j < len(enc) and (enc[j].isdigit() or enc[j] == "-"):
+            j += 1
+        i = j
+    return out
+
+
+_INT_KINDS = {"c": (1, True), "C": (1, False), "B": (1, False), "s": (2, True), "S": (2, False), "i": (4, True),
+              "I": (4, False), "l": (8, True), "L": (8, False), "q": (8, True), "Q": (8, False)}
+
+
+def box_scalar(R: Runtime, t: str, raw: int, fraw: float = 0.0) -> int:
+    """An NSNumber for a scalar of type t (raw: x0, fraw: d0), as key-value coding boxes it."""
+    if t in ("d", "f"):
+        if t == "f":
+            fraw = struct.unpack("<f", struct.pack("<d", fraw)[:4])[0]
+        return new_number(R, fraw, t)
+    size, signed_ = _INT_KINDS[t]
+    v = raw & ((1 << (8 * size)) - 1)
+    if signed_ and v >> (8 * size - 1):
+        v -= 1 << (8 * size)
+    return new_number(R, v, "c" if t == "B" else t)
+
+
+def _is_scalar(t: Optional[str]) -> bool:
+    return bool(t) and (t in _INT_KINDS or t in ("d", "f"))
+
+
 def _kvc_get(R: Runtime, obj: int, key: str) -> int:
     if not obj or not key:
         return 0
+    c = R.class_of(obj)
     for sel in (key, "get" + key[:1].upper() + key[1:], "is" + key[:1].upper() + key[1:]):
         if R.responds(obj, sel):
+            types = R.method_types(c, sel)
+            t = split_types(types)[0] if types else None
+            if _is_scalar(t):
+                if t in ("d", "f"):
+                    return box_scalar(R, t, 0, R.send(obj, sel, float_result=True))
+                return box_scalar(R, t, R.send(obj, sel))
             return R.send(obj, sel)
-    c = R.class_of(obj)
     k = c
     while k is not None:
         for ivar in ("_" + key, key, "_is" + key[:1].upper() + key[1:], "is" + key[:1].upper() + key[1:]):
             if ivar in k.ivars:
-                return R.m.u64(obj + k.ivars[ivar])
+                t = R.ivar_type(k, ivar)
+                raw = R.m.u64(obj + k.ivars[ivar])
+                if _is_scalar(t):
+                    return box_scalar(R, t, raw, struct.unpack("<d", struct.pack("<Q", raw))[0] if t == "d" else
+                                      struct.unpack("<f", struct.pack("<Q", raw)[:4])[0])
+                return raw
         k = k.superclass
     return R.state.get(("outlets", obj), {}).get(key, 0)      # (host objects keep outlets here)
+
+
+def _kvc_set_scalar(R: Runtime, obj: int, key: str, value: int) -> bool:
+    """setValue:forKey: for a scalar property: unbox the NSNumber into the setter or ivar."""
+    c = R.class_of(obj)
+    setter = "set" + key[:1].upper() + key[1:] + ":"
+    if R.responds(obj, setter):
+        types = R.method_types(c, setter)
+        parts = split_types(types) if types else []
+        t = parts[3] if len(parts) > 3 else None
+        if not _is_scalar(t):
+            return False
+        if t in ("d", "f"):
+            R.send(obj, setter, fargs=(R.send(value, "doubleValue", float_result=True) if value else 0.0,))
+        else:
+            R.send(obj, setter, (R.send(value, "longLongValue") if value else 0) & 0xFFFFFFFFFFFFFFFF)
+        return True
+    k = c
+    while k is not None:
+        for ivar in (key, "_" + key, "is" + key[:1].upper() + key[1:], "_is" + key[:1].upper() + key[1:]):
+            if ivar in k.ivars:
+                t = R.ivar_type(k, ivar)
+                if not _is_scalar(t):
+                    return False
+                addr = obj + k.ivars[ivar]
+                if t in ("d", "f"):
+                    f = R.send(value, "doubleValue", float_result=True) if value else 0.0
+                    R.m.write(addr, struct.pack("<d" if t == "d" else "<f", f))
+                else:
+                    v = R.send(value, "longLongValue") if value else 0
+                    size = _INT_KINDS[t][0]
+                    R.m.write(addr, (v & ((1 << (8 * size)) - 1)).to_bytes(size, "little"))
+                return True
+        k = k.superclass
+    return False
 
 
 @method("NSObject", "valueForKey:")
@@ -1742,9 +1850,11 @@ def _nsobject_set_value(R, obj, sel):
     from .nib import set_outlet
 
     key = py_str(R, R.x(3))
-    R.send(obj, "willChangeValueForKey:", R.x(3))
-    set_outlet(R, obj, key, R.x(2))
-    R.send(obj, "didChangeValueForKey:", R.x(3))
+    keyobj, value = R.x(3), R.x(2)
+    R.send(obj, "willChangeValueForKey:", keyobj)
+    if not _kvc_set_scalar(R, obj, key, value):
+        set_outlet(R, obj, key, value)
+    R.send(obj, "didChangeValueForKey:", keyobj)
 
 
 @method("NSObject", "setValue:forKeyPath:")

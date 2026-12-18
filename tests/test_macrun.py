@@ -484,7 +484,9 @@ def test_libdispatch_queues_groups_and_main():
 def test_foundation_breadth(tmp_path):
     """Foundation that real apps lean on: NSDate arithmetic, time zones, NSDateFormatter patterns (both
     ways), NSCalendar components and arithmetic, NSURL, NSData, NSFileManager, character sets, KVC with
-    key paths, automatic KVO for synthesized setters, NSOperationQueue and delayed performSelector."""
+    key paths, automatic KVO for synthesized setters, NSOperationQueue and delayed performSelector; the
+    collections (sorting by selector, block and descriptor, collection operators, index sets, counted
+    sets) and property-list serialization."""
     r = run_mac(DATA / "foundation" / "foundationtest", env={"TZ": "UTC"}, timeout=300)
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == [
@@ -504,4 +506,11 @@ def test_foundation_breadth(tmp_path):
         "bundle found: 1",
         "operations sum 55",
         "delayed perform ran: 1",
+        "sorted apple,banana,fig,pear | fig,pear,apple,banana | fig at 2 | sub apple,fig",
+        "descriptors cba, @sum 6, @max 3, titles c+a+b",
+        "mutable 0 20 40 50",
+        "indexes count 3 first 2 next 3 picked fig,banana",
+        "dict 3 entries, by age dee,bob,ann, total 75",
+        "sets 3 2 subset 1 contains 1 bag x=2",
+        "plist format 200, cy=40",
     ]

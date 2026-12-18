@@ -4,7 +4,7 @@
 typedef signed char BOOL;
 #define YES ((BOOL)1)
 #define NO ((BOOL)0)
-#define nil ((id)0)
+#define nil ((void *)0)
 typedef long NSInteger;
 typedef unsigned long NSUInteger;
 typedef double NSTimeInterval;
@@ -32,6 +32,7 @@ __attribute__((objc_root_class))
 @protocol NSObject @end
 
 @interface NSString : NSObject
+- (NSInteger)compare:(NSString *)s;
 + (instancetype)stringWithFormat:(NSString *)format, ...;
 + (instancetype)stringWithUTF8String:(const char *)s;
 + (instancetype)stringWithContentsOfFile:(NSString *)p encoding:(NSUInteger)e error:(NSError **)err;
@@ -43,12 +44,76 @@ __attribute__((objc_root_class))
 - (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(id)set;
 - (NSRange)rangeOfCharacterFromSet:(id)set;
 @end
+@class NSIndexSet, NSSet;
 @interface NSArray : NSObject
++ (instancetype)arrayWithObjects:(id)first, ...;
 - (NSUInteger)count;
 - (id)objectAtIndex:(NSUInteger)i;
+- (NSArray *)sortedArrayUsingSelector:(SEL)s;
+- (NSArray *)sortedArrayUsingComparator:(NSInteger (^)(id a, id b))cmp;
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)d;
+- (NSArray *)subarrayWithRange:(NSRange)r;
+- (NSArray *)arrayByAddingObject:(id)o;
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id o, NSUInteger i, BOOL *stop))test;
+- (NSString *)componentsJoinedByString:(NSString *)s;
+- (NSArray *)objectsAtIndexes:(NSIndexSet *)s;
+- (BOOL)isEqualToArray:(NSArray *)a;
+@end
+@interface NSMutableArray : NSArray
++ (instancetype)arrayWithCapacity:(NSUInteger)n;
+- (void)addObject:(id)o;
+- (void)exchangeObjectAtIndex:(NSUInteger)a withObjectAtIndex:(NSUInteger)b;
+- (void)removeObjectsAtIndexes:(NSIndexSet *)s;
+- (void)sortUsingSelector:(SEL)s;
+@end
+@interface NSDictionary : NSObject
++ (instancetype)dictionaryWithObjectsAndKeys:(id)first, ...;
+- (NSUInteger)count;
+- (id)objectForKey:(id)k;
+- (NSArray *)keysSortedByValueUsingSelector:(SEL)s;
+- (void)enumerateKeysAndObjectsUsingBlock:(void (^)(id k, id v, BOOL *stop))b;
+@end
+@interface NSMutableDictionary : NSDictionary
++ (instancetype)dictionaryWithDictionary:(NSDictionary *)d;
+- (void)setObject:(id)o forKey:(id)k;
+- (void)removeObjectForKey:(id)k;
+- (void)addEntriesFromDictionary:(NSDictionary *)d;
+@end
+@interface NSSet : NSObject
++ (instancetype)setWithObjects:(id)first, ...;
+- (NSUInteger)count;
+- (BOOL)containsObject:(id)o;
+- (BOOL)isSubsetOfSet:(NSSet *)s;
+- (NSSet *)setByAddingObject:(id)o;
+@end
+@interface NSMutableSet : NSSet
++ (instancetype)setWithCapacity:(NSUInteger)n;
+- (void)addObject:(id)o;
+- (void)minusSet:(NSSet *)s;
+@end
+@interface NSCountedSet : NSMutableSet
+- (NSUInteger)countForObject:(id)o;
+@end
+@interface NSIndexSet : NSObject
++ (instancetype)indexSetWithIndexesInRange:(NSRange)r;
+- (NSUInteger)count;
+- (NSUInteger)firstIndex;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)i;
+@end
+@interface NSMutableIndexSet : NSIndexSet
+- (void)addIndex:(NSUInteger)i;
+- (void)removeIndex:(NSUInteger)i;
+@end
+@interface NSSortDescriptor : NSObject
++ (instancetype)sortDescriptorWithKey:(NSString *)k ascending:(BOOL)a;
+@end
+@interface NSPropertyListSerialization : NSObject
++ (NSData *)dataWithPropertyList:(id)p format:(NSUInteger)f options:(NSUInteger)o error:(NSError **)e;
++ (id)propertyListWithData:(NSData *)d options:(NSUInteger)o format:(NSUInteger *)f error:(NSError **)e;
 @end
 @interface NSNumber : NSObject
 + (NSNumber *)numberWithInteger:(NSInteger)v;
+- (NSInteger)compare:(NSNumber *)n;
 - (NSInteger)integerValue;
 @end
 @interface NSDate : NSObject

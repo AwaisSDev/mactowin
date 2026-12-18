@@ -110,5 +110,65 @@ int main(void) {
     [w performSelector:@selector(fire:) withObject:nil afterDelay:0.05];
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSince1970:[[NSDate date] timeIntervalSince1970] + 0.3]];
     printf("delayed perform ran: %d\n", w.delayed);
+
+    /* collections */
+    NSArray *names = [NSArray arrayWithObjects:@"pear", @"apple", @"fig", @"banana", nil];
+    NSArray *byName = [names sortedArrayUsingSelector:@selector(compare:)];
+    NSArray *byLength = [names sortedArrayUsingComparator:^NSInteger(id a, id b) {
+        NSInteger x = [a length], y = [b length];
+        return x < y ? -1 : x > y ? 1 : 0;
+    }];
+    NSUInteger fig = [names indexOfObjectPassingTest:^BOOL(id o, NSUInteger i, BOOL *stop) { return [o length] == 3; }];
+    printf("sorted %s | %s | fig at %lu | sub %s\n", [[byName componentsJoinedByString:@","] UTF8String],
+           [[byLength componentsJoinedByString:@","] UTF8String], (unsigned long)fig,
+           [[[names subarrayWithRange:(NSRange){1, 2}] componentsJoinedByString:@","] UTF8String]);
+    Model *m1 = [Model new], *m2 = [Model new], *m3 = [Model new];
+    m1.count = 3; m2.count = 1; m3.count = 2;
+    m1.title = @"c"; m2.title = @"a"; m3.title = @"b";
+    NSArray *models = [NSArray arrayWithObjects:m1, m2, m3, nil];
+    NSArray *ordered = [models sortedArrayUsingDescriptors:[NSArray arrayWithObjects:
+        [NSSortDescriptor sortDescriptorWithKey:@"count" ascending:NO], nil]];
+    printf("descriptors %s, @sum %ld, @max %ld, titles %s\n",
+           [[[ordered valueForKey:@"title"] componentsJoinedByString:@""] UTF8String],
+           (long)[[models valueForKeyPath:@"@sum.count"] integerValue],
+           (long)[[models valueForKeyPath:@"@max.count"] integerValue],
+           [[[models valueForKey:@"title"] componentsJoinedByString:@"+"] UTF8String]);
+    NSMutableArray *ma = [NSMutableArray arrayWithCapacity:4];
+    for (NSInteger i = 0; i < 6; i++) [ma addObject:[NSNumber numberWithInteger:i * 10]];
+    [ma exchangeObjectAtIndex:0 withObjectAtIndex:5];
+    NSMutableIndexSet *drop = [NSMutableIndexSet new];
+    [drop addIndex:1]; [drop addIndex:3];
+    [ma removeObjectsAtIndexes:drop];
+    [ma sortUsingSelector:@selector(compare:)];
+    printf("mutable %s\n", [[ma componentsJoinedByString:@" "] UTF8String]);
+    NSIndexSet *range = [NSIndexSet indexSetWithIndexesInRange:(NSRange){2, 3}];
+    printf("indexes count %lu first %lu next %lu picked %s\n", (unsigned long)[range count],
+           (unsigned long)[range firstIndex], (unsigned long)[range indexGreaterThanIndex:2],
+           [[[names objectsAtIndexes:range] componentsJoinedByString:@","] UTF8String]);
+
+    NSDictionary *ages = [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInteger:31], @"ann",
+                          [NSNumber numberWithInteger:25], @"bob", [NSNumber numberWithInteger:40], @"cy", nil];
+    NSMutableDictionary *md2 = [NSMutableDictionary dictionaryWithDictionary:ages];
+    [md2 setObject:[NSNumber numberWithInteger:19] forKey:@"dee"];
+    [md2 removeObjectForKey:@"cy"];
+    __block NSInteger total = 0;
+    [md2 enumerateKeysAndObjectsUsingBlock:^(id k, id v, BOOL *stop) { total += [v integerValue]; }];
+    printf("dict %lu entries, by age %s, total %ld\n", (unsigned long)[md2 count],
+           [[[md2 keysSortedByValueUsingSelector:@selector(compare:)] componentsJoinedByString:@","] UTF8String],
+           (long)total);
+
+    NSSet *s1 = [NSSet setWithObjects:@"a", @"b", @"c", nil];
+    NSMutableSet *s2 = [NSMutableSet setWithCapacity:2];
+    [s2 addObject:@"a"]; [s2 addObject:@"b"]; [s2 addObject:@"a"];
+    NSCountedSet *bag = [[NSCountedSet alloc] init];
+    [bag addObject:@"x"]; [bag addObject:@"x"]; [bag addObject:@"y"];
+    printf("sets %lu %lu subset %d contains %d bag x=%lu\n", (unsigned long)[s1 count], (unsigned long)[s2 count],
+           [s2 isSubsetOfSet:s1], [[s1 setByAddingObject:@"z"] containsObject:@"z"],
+           (unsigned long)[bag countForObject:@"x"]);
+
+    NSData *plist = [NSPropertyListSerialization dataWithPropertyList:ages format:200 options:0 error:nil];
+    NSUInteger fmt = 0;
+    NSDictionary *round = [NSPropertyListSerialization propertyListWithData:plist options:0 format:&fmt error:nil];
+    printf("plist format %lu, cy=%ld\n", (unsigned long)fmt, (long)[[round objectForKey:@"cy"] integerValue]);
     return 0;
 }

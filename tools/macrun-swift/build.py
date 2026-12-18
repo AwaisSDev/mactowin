@@ -45,10 +45,10 @@ OVERLAYS = [
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
-                                                 "terminal", "events", "swift"}),
-    "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc"}),
+                                                 "terminal", "events", "swift", "dispatch"}),
+    "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
     "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG"}),

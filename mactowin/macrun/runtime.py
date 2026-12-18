@@ -287,7 +287,28 @@ class Machine:
     def _on_bad_mem(self, uc, access, address, size, value, user):
         pc = uc.reg_read(UC_ARM64_REG_PC)
         print(f"[macrun] invalid memory access at {address:#x} (pc={pc:#x}, {self.describe(pc)})", file=sys.stderr)
+        for i, where in enumerate(self.backtrace(), 1):
+            print(f"[macrun]   #{i} {where}", file=sys.stderr)
         return False
+
+    def backtrace(self, limit: int = 16) -> List[str]:
+        """The guest's callers, from LR and the frame-pointer (x29) chain."""
+        out = [self.describe(self.uc.reg_read(UC_ARM64_REG_LR))]
+        fp = self.uc.reg_read(A.UC_ARM64_REG_X29)
+        for _ in range(limit):
+            if not fp or fp & 7:
+                break
+            try:
+                nxt, ret = struct.unpack("<QQ", bytes(self.uc.mem_read(fp, 16)))
+            except UcError:
+                break
+            if not ret:
+                break
+            out.append(self.describe(ret))
+            if nxt <= fp:
+                break
+            fp = nxt
+        return out
 
     def describe(self, pc: int) -> str:
         for img in self.images:

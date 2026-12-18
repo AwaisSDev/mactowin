@@ -130,6 +130,10 @@ class ObjectState(dict):
         return default
 
 
+# MACTOWIN_TRACE_MSG=NSUserDefaults,stringForKey: logs matching messages (class name or selector)
+_MSG_TRACE = [t for t in os.environ.get("MACTOWIN_TRACE_MSG", "").split(",") if t]
+
+
 class ObjCClass:
     def __init__(self, addr: int, name: str, is_meta: bool):
         self.addr = addr
@@ -165,6 +169,9 @@ class Runtime:
         self.assoc: Dict[Tuple[int, int], int] = {}
         self.empty_cache = m.alloc_data(16)
         self.data_cells: Dict[str, int] = {}
+        self.initialized: set = set()     # classes that have had +initialize
+        self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
+        self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
         self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
 
     # ------------------------------------------------------------------ registers
@@ -362,12 +369,15 @@ class Runtime:
                 entsize, count = struct.unpack("<II", m.read(ivars, 8))
                 for i in range(count):
                     e = ivars + 8 + i * entsize
-                    off_ptr, name_ptr = m.u64(e), m.u64(e + 8)
+                    off_ptr, name_ptr, type_ptr = m.u64(e), m.u64(e + 8), m.u64(e + 16)
                     if off_ptr:
                         off = struct.unpack("<I", m.read(off_ptr, 4))[0] + diff
                         if diff:
                             m.write(off_ptr, struct.pack("<I", off))
-                        c.ivars[m.cstr(name_ptr).decode()] = off
+                        ivar_name = m.cstr(name_ptr).decode()
+                        c.ivars[ivar_name] = off
+                        if type_ptr:
+                            self.ivar_type_ptrs[(c.addr, ivar_name)] = type_ptr
         if methods:
             for name, imp in self._method_list(methods):
                 c.methods[name] = ("guest", imp)
@@ -395,13 +405,15 @@ class Runtime:
         for i in range(count):
             e = ml + 8 + i * entsize
             if relative:   # small method lists: int32 offsets to a selref, types, imp
-                n_off, _t_off, i_off = struct.unpack("<iii", m.read(e, 12))
+                n_off, t_off, i_off = struct.unpack("<iii", m.read(e, 12))
                 sel_ref = e + n_off
                 name = self.sel_name(m.u64(sel_ref)) if not entsize_flags & 0x40000000 else \
                     self.sel_name(sel_ref)
+                self.imp_type_ptrs[e + 8 + i_off] = e + 4 + t_off
                 yield name, e + 8 + i_off
             else:
-                name_ptr, _types, imp = struct.unpack("<QQQ", m.read(e, 24))
+                name_ptr, types, imp = struct.unpack("<QQQ", m.read(e, 24))
+                self.imp_type_ptrs[imp] = types
                 yield self.sel_name(name_ptr), imp
 
     def _attach_category(self, cat: int) -> None:
@@ -441,6 +453,25 @@ class Runtime:
         self.cache[key] = found
         return found
 
+    def method_types(self, c: ObjCClass, sel: str) -> Optional[str]:
+        """A method's Objective-C type encoding ("q16@0:8"), when the program compiled it."""
+        found = self.lookup(c, sel)
+        if found is None or found[0] != "guest":
+            return None
+        p = self.imp_type_ptrs.get(found[1])
+        return self.m.cstr(p).decode("latin-1") if p else None
+
+    def ivar_type(self, c: ObjCClass, name: str) -> Optional[str]:
+        k: Optional[ObjCClass] = c
+        while k is not None:
+            p = self.ivar_type_ptrs.get((k.addr, name))
+            if p:
+                return self.m.cstr(p).decode("latin-1")
+            if name in k.ivars:
+                return None
+            k = k.superclass
+        return None
+
     def responds(self, obj: int, sel: str) -> bool:
         return obj != 0 and self.lookup(self.class_of(obj), sel) is not None
 
@@ -473,6 +504,12 @@ class Runtime:
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
         c = start or self.class_of(obj)
+        k = self.by_addr.get(obj) if c.is_meta else c
+        if k is not None and k.guest and k.addr not in self.initialized:
+            self._initialize_in_stub(k)
+        if _MSG_TRACE and any(t in f"{c.name} {sel}" for t in _MSG_TRACE):
+            sys.stderr.write(f"[msg] {'+' if c.is_meta else '-'}[{c.name} {sel}] {obj:#x} "
+                             f"({self.m.x(2):#x}, {self.m.x(3):#x})\n")
         found = self.lookup(c, sel)
         if found is None:
             other = 0
@@ -491,12 +528,39 @@ class Runtime:
         else:
             target(self, obj, sel)
 
+    def ensure_initialized(self, c: ObjCClass) -> None:
+        """+initialize, as the runtime sends it before a class's first message: superclasses first,
+        once per class (an inherited +initialize runs again for a subclass, as on macOS)."""
+        chain = []
+        k: Optional[ObjCClass] = c
+        while k is not None and k.addr not in self.initialized:
+            self.initialized.add(k.addr)
+            chain.append(k)
+            k = k.superclass
+        for k in reversed(chain):
+            if k.guest:
+                self.send(k.addr, "initialize")
+
+    def _initialize_in_stub(self, c: ObjCClass) -> None:
+        m = self.m
+        xs, ds = [m.x(i) for i in range(9)], [m.d(i) for i in range(8)]
+        try:
+            self.ensure_initialized(c)
+        finally:
+            for i, v in enumerate(xs):
+                m.set_x(i, v)
+            for i, v in enumerate(ds):
+                m.set_d(i, v)
+
     def send(self, obj: int, sel: str, *args: int, fargs: Tuple[float, ...] = (), cls: Optional[ObjCClass] = None,
              float_result: bool = False):
         """Send a message from Python (host code calling into the program or other classes)."""
         if obj == 0:
             return 0.0 if float_result else 0
         c = cls or self.class_of(obj)
+        k = self.by_addr.get(obj) if c.is_meta else c
+        if k is not None and k.guest and k.addr not in self.initialized:
+            self._initialize_in_stub(k)
         found = self.lookup(c, sel)
         if found is None:
             self.unrecognized(obj, c, sel)
