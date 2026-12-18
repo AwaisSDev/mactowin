@@ -478,3 +478,30 @@ def test_libdispatch_queues_groups_and_main():
         "group notify on main: sum of squares 328350",
         "after: main queue ran the delayed work",
     ]
+
+
+@needs_unicorn
+def test_foundation_breadth(tmp_path):
+    """Foundation that real apps lean on: NSDate arithmetic, time zones, NSDateFormatter patterns (both
+    ways), NSCalendar components and arithmetic, NSURL, NSData, NSFileManager, character sets, KVC with
+    key paths, automatic KVO for synthesized setters, NSOperationQueue and delayed performSelector."""
+    r = run_mac(DATA / "foundation" / "foundationtest", env={"TZ": "UTC"}, timeout=300)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "interval 90, compare -1, later is later: 1",
+        "zones GMT+0200 7200",
+        "iso 2026-12-25T17:05:09Z",
+        "parsed equal: 1",
+        "long Friday, Dec 25, 2026 5:05 PM",
+        "short 12/25/26, 7:05 PM",
+        "components 2026-12-25 17:5 weekday 6",
+        "calendar 3/1, 300 days apart",
+        "url https example.com /a/b.txt b.txt",
+        "files exist 1, listed 1, read 12 bytes, text 'hello, files', data 6 'abcdef'",
+        "removed 1",
+        "percent a%20b&c, digit at 3",
+        "kvc Direct 7 Inner, kvo changes 2",
+        "bundle found: 1",
+        "operations sum 55",
+        "delayed perform ran: 1",
+    ]

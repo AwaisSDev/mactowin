@@ -9,6 +9,7 @@ import heapq
 import itertools
 import os
 import sys
+import time
 from typing import Callable, Optional
 
 from . import Backend
@@ -110,6 +111,19 @@ class ImageBackend(Backend):
         handle[3] = False
 
     def run(self, until: Optional[float] = None) -> None:
+        if until is not None:
+            # a nested run (runUntilDate:, runMode:beforeDate:): what falls due by then, in virtual time
+            deadline = self.now + max(0.0, min(until - time.time(), self.limit))
+            was_running, self.stop = self.running, False
+            self.running = True
+            while self.queue and not self.stop and self.queue[0][0] <= deadline:
+                when, _n, fn, live = heapq.heappop(self.queue)
+                self.now = max(self.now, when)
+                if live:
+                    fn()
+            self.now = max(self.now, deadline)
+            self.running = was_running
+            return
         if not self.script and not self.script_started:
             # nothing will ever click: render what the program shows, then end the session
             self.script = ([f"shot:{self.snapshot}"] if self.snapshot else []) + ["quit"]

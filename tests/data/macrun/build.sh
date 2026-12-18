@@ -29,3 +29,13 @@ if [ -d "$CXXB/sysroot" ]; then
 fi
 build kqtest.c kqtest
 build dispatchtest.c dispatchtest
+# Objective-C Foundation programs
+objc() {
+    src=$1; out=$2
+    $CC -target arm64-apple-macos13 -O2 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostdinc -isystem sdk \
+        -isystem "$RES/include" -c "$src" -o "$out.o"
+    $LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup -o "$out" "$out.o" \
+        appkit/Foundation.tbd appkit/libobjc.tbd libSystem.tbd
+    rm -f "$out.o"
+}
+objc foundation/foundationtest.m foundation/foundationtest

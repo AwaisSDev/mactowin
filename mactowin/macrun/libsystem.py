@@ -2185,7 +2185,8 @@ def _sscanf(L):
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "foundation",
-                "appkit", "autolayout", "nib", "storyboard", "coregraphics", "metal", "dispatch", "swift"):
+                "appkit", "autolayout", "nib", "storyboard", "coregraphics", "metal", "dispatch",
+                "foundation_extras", "foundation_time", "swift"):
     importlib.import_module("." + _module, __package__)
 
 
