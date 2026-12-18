@@ -231,6 +231,11 @@ jobs:
           Write-Host "lavapipe: $icd"
           $env:PATH = "$((Resolve-Path vk).Path);$env:PATH"
           $env:MACTOWIN_METAL_DEBUG = "1"    # lists the Vulkan devices tried
+          $env:VK_LOADER_DEBUG = "error,warn,driver"
+          # the shim on its own first (no emulator), three times: a driver problem shows here
+          python tools/macrun-metal/probe.py 3
+          Write-Host "probe exit: $LASTEXITCODE"
+          $env:VK_LOADER_DEBUG = ""
           python -m mactowin run tests/data/macrun/metal/MetalAdd
           if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
 
