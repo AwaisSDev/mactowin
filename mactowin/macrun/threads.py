@@ -68,6 +68,12 @@ class Scheduler:
         self.next_key = 0x100
         self.base_ctx = None
         self.exit_stub = m._make_stub("<thread exit>", self._thread_exit)
+        self.parked: set = set()                  # threads waiting inside a host callback (see run_others)
+        self.nothing_runnable = False
+        self.in_run_others = 0
+        self.tick_pending = False
+        self.slice_deadline: Optional[float] = None
+        self.slice_over: Optional[int] = None
 
     # ------------------------------------------------------------------ threads
     def _new_thread(self) -> GuestThread:
@@ -91,7 +97,9 @@ class Scheduler:
         return sum(1 for t in self.threads if not t.done)
 
     def slice_instructions(self) -> int:
-        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 else 0
+        # never an instruction count inside run_others: Unicorn keeps one count hook, and a nested
+        # counted run would delete the outer run's (its slices end at stub calls instead)
+        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 and not self.in_run_others else 0
 
     def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
         t = self._new_thread()
@@ -99,6 +107,7 @@ class Scheduler:
         base = self.m.map_anon(stack_size)
         t.stack_top, t.stack_size = base + stack_size, stack_size
         t.start = (fn, arg)
+        self.schedule_tick()
         return t
 
     # ------------------------------------------------------------------ switching
@@ -134,8 +143,12 @@ class Scheduler:
                 t.blocked = False
         for i in range(1, n + 1):
             t = self.threads[(start + i) % n]
-            if not t.done and not t.blocked:
+            if not t.done and not t.blocked and t not in self.parked:
                 return t
+        if self.parked:
+            # inside run_others: the parked thread is waiting in a callback; let run_others decide
+            self.nothing_runnable = True
+            return after
         if self.alive == 0:
             from .runtime import GuestExit
 
@@ -152,7 +165,12 @@ class Scheduler:
         """Called inside a stub hook: park from_t and continue with another thread."""
         if resume_pc is not None:
             self._save(from_t, resume_pc)
+        self.nothing_runnable = False
         nxt = self._pick(from_t)
+        if self.nothing_runnable:
+            self.m.resume_pc = None                # back to run_others: nothing else can run now
+            self.m.uc.emu_stop()
+            return
         if nxt is from_t:
             if not retry:
                 return  # a yield with nothing else to run: just continue
@@ -164,7 +182,7 @@ class Scheduler:
     def block(self, deadline: Optional[float] = None) -> None:
         """Park the current thread; it retries its current call when woken."""
         if self.m.call_depth:
-            raise MacToWinError("a thread had to wait inside a callback, which mactowin cannot do yet")
+            return self._block_in_callback(deadline)
         t = self.current
         t.blocked = True
         t.deadline = deadline
@@ -190,6 +208,139 @@ class Scheduler:
         for t in self.threads:
             if t.blocked:
                 t.blocked = False
+        self.schedule_tick()
+
+    # ------------------------------------------------------------------ threads inside callbacks
+    # A GUI program spends its life in callbacks from the host's run loop (Python calling guest code), where
+    # a thread's Python stack cannot be set aside. So the other threads run from there: the run loop gives them
+    # time slices (schedule_tick), and a thread that must wait inside a callback stays parked in its Python
+    # frame while the others run, then retries its call (the same retry-on-wake as everywhere else).
+
+    def _others(self, me: GuestThread) -> List[GuestThread]:
+        return [t for t in self.threads if t is not me and not t.done and t not in self.parked]
+
+    def run_others(self, until=None, max_slices: Optional[int] = None) -> None:
+        m = self.m
+        me = self.current
+        if not self._others(me):
+            if until is None or until():
+                return
+        if self.base_ctx is None:
+            self.base_ctx = m.uc.context_save()
+        saved_ctx = m.uc.context_save()
+        saved = (m.call_depth, m.resume_pc, m.slice_armed, m.redirect_pc, m.current_stub)
+        self.parked.add(me)
+        self.in_run_others += 1
+        m.nested_calls += 1                 # the stub hook we are in must restart its emulation afterwards
+        m.call_depth = 0
+        slices = 0
+        try:
+            while True:
+                if until is not None and until():
+                    break
+                if max_slices is not None and slices >= max_slices:
+                    break
+                now = time.time()
+                for t in self.threads:
+                    if t.blocked and t.deadline is not None and t.deadline <= now:
+                        t.blocked = False
+                runnable = [t for t in self._others(me) if not t.blocked]
+                if not runnable:
+                    if until is None:
+                        break
+                    waits = [t.deadline for t in self._others(me) + [me] if t.blocked and t.deadline is not None]
+                    if not waits:
+                        raise MacToWinError("deadlock: every thread of the program is waiting")
+                    time.sleep(max(0.0, min(waits) - time.time()))
+                    continue
+                nxt = runnable[0]
+                # round robin: next time start after this one
+                self.threads.remove(nxt)
+                self.threads.append(nxt)
+                self._run_slice(self._load(nxt))
+                slices += 1
+        finally:
+            self.in_run_others -= 1
+            self.parked.discard(me)
+            self.current = me
+            m.uc.context_restore(saved_ctx)
+            m.call_depth, m.resume_pc, m.slice_armed, m.redirect_pc, m.current_stub = saved
+
+    def _run_slice(self, pc: int) -> None:
+        """Run the current thread (and any it switches to) for one time slice."""
+        from .runtime import GuestExit
+
+        m = self.m
+        m.slice_armed = False
+        self.slice_deadline = time.time() + self.NESTED_SLICE
+        try:
+            while True:
+                m.resume_pc = None
+                self.nothing_runnable = False
+                self.slice_over = None
+                m.uc.emu_start(pc, m.return_trap)
+                if m.exit_code is not None:
+                    raise GuestExit(m.exit_code)
+                if self.nothing_runnable:
+                    return                           # the thread that ran blocked; it saved itself
+                if self.slice_over is not None:
+                    self._save(self.current, self.slice_over)
+                    return
+                if m.resume_pc is not None:
+                    pc = m.resume_pc                 # it switched threads, or a stub ran guest code: go on
+                    continue
+                from unicorn.arm64_const import UC_ARM64_REG_PC
+
+                self._save(self.current, m.uc.reg_read(UC_ARM64_REG_PC))
+                return
+        finally:
+            self.slice_deadline = None
+
+    NESTED_SLICE = 0.02          # seconds a thread runs inside run_others before the next one gets a turn
+
+    def slice_check(self, lr: int) -> bool:
+        """At a stub call inside run_others: has this thread had its turn? Then park it at lr."""
+        if self.slice_deadline is None or time.time() < self.slice_deadline:
+            return False
+        self.slice_over = lr
+        return True
+
+    def _block_in_callback(self, deadline: Optional[float]) -> None:
+        t = self.current
+        t.blocked = True
+        t.deadline = deadline
+        stub = self.m.current_stub
+        self.run_others(until=lambda: not t.blocked or (t.deadline is not None and time.time() >= t.deadline))
+        t.blocked = False
+        # retry the call: the stub runs again with the registers it had
+        self.m.resume_pc = stub
+        self.m.uc.emu_stop()
+
+    def schedule_tick(self) -> None:
+        """Let the GUI run loop give the other threads time soon (when there is a run loop)."""
+        if self.tick_pending or self.alive < 2:
+            return
+        from .appkit import app_state
+
+        backend = app_state(self.m.objc).backend if getattr(self.m, "objc", None) is not None else None
+        if backend is None:
+            return
+        self.tick_pending = True
+
+        def tick():
+            self.tick_pending = False
+            if self.in_run_others or self.m.current_stub is None:
+                return
+            self.run_others(max_slices=max(1, len(self._others(self.current))))
+            others = self._others(self.current)
+            if any(not t.blocked for t in others):
+                self.schedule_tick()
+            else:
+                timed = [t.deadline for t in others if t.blocked and t.deadline is not None]
+                if timed:
+                    self.tick_pending = True
+                    backend.after(max(0.0, min(timed) - time.time()), tick)
+        backend.after(0.01, tick)
 
     def _thread_exit(self) -> None:
         self.finish(self.m.x(0))

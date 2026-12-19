@@ -48,7 +48,7 @@ LIBRARIES = {
                                                  "terminal", "events", "swift", "dispatch"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
     "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG"}),

@@ -513,6 +513,14 @@ def test_foundation_breadth(tmp_path):
         "dict 3 entries, by age dee,bob,ann, total 75",
         "sets 3 2 subset 1 contains 1 bag x=2",
         "plist format 200, cy=40",
+        "bytes 'Zero KB' '999 bytes' '1.5 MB' '3 GB'",
+        "numbers 1,234,567 9876 200%",
+        'json {"a":["x\\/y"],"b":1}',
+        "json back 4 items",
+        "regex 2 matches, host example, mail example:ann and test:bo",
+        "scanner 1 42 3.5 end 1",
+        "defaults data 4, bool 1, int 12",
+        "lock relocked 0, after unlock 1",
     ]
 
 

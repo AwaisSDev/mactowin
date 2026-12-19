@@ -277,6 +277,9 @@ class Machine:
             # does not survive that, so stop and resume at the caller's return address.
             self.resume_pc = uc.reg_read(UC_ARM64_REG_LR)
             uc.emu_stop()
+        elif self.sched.slice_deadline is not None and self.call_depth == 0 and \
+                self.sched.slice_check(uc.reg_read(UC_ARM64_REG_LR)):
+            uc.emu_stop()                    # a thread run from a callback had its turn (threads.run_others)
         elif self.slice_armed and address != self.return_trap:
             # Return right here instead of through the stub's RET: if the time slice ends now,
             # the thread is then parked *after* the call, never with the call half done.

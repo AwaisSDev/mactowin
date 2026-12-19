@@ -39,6 +39,7 @@ SYSTEM_SUBSTITUTES: Dict[str, Tuple[str, str]] = {
     "/usr/lib/libffi.dylib": ("libffi", "lib/libffi.8.dylib"),
     "/usr/lib/liblzma.5.dylib": ("xz", "lib/liblzma.5.dylib"),
     "/usr/lib/libpcre2-8.0.dylib": ("pcre2", "lib/libpcre2-8.0.dylib"),
+    "/usr/lib/libcurl.4.dylib": ("curl", "lib/libcurl.4.dylib"),
 }
 
 _OPT_RE = re.compile(r"^(?:(?:/opt/homebrew|/usr/local|@@HOMEBREW_PREFIX@@)/opt/([^/]+)"

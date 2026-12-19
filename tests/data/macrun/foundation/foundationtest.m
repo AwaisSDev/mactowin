@@ -170,5 +170,54 @@ int main(void) {
     NSUInteger fmt = 0;
     NSDictionary *round = [NSPropertyListSerialization propertyListWithData:plist options:0 format:&fmt error:nil];
     printf("plist format %lu, cy=%ld\n", (unsigned long)fmt, (long)[[round objectForKey:@"cy"] integerValue]);
+
+    /* formatters, JSON, regular expressions, scanners, defaults, locks */
+    printf("bytes '%s' '%s' '%s' '%s'\n", [[NSByteCountFormatter stringFromByteCount:0 countStyle:0] UTF8String],
+           [[NSByteCountFormatter stringFromByteCount:999 countStyle:0] UTF8String],
+           [[NSByteCountFormatter stringFromByteCount:1500000 countStyle:0] UTF8String],
+           [[NSByteCountFormatter stringFromByteCount:3221225472LL countStyle:2] UTF8String]);
+    NSNumberFormatter *nf = [NSNumberFormatter new];
+    nf.numberStyle = 1;
+    NSString *dec = [nf stringFromNumber:[NSNumber numberWithInteger:1234567]];
+    NSNumber *parsedNum = [nf numberFromString:@"9,876"];
+    nf.numberStyle = 3;
+    printf("numbers %s %ld %s\n", [dec UTF8String], (long)[parsedNum integerValue],
+           [[nf stringFromNumber:[NSNumber numberWithInteger:2]] UTF8String]);
+    NSData *json = [NSJSONSerialization dataWithJSONObject:[NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithInteger:1], @"b", [NSArray arrayWithObjects:@"x/y", nil], @"a", nil] options:2 error:nil];
+    printf("json %.*s\n", (int)[json length], (const char *)[json bytes]);
+    NSDictionary *back2 = [NSJSONSerialization JSONObjectWithData:[@"{\"k\": [1, 2.5, true, null]}"
+        dataUsingEncoding:4] options:0 error:nil];
+    printf("json back %lu items\n", (unsigned long)[[back2 objectForKey:@"k"] count]);
+    NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"(\\w+)@(\\w+)\\.com"
+                                                                       options:0 error:nil];
+    NSString *mail = @"mail ann@example.com and bo@test.com";
+    NSTextCheckingResult *first = [rx firstMatchInString:mail options:0 range:(NSRange){0, [mail length]}];
+    printf("regex %lu matches, host %s, %s\n",
+           (unsigned long)[rx numberOfMatchesInString:mail options:0 range:(NSRange){0, [mail length]}],
+           [[mail substringWithRange:[first rangeAtIndex:2]] UTF8String],
+           [[rx stringByReplacingMatchesInString:mail options:0 range:(NSRange){0, [mail length]}
+                                    withTemplate:@"$2:$1"] UTF8String]);
+    NSScanner *sc = [NSScanner scannerWithString:@"x=42 y=3.5"];
+    NSInteger sx = 0;
+    double sy = 0;
+    BOOL ok = [sc scanString:@"x=" intoString:nil] && [sc scanInteger:&sx] && [sc scanString:@"y=" intoString:nil]
+              && [sc scanDouble:&sy];
+    printf("scanner %d %ld %.1f end %d\n", ok, (long)sx, sy, [sc isAtEnd]);
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    [ud setObject:[@"blob" dataUsingEncoding:4] forKey:@"ftest.data"];
+    [ud setObject:@"YES" forKey:@"ftest.flag"];
+    [ud setObject:@"12" forKey:@"ftest.n"];
+    NSData *blob = [ud dataForKey:@"ftest.data"];
+    printf("defaults data %lu, bool %d, int %ld\n", (unsigned long)[blob length], [ud boolForKey:@"ftest.flag"],
+           (long)[ud integerForKey:@"ftest.n"]);
+    [ud removeObjectForKey:@"ftest.data"];
+    [ud removeObjectForKey:@"ftest.flag"];
+    [ud removeObjectForKey:@"ftest.n"];
+    NSLock *lk = [NSLock new];
+    [lk lock];
+    BOOL again = [lk tryLock];
+    [lk unlock];
+    printf("lock relocked %d, after unlock %d\n", again, [lk tryLock]);
     return 0;
 }

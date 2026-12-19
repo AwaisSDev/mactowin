@@ -362,7 +362,7 @@ class Runtime:
             if sym not in self.data_cells:
                 self.data_cells[sym] = provider(self)
             return self.data_cells[sym]
-        if sym in KNOWN_STRING_CONSTANTS or _STRING_CONSTANT.match(sym):
+        if sym in KNOWN_STRING_CONSTANTS or _STRING_CONSTANT.match(sym) or sym.startswith(("_kSec", "_kUTType")):
             # an extern NSString *const of a framework (a notification name, a dictionary key...):
             # most of Apple's have their own name as their value
             if sym not in self.data_cells:

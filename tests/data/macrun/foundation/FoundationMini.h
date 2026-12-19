@@ -200,6 +200,52 @@ __attribute__((objc_root_class))
 - (void)runUntilDate:(NSDate *)d;
 @end
 
+@interface NSByteCountFormatter : NSObject
++ (NSString *)stringFromByteCount:(long long)n countStyle:(NSInteger)style;
+@end
+@interface NSNumberFormatter : NSObject
+@property NSUInteger numberStyle;
+- (NSString *)stringFromNumber:(NSNumber *)n;
+- (NSNumber *)numberFromString:(NSString *)s;
+@end
+@interface NSJSONSerialization : NSObject
++ (NSData *)dataWithJSONObject:(id)o options:(NSUInteger)opts error:(NSError **)e;
++ (id)JSONObjectWithData:(NSData *)d options:(NSUInteger)opts error:(NSError **)e;
+@end
+@interface NSTextCheckingResult : NSObject
+- (NSRange)rangeAtIndex:(NSUInteger)i;
+@end
+@interface NSRegularExpression : NSObject
++ (instancetype)regularExpressionWithPattern:(NSString *)p options:(NSUInteger)o error:(NSError **)e;
+- (NSUInteger)numberOfMatchesInString:(NSString *)s options:(NSUInteger)o range:(NSRange)r;
+- (NSTextCheckingResult *)firstMatchInString:(NSString *)s options:(NSUInteger)o range:(NSRange)r;
+- (NSString *)stringByReplacingMatchesInString:(NSString *)s options:(NSUInteger)o range:(NSRange)r
+                                  withTemplate:(NSString *)t;
+@end
+@interface NSScanner : NSObject
++ (instancetype)scannerWithString:(NSString *)s;
+- (BOOL)scanString:(NSString *)s intoString:(NSString **)out;
+- (BOOL)scanInteger:(NSInteger *)v;
+- (BOOL)scanDouble:(double *)v;
+- (BOOL)isAtEnd;
+@end
+@interface NSUserDefaults : NSObject
++ (instancetype)standardUserDefaults;
+- (void)setObject:(id)o forKey:(NSString *)k;
+- (NSData *)dataForKey:(NSString *)k;
+- (BOOL)boolForKey:(NSString *)k;
+- (NSInteger)integerForKey:(NSString *)k;
+- (void)removeObjectForKey:(NSString *)k;
+@end
+@interface NSLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock;
+@end
+@interface NSString (Substring)
+- (NSString *)substringWithRange:(NSRange)r;
+@end
+
 void NSLog(NSString *format, ...);
 int printf(const char *, ...);
 void exit(int);
