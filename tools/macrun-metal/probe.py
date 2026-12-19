@@ -36,4 +36,14 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if os.environ.get("MACTOWIN_PROBE_THREAD_STACK_MB"):
+        # the same work on a thread with a large stack: tells a stack-depth crash from another
+        import threading
+
+        threading.stack_size(int(os.environ["MACTOWIN_PROBE_THREAD_STACK_MB"]) * 1024 * 1024)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(main()))
+        worker.start()
+        worker.join()
+        sys.exit(result[0] if result else 3)
     sys.exit(main())

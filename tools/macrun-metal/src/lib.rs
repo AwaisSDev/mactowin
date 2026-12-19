@@ -95,12 +95,21 @@ pub extern "C" fn m2v_last_error(buf: *mut c_char, len: usize) -> usize {
 /// accepts. Its name into `name` (NUL-terminated, cut to `name_len`).
 #[no_mangle]
 pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
+    let debug = std::env::var_os("MACTOWIN_METAL_DEBUG").is_some();
+    let step = |what: &str| {
+        if debug {
+            eprintln!("[metal] {what}");
+        }
+    };
+    step("creating the device");
     guarded(|t| {
         if t.instance.is_none() {
+            step("creating the Vulkan instance");
             t.instance = Some(Instance::new(&[]).map_err(|e| format!("Vulkan: {e}"))?);
+            step("Vulkan instance created");
         }
         let instance = t.instance.as_ref().unwrap();
-        let debug = std::env::var_os("MACTOWIN_METAL_DEBUG").is_some();
+        step("enumerating physical devices");
         let allow_dozen = std::env::var_os("MACTOWIN_METAL_ALLOW_DOZEN").is_some();
         let mut last = String::from("no Vulkan device");
         for (i, physical) in instance.physical_devices().map_err(|e| format!("{e}"))?.into_iter().enumerate() {
@@ -114,6 +123,7 @@ pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
                 last = format!("{device_name}: skipped (Dozen)");
                 continue;
             }
+            step("creating the logical device");
             match Device::new(&physical, DeviceOptions::default()) {
                 Ok(device) => {
                     let n = device_name.clone();

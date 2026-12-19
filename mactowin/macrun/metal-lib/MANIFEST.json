@@ -1,10 +1,10 @@
 {
  "linux-x86_64": {
   "file": "libmactowin_metal.so",
-  "sha256": "06b79ad66630e7fdba0281b8c401d8d9ba72b81479519810d63e94abeaa7378d"
+  "sha256": "64dbca814ea9a5060abdbe55283f9f05337b45d000b1d774ef4e3462ef0edbe3"
  },
  "windows-x86_64": {
   "file": "mactowin_metal.dll",
-  "sha256": "be21ff9f4cae808eb5f0ba8d11746d70dfec5951cdb4ef2f3d0f2b82bc1f3bcb"
+  "sha256": "43ac42078b419d95a1589a579a60cf06b67c3d8d7cc4089c11df8913c47dcf3d"
  }
 }

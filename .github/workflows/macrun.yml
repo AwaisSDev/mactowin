@@ -235,6 +235,10 @@ jobs:
           # the shim on its own first (no emulator), three times: a driver problem shows here
           python tools/macrun-metal/probe.py 3
           Write-Host "probe exit: $LASTEXITCODE"
+          $env:MACTOWIN_PROBE_THREAD_STACK_MB = "64"
+          python tools/macrun-metal/probe.py 3
+          Write-Host "probe on a 64 MB stack, exit: $LASTEXITCODE"
+          $env:MACTOWIN_PROBE_THREAD_STACK_MB = ""
           $env:VK_LOADER_DEBUG = ""
           python -m mactowin run tests/data/macrun/metal/MetalAdd
           if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
