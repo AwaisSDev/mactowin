@@ -9,7 +9,7 @@ import plistlib
 import re
 from typing import Optional
 
-from .foundation import new_array, new_number, new_string, py_str, py_value
+from .foundation import bool_number, new_array, new_number, new_string, py_str, py_value
 from .foundation_extras import _host, _set_error, data_bytes, new_data, url_path
 from .foundation_time import date_value, new_date
 from .objc import Runtime, classmethod_, host_class, method
@@ -48,7 +48,7 @@ def from_plist(R: Runtime, value, mutable: bool = False) -> int:
     if value is None:
         return 0
     if isinstance(value, bool):
-        return new_number(R, int(value), "c")
+        return bool_number(R, value)
     if isinstance(value, int):
         return new_number(R, value, "q")
     if isinstance(value, float):

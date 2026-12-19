@@ -641,6 +641,11 @@ class DataState:
 
 def data_bytes(R: Runtime, obj: int) -> bytes:
     st = R.state.get(obj)
+    found = R.lookup(R.class_of(obj), "length") if obj else None
+    if found is not None and found[0] == "guest":
+        # a program's NSData subclass (Swift's __NSSwiftData, ...) keeps its own bytes
+        n = R.send(obj, "length")
+        return R.m.read(R.send(obj, "bytes"), n) if n else b""
     if isinstance(st, DataState):
         return R.m.read(st.ptr, st.length) if st.length else b""
     if isinstance(st, (bytes, bytearray)):
@@ -1450,6 +1455,65 @@ def _mcs_combine(R, obj, sel):
 def _mcs_invert(R, obj, sel):
     p = charset(R, obj)
     R.state[obj] = lambda c: not p(c)
+
+
+def _bmp_bits(p) -> bytes:
+    """The 8192-byte bitmap of a set's Basic Multilingual Plane members (bitmapRepresentation's first plane)."""
+    out = bytearray(8192)
+    for cp in range(0x10000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        if p(chr(cp)):
+            out[cp >> 3] |= 1 << (cp & 7)
+    return bytes(out)
+
+
+@method("NSCharacterSet", "isSupersetOfSet:")
+def _cs_superset(R, obj, sel):
+    p, q = charset(R, obj), charset(R, R.x(2))
+    for cp in range(0x10000):
+        if 0xD800 <= cp <= 0xDFFF:
+            continue
+        c = chr(cp)
+        if q(c) and not p(c):
+            return R.ret(0)
+    R.ret(1)
+
+
+@method("NSCharacterSet", "hasMemberInPlane:")
+def _cs_has_plane(R, obj, sel):
+    p, plane = charset(R, obj), R.x(2) & 0xFF
+    base = plane << 16
+    step = 1 if plane == 0 else 7
+    R.ret(1 if any(p(chr(base + i)) for i in range(0, 0x10000, step)
+                   if not 0xD800 <= base + i <= 0xDFFF and base + i < 0x110000) else 0)
+
+
+@method("NSCharacterSet", "bitmapRepresentation")
+def _cs_bitmap(R, obj, sel):
+    R.ret(new_data(R, _bmp_bits(charset(R, obj))))
+
+
+@classmethod_("NSCharacterSet", "characterSetWithBitmapRepresentation:")
+def _cs_from_bitmap(R, cls, sel):
+    bits = data_bytes(R, R.x(2))[:8192]
+    R.ret(new_charset(R, lambda c: ord(c) < len(bits) * 8 and bool(bits[ord(c) >> 3] & (1 << (ord(c) & 7))),
+                      R.by_addr[cls].name == "NSMutableCharacterSet"))
+
+
+@method("NSCharacterSet", "isEqual:")
+def _cs_equal(R, obj, sel):
+    other = R.x(2)
+    if other == obj:
+        return R.ret(1)
+    if not other or not R.is_kind(other, "NSCharacterSet"):
+        return R.ret(0)
+    R.ret(1 if _bmp_bits(charset(R, obj)) == _bmp_bits(charset(R, other)) else 0)
+
+
+@method("NSCharacterSet", "hash")
+def _cs_hash(R, obj, sel):
+    R.ret(0x4353)
 
 
 def _u16_index(s: str, i: int) -> int:

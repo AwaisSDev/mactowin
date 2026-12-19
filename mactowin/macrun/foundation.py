@@ -14,6 +14,7 @@ import struct
 import time
 from typing import List, Optional
 
+from . import encodings as _encodings
 from .libsystem import libc
 from .objc import Runtime, classmethod_, data_provider, host_class, method
 
@@ -95,6 +96,15 @@ def new_number(R: Runtime, value, kind: str = "q") -> int:
     obj = R.alloc(R.host("NSNumber"))
     R.state[obj] = (value, kind)
     return obj
+
+
+def bool_number(R: Runtime, value) -> int:
+    """@YES / @NO: like macOS's kCFBooleanTrue and kCFBooleanFalse, one shared object each."""
+    cells = R.data_cells.setdefault("booleans", {})
+    v = 1 if value else 0
+    if v not in cells:
+        cells[v] = new_number(R, v, "c")
+    return cells[v]
 
 
 def new_array(R: Runtime, items: List[int], mutable: bool = False) -> int:
@@ -219,7 +229,13 @@ def ns_format(R: Runtime, fmt: str, va: int) -> str:
 
 @classmethod_("NSObject", "alloc", "allocWithZone:")
 def _alloc(R, cls, sel):
-    R.ret(R.alloc(R.by_addr[cls]))
+    c = R.by_addr[cls]
+    if sel == "alloc":
+        # +alloc goes through +allocWithZone:, which class clusters override to pick a concrete class
+        found = R.lookup(c.meta, "allocWithZone:") if c.meta is not None else None
+        if found is not None and found[0] == "guest":
+            return R.ret(R.send(cls, "allocWithZone:", 0))
+    R.ret(R.alloc(c))
 
 
 @classmethod_("NSObject", "new")
@@ -394,8 +410,31 @@ def _string_init(R, obj, sel):
 
 @method("NSString", "initWithUTF8String:", "initWithCString:encoding:")
 def _string_init_utf8(R, obj, sel):
-    R.state[obj] = R.m.cstr(R.x(2)).decode("utf-8", "replace")
+    raw = R.m.cstr(R.x(2))
+    if sel == "initWithCString:encoding:":
+        text = decode_bytes(raw, R.x(3))
+        if text is None:
+            return R.ret(0)
+        R.state[obj] = text
+    else:
+        R.state[obj] = raw.decode("utf-8", "replace")
     R.ret(obj)
+
+
+def _utf16_units(R: Runtime, ptr: int, n: int) -> str:
+    return R.m.read(ptr, 2 * n).decode("utf-16-le", "surrogatepass") if n and ptr else ""
+
+
+@method("NSString", "initWithCharacters:length:", "initWithCharactersNoCopy:length:freeWhenDone:")
+def _string_init_chars(R, obj, sel):
+    R.state[obj] = _utf16_units(R, R.x(2), R.x(3))
+    R.ret(obj)
+
+
+@classmethod_("NSString", "stringWithCharacters:length:")
+def _string_with_chars(R, cls, sel):
+    R.ret(new_string(R, _utf16_units(R, R.x(2), R.x(3)), R.by_addr[cls].name if R.by_addr[cls].name in
+                     ("NSString", "NSMutableString") else "NSString"))
 
 
 @method("NSString", "initWithString:")
@@ -416,11 +455,15 @@ def _string_init_format_va(R, obj, sel):
     R.ret(obj)
 
 
-@method("NSString", "initWithBytes:length:encoding:")
+@method("NSString", "initWithBytes:length:encoding:", "initWithBytesNoCopy:length:encoding:freeWhenDone:")
 def _string_init_bytes(R, obj, sel):
-    enc = R.x(4)
-    data = R.m.read(R.x(2), R.x(3))
-    R.state[obj] = data.decode("utf-16-le" if enc in (10, 0x94000100) else "utf-8", "replace")
+    data = R.m.read(R.x(2), R.x(3)) if R.x(3) else b""
+    text = decode_bytes(data, R.x(4))
+    if text is None:
+        return R.ret(0)
+    R.state[obj] = text
+    if sel.endswith("freeWhenDone:") and R.x(5) & 0xFF and R.x(2):
+        R.m.libc.free_(R.x(2))
     R.ret(obj)
 
 
@@ -684,6 +727,16 @@ def _num_init(kind: str, getter):
 for _t, _kind, _get in _NUMBER_TYPES:
     classmethod_("NSNumber", f"numberWith{_t}:")(_num_ctor(_kind, _get))
     method("NSNumber", f"initWith{_t}:")(_num_init(_kind, _get))
+
+
+@classmethod_("NSNumber", "numberWithBool:")
+def _num_with_bool(R, cls, sel):
+    R.ret(bool_number(R, R.x(2) & 0xFF))
+
+
+@method("NSNumber", "initWithBool:")
+def _num_init_bool(R, obj, sel):
+    R.ret(bool_number(R, R.x(2) & 0xFF))
 
 
 def _num_value(R, obj):
@@ -1465,6 +1518,8 @@ def _runloop_add(R, obj, sel):
 def _runloop_run(R, obj, sel):
     from .appkit import gui
 
+    if R.m.sched.wait_off_main(None):
+        return
     gui(R).run()
 
 
@@ -1473,7 +1528,11 @@ def _runloop_until(R, obj, sel):
     from .appkit import gui
 
     date = R.x(2) if sel == "runUntilDate:" else R.x(3)
-    gui(R).run(until=R.state.get(date, time.time()))
+    until = R.state.get(date, time.time())
+    until = until if isinstance(until, (int, float)) else time.time()
+    if R.m.sched.wait_off_main(until):
+        return R.ret(1)
+    gui(R).run(until=until)
     R.ret(1)
 
 
@@ -1926,9 +1985,24 @@ def _mset_copy(R, obj, sel):
     R.ret(new_set(R, list(_set(R, obj).values())))
 
 
-_PY_ENCODINGS = {1: "ascii", 4: "utf-8", 5: "latin-1", 10: "utf-16-le", 12: "cp1252", 30: "mac_roman",
-                 0x90000100: "utf-16-be", 0x94000100: "utf-16-le", 0x8C000100: "utf-32", 0x98000100: "utf-32-be",
-                 0x9C000100: "utf-32-le"}
+# NSStringEncoding -> Python codec, for every encoding mactowin can convert (see encodings.py)
+_PY_ENCODINGS = {**{(e.ns or 0x80000000 | e.cf): e.codec for e in _encodings.TABLE if e.codec}, 6: "mac_roman"}
+
+
+def decode_bytes(data: bytes, encoding: int):
+    """bytes in an NSStringEncoding to str; None where Apple's initializers return nil (invalid bytes)."""
+    name = _PY_ENCODINGS.get(encoding & 0xFFFFFFFF)
+    if name is None:
+        return None
+    if name == "utf-16" and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        name = "utf-16-le"
+    try:
+        text = data.decode(name)
+    except (UnicodeDecodeError, LookupError):
+        return None
+    if name.startswith("utf-8") and text.startswith("\ufeff"):
+        text = text[1:]
+    return text
 
 
 @method("NSString", "getBytes:maxLength:usedLength:encoding:options:range:remainingRange:")
@@ -1943,6 +2017,8 @@ def _string_get_bytes(R, obj, sel):
     codec = _PY_ENCODINGS.get(enc)
     if codec is None:
         return R.ret(0)
+    if codec == "utf-16":
+        codec = "utf-16-le"                        # getBytes writes no byte-order mark
     out = bytearray()
     consumed = 0                                   # UTF-16 units converted
     for ch in units:

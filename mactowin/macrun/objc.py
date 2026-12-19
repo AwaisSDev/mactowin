@@ -154,7 +154,22 @@ KNOWN_STRING_CONSTANTS = {
     "_NSLocaleCalendar": "kCFLocaleCalendarKey", "_NSLocaleDecimalSeparator": "kCFLocaleDecimalSeparatorKey",
     "_NSLocaleGroupingSeparator": "kCFLocaleGroupingSeparatorKey", "_NSLocaleCurrencySymbol": "kCFLocaleCurrencySymbolKey",
     "_NSLocaleCurrencyCode": "kCFLocaleCurrencyCodeKey", "_NSLocaleUsesMetricSystem": "kCFLocaleUsesMetricSystemKey",
-    "_NSLocaleMeasurementSystem": "kCFLocaleMeasurementSystemKey",
+    "_NSLocaleMeasurementSystem": "kCFLocaleMeasurementSystemKey", "_NSLocaleVariantCode": "kCFLocaleVariantCodeKey",
+    "_NSLocaleExemplarCharacterSet": "kCFLocaleExemplarCharacterSetKey",
+    "_NSLocaleCollationIdentifier": "collation", "_NSLocaleCollatorIdentifier": "kCFLocaleCollatorIdentifierKey",
+    "_NSLocaleQuotationBeginDelimiterKey": "kCFLocaleQuotationBeginDelimiterKey",
+    "_NSLocaleQuotationEndDelimiterKey": "kCFLocaleQuotationEndDelimiterKey",
+    "_NSLocaleAlternateQuotationBeginDelimiterKey": "kCFLocaleAlternateQuotationBeginDelimiterKey",
+    "_NSLocaleAlternateQuotationEndDelimiterKey": "kCFLocaleAlternateQuotationEndDelimiterKey",
+    "_NSPasteboardNameGeneral": "Apple CFPasteboard general", "_NSPasteboardNameFind": "Apple CFPasteboard find",
+    "_NSPasteboardNameDrag": "Apple CFPasteboard drag", "_NSPasteboardNameFont": "Apple CFPasteboard font",
+    "_NSPasteboardNameRuler": "Apple CFPasteboard ruler",
+    "_NSImageNameStopProgressTemplate": "NSStopProgressTemplate",
+    "_NSImageNameStopProgressFreestandingTemplate": "NSStopProgressFreestandingTemplate",
+    "_NSImageNameRefreshTemplate": "NSRefreshTemplate", "_NSImageNameAddTemplate": "NSAddTemplate",
+    "_NSImageNameRemoveTemplate": "NSRemoveTemplate", "_NSImageNameActionTemplate": "NSActionTemplate",
+    "_NSImageNameShareTemplate": "NSShareTemplate", "_NSImageNameRevealFreestandingTemplate": "NSRevealFreestandingTemplate",
+    "_NSFileOwnerAccountID": "NSFileOwnerAccountID", "_NSFileGroupOwnerAccountID": "NSFileGroupOwnerAccountID",
     "_NSPasteboardTypeString": "public.utf8-plain-text", "_NSPasteboardTypeURL": "public.url",
     "_NSPasteboardTypeFileURL": "public.file-url", "_NSPasteboardTypePNG": "public.png",
     "_NSPasteboardTypeTIFF": "public.tiff", "_NSPasteboardTypeRTF": "public.rtf", "_NSPasteboardTypeRTFD": "com.apple.flat-rtfd",
@@ -632,8 +647,18 @@ class Runtime:
         if k is not None and k.guest and k.addr not in self.initialized:
             self._initialize_in_stub(k)
         if _MSG_TRACE and any(t in f"{c.name} {sel}" for t in _MSG_TRACE):
+            arg = self.m.x(2)
+            text = ""
+            try:
+                known = self.by_addr.get(self.m.u64(arg) & 0x00007FFFFFFFFFF8) if arg and arg & 7 == 0 else None
+                if known is not None and not known.is_meta and self.is_kind(arg, "NSString"):
+                    from .foundation import py_str
+
+                    text = f" {py_str(self, arg)[:60]!r}"
+            except Exception:  # noqa: BLE001 - tracing only
+                pass
             sys.stderr.write(f"[msg] {'+' if c.is_meta else '-'}[{c.name} {sel}] {obj:#x} "
-                             f"({self.m.x(2):#x}, {self.m.x(3):#x})\n")
+                             f"({arg:#x}, {self.m.x(3):#x}){text}\n")
         found = self.lookup(c, sel)
         if found is None:
             other = 0

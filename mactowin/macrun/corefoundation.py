@@ -15,7 +15,8 @@ import time
 import uuid as pyuuid
 from typing import Optional
 
-from .foundation import (NOTIFICATION_HOOKS, _PY_ENCODINGS, from_python, new_array, new_number, new_string,
+from . import encodings as _encodings
+from .foundation import (NOTIFICATION_HOOKS, bool_number, from_python, new_array, new_number, new_string,
                          ns_format, py_str, py_value)
 from .libsystem import libc
 from .objc import Runtime, call_block, data_provider, host_class
@@ -25,6 +26,14 @@ for _n in ("__CFRunLoop", "__CFRunLoopTimer", "__CFRunLoopSource", "__CFRunLoopO
     host_class(_n, "NSObject")
 
 REFERENCE = 978307200.0
+# CFStringEncoding -> Python codec
+_CF_ENCODINGS = {e.cf: e.codec for e in _encodings.TABLE if e.codec}
+
+
+def _codec(encoding: int, default: str = "utf-8") -> str:
+    return _CF_ENCODINGS.get(encoding & 0xFFFFFFFF, default)
+
+
 MASK = 0xFFFFFFFFFFFFFFFF
 NOT_FOUND = 0xFFFFFFFFFFFFFFFF          # kCFNotFound (-1)
 
@@ -88,10 +97,7 @@ def _bool_false_object(R):
 
 
 def _boolean(R: Runtime, v: bool) -> int:
-    key = "cf_true" if v else "cf_false"
-    if key not in R.data_cells:
-        R.data_cells[key] = new_number(R, 1 if v else 0, "c")
-    return R.data_cells[key]
+    return bool_number(R, v)
 
 
 @data_provider("_kCFNull")
@@ -173,7 +179,7 @@ def type_id(R: Runtime, obj: int) -> int:
     if not obj:
         return 0
     if R.is_kind(obj, "NSNumber"):
-        return BOOLEAN_ID if obj in (R.data_cells.get("cf_true"), R.data_cells.get("cf_false")) else NUMBER_ID
+        return BOOLEAN_ID if obj in R.data_cells.get("booleans", {}).values() else NUMBER_ID
     for name, tid in TYPE_IDS:
         if R.is_kind(obj, name):
             return tid
@@ -284,7 +290,7 @@ def _str_create_c(L):
     R = _R(L)
     if not L.arg(1):
         return L.ret(0)
-    enc = _PY_ENCODINGS.get(L.arg(2) & 0xFFFFFFFF, "utf-8")
+    enc = _codec(L.arg(2))
     try:
         L.ret(new_string(R, L.s(1).decode(enc)))
     except (UnicodeDecodeError, LookupError):
@@ -295,7 +301,7 @@ def _str_create_c(L):
 def _str_create_bytes(L):
     R = _R(L)
     data = L.m.read(L.arg(1), L.arg(2)) if L.arg(2) else b""
-    enc = _PY_ENCODINGS.get(L.arg(3) & 0xFFFFFFFF, "utf-8")
+    enc = _codec(L.arg(3))
     try:
         if enc.startswith("utf-16") and not enc.endswith(("le", "be")) and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
             enc = "utf-16-le"
@@ -362,7 +368,7 @@ def _str_get_cstring(L):
     R = _R(L)
     if not L.arg(0) or not L.arg(1) or not L.arg(2):
         return L.ret(0)
-    enc = _PY_ENCODINGS.get(L.arg(3) & 0xFFFFFFFF, "utf-8")
+    enc = _codec(L.arg(3))
     try:
         b = _str(R, L.arg(0)).encode(enc)
     except (UnicodeEncodeError, LookupError):
@@ -410,7 +416,7 @@ def _str_get_bytes(L):
     # (string, range loc, range len, encoding, lossByte, isExternal, buffer, maxBufLen, usedBufLen*)
     R = _R(L)
     s = _sub16(_str(R, L.arg(0)), L.arg(1), L.arg(2))
-    enc = _PY_ENCODINGS.get(L.arg(3) & 0xFFFFFFFF, "utf-8")
+    enc = _codec(L.arg(3))
     loss = L.arg(4) & 0xFF
     out, used_chars = b"", 0
     buf, cap, used_ptr = L.arg(6), L.arg(7), L.m.u64(L.m.sp)
@@ -523,7 +529,7 @@ def _str_append(L):
 @libc("CFStringAppendCString")
 def _str_append_c(L):
     R = _R(L)
-    enc = _PY_ENCODINGS.get(L.arg(2) & 0xFFFFFFFF, "utf-8")
+    enc = _codec(L.arg(2))
     _mutate(R, L.arg(0), _str(R, L.arg(0)) + L.s(1).decode(enc, "replace"))
 
 
@@ -630,36 +636,56 @@ def _str_system_encoding(L):
 
 @libc("CFStringConvertEncodingToNSStringEncoding")
 def _str_enc_to_ns(L):
-    e = L.arg(0) & 0xFFFFFFFF
-    L.ret({0x08000100: 4, 0x0600: 1, 0x0201: 5, 0: 30, 0x0100: 10, 0x10000100: 0x90000100,
-           0x14000100: 0x94000100, 0x0500: 12}.get(e, e | 0x80000000 if e else 30))
+    L.ret(_encodings.ns_from_cf(L.arg(0)))
 
 
 @libc("CFStringConvertNSStringEncodingToEncoding")
 def _str_ns_to_enc(L):
-    e = L.arg(0)
-    L.ret({4: 0x08000100, 1: 0x0600, 5: 0x0201, 30: 0, 10: 0x0100, 12: 0x0500}.get(e, e & 0x7FFFFFFF))
+    L.ret(_encodings.cf_from_ns(L.arg(0)))
 
 
 @libc("CFStringConvertEncodingToIANACharSetName")
 def _str_iana(L):
     R = _R(L)
-    names = {0x08000100: "utf-8", 0x0600: "us-ascii", 0x0201: "iso-8859-1", 0: "macintosh", 0x0100: "utf-16"}
-    n = names.get(L.arg(0) & 0xFFFFFFFF)
-    L.ret(new_string(R, n) if n else 0)
+    e = _encodings.BY_CF.get(L.arg(0) & 0xFFFFFFFF)
+    L.ret(new_string(R, e.iana) if e and e.iana else 0)
 
 
 @libc("CFStringConvertIANACharSetNameToEncoding")
 def _str_from_iana(L):
     R = _R(L)
     n = _str(R, L.arg(0)).lower()
-    L.ret({"utf-8": 0x08000100, "us-ascii": 0x0600, "iso-8859-1": 0x0201, "macintosh": 0,
-           "utf-16": 0x0100}.get(n, 0xFFFFFFFF))
+    e = _encodings.BY_IANA.get({"utf8": "utf-8", "latin1": "iso-8859-1", "ascii": "us-ascii",
+                                "sjis": "shift_jis", "x-sjis": "shift_jis"}.get(n, n))
+    L.ret(e.cf if e else _encodings.INVALID)
+
+
+@libc("CFStringConvertEncodingToWindowsCodepage")
+def _str_to_codepage(L):
+    e = _encodings.BY_CF.get(L.arg(0) & 0xFFFFFFFF)
+    cp = {"utf-8": 65001, "utf-16-le": 1200, "utf-16-be": 1201, "ascii": 20127, "latin-1": 28591,
+          "mac_roman": 10000, "shift_jis": 932, "euc_jp": 20932}.get(e.codec if e else "", 0)
+    if not cp and e and e.codec and e.codec.startswith("cp") and e.codec[2:].isdigit():
+        cp = int(e.codec[2:])
+    L.ret(cp or _encodings.INVALID)
+
+
+@libc("CFStringGetListOfAvailableEncodings")
+def _str_available_encodings(L):
+    R = _R(L)
+    cells = R.data_cells.setdefault("cf-encodings", {})
+    if "list" not in cells:
+        import struct
+        vals = _encodings.available_cf() + [_encodings.INVALID]
+        p = L.m.libc.malloc_(4 * len(vals))
+        L.m.write(p, struct.pack(f"<{len(vals)}I", *vals))
+        cells["list"] = p
+    L.ret(cells["list"])
 
 
 @libc("CFStringIsEncodingAvailable")
 def _str_enc_available(L):
-    L.ret(1 if (L.arg(0) & 0xFFFFFFFF) in _PY_ENCODINGS or L.arg(0) in (0x08000100, 0x0600, 0x0201) else 0)
+    L.ret(1 if (L.arg(0) & 0xFFFFFFFF) in _encodings.BY_CF else 0)
 
 
 # ======================================================================= arrays, dictionaries, sets
@@ -2078,6 +2104,8 @@ def _idle(backend) -> bool:
 
 def run_loop(R: Runtime, seconds: Optional[float]) -> int:
     """Run the main run loop; 1: finished (nothing left), 2: stopped, 3: timed out."""
+    if R.m.sched.wait_off_main(None if seconds is None else time.time() + max(0.0, seconds)):
+        return 3                       # a secondary thread's run loop: nothing to run, it timed out
     rl = _main_loop(R)
     st = R.state[rl]
     st["stopped"] = False

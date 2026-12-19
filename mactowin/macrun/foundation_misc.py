@@ -14,7 +14,7 @@ import re
 import time
 from typing import List, Optional, Tuple
 
-from .foundation import (_defaults, _save_defaults, info_plist, new_array, new_number, new_string,
+from .foundation import (_defaults, bool_number, _save_defaults, info_plist, new_array, new_number, new_string,
                          post_notification, py_str, py_value)
 from .foundation_collections import _cls_new, _items, _new, _raise, new_dictionary, signed
 from .foundation_extras import _set_error
@@ -1107,7 +1107,7 @@ def _from_json(R: Runtime, v, mutable_containers: bool, mutable_leaves: bool) ->
     if v is None:
         return R.send(R.host("NSNull").addr, "null")
     if isinstance(v, bool):
-        return new_number(R, 1 if v else 0, "c")
+        return bool_number(R, v)
     if isinstance(v, int):
         return new_number(R, v, "q")
     if isinstance(v, float):
@@ -1133,10 +1133,9 @@ def _json_read(R, cls, sel):
     raw = data_bytes(R, R.x(2)) if R.x(2) else b""
     try:
         text = raw.decode("utf-8-sig") if not raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw.decode("utf-16")
-        if opts & 16:                                  # NSJSONReadingJSON5Allowed: comments, trailing commas
-            text = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
-            text = re.sub(r",\s*([}\]])", r"\1", text)
-        value = json.loads(text)
+        if opts & 16 and not text.lstrip().startswith(("{", "[")):   # NSJSONReadingTopLevelDictionaryAssumed
+            text = "{" + text + "}"
+        value = json5_loads(text) if opts & 8 else json.loads(text)   # NSJSONReadingJSON5Allowed
     except (UnicodeDecodeError, ValueError) as e:
         _json_error(R, R.x(4), f"The data couldn't be read because it isn't in the correct format. ({e})")
         return R.ret(0)
@@ -1144,6 +1143,101 @@ def _json_read(R, cls, sel):
         _json_error(R, R.x(4), "JSON text did not start with array or object and option to allow fragments not set.")
         return R.ret(0)
     R.ret(_from_json(R, value, bool(opts & 1), bool(opts & 2)))
+
+
+_JSON5_TOKEN = re.compile(r"""
+    (?P<ws>(?:\s|//[^\n]*|/\*.*?\*/)+)
+  | (?P<punct>[{}\[\]:,])
+  | (?P<string>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')
+  | (?P<number>[+-]?(?:0[xX][0-9a-fA-F]+|Infinity|NaN|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?))
+  | (?P<ident>[A-Za-z_$][A-Za-z0-9_$]*)
+""", re.X | re.S)
+
+_JSON5_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "0": "\0", "\n": "", "\r": ""}
+
+
+def _json5_string(tok: str) -> str:
+    body, out, i = tok[1:-1], [], 0
+    while i < len(body):
+        c = body[i]
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        e = body[i + 1]
+        if e == "u":
+            out.append(chr(int(body[i + 2:i + 6], 16)))
+            i += 6
+        elif e == "x":
+            out.append(chr(int(body[i + 2:i + 4], 16)))
+            i += 4
+        else:
+            out.append(_JSON5_ESCAPES.get(e, e))
+            i += 2
+    return "".join(out)
+
+
+def json5_loads(text: str):
+    """JSON5 (https://json5.org): comments, trailing commas, unquoted keys, single quotes, hex
+    numbers, Infinity and NaN, as NSJSONSerialization reads with NSJSONReadingJSON5Allowed."""
+    tokens = []
+    pos = 0
+    while pos < len(text):
+        m = _JSON5_TOKEN.match(text, pos)
+        if not m:
+            raise ValueError(f"unexpected character at offset {pos}")
+        pos = m.end()
+        if m.lastgroup != "ws":
+            tokens.append((m.lastgroup, m.group()))
+    i = 0
+
+    def value():
+        nonlocal i
+        kind, tok = tokens[i]
+        i += 1
+        if tok == "{":
+            out = {}
+            while tokens[i][1] != "}":
+                k_kind, k = tokens[i]
+                i += 1
+                key = _json5_string(k) if k_kind == "string" else k
+                if tokens[i][1] != ":":
+                    raise ValueError("expected ':'")
+                i += 1
+                out[key] = value()
+                if tokens[i][1] == ",":
+                    i += 1
+            i += 1
+            return out
+        if tok == "[":
+            out = []
+            while tokens[i][1] != "]":
+                out.append(value())
+                if tokens[i][1] == ",":
+                    i += 1
+            i += 1
+            return out
+        if kind == "string":
+            return _json5_string(tok)
+        if kind == "number":
+            sign = -1 if tok.startswith("-") else 1
+            t = tok.lstrip("+-")
+            if t.lower().startswith("0x"):
+                return sign * int(t, 16)
+            if t in ("Infinity", "NaN"):
+                return sign * float("inf") if t == "Infinity" else float("nan")
+            return sign * (float(t) if any(c in t for c in ".eE") else int(t))
+        if kind == "ident" and tok in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[tok]
+        raise ValueError(f"unexpected token {tok!r}")
+
+    try:
+        result = value()
+    except IndexError:
+        raise ValueError("unexpected end of JSON5 text") from None
+    if i != len(tokens):
+        raise ValueError("garbage after JSON5 value")
+    return result
 
 
 def apple_json(value, pretty: bool, sort: bool, escape_slashes: bool) -> str:
@@ -2022,3 +2116,31 @@ def _pi_uptime(R, obj, sel):
 @_new("NSProcessInfo", "isMacCatalystApp", "isiOSAppOnMac")
 def _pi_no(R, obj, sel):
     R.ret(0)
+
+
+# ======================================================================= string encodings
+
+@_cls_new("NSString", "availableStringEncodings")
+def _string_available_encodings(R, cls, sel):
+    import struct
+
+    from . import encodings
+    cells = R.data_cells.setdefault("ns-encodings", {})
+    if "list" not in cells:
+        vals = encodings.available_ns() + [0]
+        p = R.m.libc.malloc_(8 * len(vals))
+        R.m.write(p, struct.pack(f"<{len(vals)}Q", *vals))
+        cells["list"] = p
+    R.ret(cells["list"])
+
+
+@_cls_new("NSString", "localizedNameOfStringEncoding:")
+def _string_encoding_name(R, cls, sel):
+    from . import encodings
+    e = encodings.by_ns(R.x(2))
+    R.ret(new_string(R, e.name if e else ""))
+
+
+@_cls_new("NSString", "defaultCStringEncoding")
+def _string_default_c_encoding(R, cls, sel):
+    R.ret(30)                     # NSMacOSRomanStringEncoding, as on macOS

@@ -10,7 +10,7 @@ import re
 import time
 from typing import Optional
 
-from .foundation import new_array, new_string, py_str
+from .foundation import new_array, new_number, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
 
 for _n in ("NSTimeZone", "NSCalendar", "NSDateComponents"):
@@ -325,9 +325,15 @@ def _locale_object(R, obj, sel):
     key = py_str(R, R.x(2))
     ident = locale_id(R, obj)
     parts = ident.split("_")
-    v = {"kCFLocaleIdentifierKey": ident, "kCFLocaleLanguageCodeKey": parts[0],
+    if key == "kCFLocaleUsesMetricSystemKey":
+        return R.ret(new_number(R, not ident.endswith("_US"), "c"))
+    us = ident.endswith("_US") or not ident
+    v = {"kCFLocaleIdentifierKey": ident, "locale:": ident, "kCFLocaleLanguageCodeKey": parts[0] or "en",
          "kCFLocaleCountryCodeKey": parts[1] if len(parts) > 1 else None, "kCFLocaleDecimalSeparatorKey": ".",
-         "kCFLocaleGroupingSeparatorKey": ",", "kCFLocaleCurrencySymbolKey": "$", "kCFLocaleUsesMetricSystemKey": None
+         "kCFLocaleGroupingSeparatorKey": ",", "kCFLocaleCurrencySymbolKey": "$" if us else None,
+         "kCFLocaleCurrencyCodeKey": "USD" if us else None, "kCFLocaleMeasurementSystemKey": "U.S." if us else "Metric",
+         "kCFLocaleQuotationBeginDelimiterKey": "\u201c", "kCFLocaleQuotationEndDelimiterKey": "\u201d",
+         "kCFLocaleAlternateQuotationBeginDelimiterKey": "\u2018", "kCFLocaleAlternateQuotationEndDelimiterKey": "\u2019",
          }.get(key)
     R.ret(new_string(R, v) if v else 0)
 
@@ -955,3 +961,99 @@ def _df_symbols(R, obj, sel):
 @method("NSDateFormatter", "AMSymbol", "PMSymbol")
 def _df_ampm(R, obj, sel):
     R.ret(new_string(R, sel[:2]))
+
+
+# ======================================================================= NSISO8601DateFormatter
+
+host_class("NSISO8601DateFormatter", "NSFormatter")
+
+ISO_YEAR, ISO_MONTH, ISO_WEEK, ISO_DAY, ISO_TIME, ISO_TZ = 1, 2, 4, 16, 32, 64
+ISO_SPACE, ISO_DASH, ISO_COLON_TIME, ISO_COLON_TZ, ISO_FRACTION = 128, 256, 512, 1024, 2048
+ISO_INTERNET = ISO_YEAR | ISO_MONTH | ISO_DAY | ISO_DASH | ISO_TIME | ISO_TZ | ISO_COLON_TIME | ISO_COLON_TZ
+
+
+def _iso_options(R, obj) -> int:
+    st = R.state.get(obj)
+    return st.get("options", ISO_INTERNET) if isinstance(st, dict) else ISO_INTERNET
+
+
+def _iso_format(unix: float, opts: int, tz: dt.tzinfo = dt.timezone.utc) -> str:
+    d = dt.datetime.fromtimestamp(unix, tz)
+    out = ""
+    if opts & (ISO_YEAR | ISO_MONTH | ISO_DAY | ISO_WEEK):
+        dash = "-" if opts & ISO_DASH else ""
+        parts = []
+        if opts & ISO_YEAR:
+            parts.append(f"{d.year:04d}")
+        if opts & ISO_MONTH:
+            parts.append(f"{d.month:02d}")
+        if opts & ISO_WEEK:
+            parts.append(f"W{d.isocalendar()[1]:02d}")
+        if opts & ISO_DAY:
+            parts.append(f"{d.day:02d}")
+        out = dash.join(parts)
+    if opts & ISO_TIME:
+        if out:
+            out += " " if opts & ISO_SPACE else "T"
+        colon = ":" if opts & ISO_COLON_TIME else ""
+        out += f"{d.hour:02d}{colon}{d.minute:02d}{colon}{d.second:02d}"
+        if opts & ISO_FRACTION:
+            out += f".{d.microsecond // 1000:03d}"
+    if opts & ISO_TZ:
+        off = d.utcoffset() or dt.timedelta(0)
+        if not off:
+            out += "Z"
+        else:
+            mins = int(off.total_seconds() // 60)
+            sign = "+" if mins >= 0 else "-"
+            mins = abs(mins)
+            out += f"{sign}{mins // 60:02d}{':' if opts & ISO_COLON_TZ else ''}{mins % 60:02d}"
+    return out
+
+
+def _iso_parse(text: str) -> Optional[float]:
+    t = text.strip()
+    if t.endswith("Z"):
+        t = t[:-1] + "+00:00"
+    try:
+        d = dt.datetime.fromisoformat(t.replace(" ", "T", 1) if "T" not in t and " " in t else t)
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=dt.timezone.utc)
+    return d.timestamp()
+
+
+@method("NSISO8601DateFormatter", "init")
+def _iso_init(R, obj, sel):
+    R.state[obj] = {"options": ISO_INTERNET}
+    R.ret(obj)
+
+
+@method("NSISO8601DateFormatter", "formatOptions")
+def _iso_get_options(R, obj, sel):
+    R.ret(_iso_options(R, obj))
+
+
+@method("NSISO8601DateFormatter", "setFormatOptions:")
+def _iso_set_options(R, obj, sel):
+    st = R.state.get(obj)
+    if not isinstance(st, dict):
+        st = R.state[obj] = {}
+    st["options"] = R.x(2)
+
+
+@method("NSISO8601DateFormatter", "stringFromDate:", "stringForObjectValue:")
+def _iso_string(R, obj, sel):
+    R.ret(new_string(R, _iso_format(date_value(R, R.x(2)), _iso_options(R, obj))) if R.x(2) else 0)
+
+
+@method("NSISO8601DateFormatter", "dateFromString:")
+def _iso_date(R, obj, sel):
+    v = _iso_parse(py_str(R, R.x(2))) if R.x(2) else None
+    R.ret(new_date(R, v) if v is not None else 0)
+
+
+@classmethod_("NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:")
+def _iso_class_string(R, cls, sel):
+    R.ret(new_string(R, _iso_format(date_value(R, R.x(2)), R.x(4))))
