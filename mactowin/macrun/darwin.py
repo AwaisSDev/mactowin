@@ -613,3 +613,121 @@ def _ungetwc(L):
         f.unget.append(b)
     f.eof = False
     L.ret(ch)
+
+
+# ======================================================================= <libkern/OSAtomic.h>
+# Green threads switch only at calls into the host, so a read-modify-write here is atomic.
+
+def _atomic(L, size: int, op) -> None:
+    fmt = "<i" if size == 4 else "<q"
+    addr = L.arg(1) if op[0] in ("add", "or", "and", "xor") else L.arg(0)
+    old = struct.unpack(fmt, L.m.read(addr, size))[0]
+    kind = op[0]
+    if kind == "inc":
+        new = old + 1
+    elif kind == "dec":
+        new = old - 1
+    elif kind == "add":
+        amount = L.arg(0) & ((1 << (8 * size)) - 1)
+        amount = amount - (1 << (8 * size)) if amount >> (8 * size - 1) else amount
+        new = old + amount
+    else:
+        mask = L.arg(0) & 0xFFFFFFFF
+        new = {"or": old | mask, "and": old & mask, "xor": old ^ mask}[kind] if size == 4 else old
+    lo = -(1 << (8 * size - 1))
+    new = (new - lo) % (1 << (8 * size)) + lo          # wrap around like the hardware
+    L.m.write(addr, struct.pack(fmt, new))
+    result = old if op[1] else new
+    L.ret(result & ((1 << (8 * size)) - 1))
+
+
+for _bits, _size in (("32", 4), ("64", 8)):
+    for _op, _orig in (("Increment", False), ("Decrement", False), ("Add", False)):
+        for _barrier in ("", "Barrier"):
+            libc(f"OSAtomic{_op}{_bits}{_barrier}")(
+                lambda L, s=_size, k=_op.lower()[:3]: _atomic(L, s, (k, False)))
+for _op in ("Or", "And", "Xor"):
+    for _orig in ("", "Orig"):
+        for _barrier in ("", "Barrier"):
+            libc(f"OSAtomic{_op}32{_orig}{_barrier}")(lambda L, k=_op.lower(), o=bool(_orig): _atomic(L, 4, (k, o)))
+
+
+@libc("OSAtomicCompareAndSwap32", "OSAtomicCompareAndSwap32Barrier", "OSAtomicCompareAndSwapInt",
+      "OSAtomicCompareAndSwapIntBarrier", "OSAtomicCompareAndSwap64", "OSAtomicCompareAndSwap64Barrier",
+      "OSAtomicCompareAndSwapPtr", "OSAtomicCompareAndSwapPtrBarrier", "OSAtomicCompareAndSwapLong",
+      "OSAtomicCompareAndSwapLongBarrier")
+def _atomic_cas(L):
+    size = 4 if ("32" in L.stub_kind or "Int" in L.stub_kind) else 8
+    mask = (1 << (8 * size)) - 1
+    addr = L.arg(2)
+    cur = int.from_bytes(L.m.read(addr, size), "little")
+    if cur == L.arg(0) & mask:
+        L.m.write(addr, (L.arg(1) & mask).to_bytes(size, "little"))
+        return L.ret(1)
+    L.ret(0)
+
+
+@libc("OSAtomicTestAndSet", "OSAtomicTestAndSetBarrier", "OSAtomicTestAndClear", "OSAtomicTestAndClearBarrier")
+def _atomic_test_bit(L):
+    n, addr = L.arg(0) & 0xFFFFFFFF, L.arg(1)
+    byte_addr = addr + (n >> 3)
+    bit = 0x80 >> (n & 7)
+    b = L.m.read(byte_addr, 1)[0]
+    old = 1 if b & bit else 0
+    b = (b | bit) if "Set" in L.stub_kind else (b & ~bit & 0xFF)
+    L.m.write(byte_addr, bytes([b]))
+    L.ret(old)
+
+
+@libc("OSMemoryBarrier")
+def _memory_barrier(L):
+    pass
+
+
+@libc("OSSpinLockLock")
+def _spin_lock(L):
+    L.m.write(L.arg(0), struct.pack("<i", 1))
+
+
+@libc("OSSpinLockUnlock")
+def _spin_unlock(L):
+    L.m.write(L.arg(0), struct.pack("<i", 0))
+
+
+@libc("OSSpinLockTry")
+def _spin_try(L):
+    held = struct.unpack("<i", L.m.read(L.arg(0), 4))[0]
+    if held:
+        return L.ret(0)
+    L.m.write(L.arg(0), struct.pack("<i", 1))
+    L.ret(1)
+
+
+# OSAtomicEnqueue / OSAtomicDequeue: a lock-free LIFO list. The OSQueueHead's first word points at
+# the newest element; each element links to the next through the pointer at `offset` within it.
+@libc("OSAtomicEnqueue")
+def _os_enqueue(L):
+    head, new, offset = L.arg(0), L.arg(1), L.arg(2)
+    L.m.put_u64(new + offset, L.m.u64(head))
+    L.m.put_u64(head, new)
+
+
+@libc("OSAtomicDequeue")
+def _os_dequeue(L):
+    head, offset = L.arg(0), L.arg(1)
+    first = L.m.u64(head)
+    if first:
+        L.m.put_u64(head, L.m.u64(first + offset))
+    L.ret(first)
+
+
+@libc("mach_error_string")
+def _mach_error_string(L):
+    code = L.arg(0) & 0xFFFFFFFF
+    text = {0: "(os/kern) successful", 1: "(os/kern) invalid address", 2: "(os/kern) protection failure",
+            3: "(os/kern) no space available", 4: "(os/kern) invalid argument", 5: "(os/kern) failure"}.get(
+        code, f"(os/kern) error {code:#x}")
+    cells = L.m.objc.data_cells.setdefault("mach-error-strings", {})
+    if text not in cells:
+        cells[text] = L.m.objc._cstr(text)
+    L.ret(cells[text])

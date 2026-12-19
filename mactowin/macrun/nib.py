@@ -211,7 +211,11 @@ class NibLoader:
         name = self.text(arch.get("NSClassName"))
         ref = arch.get("IBClassReference")
         if isinstance(ref, ObjectRef):
-            name = self.text(self.a.objects[ref.index].get("IBClassName")) or name
+            ib_name = self.text(self.a.objects[ref.index].get("IBClassName"))
+            # IB's reference says "NSObject" for placeholders such as the Application object, whose real
+            # class is in NSClassName (NSApplication): keep the more specific name
+            if ib_name and not (ib_name == "NSObject" and name):
+                name = ib_name
         root = self.a.obj(self.objdata.get("NSRoot"))
         if root is arch:
             return self.owner                       # File's Owner

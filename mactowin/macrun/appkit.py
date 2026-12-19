@@ -1091,7 +1091,24 @@ _NAMED = {"blackColor": (0, 0, 0, 1), "whiteColor": (1, 1, 1, 1), "redColor": (1
           "controlTextColor": (0, 0, 0, .85), "windowBackgroundColor": (.925, .925, .925, 1),
           "controlBackgroundColor": (1, 1, 1, 1), "textBackgroundColor": (1, 1, 1, 1),
           "controlAccentColor": (0, .48, 1, 1), "separatorColor": (0, 0, 0, .1),
-          "underPageBackgroundColor": (.59, .59, .59, 1), "selectedContentBackgroundColor": (0, .39, .88, 1)}
+          "underPageBackgroundColor": (.59, .59, .59, 1), "selectedContentBackgroundColor": (0, .39, .88, 1),
+          # the rest of the macOS 14 system colors (light appearance)
+          "systemBrownColor": (.64, .52, .37, 1), "systemCyanColor": (.33, .75, .94, 1),
+          "systemMintColor": (0, .78, .75, 1), "tertiaryLabelColor": (0, 0, 0, .26),
+          "quaternaryLabelColor": (0, 0, 0, .1), "placeholderTextColor": (0, 0, 0, .25),
+          "linkColor": (0, .41, .85, 1), "selectedTextColor": (0, 0, 0, 1),
+          "selectedTextBackgroundColor": (.7, .84, 1, 1), "unemphasizedSelectedTextColor": (0, 0, 0, 1),
+          "unemphasizedSelectedTextBackgroundColor": (.86, .86, .86, 1),
+          "unemphasizedSelectedContentBackgroundColor": (.86, .86, .86, 1),
+          "selectedControlColor": (.7, .84, 1, 1), "selectedControlTextColor": (0, 0, 0, .85),
+          "alternateSelectedControlTextColor": (1, 1, 1, 1), "disabledControlTextColor": (0, 0, 0, .25),
+          "controlColor": (1, 1, 1, 1), "gridColor": (.9, .9, .9, 1), "headerTextColor": (0, 0, 0, .85),
+          "keyboardFocusIndicatorColor": (0, .4, 1, .5), "findHighlightColor": (1, 1, 0, 1),
+          "highlightColor": (1, 1, 1, 1), "shadowColor": (0, 0, 0, 1), "scrubberTexturedBackgroundColor": (1, 1, 1, 1),
+          "windowFrameTextColor": (0, 0, 0, .85), "selectedMenuItemTextColor": (1, 1, 1, 1),
+          "systemFillColor": (0, 0, 0, .1), "secondarySystemFillColor": (0, 0, 0, .08),
+          "tertiarySystemFillColor": (0, 0, 0, .05), "quaternarySystemFillColor": (0, 0, 0, .03),
+          "quinarySystemFillColor": (0, 0, 0, .02), "textInsertionPointColor": (0, .48, 1, 1)}
 for _sel, _rgba in _NAMED.items():
     classmethod_("NSColor", _sel)(lambda R, cls, sel, _c=_rgba: R.ret(_color(R, _c)))
 

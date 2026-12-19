@@ -94,7 +94,8 @@ class PilPainter:
             src.putalpha(src.getchannel("A").point(lambda a: int(a * alpha)))
         target = getattr(self.d, "_image", None)
         if target is not None:
-            target.alpha_composite(src.convert("RGBA"), (int(round(self.ox + x)), int(round(self.oy + y))))
+            src = src.convert("RGBA")
+            target.paste(src, (int(round(self.ox + x)), int(round(self.oy + y))), src)
 
 
 class ImageBackend(Backend):
@@ -171,7 +172,8 @@ class ImageBackend(Backend):
         R = self.R
         layout_window(R, w)
         width, height = int(w.frame[2]), int(w.frame[3])
-        img = Image.new("RGBA", (width, height + TITLE_BAR), BG)
+        # an RGB canvas: Pillow blends translucent shapes only into RGB images (on RGBA it overwrites)
+        img = Image.new("RGB", (width, height + TITLE_BAR), BG[:3])
         d = ImageDraw.Draw(img, "RGBA")
         d.rectangle([0, 0, width, TITLE_BAR - 1], fill=(225, 225, 225, 255))
         for i, col in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):

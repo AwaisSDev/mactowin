@@ -2763,11 +2763,24 @@ def _window_scale(R, obj, sel):
 @libc("CTFontGetGlyphsForCharacters")
 def _ct_glyphs(L):
     # (font, const UniChar *characters, CGGlyph *glyphs, CFIndex count) -> bool
+    import struct
+    import unicodedata
+
     n = L.arg(3)
-    chars = L.m.read(L.arg(1), 2 * n) if n else b""
-    if L.arg(2):
-        L.m.write(L.arg(2), chars)          # one glyph per UTF-16 unit, numbered by its character
-    L.ret(1)
+    units = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n)) if n else ()
+    glyphs, all_found = [], True
+    for u in units:
+        # a glyph per UTF-16 unit, numbered by its character; none (0) for controls and unassigned
+        # code points, as a real font has no glyph for them (surrogates keep theirs: a pair is one char)
+        if 0xD800 <= u <= 0xDFFF:
+            glyphs.append(u)
+            continue
+        missing = unicodedata.category(chr(u)) in ("Cc", "Cn", "Co")
+        glyphs.append(0 if missing else u)
+        all_found = all_found and not missing
+    if L.arg(2) and n:
+        L.m.write(L.arg(2), struct.pack(f"<{n}H", *glyphs))
+    L.ret(1 if all_found else 0)
 
 
 @libc("CTFontGetAdvancesForGlyphs")
@@ -2854,25 +2867,35 @@ def _ct_draw_glyphs(L):
     # (font, const CGGlyph *glyphs, const CGPoint *positions, size_t count, CGContextRef context)
     import struct
 
+    from .coregraphics import _ctx, _draw_runs
+
     R = L.m.objc
     n = L.arg(3)
-    p = appkit.painter(R)
-    if p is None or not n:
+    c = _ctx(R, L.arg(4))
+    if not n:
         return
     glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n))
     pts = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(n)]
     size = _font_size(R, L.arg(0))
+    if c is None:
+        p = appkit.painter(R)
+        if p is None:
+            return
+        for g, (x, y) in zip(glyphs, pts):
+            dx, dy = appkit.to_device(R, x, y + size * 0.93)
+            p.text(dx, dy, chr(g), size, False, appkit.app_state(R).fill)
+        return
+    font = (size, False)
     for g, (x, y) in zip(glyphs, pts):
-        dx, dy = appkit.to_device(R, x, y + size * 0.93)
-        p.text(dx, dy, chr(g), size, False, appkit.app_state(R).fill)
+        if g and g != 32:
+            _draw_runs(R, c, [(chr(g), font, None)], x, y)
 
 
 @libc("CFStringGetNameOfEncoding")
 def _cf_encoding_name(L):
-    names = {0x08000100: "Unicode (UTF-8)", 0x0600: "Western (ASCII)", 0x0201: "Western (ISO Latin 1)",
-             0x0100: "Unicode (UTF-16)", 0: "Western (Mac OS Roman)", 0x0500: "Western (Windows Latin 1)"}
-    n = names.get(L.arg(0) & 0xFFFFFFFF)
-    L.ret(new_string(L.m.objc, n) if n else 0)
+    from . import encodings
+    e = encodings.BY_CF.get(L.arg(0) & 0xFFFFFFFF)
+    L.ret(new_string(L.m.objc, e.name) if e else 0)
 
 
 # ======================================================================= view geometry between views
@@ -3132,3 +3155,763 @@ def _window_border_thickness(R, obj, sel):
 @libc("_availability_version_check")
 def _availability_alias(L):
     L.ret(1)
+
+
+# ======================================================================= rect lists, colors, responders
+
+def _rects(L, ptr: int, count: int):
+    import struct
+
+    return [struct.unpack("<4d", L.m.read(ptr + 32 * i, 32)) for i in range(count)]
+
+
+def _fill(R: Runtime, rect, rgba) -> None:
+    p = appkit.painter(R)
+    if p is not None and rect[2] > 0 and rect[3] > 0:
+        p.fill_rect(appkit.device_rect(R, rect), rgba)
+
+
+def _color_rgba(R: Runtime, color: int):
+    st = R.state.get(color)
+    return st if isinstance(st, tuple) and len(st) == 4 else (0.0, 0.0, 0.0, 1.0)
+
+
+@libc("NSRectFillList", "NSRectFillListUsingOperation")
+def _rect_fill_list(L):
+    R = L.m.objc
+    for r in _rects(L, L.arg(0), L.arg(1)):
+        _fill(R, r, app_state(R).fill)
+
+
+@libc("NSRectFillListWithColors", "NSRectFillListWithColorsUsingOperation")
+def _rect_fill_list_colors(L):
+    # (const NSRect *rects, NSColor *const *colors, NSInteger count[, op])
+    R = L.m.objc
+    for i, r in enumerate(_rects(L, L.arg(0), L.arg(2))):
+        _fill(R, r, _color_rgba(R, L.m.u64(L.arg(1) + 8 * i)))
+
+
+@libc("NSRectFillListWithGrays")
+def _rect_fill_list_grays(L):
+    import struct
+
+    R = L.m.objc
+    for i, r in enumerate(_rects(L, L.arg(0), L.arg(2))):
+        g = struct.unpack("<d", L.m.read(L.arg(1) + 8 * i, 8))[0]
+        _fill(R, r, (g, g, g, 1.0))
+
+
+@libc("NSFrameRectWithWidth", "NSFrameRectWithWidthUsingOperation")
+def _frame_rect_width(L):
+    R = L.m.objc
+    x, y, w, h = (L.m.d(i) for i in range(4))
+    t = L.m.d(4)
+    c = app_state(R).fill
+    for r in ((x, y, w, t), (x, y + h - t, w, t), (x, y, t, h), (x + w - t, y, t, h)):
+        _fill(R, r, c)
+
+
+@libc("NSDrawWindowBackground")
+def _draw_window_background(L):
+    _fill(L.m.objc, tuple(L.m.d(i) for i in range(4)), (236 / 255, 236 / 255, 236 / 255, 1.0))
+
+
+@libc("NSRectClip", "NSRectClipList", "NSDottedFrameRect", "NSHighlightRect", "NSDrawGrayBezel", "NSDrawGroove",
+      "NSDrawLightBezel", "NSDrawWhiteBezel", "NSDrawButton", "NSDrawBitmap", "NSShowAnimationEffect")
+def _draw_noop(L):
+    pass
+
+
+@classmethod_("NSColor", "alternatingContentBackgroundColors", "controlAlternatingRowBackgroundColors")
+def _alternating_colors(R, cls, sel):
+    R.ret(new_array(R, [appkit._color(R, (1.0, 1.0, 1.0, 1.0)), appkit._color(R, (0.957, 0.961, 0.961, 1.0))]))
+
+
+@_new("NSFont", "set", "setInContext:")
+def _font_set(R, obj, sel):
+    app_state(R).__dict__["current_font"] = obj
+
+
+@_new("NSWindow", "firstResponder")
+def _window_first(R, obj, sel):
+    R.ret(R.state.get(("first-responder", obj), obj))
+
+
+@libc("CGContextGetTextMatrix")
+def _cg_text_matrix(L):
+    import struct
+
+    L.m.write(L.m.x(8), struct.pack("<6d", 1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
+
+
+@method("NSWindow", "makeFirstResponder:")
+def _window_make_first(R, obj, sel):
+    old = R.state.get(("first-responder", obj), 0)
+    new = R.x(2)
+    if old == new:
+        return R.ret(1)
+    if old and old != obj and R.responds(old, "resignFirstResponder"):
+        if not R.send(old, "resignFirstResponder") & 0xFF:
+            return R.ret(0)
+    if new and new != obj and R.responds(new, "becomeFirstResponder"):
+        if not R.send(new, "becomeFirstResponder") & 0xFF:
+            return R.ret(0)
+    R.state[("first-responder", obj)] = new
+    R.ret(1)
+
+
+# -[NSColor set] sets the current CGContext's colors too (AppKit draws through one context)
+
+def _cg_set_colors(R: Runtime, rgba, fill: bool, stroke: bool) -> None:
+    if app_state(R).painter is None:
+        return
+    from .coregraphics import _ctx, current_context
+
+    c = _ctx(R, current_context(R))
+    if c is not None:
+        if fill:
+            c.gs.fill = rgba
+        if stroke:
+            c.gs.stroke = rgba
+
+
+@method("NSColor", "set")
+def _ns_color_set(R, obj, sel):
+    st = app_state(R)
+    st.fill = st.stroke = _color_rgba(R, obj)
+    _cg_set_colors(R, st.fill, True, True)
+
+
+@method("NSColor", "setFill")
+def _ns_color_set_fill(R, obj, sel):
+    app_state(R).fill = _color_rgba(R, obj)
+    _cg_set_colors(R, app_state(R).fill, True, False)
+
+
+@method("NSColor", "setStroke")
+def _ns_color_set_stroke(R, obj, sel):
+    app_state(R).stroke = _color_rgba(R, obj)
+    _cg_set_colors(R, app_state(R).stroke, False, True)
+
+
+# ======================================================================= autoresizing (springs and struts)
+
+_MIN_X, _WIDTH, _MAX_X, _MIN_Y, _HEIGHT, _MAX_Y = 1, 2, 4, 8, 16, 32
+
+
+def _share(delta: float, parts) -> list:
+    """Split delta among the flexible parts, in proportion to their current lengths (AppKit's rule)."""
+    flexible = [i for i, (flex, _len) in enumerate(parts) if flex]
+    out = [0.0] * len(parts)
+    if not flexible:
+        return out
+    total = sum(max(parts[i][1], 0.0) for i in flexible)
+    for i in flexible:
+        out[i] = delta * (max(parts[i][1], 0.0) / total) if total > 0 else delta / len(flexible)
+    return out
+
+
+def autoresized(frame, mask: int, old_parent, new_parent):
+    x, y, w, h = frame
+    dw, dh = new_parent[0] - old_parent[0], new_parent[1] - old_parent[1]
+    left, width, right = _share(dw, [(mask & _MIN_X, x), (mask & _WIDTH, w), (mask & _MAX_X, old_parent[0] - x - w)])
+    bottom, height, top = _share(dh, [(mask & _MIN_Y, y), (mask & _HEIGHT, h), (mask & _MAX_Y, old_parent[1] - y - h)])
+    return (x + left, y + bottom, max(0.0, w + width), max(0.0, h + height))
+
+
+def resize_subviews(R: Runtime, obj: int, old_size) -> None:
+    v = view(R, obj)
+    new_size = (v.frame[2], v.frame[3])
+    if new_size == tuple(old_size) or not v.subviews:
+        return
+    if R.state.get(("props", obj), {}).get("autoresizesSubviews", (1, 0.0))[0] == 0:
+        return
+    found = R.lookup(R.class_of(obj), "resizeSubviewsWithOldSize:")
+    if found and found[0] == "guest":
+        R.send(obj, "resizeSubviewsWithOldSize:", fargs=tuple(old_size))
+        return
+    for sub in list(v.subviews):
+        sv = view(R, sub)
+        if not sv.translates or not sv.autoresizing:
+            continue
+        new = autoresized(sv.frame, sv.autoresizing, old_size, new_size)
+        if new != sv.frame:
+            R.send(sub, "setFrame:", fargs=new)
+
+
+@method("NSView", "resizeSubviewsWithOldSize:")
+def _view_resize_subviews(R, obj, sel):
+    v = view(R, obj)
+    old = (R.d(0), R.d(1))
+    new_size = (v.frame[2], v.frame[3])
+    for sub in list(v.subviews):
+        sv = view(R, sub)
+        if sv.translates and sv.autoresizing:
+            new = autoresized(sv.frame, sv.autoresizing, old, new_size)
+            if new != sv.frame:
+                R.send(sub, "setFrame:", fargs=new)
+
+
+@method("NSView", "resizeWithOldSuperviewSize:")
+def _view_resize_with_old(R, obj, sel):
+    v = view(R, obj)
+    if not v.superview:
+        return
+    parent = view(R, v.superview)
+    new = autoresized(v.frame, v.autoresizing, (R.d(0), R.d(1)), (parent.frame[2], parent.frame[3]))
+    R.send(obj, "setFrame:", fargs=new)
+
+
+def _wrap_frame_setter(sel: str) -> None:
+    from .objc import _HOST_METHODS
+
+    table = _HOST_METHODS[("NSView", False)]
+    inner = table[sel]
+
+    def setter(R, obj, s):
+        v = view(R, obj)
+        old_frame = v.frame
+        inner(R, obj, s)
+        resize_subviews(R, obj, (old_frame[2], old_frame[3]))
+        if v.frame != old_frame and \
+                R.state.get(("props", obj), {}).get("postsFrameChangedNotifications", (1, 0.0))[0]:
+            from .foundation import post_notification
+
+            post_notification(R, "NSViewFrameDidChangeNotification", obj)
+    table[sel] = setter
+
+
+for _sel in ("setFrame:", "setFrameSize:", "setFrameOrigin:"):
+    _wrap_frame_setter(_sel)
+
+
+def _route_set_frame() -> None:
+    """-setFrame: goes through -setFrameOrigin: and -setFrameSize:, as in AppKit, so a view class that
+    overrides either (to re-measure itself) sees every frame change."""
+    from .objc import _HOST_METHODS
+
+    table = _HOST_METHODS[("NSView", False)]
+    direct = table["setFrame:"]
+
+    def set_frame(R, obj, s):
+        c = R.class_of(obj)
+        size_impl = R.lookup(c, "setFrameSize:")
+        origin_impl = R.lookup(c, "setFrameOrigin:")
+        if (size_impl and size_impl[0] == "guest") or (origin_impl and origin_impl[0] == "guest"):
+            x, y, w, h = rect_args(R)
+            R.send(obj, "setFrameOrigin:", fargs=(x, y))
+            R.send(obj, "setFrameSize:", fargs=(w, h))
+            return
+        direct(R, obj, s)
+    table["setFrame:"] = set_frame
+
+
+_route_set_frame()
+
+
+def _wrap_window_setter(sel: str) -> None:
+    from .objc import _HOST_METHODS
+
+    table = _HOST_METHODS[("NSWindow", False)]
+    inner = table[sel]
+
+    def setter(R, obj, s):
+        w = appkit.window(R, obj)
+        content = w.content
+        old = (view(R, content).frame[2], view(R, content).frame[3]) if content else None
+        inner(R, obj, s)
+        if content and old is not None:
+            resize_subviews(R, content, old)
+    table[sel] = setter
+
+
+for _sel in ("setFrame:display:", "setFrame:display:animate:", "setContentSize:"):
+    _wrap_window_setter(_sel)
+
+
+# ======================================================================= CoreGraphics glyph drawing
+
+def _cg_font_for(R: Runtime, c) -> tuple:
+    """The font glyphs are drawn in: the NSFont last -set, else the context's (CGContextSetFontSize)."""
+    current = app_state(R).__dict__.get("current_font")
+    st = R.state.get(current) if current else None
+    if isinstance(st, tuple) and st:
+        return (float(st[0]), bool(st[1]) if len(st) > 1 else False)
+    return c.gs.font
+
+
+def _show_glyphs(L, ctx: int, glyphs, positions) -> None:
+    from .coregraphics import _ctx, _draw_runs
+
+    R = L.m.objc
+    c = _ctx(R, ctx)
+    if c is None:
+        return
+    font = _cg_font_for(R, c)
+    for g, (x, y) in zip(glyphs, positions):
+        if g and g != 32:
+            _draw_runs(R, c, [(chr(g), font, None)], x, y)
+
+
+def _glyph_list(L, ptr: int, count: int):
+    import struct
+
+    return struct.unpack(f"<{count}H", L.m.read(ptr, 2 * count)) if count and ptr else ()
+
+
+@libc("CGContextShowGlyphsWithAdvances")
+def _cg_glyphs_advances(L):
+    # (context, const CGGlyph *glyphs, const CGSize *advances, size_t count)
+    import struct
+
+    from .coregraphics import _ctx
+
+    R = L.m.objc
+    c = _ctx(R, L.arg(0))
+    if c is None:
+        return
+    glyphs = _glyph_list(L, L.arg(1), L.arg(3))
+    x, y = c.gs.text_pos
+    positions = []
+    for i in range(len(glyphs)):
+        positions.append((x, y))
+        dx, dy = struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16))
+        x, y = x + dx, y + dy
+    _show_glyphs(L, L.arg(0), glyphs, positions)
+    c.gs.text_pos = (x, y)
+
+
+@libc("CGContextShowGlyphsAtPositions")
+def _cg_glyphs_positions(L):
+    # (context, const CGGlyph *glyphs, const CGPoint *positions, size_t count)
+    import struct
+
+    glyphs = _glyph_list(L, L.arg(1), L.arg(3))
+    positions = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(len(glyphs))]
+    _show_glyphs(L, L.arg(0), glyphs, positions)
+
+
+@libc("CGContextShowGlyphs", "CGContextShowGlyphsAtPoint")
+def _cg_glyphs_at_point(L):
+    from .coregraphics import _ctx
+
+    R = L.m.objc
+    c = _ctx(R, L.arg(0))
+    if c is None:
+        return
+    if L.stub_kind == "CGContextShowGlyphsAtPoint":
+        c.gs.text_pos = (L.m.d(0), L.m.d(1))
+        glyphs = _glyph_list(L, L.arg(1), L.arg(2))
+    else:
+        glyphs = _glyph_list(L, L.arg(1), L.arg(2))
+    font = _cg_font_for(R, c)
+    x, y = c.gs.text_pos
+    positions = []
+    for g in glyphs:
+        positions.append((x, y))
+        x += glyph_advance(R, app_state(R).__dict__.get("current_font") or 0, chr(g or 32)) \
+            if app_state(R).__dict__.get("current_font") else font[0] * 0.6
+    _show_glyphs(L, L.arg(0), glyphs, positions)
+    c.gs.text_pos = (x, y)
+
+
+# ======================================================================= odds and ends apps touch at launch
+
+@_new("NSMenuItem", "keyEquivalentModifierMask")
+def _mi_modifier_mask(R, obj, sel):
+    R.ret(getattr(appkit._item(R, obj), "modifiers", 1 << 20))      # NSEventModifierFlagCommand
+
+
+@_new("NSMenuItem", "setKeyEquivalentModifierMask:")
+def _mi_set_modifier_mask(R, obj, sel):
+    appkit._item(R, obj).modifiers = R.x(2)
+
+
+host_class("NSParagraphStyle", "NSObject") if "NSParagraphStyle" not in _HOST_CLASSES else None
+host_class("NSMutableParagraphStyle", "NSParagraphStyle") if "NSMutableParagraphStyle" not in _HOST_CLASSES else None
+host_class("NSDistributedNotificationCenter", "NSNotificationCenter") \
+    if "NSDistributedNotificationCenter" not in _HOST_CLASSES else None
+host_class("NSInvocationOperation", "NSOperation") if "NSInvocationOperation" not in _HOST_CLASSES else None
+
+
+@_cls_new("NSParagraphStyle", "defaultParagraphStyle")
+def _para_default(R, cls, sel):
+    obj = R.data_cells.get("default_paragraph")
+    if obj is None:
+        obj = R.data_cells["default_paragraph"] = R.alloc(R.host("NSParagraphStyle"))
+    R.ret(obj)
+
+
+@_new("NSParagraphStyle", "copy", "copyWithZone:")
+def _para_copy(R, obj, sel):
+    R.ret(obj)
+
+
+@_new("NSParagraphStyle", "mutableCopy", "mutableCopyWithZone:")
+def _para_mutable(R, obj, sel):
+    new = R.alloc(R.host("NSMutableParagraphStyle"))
+    R.state[("props", new)] = dict(R.state.get(("props", obj), {}))
+    R.ret(new)
+
+
+@_new("NSParagraphStyle", "alignment", "lineBreakMode", "baseWritingDirection")
+def _para_ints(R, obj, sel):
+    R.ret(bag_value(R, obj, sel, 0))
+
+
+@_new("NSParagraphStyle", "lineSpacing", "paragraphSpacing", "headIndent", "tailIndent", "firstLineHeadIndent",
+      "minimumLineHeight", "maximumLineHeight", "lineHeightMultiple", "defaultTabInterval")
+def _para_floats(R, obj, sel):
+    v = R.state.get(("props", obj), {}).get(sel)
+    R.ret_d(v[1] if v else (28.0 if sel == "defaultTabInterval" else 0.0))
+
+
+@_new("NSParagraphStyle", "tabStops")
+def _para_tabs(R, obj, sel):
+    R.ret(new_array(R, []))
+
+
+@_cls_new("NSDistributedNotificationCenter", "defaultCenter", "notificationCenterForType:")
+def _distributed_center(R, cls, sel):
+    c = R.data_cells.get("distributed_center")
+    if c is None:
+        c = R.data_cells["distributed_center"] = R.alloc(R.by_addr[cls])
+    R.ret(c)
+
+
+@_new("NSDistributedNotificationCenter", "addObserver:selector:name:object:suspensionBehavior:",
+      "postNotificationName:object:userInfo:deliverImmediately:", "postNotificationName:object:userInfo:options:",
+      "setSuspended:")
+def _distributed_noop(R, obj, sel):
+    if sel.startswith("addObserver"):
+        R.send(R.send(R.host("NSNotificationCenter").addr, "defaultCenter"), "addObserver:selector:name:object:",
+               R.x(2), R.x(3), R.x(4), R.x(5))
+
+
+@_new("NSInvocationOperation", "initWithTarget:selector:object:")
+def _invocation_operation(R, obj, sel):
+    target, selector, arg = R.x(2), R.sel_name(R.x(3)), R.x(4)
+    R.state[("invocation-op", obj)] = (target, selector, arg)
+    R.ret(R.send(obj, "init") or obj)
+
+
+@_new("NSInvocationOperation", "main")
+def _invocation_main(R, obj, sel):
+    target, selector, arg = R.state.get(("invocation-op", obj), (0, "", 0))
+    if target and selector:
+        R.send(target, selector, arg) if selector.endswith(":") else R.send(target, selector)
+
+
+@_new("NSBundle", "URLsForResourcesWithExtension:subdirectory:", "pathsForResourcesOfType:inDirectory:")
+def _bundle_urls_for_ext(R, obj, sel):
+    from .foundation_extras import _guest, _resources, bundle_root, file_url, new_url
+
+    root = _resources(bundle_root(R, obj))
+    ext = py_str(R, R.x(2)) if R.x(2) else ""
+    sub = py_str(R, R.x(3)) if R.x(3) else ""
+    d = os.path.join(root, sub) if sub else root
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        names = []
+    for n in names:
+        if not ext or n.endswith("." + ext):
+            g = _guest(os.path.join(d, n))
+            out.append(new_url(R, file_url(g)) if sel.startswith("URLs") else new_string(R, g))
+    R.ret(new_array(R, out))
+
+
+# ---------------------------------------------------------------- NSColor conversions and components
+# mactowin keeps every color as sRGB components, so converting to another space or type returns it.
+
+@_new("NSColor", "colorUsingType:", "colorUsingColorSpace:", "colorUsingColorSpaceName:",
+      "colorUsingColorSpaceName:device:")
+def _color_convert(R, obj, sel):
+    R.ret(obj)
+
+
+@_new("NSColor", "type")
+def _color_type(R, obj, sel):
+    R.ret(0)                       # NSColorTypeComponentBased
+
+
+@_new("NSColor", "numberOfComponents")
+def _color_ncomponents(R, obj, sel):
+    R.ret(4)
+
+
+@_new("NSColor", "getRed:green:blue:alpha:", "getComponents:")
+def _color_get_rgba(R, obj, sel):
+    import struct
+    rgba = _color_rgba(R, obj)
+    if sel == "getComponents:":
+        if R.x(2):
+            R.m.write(R.x(2), struct.pack("<4d", *rgba))
+        return
+    for i in range(4):
+        if R.x(2 + i):
+            R.m.write(R.x(2 + i), struct.pack("<d", rgba[i]))
+
+
+def _hsb(rgba):
+    import colorsys
+    return colorsys.rgb_to_hsv(*rgba[:3])
+
+
+@_new("NSColor", "hueComponent", "saturationComponent", "brightnessComponent")
+def _color_hsb_component(R, obj, sel):
+    h, s, v = _hsb(_color_rgba(R, obj))
+    R.ret_d({"hueComponent": h, "saturationComponent": s, "brightnessComponent": v}[sel])
+
+
+@_new("NSColor", "getHue:saturation:brightness:alpha:")
+def _color_get_hsba(R, obj, sel):
+    import struct
+    rgba = _color_rgba(R, obj)
+    vals = (*_hsb(rgba), rgba[3])
+    for i in range(4):
+        if R.x(2 + i):
+            R.m.write(R.x(2 + i), struct.pack("<d", vals[i]))
+
+
+@_new("NSColor", "whiteComponent")
+def _color_white(R, obj, sel):
+    r, g, b, _a = _color_rgba(R, obj)
+    R.ret_d(0.299 * r + 0.587 * g + 0.114 * b)
+
+
+@_new("NSColor", "blendedColorWithFraction:ofColor:")
+def _color_blend(R, obj, sel):
+    f = max(0.0, min(1.0, R.d(0)))
+    a, b = _color_rgba(R, obj), _color_rgba(R, R.x(2))
+    R.ret(appkit._color(R, tuple(x + (y - x) * f for x, y in zip(a, b))))
+
+
+# ======================================================================= CTFont: character coverage, fallback
+
+@libc("CTFontCopyCharacterSet")
+def _ct_character_set(L):
+    # every assigned, printable character: mactowin draws all text with fonts that cover them
+    import unicodedata
+
+    from .foundation_extras import new_charset
+
+    R = L.m.objc
+    cache = R.data_cells.setdefault("ct-charset", {})
+    if "all" not in cache:
+        cache["all"] = new_charset(R, lambda c: unicodedata.category(c) not in ("Cc", "Cn", "Cs", "Co", "Zl", "Zp"))
+    L.ret(cache["all"])
+
+
+@libc("CTFontCreateForString", "CTFontCreateForStringWithLanguage")
+def _ct_font_for_string(L):
+    L.ret(L.arg(0))               # the font itself covers the string (see CTFontCopyCharacterSet)
+
+
+# ======================================================================= UTType (CoreServices, deprecated C API)
+
+def _ut_conforms(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    parents = {"public.plain-text": "public.text", "public.utf8-plain-text": "public.plain-text",
+               "public.utf16-plain-text": "public.plain-text", "public.rtf": "public.text",
+               "public.html": "public.text", "public.xml": "public.text", "public.source-code": "public.plain-text",
+               "public.json": "public.text", "public.text": "public.data", "public.image": "public.data",
+               "public.png": "public.image", "public.jpeg": "public.image", "public.tiff": "public.image",
+               "com.compuserve.gif": "public.image", "com.adobe.pdf": "public.data", "public.data": "public.item",
+               "public.folder": "public.directory", "public.directory": "public.item",
+               "com.apple.package": "public.directory", "com.apple.application-bundle": "com.apple.package",
+               "public.movie": "public.audiovisual-content", "public.audio": "public.audiovisual-content",
+               "public.audiovisual-content": "public.data", "public.archive": "public.data",
+               "public.zip-archive": "public.archive", "public.executable": "public.item",
+               "public.unix-executable": "public.executable", "public.url": "public.data",
+               "public.file-url": "public.url"}
+    seen = set()
+    while a in parents and a not in seen:
+        seen.add(a)
+        a = parents[a]
+        if a == b:
+            return True
+    return False
+
+
+@libc("UTTypeConformsTo")
+def _ut_conforms_to(L):
+    R = L.m.objc
+    a = py_str(R, L.arg(0)) if L.arg(0) else ""
+    b = py_str(R, L.arg(1)) if L.arg(1) else ""
+    L.ret(1 if _ut_conforms(a, b) else 0)
+
+
+@libc("UTTypeEqual")
+def _ut_equal(L):
+    R = L.m.objc
+    a = py_str(R, L.arg(0)) if L.arg(0) else ""
+    b = py_str(R, L.arg(1)) if L.arg(1) else ""
+    L.ret(1 if a == b else 0)
+
+
+@libc("UCConvertSecondsToCFAbsoluteTime")
+def _uc_seconds_to_absolute(L):
+    # (UInt32 seconds since 1904, CFAbsoluteTime *out) -> OSStatus
+    import struct
+
+    secs = L.arg(0) & 0xFFFFFFFF
+    if L.arg(1):
+        L.m.write(L.arg(1), struct.pack("<d", secs - 3061152000.0))
+    L.ret(0)
+
+
+# ======================================================================= NSFontManager
+
+_FAMILIES = ["Helvetica", "Helvetica Neue", "Menlo", "Monaco", "Courier", "Courier New", "Times", "Times New Roman",
+             "Arial", "Avenir", "Georgia", "Gill Sans", "Lucida Grande", "Optima", "Palatino", "SF Mono",
+             "SF Pro", "Verdana", "Andale Mono", "Futura"]
+NS_BOLD, NS_ITALIC, NS_FIXED_PITCH = 0x2, 0x1, 0x400
+
+
+@_cls_new("NSFontManager", "sharedFontManager")
+def _font_manager(R, cls, sel):
+    if "font-manager" not in R.data_cells:
+        R.data_cells["font-manager"] = R.alloc(R.by_addr[cls])
+    R.ret(R.data_cells["font-manager"])
+
+
+@_new("NSFontManager", "availableFontFamilies")
+def _fm_families(R, obj, sel):
+    R.ret(new_array(R, [new_string(R, f) for f in _FAMILIES]))
+
+
+@_new("NSFontManager", "availableFonts")
+def _fm_fonts(R, obj, sel):
+    names = []
+    for f in _FAMILIES:
+        base = f.replace(" ", "")
+        names += [base, base + "-Bold"]
+    R.ret(new_array(R, [new_string(R, n) for n in names]))
+
+
+@_new("NSFontManager", "availableMembersOfFontFamily:")
+def _fm_members(R, obj, sel):
+    fam = py_str(R, R.x(2)) if R.x(2) else ""
+    base = fam.replace(" ", "")
+    members = []
+    for style, weight, traits in (("Regular", 5, 0), ("Bold", 9, NS_BOLD)):
+        members.append(new_array(R, [new_string(R, base if style == "Regular" else f"{base}-{style}"),
+                                     new_string(R, style), _number(R, weight), _number(R, traits)]))
+    R.ret(new_array(R, members) if fam in _FAMILIES else 0)
+
+
+def _number(R: Runtime, v: int) -> int:
+    from .foundation import new_number
+    return new_number(R, v, "q")
+
+
+def _font_with(R: Runtime, name: str, size: float, bold: bool) -> int:
+    f = appkit._font(R, size, bold)
+    R.state[("font-name", f)] = name
+    return f
+
+
+@_new("NSFontManager", "fontWithFamily:traits:weight:size:")
+def _fm_font_with_family(R, obj, sel):
+    fam = py_str(R, R.x(2)) if R.x(2) else "Helvetica"
+    bold = bool(R.x(3) & NS_BOLD) or (R.x(4) & 0xFFFFFFFF) >= 9
+    name = fam.replace(" ", "") + ("-Bold" if bold else "")
+    R.ret(_font_with(R, name, R.d(0), bold))
+
+
+@_new("NSFontManager", "convertFont:toHaveTrait:", "convertFont:toNotHaveTrait:")
+def _fm_convert_trait(R, obj, sel):
+    font = R.x(2)
+    if not font:
+        return R.ret(0)
+    size = _font_size(R, font)
+    bold = bool(R.state.get(font, (0, False))[1]) if isinstance(R.state.get(font), tuple) else False
+    if R.x(3) & NS_BOLD:
+        bold = "NotHave" not in sel
+    R.ret(_font_with(R, font_name(R, font) or "Helvetica", size, bold))
+
+
+@_new("NSFontManager", "convertFont:toSize:")
+def _fm_convert_size(R, obj, sel):
+    font = R.x(2)
+    st = R.state.get(font)
+    bold = bool(st[1]) if isinstance(st, tuple) and len(st) > 1 else False
+    R.ret(_font_with(R, font_name(R, font) or "Helvetica", R.d(0), bold) if font else 0)
+
+
+@_new("NSFontManager", "convertFont:toFamily:", "convertFont:toFace:")
+def _fm_convert_family(R, obj, sel):
+    font = R.x(2)
+    st = R.state.get(font)
+    bold = bool(st[1]) if isinstance(st, tuple) and len(st) > 1 else False
+    name = py_str(R, R.x(3)) if R.x(3) else "Helvetica"
+    R.ret(_font_with(R, name, _font_size(R, font) if font else 13.0, bold))
+
+
+@_new("NSFontManager", "traitsOfFont:")
+def _fm_traits(R, obj, sel):
+    font = R.x(2)
+    st = R.state.get(font)
+    traits = NS_BOLD if isinstance(st, tuple) and len(st) > 1 and st[1] else 0
+    if font and is_monospaced(R, font):
+        traits |= NS_FIXED_PITCH
+    R.ret(traits)
+
+
+@_new("NSFontManager", "weightOfFont:")
+def _fm_weight(R, obj, sel):
+    st = R.state.get(R.x(2))
+    R.ret(9 if isinstance(st, tuple) and len(st) > 1 and st[1] else 5)
+
+
+@_new("NSFontManager", "fontNamed:hasTraits:")
+def _fm_named_has_traits(R, obj, sel):
+    name = (py_str(R, R.x(2)) if R.x(2) else "").lower()
+    want = R.x(3)
+    has = (NS_BOLD if "bold" in name else 0) | (NS_FIXED_PITCH if any(h in name for h in _MONO_HINTS) else 0)
+    R.ret(1 if (want & has) == want else 0)
+
+
+@_new("NSFontManager", "setDelegate:", "setTarget:", "setAction:", "setSelectedFont:isMultiple:",
+      "orderFrontFontPanel:", "setEnabled:", "addFontTrait:", "removeFontTrait:", "modifyFont:")
+def _fm_noop(R, obj, sel):
+    pass
+
+
+@_new("NSFontManager", "selectedFont")
+def _fm_selected(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSFontManager", "localizedNameForFamily:face:")
+def _fm_localized_family(R, obj, sel):
+    R.ret(R.x(2))
+
+
+@_new("NSFontManager", "availableFontNamesWithTraits:")
+def _fm_names_with_traits(R, obj, sel):
+    want = R.x(2)
+    names = []
+    for f in _FAMILIES:
+        base = f.replace(" ", "")
+        mono = any(h in base.lower() for h in _MONO_HINTS)
+        for name, bold in ((base, False), (base + "-Bold", True)):
+            has = (NS_BOLD if bold else 0) | (NS_FIXED_PITCH if mono else 0)
+            if (want & has) == want:
+                names.append(name)
+    R.ret(new_array(R, [new_string(R, n) for n in names]))
+
+
+@_new("NSFont", "coveredCharacterSet")
+def _font_covered_set(R, obj, sel):
+    import unicodedata
+
+    from .foundation_extras import new_charset
+
+    cache = R.data_cells.setdefault("ct-charset", {})
+    if "all" not in cache:
+        cache["all"] = new_charset(R, lambda c: unicodedata.category(c) not in ("Cc", "Cn", "Cs", "Co", "Zl", "Zp"))
+    R.ret(cache["all"])

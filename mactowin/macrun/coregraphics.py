@@ -218,8 +218,24 @@ def _graphics_current(L):
     L.ret(current_context(_R(L)))
 
 
+def target(R: Runtime, c: Optional[ContextData]):
+    """(painter, user-space-after-CTM -> device point) for a context: the view being drawn, or a
+    bitmap context's own pixels (coregraphics_image)."""
+    b = getattr(c, "bitmap", None) if c is not None else None
+    if b is not None:
+        return b.painter, b.device
+    return painter(R), (lambda x, y: to_device(R, x, y))
+
+
+def touched(c: Optional[ContextData]) -> None:
+    b = getattr(c, "bitmap", None) if c is not None else None
+    if b is not None:
+        b.touched()
+
+
 def _device(R: Runtime, c: ContextData, pts: List[Point]) -> List[Point]:
-    return [to_device(R, x, y) for x, y in pts]
+    dev = target(R, c)[1]
+    return [dev(x, y) for x, y in pts]
 
 
 def _color(c: ContextData, rgba) -> tuple:
@@ -232,9 +248,10 @@ def _scale(m: Matrix) -> float:
 
 
 def _paint(R: Runtime, c: ContextData, subpaths, fill: bool, stroke: bool) -> None:
-    p = painter(R)
+    p = target(R, c)[0]
     if p is None:
         return
+    touched(c)
     for pts, closed in subpaths:
         dev = _device(R, c, pts)
         if fill and len(dev) >= 3:
@@ -397,7 +414,8 @@ def _cg_draw_rect(L):
     pts = _ellipse_points(x, y, w, h) if "Ellipse" in L.stub_kind else _rect_points(x, y, w, h)
     kind = L.stub_kind
     if kind == "CGContextClearRect":
-        saved, c.gs.fill = c.gs.fill, (1.0, 1.0, 1.0, 1.0)
+        clear = (0.0, 0.0, 0.0, 0.0) if getattr(c, "bitmap", None) is not None else (1.0, 1.0, 1.0, 1.0)
+        saved, c.gs.fill = c.gs.fill, clear
         _paint(R, c, [(_user_pts(c, pts), True)], True, False)
         c.gs.fill = saved
     elif kind == "CGContextStrokeRectWithWidth":
@@ -811,7 +829,10 @@ for _sym in _CONSTANT_COLORS:
 def _colorspace(L):
     R = _R(L)
     obj = R.alloc(R.host("__CGColorSpace"))
-    R.state[obj] = 1 if "Gray" in L.stub_kind else 3   # number of color components
+    gray = "Gray" in L.stub_kind
+    if L.stub_kind == "CGColorSpaceCreateWithName" and L.arg(0):
+        gray = R.is_kind(L.arg(0), "NSString") and "Gray" in py_str(R, L.arg(0))
+    R.state[obj] = 1 if gray else 3   # number of color components
     L.ret(obj)
 
 
@@ -1331,12 +1352,13 @@ def _ct_line(L):
 
 def _draw_runs(R: Runtime, c: ContextData, runs, x: float, y: float) -> None:
     """Draw runs with their baseline starting at (x, y) in the context's user space."""
-    p = painter(R)
+    p, dev = target(R, c)
     if p is None:
         return
+    touched(c)
     for text, font, color in runs:
         bx, by = apply(c.gs.ctm, x, y)
-        dx, dy = to_device(R, bx, by)
+        dx, dy = dev(bx, by)
         size = font[0] * _scale(c.gs.ctm)
         p.text(dx, dy - size * 0.95, text, size, font[1], _color(c, color or c.gs.fill))   # top of the glyphs
         x += _measure(R, text, font)
