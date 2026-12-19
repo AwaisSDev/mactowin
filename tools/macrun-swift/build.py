@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,8 +38,16 @@ OVERLAYS = [
     ("CoreGraphics", ["overlays/CoreGraphics/CGFloat.swift", "overlays/CoreGraphics/CoreGraphics.swift"],
      "/usr/lib/swift/libswiftCoreGraphics.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
     ("Foundation", ["overlays/Foundation/Bridging.swift", "overlays/Foundation/Numbers.swift",
-                    "overlays/Foundation/API.swift", "overlays/Foundation/Notification.swift"],
-     "/usr/lib/swift/libswiftFoundation.dylib", []),
+                    "overlays/Foundation/API.swift", "overlays/Foundation/Notification.swift",
+                    "overlays/Foundation/URL.swift", "overlays/Foundation/Data.swift",
+                    "overlays/Foundation/DataProtocol.swift",
+                    "overlays/Foundation/NSStringEncodings.swift", "overlays/Foundation/NSStringAPI.swift",
+                    "overlays/Foundation/NSPredicate.swift", "overlays/Foundation/Locale.swift",
+                    "overlays/Foundation/CharacterSet.swift", "overlays/Foundation/NSRange.swift",
+                    "overlays/Foundation/Date.swift", "overlays/Foundation/JSONEncoder.swift",
+                    "overlays/Foundation/Collections.swift",
+                    "overlays/Foundation/ErrorAPI.swift", "overlays/Foundation/Decimal.swift"],
+     "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
 ]
 
 
@@ -48,10 +57,10 @@ LIBRARIES = {
                                                  "terminal", "events", "swift", "dispatch"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "coregraphics:NSAttributedString", "coregraphics:NSMutableAttributedString"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
-    "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG"}),
+    "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG", "coregraphics_image:CG"}),
     "CoreText": ("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", {"coregraphics:CT", "coregraphics:kCT"}),
     "CoreFoundation": ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                        {"coregraphics:CF", "corefoundation"}),
@@ -67,7 +76,8 @@ def _in(modules, module: str, name: str) -> bool:
     return False
 LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp", "_optind", "_opterr", "_optopt",
                   "_optreset", "_optarg", "_environ", "___progname", "_mach_task_self_", "__dispatch_main_q",
-                  "__dispatch_queue_attr_concurrent", "__dispatch_source_type_timer", "__dispatch_source_type_read", "dyld_stub_binder"]
+                  "__dispatch_queue_attr_concurrent", "__dispatch_source_type_timer", "__dispatch_source_type_read", "dyld_stub_binder",
+                  "__NSConcreteStackBlock", "__NSConcreteGlobalBlock", "__NSConcreteMallocBlock"]
 
 
 def _tbd(path: Path, install: str, symbols, classes=()) -> None:
@@ -98,6 +108,10 @@ def write_sdk_libraries() -> None:
             for dylib in (LIBC_PATH, LIBUNWIND_PATH):
                 syms += [n for n in load_macho(str(dylib)).symbols if n.startswith("_")]
             syms += LIBSYSTEM_DATA
+        if lib == "Foundation":
+            # string constants the SDK header declares (provided at run time by the constant fallback)
+            header = (SDK / "System/Library/Frameworks/Foundation.framework/Headers/Foundation.h").read_text()
+            syms += ["_" + m for m in re.findall(r"^FOUNDATION_EXPORT [^(;]*\bconst (\w+)", header, re.M)]
         if lib == "libobjc":
             syms += ["__objc_empty_cache", "__objc_empty_vtable", "__objc_realizeClassFromSwift"]
             classes += ["NSObject", "Protocol"]

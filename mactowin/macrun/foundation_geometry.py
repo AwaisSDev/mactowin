@@ -275,3 +275,62 @@ def _version_numbers(R):
     cell = R.m.alloc_data(8)
     R.m.write(cell, struct.pack("<d", 2575.0))
     return cell
+
+
+# NSFontWeight values (CGFloat constants)
+_FONT_WEIGHTS = {"UltraLight": -0.8, "Thin": -0.6, "Light": -0.4, "Regular": 0.0, "Medium": 0.23,
+                 "Semibold": 0.3, "Bold": 0.4, "Heavy": 0.56, "Black": 0.62}
+for _w, _v in _FONT_WEIGHTS.items():
+    def _font_weight(R, v=_v):
+        import struct
+
+        cell = R.m.alloc_data(8)
+        R.m.write(cell, struct.pack("<d", v))
+        return cell
+    data_provider(f"_NSFontWeight{_w}")(_font_weight)
+for _w, _v in (("Condensed", -0.2), ("Standard", 0.0), ("Expanded", 0.2), ("Compressed", -0.4)):
+    def _font_width(R, v=_v):
+        import struct
+
+        cell = R.m.alloc_data(8)
+        R.m.write(cell, struct.pack("<d", v))
+        return cell
+    data_provider(f"_NSFontWidth{_w}")(_font_width)
+
+
+# ---------------------------------------------------------------- memory pages (NSZone.h)
+
+PAGE_SIZE = 16384
+
+
+@libc("NSPageSize")
+def _ns_page_size(L):
+    L.ret(PAGE_SIZE)
+
+
+@libc("NSLogPageSize")
+def _ns_log_page_size(L):
+    L.ret(14)
+
+
+@libc("NSRoundUpToMultipleOfPageSize")
+def _ns_round_up_page(L):
+    L.ret((L.arg(0) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
+
+
+@libc("NSRoundDownToMultipleOfPageSize")
+def _ns_round_down_page(L):
+    L.ret(L.arg(0) & ~(PAGE_SIZE - 1))
+
+
+@libc("NSCopyMemoryPages")
+def _ns_copy_memory_pages(L):
+    n = L.arg(2)
+    if n:
+        L.m.write(L.arg(1), L.m.read(L.arg(0), n))
+    L.ret(0)
+
+
+@libc("NSRealMemoryAvailable")
+def _ns_real_memory(L):
+    L.ret(8 << 30)

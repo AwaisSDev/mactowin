@@ -8,25 +8,7 @@ public func NSLog(_ format: String, _ args: CVarArg...) {
   withVaList(args) { NSLogv(format, $0) }
 }
 
-extension String {
-  public init(format: String, _ arguments: CVarArg...) {
-    self = withVaList(arguments) { String(NSString(format: format, arguments: $0)) }
-  }
-
-  public init(format: String, arguments: [CVarArg]) {
-    self = withVaList(arguments) { String(NSString(format: format, arguments: $0)) }
-  }
-}
-
 // MARK: - Subscripts on Objective-C collections
-
-extension NSDictionary {
-  @objc
-  public subscript(key: Any) -> Any? {
-    @objc(__swift_objectForKeyedSubscript:)
-    get { return self.object(forKey: key) }
-  }
-}
 
 extension NSArray {
   @nonobjc

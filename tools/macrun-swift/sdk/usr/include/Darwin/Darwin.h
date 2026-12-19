@@ -128,3 +128,14 @@ int fflush(FILE *);
 
 #define M_PI 3.14159265358979323846264338327950288
 #define M_E 2.71828182845904523536028747135266250
+
+/* memory, for Foundation's Data */
+void *calloc(size_t, size_t);
+void *realloc(void *, size_t);
+size_t malloc_size(const void *);
+size_t malloc_good_size(size_t);
+void *memmove(void *, const void *, size_t);
+void *memcpy(void *, const void *, size_t);
+void *memset(void *, int, size_t);
+int memcmp(const void *, const void *, size_t);
+int munmap(void *, size_t);

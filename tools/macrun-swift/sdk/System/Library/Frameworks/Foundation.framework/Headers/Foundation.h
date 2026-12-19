@@ -14,6 +14,7 @@
 #define NS_ENUM(type, name) enum __attribute__((enum_extensibility(open))) name : type name; enum name : type
 #define NS_OPTIONS(type, name) enum __attribute__((flag_enum, enum_extensibility(open))) name : type name; enum name : type
 #define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))
+#define NS_SWIFT_NOTHROW __attribute__((swift_error(none)))
 #define NS_SWIFT_SENDABLE __attribute__((swift_attr("@Sendable")))
 #define NS_FORMAT_FUNCTION(F, A) __attribute__((format(__NSString__, F, A)))
 #define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))
@@ -26,10 +27,12 @@ typedef unsigned short unichar;
 
 NS_ASSUME_NONNULL_BEGIN
 
-typedef double NSTimeInterval;
+typedef double NSTimeInterval NS_SWIFT_NAME(TimeInterval);
 typedef struct _NSRange { NSUInteger location; NSUInteger length; } NSRange;
+typedef NSRange *NSRangePointer;
 static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) { NSRange r = {loc, len}; return r; }
-typedef NS_ENUM(NSInteger, NSComparisonResult) { NSOrderedAscending = -1L, NSOrderedSame, NSOrderedDescending };
+typedef NS_ENUM(NSInteger, NSComparisonResult) { NSOrderedAscending = -1L, NSOrderedSame, NSOrderedDescending } NS_SWIFT_NAME(ComparisonResult);
+typedef uint32_t CFStringEncoding;
 typedef NSUInteger NSStringEncoding;
 enum { NSASCIIStringEncoding = 1, NSUTF8StringEncoding = 4, NSISOLatin1StringEncoding = 5,
        NSUnicodeStringEncoding = 10, NSUTF16StringEncoding = 10 };
@@ -188,6 +191,8 @@ __attribute__((swift_bridge("Swift.Set")))
 - (instancetype)init NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)cnt NS_DESIGNATED_INITIALIZER;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
+- (instancetype)initWithArray:(NSArray<ObjectType> *)array;
+- (instancetype)initWithSet:(NSSet<ObjectType> *)set;
 @end
 @interface NSMutableSet<ObjectType> : NSSet<ObjectType>
 - (void)addObject:(ObjectType)object;
@@ -204,6 +209,16 @@ typedef NSString *NSErrorDomain;
 @property (readonly, copy) NSString *localizedDescription;
 @end
 FOUNDATION_EXPORT NSString *const NSLocalizedDescriptionKey;
+FOUNDATION_EXPORT NSString *const NSLocalizedFailureReasonErrorKey;
+FOUNDATION_EXPORT NSString *const NSLocalizedRecoverySuggestionErrorKey;
+FOUNDATION_EXPORT NSString *const NSLocalizedRecoveryOptionsErrorKey;
+FOUNDATION_EXPORT NSString *const NSRecoveryAttempterErrorKey;
+FOUNDATION_EXPORT NSString *const NSHelpAnchorErrorKey;
+FOUNDATION_EXPORT NSString *const NSUnderlyingErrorKey;
+FOUNDATION_EXPORT NSString *const NSFilePathErrorKey;
+FOUNDATION_EXPORT NSErrorDomain const NSCocoaErrorDomain;
+FOUNDATION_EXPORT NSErrorDomain const NSPOSIXErrorDomain;
+FOUNDATION_EXPORT NSErrorDomain const NSOSStatusErrorDomain;
 
 /* ---- attributed strings ---- */
 typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
@@ -232,8 +247,19 @@ NS_SWIFT_NAME(ProcessInfo)
 @property (readonly) int processIdentifier;
 @end
 
+__attribute__((swift_bridge("Foundation.Date")))
 @interface NSDate : NSObject <NSCopying, NSSecureCoding>
 @property (readonly) NSTimeInterval timeIntervalSinceReferenceDate;
+@property (class, readonly) NSTimeInterval timeIntervalSinceReferenceDate;
+- (instancetype)initWithTimeIntervalSince1970:(NSTimeInterval)secs;
+- (instancetype)initWithTimeIntervalSinceNow:(NSTimeInterval)secs;
+- (NSTimeInterval)timeIntervalSinceDate:(NSDate *)anotherDate;
+@property (readonly) NSTimeInterval timeIntervalSinceNow;
+- (BOOL)isEqualToDate:(NSDate *)otherDate;
+- (NSComparisonResult)compare:(NSDate *)other;
+@property (class, readonly, copy) NSDate *distantFuture;
+@property (class, readonly, copy) NSDate *distantPast;
+- (NSString *)descriptionWithLocale:(nullable id)locale NS_SWIFT_NAME(description(with:));
 - (instancetype)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)ti NS_DESIGNATED_INITIALIZER;
 + (instancetype)date;
 @property (readonly) NSTimeInterval timeIntervalSince1970;
@@ -248,6 +274,463 @@ NS_SWIFT_NAME(Timer)
 @property (readonly, getter=isValid) BOOL valid;
 @end
 
+/* ---------------------------------------------------------------- data and URLs */
+
+typedef NS_OPTIONS(NSUInteger, NSDataReadingOptions) {
+    NSDataReadingMappedIfSafe = 1UL << 0, NSDataReadingUncached = 1UL << 1, NSDataReadingMappedAlways = 1UL << 3,
+};
+typedef NS_OPTIONS(NSUInteger, NSDataWritingOptions) {
+    NSDataWritingAtomic = 1UL << 0, NSDataWritingWithoutOverwriting = 1UL << 1,
+    NSDataWritingFileProtectionNone = 0x10000000, NSDataWritingFileProtectionComplete = 0x20000000,
+    NSDataWritingFileProtectionCompleteUnlessOpen = 0x30000000,
+    NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication = 0x40000000,
+    NSDataWritingFileProtectionMask = 0xf0000000,
+};
+typedef NS_OPTIONS(NSUInteger, NSDataSearchOptions) { NSDataSearchBackwards = 1UL << 0, NSDataSearchAnchored = 1UL << 1 };
+typedef NS_OPTIONS(NSUInteger, NSDataBase64EncodingOptions) {
+    NSDataBase64Encoding64CharacterLineLength = 1UL << 0, NSDataBase64Encoding76CharacterLineLength = 1UL << 1,
+    NSDataBase64EncodingEndLineWithCarriageReturn = 1UL << 4, NSDataBase64EncodingEndLineWithLineFeed = 1UL << 5,
+};
+typedef NS_OPTIONS(NSUInteger, NSDataBase64DecodingOptions) { NSDataBase64DecodingIgnoreUnknownCharacters = 1UL << 0 };
+
+__attribute__((swift_bridge("Foundation.Data")))
+@interface NSData : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
+@property (readonly) NSUInteger length;
+@property (readonly) const void *bytes NS_RETURNS_INNER_POINTER;
+- (void)getBytes:(void *)buffer length:(NSUInteger)length;
+- (void)getBytes:(void *)buffer range:(NSRange)range;
+- (BOOL)isEqualToData:(NSData *)other;
+- (NSData *)subdataWithRange:(NSRange)range;
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *)url options:(NSDataWritingOptions)writeOptionsMask error:(NSError **)errorPtr;
+- (NSRange)rangeOfData:(NSData *)dataToFind options:(NSDataSearchOptions)mask range:(NSRange)searchRange NS_SWIFT_NAME(range(of:options:in:));
+- (void)enumerateByteRangesUsingBlock:(void (__attribute__((noescape)) ^)(const void *bytes, NSRange byteRange, BOOL *stop))block NS_SWIFT_NAME(enumerateBytes(_:));
++ (instancetype)data;
+- (instancetype)initWithBytes:(nullable const void *)bytes length:(NSUInteger)length;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length freeWhenDone:(BOOL)b;
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)length deallocator:(nullable void (^)(void *bytes, NSUInteger length))deallocator;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url options:(NSDataReadingOptions)readOptionsMask error:(NSError **)errorPtr;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url;
+- (instancetype)initWithData:(NSData *)data;
+- (nullable instancetype)initWithBase64EncodedString:(NSString *)base64String options:(NSDataBase64DecodingOptions)options NS_SWIFT_NAME(init(base64Encoded:options:));
+- (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options;
+- (nullable instancetype)initWithBase64EncodedData:(NSData *)base64Data options:(NSDataBase64DecodingOptions)options NS_SWIFT_NAME(init(base64Encoded:options:));
+- (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
+@end
+
+@interface NSData (NSDataPrivate)
+- (BOOL)_isCompact;
+@end
+
+FOUNDATION_EXPORT NSUInteger NSPageSize(void);
+FOUNDATION_EXPORT NSUInteger NSRoundUpToMultipleOfPageSize(NSUInteger bytes);
+FOUNDATION_EXPORT NSUInteger NSRoundDownToMultipleOfPageSize(NSUInteger bytes);
+FOUNDATION_EXPORT void NSCopyMemoryPages(const void *source, void *dest, NSUInteger bytes);
+
+@interface NSMutableData : NSData
+@property (readonly) void *mutableBytes NS_RETURNS_INNER_POINTER;
+@property NSUInteger length;
+- (void)appendBytes:(const void *)bytes length:(NSUInteger)length;
+- (void)appendData:(NSData *)other;
+- (void)increaseLengthBy:(NSUInteger)extraLength;
+- (void)replaceBytesInRange:(NSRange)range withBytes:(const void *)bytes;
+- (void)replaceBytesInRange:(NSRange)range withBytes:(nullable const void *)replacementBytes length:(NSUInteger)replacementLength;
+- (void)resetBytesInRange:(NSRange)range;
+- (void)setData:(NSData *)data;
+- (nullable instancetype)initWithCapacity:(NSUInteger)capacity;
+- (nullable instancetype)initWithLength:(NSUInteger)length;
+@end
+
+__attribute__((swift_bridge("Foundation.URL")))
+@interface NSURL : NSObject <NSCopying, NSSecureCoding>
+- (nullable instancetype)initWithString:(NSString *)URLString;
+- (nullable instancetype)initWithString:(NSString *)URLString relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+- (instancetype)initFileURLWithPath:(NSString *)path relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+- (instancetype)initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir NS_DESIGNATED_INITIALIZER;
+- (instancetype)initFileURLWithPath:(NSString *)path NS_DESIGNATED_INITIALIZER;
++ (NSURL *)fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDir;
++ (NSURL *)fileURLWithPath:(NSString *)path;
++ (nullable instancetype)URLWithString:(NSString *)URLString;
++ (nullable instancetype)URLWithString:(NSString *)URLString relativeToURL:(nullable NSURL *)baseURL;
+@property (nullable, readonly, copy) NSString *absoluteString;
+@property (readonly, copy) NSString *relativeString;
+@property (nullable, readonly, copy) NSURL *baseURL;
+@property (nullable, readonly, copy) NSURL *absoluteURL;
+@property (nullable, readonly, copy) NSString *scheme;
+@property (nullable, readonly, copy) NSString *resourceSpecifier;
+@property (nullable, readonly, copy) NSString *host;
+@property (nullable, readonly, copy) NSNumber *port;
+@property (nullable, readonly, copy) NSString *user;
+@property (nullable, readonly, copy) NSString *password;
+@property (nullable, readonly, copy) NSString *path;
+@property (nullable, readonly, copy) NSString *fragment;
+@property (nullable, readonly, copy) NSString *query;
+@property (nullable, readonly, copy) NSString *relativePath;
+@property (readonly) BOOL hasDirectoryPath;
+@property (readonly, getter=isFileURL) BOOL fileURL;
+@property (nullable, readonly, copy) NSURL *standardizedURL;
+@property (nullable, readonly, copy) NSArray<NSString *> *pathComponents;
+@property (nullable, readonly, copy) NSString *lastPathComponent;
+@property (nullable, readonly, copy) NSString *pathExtension;
+- (nullable NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent;
+- (nullable NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent isDirectory:(BOOL)isDirectory;
+@property (nullable, readonly, copy) NSURL *URLByDeletingLastPathComponent;
+- (nullable NSURL *)URLByAppendingPathExtension:(NSString *)pathExtension;
+@property (nullable, readonly, copy) NSURL *URLByDeletingPathExtension;
+@property (nullable, readonly, copy) NSURL *URLByStandardizingPath;
+@property (nullable, readonly, copy) NSURL *URLByResolvingSymlinksInPath;
+- (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error NS_SWIFT_NOTHROW;
+@property (readonly) const char *fileSystemRepresentation NS_RETURNS_INNER_POINTER;
+@end
+
+/* ---------------------------------------------------------------- the rest of NSString.h, NSCharacterSet, NSLocale */
+
+typedef NS_OPTIONS(NSUInteger, NSStringCompareOptions) {
+    NSCaseInsensitiveSearch NS_SWIFT_NAME(caseInsensitive) = 1, NSLiteralSearch NS_SWIFT_NAME(literal) = 2, NSBackwardsSearch NS_SWIFT_NAME(backwards) = 4, NSAnchoredSearch NS_SWIFT_NAME(anchored) = 8,
+    NSNumericSearch NS_SWIFT_NAME(numeric) = 64, NSDiacriticInsensitiveSearch NS_SWIFT_NAME(diacriticInsensitive) = 128, NSWidthInsensitiveSearch NS_SWIFT_NAME(widthInsensitive) = 256,
+    NSForcedOrderingSearch NS_SWIFT_NAME(forcedOrdering) = 512, NSRegularExpressionSearch NS_SWIFT_NAME(regularExpression) = 1024
+} NS_SWIFT_NAME(NSString.CompareOptions);
+typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
+    NSStringEncodingConversionAllowLossy NS_SWIFT_NAME(allowLossy) = 1, NSStringEncodingConversionExternalRepresentation NS_SWIFT_NAME(externalRepresentation) = 2
+} NS_SWIFT_NAME(NSString.EncodingConversionOptions);
+typedef NS_OPTIONS(NSUInteger, NSStringEnumerationOptions) {
+    NSStringEnumerationByLines NS_SWIFT_NAME(byLines) = 0, NSStringEnumerationByParagraphs NS_SWIFT_NAME(byParagraphs) = 1, NSStringEnumerationByComposedCharacterSequences NS_SWIFT_NAME(byComposedCharacterSequences) = 2,
+    NSStringEnumerationByWords NS_SWIFT_NAME(byWords) = 3, NSStringEnumerationBySentences NS_SWIFT_NAME(bySentences) = 4, NSStringEnumerationByCaretPositions NS_SWIFT_NAME(byCaretPositions) = 5,
+    NSStringEnumerationByDeletionClusters NS_SWIFT_NAME(byDeletionClusters) = 6, NSStringEnumerationReverse NS_SWIFT_NAME(reverse) = 1UL << 8,
+    NSStringEnumerationSubstringNotRequired NS_SWIFT_NAME(substringNotRequired) = 1UL << 9, NSStringEnumerationLocalized NS_SWIFT_NAME(localized) = 1UL << 10
+} NS_SWIFT_NAME(NSString.EnumerationOptions);
+typedef NSString *NSStringTransform NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(StringTransform);
+typedef NSString *NSLinguisticTagScheme NS_TYPED_EXTENSIBLE_ENUM;
+typedef NSString *NSLinguisticTag NS_TYPED_EXTENSIBLE_ENUM;
+
+__attribute__((swift_bridge("Foundation.CharacterSet")))
+@interface NSCharacterSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
+@property (readonly, class, copy) NSCharacterSet *controlCharacterSet NS_SWIFT_NAME(controlCharacters);
+@property (readonly, class, copy) NSCharacterSet *whitespaceCharacterSet NS_SWIFT_NAME(whitespaces);
+@property (readonly, class, copy) NSCharacterSet *whitespaceAndNewlineCharacterSet NS_SWIFT_NAME(whitespacesAndNewlines);
+@property (readonly, class, copy) NSCharacterSet *decimalDigitCharacterSet NS_SWIFT_NAME(decimalDigits);
+@property (readonly, class, copy) NSCharacterSet *letterCharacterSet NS_SWIFT_NAME(letters);
+@property (readonly, class, copy) NSCharacterSet *lowercaseLetterCharacterSet NS_SWIFT_NAME(lowercaseLetters);
+@property (readonly, class, copy) NSCharacterSet *uppercaseLetterCharacterSet NS_SWIFT_NAME(uppercaseLetters);
+@property (readonly, class, copy) NSCharacterSet *nonBaseCharacterSet NS_SWIFT_NAME(nonBaseCharacters);
+@property (readonly, class, copy) NSCharacterSet *alphanumericCharacterSet NS_SWIFT_NAME(alphanumerics);
+@property (readonly, class, copy) NSCharacterSet *decomposableCharacterSet NS_SWIFT_NAME(decomposables);
+@property (readonly, class, copy) NSCharacterSet *illegalCharacterSet NS_SWIFT_NAME(illegalCharacters);
+@property (readonly, class, copy) NSCharacterSet *punctuationCharacterSet NS_SWIFT_NAME(punctuationCharacters);
+@property (readonly, class, copy) NSCharacterSet *capitalizedLetterCharacterSet NS_SWIFT_NAME(capitalizedLetters);
+@property (readonly, class, copy) NSCharacterSet *symbolCharacterSet NS_SWIFT_NAME(symbols);
+@property (readonly, class, copy) NSCharacterSet *newlineCharacterSet NS_SWIFT_NAME(newlines);
+@property (readonly, class, copy) NSCharacterSet *URLUserAllowedCharacterSet NS_SWIFT_NAME(urlUserAllowed);
+@property (readonly, class, copy) NSCharacterSet *URLPasswordAllowedCharacterSet NS_SWIFT_NAME(urlPasswordAllowed);
+@property (readonly, class, copy) NSCharacterSet *URLHostAllowedCharacterSet NS_SWIFT_NAME(urlHostAllowed);
+@property (readonly, class, copy) NSCharacterSet *URLPathAllowedCharacterSet NS_SWIFT_NAME(urlPathAllowed);
+@property (readonly, class, copy) NSCharacterSet *URLQueryAllowedCharacterSet NS_SWIFT_NAME(urlQueryAllowed);
+@property (readonly, class, copy) NSCharacterSet *URLFragmentAllowedCharacterSet NS_SWIFT_NAME(urlFragmentAllowed);
++ (NSCharacterSet *)characterSetWithRange:(NSRange)aRange;
++ (NSCharacterSet *)characterSetWithCharactersInString:(NSString *)aString;
++ (NSCharacterSet *)characterSetWithBitmapRepresentation:(NSData *)data;
+- (BOOL)characterIsMember:(unichar)aCharacter;
+- (BOOL)longCharacterIsMember:(uint32_t)theLongChar;
+- (BOOL)isSupersetOfSet:(NSCharacterSet *)theOtherSet;
+- (BOOL)hasMemberInPlane:(uint8_t)thePlane;
+@property (readonly, copy) NSData *bitmapRepresentation;
+@property (readonly, copy) NSCharacterSet *invertedSet NS_SWIFT_NAME(inverted);
+@end
+@interface NSMutableCharacterSet : NSCharacterSet
+- (void)addCharactersInRange:(NSRange)aRange;
+- (void)removeCharactersInRange:(NSRange)aRange;
+- (void)addCharactersInString:(NSString *)aString;
+- (void)removeCharactersInString:(NSString *)aString;
+- (void)formUnionWithCharacterSet:(NSCharacterSet *)otherSet;
+- (void)formIntersectionWithCharacterSet:(NSCharacterSet *)otherSet;
+- (void)invert;
+@end
+
+typedef NSString *NSLocaleKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSLocale.Key);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleIdentifier NS_SWIFT_NAME(identifier);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleLanguageCode NS_SWIFT_NAME(languageCode);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCountryCode NS_SWIFT_NAME(countryCode);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleScriptCode NS_SWIFT_NAME(scriptCode);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleVariantCode NS_SWIFT_NAME(variantCode);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleExemplarCharacterSet NS_SWIFT_NAME(exemplarCharacterSet);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCalendar NS_SWIFT_NAME(calendar);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCollationIdentifier NS_SWIFT_NAME(collationIdentifier);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleUsesMetricSystem NS_SWIFT_NAME(usesMetricSystem);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleMeasurementSystem NS_SWIFT_NAME(measurementSystem);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleDecimalSeparator NS_SWIFT_NAME(decimalSeparator);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleGroupingSeparator NS_SWIFT_NAME(groupingSeparator);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCurrencySymbol NS_SWIFT_NAME(currencySymbol);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCurrencyCode NS_SWIFT_NAME(currencyCode);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleCollatorIdentifier NS_SWIFT_NAME(collatorIdentifier);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleQuotationBeginDelimiterKey NS_SWIFT_NAME(quotationBeginDelimiterKey);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleQuotationEndDelimiterKey NS_SWIFT_NAME(quotationEndDelimiterKey);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleAlternateQuotationBeginDelimiterKey NS_SWIFT_NAME(alternateQuotationBeginDelimiterKey);
+FOUNDATION_EXPORT NSLocaleKey const NSLocaleAlternateQuotationEndDelimiterKey NS_SWIFT_NAME(alternateQuotationEndDelimiterKey);
+
+typedef NS_ENUM(NSUInteger, NSLocaleLanguageDirection) {
+    NSLocaleLanguageDirectionUnknown = 0, NSLocaleLanguageDirectionLeftToRight = 1, NSLocaleLanguageDirectionRightToLeft = 2,
+    NSLocaleLanguageDirectionTopToBottom = 3, NSLocaleLanguageDirectionBottomToTop = 4,
+} NS_SWIFT_NAME(NSLocale.LanguageDirection);
+
+__attribute__((swift_bridge("Foundation.Locale")))
+@interface NSLocale : NSObject <NSCopying, NSSecureCoding>
+- (nullable id)objectForKey:(NSLocaleKey)key;
+- (nullable NSString *)displayNameForKey:(NSLocaleKey)key value:(id)value;
+- (instancetype)initWithLocaleIdentifier:(NSString *)string NS_DESIGNATED_INITIALIZER;
+@property (readonly, copy) NSString *localeIdentifier;
+@property (class, readonly, strong) NSLocale *autoupdatingCurrentLocale;
+@property (class, readonly, copy) NSLocale *currentLocale;
+@property (class, readonly, copy) NSLocale *systemLocale;
++ (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
+@property (class, readonly, copy) NSArray<NSString *> *availableLocaleIdentifiers;
+@property (class, readonly, copy) NSArray<NSString *> *ISOLanguageCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCountryCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCurrencyCodes;
+@property (class, readonly, copy) NSArray<NSString *> *commonISOCurrencyCodes;
+@property (class, readonly, copy) NSArray<NSString *> *preferredLanguages;
++ (NSDictionary<NSString *, NSString *> *)componentsFromLocaleIdentifier:(NSString *)string;
++ (NSString *)localeIdentifierFromComponents:(NSDictionary<NSString *, NSString *> *)dict;
++ (NSString *)canonicalLocaleIdentifierFromString:(NSString *)string;
++ (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string;
++ (nullable NSString *)localeIdentifierFromWindowsLocaleCode:(uint32_t)lcid;
++ (uint32_t)windowsLocaleCodeFromLocaleIdentifier:(NSString *)localeIdentifier;
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
++ (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
+@end
+
+@interface NSOrthography : NSObject <NSCopying, NSSecureCoding>
+@property (readonly, copy) NSString *dominantScript;
+@end
+@interface NSLinguisticTagger : NSObject
+@end
+typedef NS_OPTIONS(NSUInteger, NSLinguisticTaggerOptions) {
+    NSLinguisticTaggerOmitWords NS_SWIFT_NAME(omitWords) = 1 << 0, NSLinguisticTaggerOmitPunctuation NS_SWIFT_NAME(omitPunctuation) = 1 << 1,
+    NSLinguisticTaggerOmitWhitespace NS_SWIFT_NAME(omitWhitespace) = 1 << 2, NSLinguisticTaggerOmitOther NS_SWIFT_NAME(omitOther) = 1 << 3,
+    NSLinguisticTaggerJoinNames NS_SWIFT_NAME(joinNames) = 1 << 4
+} NS_SWIFT_NAME(NSLinguisticTagger.Options);
+
+@interface NSString (NSStringAPIForSwift)
+@property (class, readonly) const NSStringEncoding *availableStringEncodings;
+@property (class, readonly) NSStringEncoding defaultCStringEncoding;
++ (NSString *)localizedNameOfStringEncoding:(NSStringEncoding)encoding NS_SWIFT_NAME(localizedName(of:));
++ (instancetype)localizedStringWithFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
+- (instancetype)initWithCharacters:(const unichar *)characters length:(NSUInteger)length;
+- (instancetype)initWithCharactersNoCopy:(unichar *)characters length:(NSUInteger)length freeWhenDone:(BOOL)freeBuffer;
+- (nullable instancetype)initWithCString:(const char *)nullTerminatedCString encoding:(NSStringEncoding)encoding;
+- (nullable instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)len encoding:(NSStringEncoding)encoding freeWhenDone:(BOOL)freeBuffer;
+- (nullable instancetype)initWithData:(NSData *)data encoding:(NSStringEncoding)encoding;
+- (instancetype)initWithFormat:(NSString *)format locale:(nullable id)locale, ... NS_FORMAT_FUNCTION(1,3);
+- (instancetype)initWithFormat:(NSString *)format locale:(nullable id)locale arguments:(va_list)argList NS_FORMAT_FUNCTION(1,0);
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url encoding:(NSStringEncoding)enc error:(NSError **)error;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path encoding:(NSStringEncoding)enc error:(NSError **)error;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)url usedEncoding:(nullable NSStringEncoding *)enc error:(NSError **)error;
+- (nullable instancetype)initWithContentsOfFile:(NSString *)path usedEncoding:(nullable NSStringEncoding *)enc error:(NSError **)error;
+- (NSString *)substringFromIndex:(NSUInteger)from;
+- (NSString *)substringToIndex:(NSUInteger)to;
+- (NSString *)substringWithRange:(NSRange)range;
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask;
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToCompare;
+- (NSComparisonResult)compare:(NSString *)string options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToCompare locale:(nullable id)locale;
+- (NSComparisonResult)caseInsensitiveCompare:(NSString *)string;
+- (NSComparisonResult)localizedCompare:(NSString *)string;
+- (NSComparisonResult)localizedCaseInsensitiveCompare:(NSString *)string;
+- (NSComparisonResult)localizedStandardCompare:(NSString *)string;
+- (NSString *)commonPrefixWithString:(NSString *)str options:(NSStringCompareOptions)mask;
+- (BOOL)containsString:(NSString *)str;
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)str;
+- (BOOL)localizedStandardContainsString:(NSString *)str;
+- (NSRange)localizedStandardRangeOfString:(NSString *)str;
+- (NSRange)rangeOfString:(NSString *)searchString;
+- (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask;
+- (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToSearch;
+- (NSRange)rangeOfString:(NSString *)searchString options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToSearch locale:(nullable NSLocale *)locale;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)searchSet;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)searchSet options:(NSStringCompareOptions)mask;
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)searchSet options:(NSStringCompareOptions)mask range:(NSRange)rangeOfReceiverToSearch;
+- (NSRange)rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index;
+- (NSRange)rangeOfComposedCharacterSequencesForRange:(NSRange)range;
+- (NSString *)stringByAppendingFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
+@property (readonly, copy) NSString *capitalizedString;
+@property (readonly, copy) NSString *localizedUppercaseString;
+@property (readonly, copy) NSString *localizedLowercaseString;
+@property (readonly, copy) NSString *localizedCapitalizedString;
+- (NSString *)uppercaseStringWithLocale:(nullable NSLocale *)locale NS_SWIFT_NAME(uppercased(with:));
+- (NSString *)lowercaseStringWithLocale:(nullable NSLocale *)locale NS_SWIFT_NAME(lowercased(with:));
+- (NSString *)capitalizedStringWithLocale:(nullable NSLocale *)locale NS_SWIFT_NAME(capitalized(with:));
+- (void)getLineStart:(nullable NSUInteger *)startPtr end:(nullable NSUInteger *)lineEndPtr contentsEnd:(nullable NSUInteger *)contentsEndPtr forRange:(NSRange)range;
+- (NSRange)lineRangeForRange:(NSRange)range;
+- (void)getParagraphStart:(nullable NSUInteger *)startPtr end:(nullable NSUInteger *)parEndPtr contentsEnd:(nullable NSUInteger *)contentsEndPtr forRange:(NSRange)range;
+- (NSRange)paragraphRangeForRange:(NSRange)range;
+- (void)enumerateSubstringsInRange:(NSRange)range options:(NSStringEnumerationOptions)opts usingBlock:(void (__attribute__((noescape)) ^)(NSString * _Nullable substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop))block;
+- (void)enumerateLinesUsingBlock:(void (__attribute__((noescape)) ^)(NSString *line, BOOL *stop))block;
+@property (readonly) NSStringEncoding fastestEncoding;
+@property (readonly) NSStringEncoding smallestEncoding;
+- (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy NS_SWIFT_NAME(data(using:allowLossyConversion:));
+- (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding NS_SWIFT_NAME(data(using:));
+- (BOOL)canBeConvertedToEncoding:(NSStringEncoding)encoding NS_SWIFT_NAME(canBeConverted(to:));
+- (nullable const char *)cStringUsingEncoding:(NSStringEncoding)encoding NS_RETURNS_INNER_POINTER NS_SWIFT_NAME(cString(using:));
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxBufferCount encoding:(NSStringEncoding)encoding;
+- (BOOL)getBytes:(nullable void *)buffer maxLength:(NSUInteger)maxBufferCount usedLength:(nullable NSUInteger *)usedBufferCount encoding:(NSStringEncoding)encoding options:(NSStringEncodingConversionOptions)options range:(NSRange)range remainingRange:(nullable NSRangePointer)leftover;
+- (NSUInteger)maximumLengthOfBytesUsingEncoding:(NSStringEncoding)enc NS_SWIFT_NAME(maximumLengthOfBytes(using:));
+- (NSUInteger)lengthOfBytesUsingEncoding:(NSStringEncoding)enc NS_SWIFT_NAME(lengthOfBytes(using:));
+@property (readonly, copy) NSString *decomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *precomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *decomposedStringWithCompatibilityMapping;
+@property (readonly, copy) NSString *precomposedStringWithCompatibilityMapping;
+- (NSArray<NSString *> *)componentsSeparatedByString:(NSString *)separator;
+- (NSArray<NSString *> *)componentsSeparatedByCharactersInSet:(NSCharacterSet *)separator NS_SWIFT_NAME(components(separatedBy:));
+- (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
+- (NSString *)stringByPaddingToLength:(NSUInteger)newLength withString:(NSString *)padString startingAtIndex:(NSUInteger)padIndex NS_SWIFT_NAME(padding(toLength:withPad:startingAt:));
+- (NSString *)stringByFoldingWithOptions:(NSStringCompareOptions)options locale:(nullable NSLocale *)locale;
+- (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement options:(NSStringCompareOptions)options range:(NSRange)searchRange;
+- (NSString *)stringByReplacingOccurrencesOfString:(NSString *)target withString:(NSString *)replacement;
+- (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
+- (nullable NSString *)stringByApplyingTransform:(NSStringTransform)transform reverse:(BOOL)reverse;
+- (BOOL)writeToURL:(NSURL *)url atomically:(BOOL)useAuxiliaryFile encoding:(NSStringEncoding)enc error:(NSError **)error;
+- (BOOL)writeToFile:(NSString *)path atomically:(BOOL)useAuxiliaryFile encoding:(NSStringEncoding)enc error:(NSError **)error;
+@property (readonly) NSUInteger hash;
+- (nullable NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
+@property (nullable, readonly, copy) NSString *stringByRemovingPercentEncoding;
+- (nullable NSString *)stringByAddingPercentEscapesUsingEncoding:(NSStringEncoding)enc NS_SWIFT_NAME(addingPercentEscapes(using:));
+- (nullable NSString *)stringByReplacingPercentEscapesUsingEncoding:(NSStringEncoding)enc NS_SWIFT_NAME(replacingPercentEscapes(using:));
+- (id)propertyList;
+- (nullable NSDictionary *)propertyListFromStringsFileFormat;
+- (NSUInteger)completePathIntoString:(NSString * _Nullable * _Nullable)outputName caseSensitive:(BOOL)flag matchesIntoArray:(NSArray<NSString *> * _Nullable * _Nullable)outputArray filterTypes:(nullable NSArray<NSString *> *)filterTypes;
+- (void)enumerateLinguisticTagsInRange:(NSRange)range scheme:(NSLinguisticTagScheme)scheme options:(NSLinguisticTaggerOptions)options orthography:(nullable NSOrthography *)orthography usingBlock:(void (__attribute__((noescape)) ^)(NSLinguisticTag _Nullable tag, NSRange tokenRange, NSRange sentenceRange, BOOL *stop))block;
+- (NSArray<NSLinguisticTag> *)linguisticTagsInRange:(NSRange)range scheme:(NSLinguisticTagScheme)scheme options:(NSLinguisticTaggerOptions)options orthography:(nullable NSOrthography *)orthography tokenRanges:(NSArray<NSValue *> * _Nullable * _Nullable)tokenRanges;
+@end
+
+@interface NSValue (NSValueRangeExtensions)
++ (NSValue *)valueWithRange:(NSRange)range;
+@property (readonly) NSRange rangeValue;
+@end
+
+@interface NSPredicate : NSObject <NSSecureCoding, NSCopying>
++ (NSPredicate *)predicateWithFormat:(NSString *)predicateFormat argumentArray:(nullable NSArray *)arguments;
++ (NSPredicate *)predicateWithFormat:(NSString *)predicateFormat, ...;
++ (NSPredicate *)predicateWithFormat:(NSString *)predicateFormat arguments:(va_list)argList;
++ (NSPredicate *)predicateWithValue:(BOOL)value;
+@property (readonly, copy) NSString *predicateFormat;
+- (BOOL)evaluateWithObject:(nullable id)object;
+@end
+
+
+/* ---------------------------------------------------------------- JSON, formatters, NSNull, NSDecimalNumber */
+
+@interface NSNull : NSObject <NSCopying, NSSecureCoding>
++ (NSNull *)null;
+@end
+
+typedef struct {
+    signed int _exponent:8;
+    unsigned int _length:4;
+    unsigned int _isNegative:1;
+    unsigned int _isCompact:1;
+    unsigned int _reserved:18;
+    unsigned short _mantissa[8];
+} NSDecimal NS_SWIFT_NAME(Decimal);
+
+typedef NS_ENUM(NSUInteger, NSRoundingMode) {
+    NSRoundPlain NS_SWIFT_NAME(plain), NSRoundDown NS_SWIFT_NAME(down), NSRoundUp NS_SWIFT_NAME(up), NSRoundBankers NS_SWIFT_NAME(bankers)
+};
+typedef NS_ENUM(NSUInteger, NSCalculationError) {
+    NSCalculationNoError NS_SWIFT_NAME(noError) = 0, NSCalculationLossOfPrecision NS_SWIFT_NAME(lossOfPrecision),
+    NSCalculationUnderflow NS_SWIFT_NAME(underflow), NSCalculationOverflow NS_SWIFT_NAME(overflow),
+    NSCalculationDivideByZero NS_SWIFT_NAME(divideByZero)
+};
+#define NSDecimalMaxSize (8)
+#define NSDecimalNoScale 32767
+FOUNDATION_EXPORT void NSDecimalCopy(NSDecimal *destination, const NSDecimal *source);
+FOUNDATION_EXPORT void NSDecimalCompact(NSDecimal *number);
+FOUNDATION_EXPORT BOOL NSDecimalIsNotANumber(const NSDecimal *dcm);
+FOUNDATION_EXPORT NSComparisonResult NSDecimalCompare(const NSDecimal *leftOperand, const NSDecimal *rightOperand);
+FOUNDATION_EXPORT void NSDecimalRound(NSDecimal *result, const NSDecimal *number, NSInteger scale, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalNormalize(NSDecimal *number1, NSDecimal *number2, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalAdd(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalSubtract(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalMultiply(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalDivide(NSDecimal *result, const NSDecimal *leftOperand, const NSDecimal *rightOperand, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalPower(NSDecimal *result, const NSDecimal *number, NSUInteger power, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSCalculationError NSDecimalMultiplyByPowerOf10(NSDecimal *result, const NSDecimal *number, short power, NSRoundingMode roundingMode);
+FOUNDATION_EXPORT NSString *NSDecimalString(const NSDecimal *dcm, _Nullable id locale);
+
+@interface NSDecimalNumber : NSNumber
+- (instancetype)initWithDecimal:(NSDecimal)dcm NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithMantissa:(unsigned long long)mantissa exponent:(short)exponent isNegative:(BOOL)flag;
+@property (class, readonly, copy) NSDecimalNumber *zero;
+@property (class, readonly, copy) NSDecimalNumber *one;
+@property (class, readonly, copy) NSDecimalNumber *notANumber;
+- (instancetype)initWithString:(nullable NSString *)numberValue;
+- (instancetype)initWithString:(nullable NSString *)numberValue locale:(nullable id)locale;
+@property (readonly) NSDecimal decimalValue;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSJSONReadingOptions) {
+    NSJSONReadingMutableContainers NS_SWIFT_NAME(mutableContainers) = (1UL << 0),
+    NSJSONReadingMutableLeaves NS_SWIFT_NAME(mutableLeaves) = (1UL << 1),
+    NSJSONReadingFragmentsAllowed NS_SWIFT_NAME(fragmentsAllowed) = (1UL << 2),
+    NSJSONReadingJSON5Allowed NS_SWIFT_NAME(json5Allowed) = (1UL << 3),
+    NSJSONReadingTopLevelDictionaryAssumed NS_SWIFT_NAME(topLevelDictionaryAssumed) = (1UL << 4),
+};
+typedef NS_OPTIONS(NSUInteger, NSJSONWritingOptions) {
+    NSJSONWritingPrettyPrinted NS_SWIFT_NAME(prettyPrinted) = (1UL << 0),
+    NSJSONWritingSortedKeys NS_SWIFT_NAME(sortedKeys) = (1UL << 1),
+    NSJSONWritingFragmentsAllowed NS_SWIFT_NAME(fragmentsAllowed) = (1UL << 2),
+    NSJSONWritingWithoutEscapingSlashes NS_SWIFT_NAME(withoutEscapingSlashes) = (1UL << 3),
+};
+NS_SWIFT_NAME(JSONSerialization)
+@interface NSJSONSerialization : NSObject
++ (BOOL)isValidJSONObject:(id)obj;
++ (nullable NSData *)dataWithJSONObject:(id)obj options:(NSJSONWritingOptions)opt error:(NSError **)error;
++ (nullable id)JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)opt error:(NSError **)error;
+@end
+
+@interface NSFormatter : NSObject <NSCopying, NSCoding>
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (nullable NSString *)stringForObjectValue:(nullable id)obj;
+@end
+
+typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
+    NSDateFormatterNoStyle NS_SWIFT_NAME(none) = 0, NSDateFormatterShortStyle NS_SWIFT_NAME(short) = 1,
+    NSDateFormatterMediumStyle NS_SWIFT_NAME(medium) = 2, NSDateFormatterLongStyle NS_SWIFT_NAME(long) = 3,
+    NSDateFormatterFullStyle NS_SWIFT_NAME(full) = 4
+};
+NS_SWIFT_NAME(DateFormatter)
+@interface NSDateFormatter : NSFormatter
+- (NSString *)stringFromDate:(NSDate *)date;
+- (nullable NSDate *)dateFromString:(NSString *)string;
+@property (null_resettable, copy) NSString *dateFormat;
+@property NSDateFormatterStyle dateStyle;
+@property NSDateFormatterStyle timeStyle;
+@property (null_resettable, copy) NSLocale *locale;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSISO8601DateFormatOptions) {
+    NSISO8601DateFormatWithYear NS_SWIFT_NAME(withYear) = 1UL, NSISO8601DateFormatWithMonth NS_SWIFT_NAME(withMonth) = 2UL,
+    NSISO8601DateFormatWithWeekOfYear NS_SWIFT_NAME(withWeekOfYear) = 4UL, NSISO8601DateFormatWithDay NS_SWIFT_NAME(withDay) = 16UL,
+    NSISO8601DateFormatWithTime NS_SWIFT_NAME(withTime) = 32UL, NSISO8601DateFormatWithTimeZone NS_SWIFT_NAME(withTimeZone) = 64UL,
+    NSISO8601DateFormatWithSpaceBetweenDateAndTime NS_SWIFT_NAME(withSpaceBetweenDateAndTime) = 128UL,
+    NSISO8601DateFormatWithDashSeparatorInDate NS_SWIFT_NAME(withDashSeparatorInDate) = 256UL,
+    NSISO8601DateFormatWithColonSeparatorInTime NS_SWIFT_NAME(withColonSeparatorInTime) = 512UL,
+    NSISO8601DateFormatWithColonSeparatorInTimeZone NS_SWIFT_NAME(withColonSeparatorInTimeZone) = 1024UL,
+    NSISO8601DateFormatWithFractionalSeconds NS_SWIFT_NAME(withFractionalSeconds) = 2048UL,
+    NSISO8601DateFormatWithFullDate NS_SWIFT_NAME(withFullDate) = 16UL | 2UL | 1UL | 256UL,
+    NSISO8601DateFormatWithFullTime NS_SWIFT_NAME(withFullTime) = 32UL | 64UL | 512UL | 1024UL,
+    NSISO8601DateFormatWithInternetDateTime NS_SWIFT_NAME(withInternetDateTime) = 16UL | 2UL | 1UL | 256UL | 32UL | 64UL | 512UL | 1024UL,
+} NS_SWIFT_NAME(ISO8601DateFormatter.Options);
+NS_SWIFT_NAME(ISO8601DateFormatter)
+@interface NSISO8601DateFormatter : NSFormatter <NSSecureCoding>
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (NSString *)stringFromDate:(NSDate *)date;
+- (nullable NSDate *)dateFromString:(NSString *)string;
+@property NSISO8601DateFormatOptions formatOptions;
+@end
+
 NS_SWIFT_NAME(Bundle)
 @interface NSBundle : NSObject
 @property (class, readonly, strong) NSBundle *mainBundle;
@@ -255,6 +738,10 @@ NS_SWIFT_NAME(Bundle)
 @property (nullable, readonly, copy) NSString *resourcePath;
 @property (nullable, readonly, copy) NSString *bundleIdentifier;
 - (nullable id)objectForInfoDictionaryKey:(NSString *)key;
+@property (readonly, copy) NSURL *bundleURL;
+@property (nullable, readonly, copy) NSURL *resourceURL;
+- (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext;
+- (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext;
 @end
 
 NS_SWIFT_NAME(UserDefaults)
