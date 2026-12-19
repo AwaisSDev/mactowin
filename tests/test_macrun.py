@@ -514,3 +514,36 @@ def test_foundation_breadth(tmp_path):
         "sets 3 2 subset 1 contains 1 bag x=2",
         "plist format 200, cy=40",
     ]
+
+
+@needs_unicorn
+def test_corefoundation():
+    """CoreFoundation's C API over Foundation's objects: strings, arrays and dictionaries with and
+    without object callbacks, numbers, booleans, data, URLs, UUIDs, preferences, property lists, the
+    local notification center, run-loop blocks and timers."""
+    r = run_mac(DATA / "cftest", timeout=300)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "format: cart has 3 items, 42.5%",
+        "mutable: caf\u00e9 #7",
+        "length 7, compare -1 0, numeric 1",
+        "find 6+5, prefix 1, parts 3",
+        "substring: world",
+        "objects 2, index of y 1, raw 10 20 30, index of 20 1",
+        "dict 3: seven 7 pi 3.25 yes 1, types 1 1 1",
+        "raw dict 2: 2 -> 200",
+        "data 6 'bytes!'",
+        "last component: notes.txt",
+        "extension: txt",
+        "sibling /Users/ann/todo list.md",
+        "host: example.org",
+        "uuid: 68753A44-4D6F-1226-9C60-0050E4C00067",
+        "uuid bytes 68 75 .. 67",
+        "prefs 7, plist format 100 equal 1",
+        "notification: Ping",
+        "observer watcher, value 42",
+        "block ran",
+        "timer tick 1 (ctx)",
+        "timer tick 2 (ctx)",
+        "run loop done after 2 ticks",
+    ]

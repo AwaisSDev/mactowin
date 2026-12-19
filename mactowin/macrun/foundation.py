@@ -1314,6 +1314,10 @@ def _nc_remove(R, obj, sel):
     R.data_cells["observers"] = [o for o in _observers(R) if o[0] != R.x(2)]
 
 
+# fn(R, name, sender, user_info): other observers of NSNotificationCenter's posts (CFNotificationCenter's)
+NOTIFICATION_HOOKS: List = []
+
+
 def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0) -> None:
     from .objc import call_block
 
@@ -1325,6 +1329,8 @@ def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0
                 call_block(R, block, note)
             else:
                 R.send(observer, selector, note)
+    for hook in NOTIFICATION_HOOKS:
+        hook(R, name, sender, user_info)
 
 
 @method("NSNotificationCenter", "postNotificationName:object:", "postNotificationName:object:userInfo:")
@@ -1686,13 +1692,45 @@ def _ns_user(L):
     L.ret(new_string(R, L.m.env.get("USER", "user")))
 
 
+# NSSearchPathDirectory -> (path within a domain, domains it exists in: user, local, network, system)
+_SEARCH_DIRS = {
+    1: ("Applications", "ulns"), 2: ("Applications/Demos", "ulns"), 3: ("Developer/Applications", "ulns"),
+    4: ("Applications/Utilities", "ulns"), 5: ("Library", "ulns"), 6: ("Developer", "ulns"), 7: ("Users", "l"),
+    8: ("Library/Documentation", "ulns"), 9: ("Documents", "u"), 10: ("Library/CoreServices", "s"),
+    11: ("Library/Autosave Information", "u"), 12: ("Desktop", "u"), 13: ("Library/Caches", "uls"),
+    14: ("Library/Application Support", "uln"), 15: ("Downloads", "u"), 16: ("Library/Input Methods", "ulns"),
+    17: ("Movies", "u"), 18: ("Music", "u"), 19: ("Pictures", "u"), 20: ("Library/Printers/PPDs", "ulns"),
+    21: ("Public", "u"), 22: ("Library/PreferencePanes", "ulns"), 23: ("Library/Application Scripts", "u"),
+    102: (".Trash", "u")}
+
+
+def search_paths(R: Runtime, directory: int, domains: int, expand: bool = True) -> List[str]:
+    home = R.m.env.get("HOME", "/Users/user")
+    if directory in (100, 101):                        # NSAllApplicationsDirectory, NSAllLibrariesDirectory
+        subs = [_SEARCH_DIRS[d][0] for d in ((1, 4, 3, 2) if directory == 100 else (5, 6))]
+        kinds = "ulns"
+    elif directory in _SEARCH_DIRS:
+        sub, kinds = _SEARCH_DIRS[directory]
+        subs = [sub]
+    else:
+        return []
+    roots = {"u": (1, home if expand else "~"), "l": (2, ""), "n": (4, "/Network"), "s": (8, "/System")}
+    out = []
+    for k in "ulns":
+        bit, root = roots[k]
+        if domains & bit and k in kinds:
+            for sub in subs:
+                if directory == 23 and k == "u":
+                    sub += "/" + (info_plist(R).get("CFBundleIdentifier") or "")
+                out.append(f"{root}/{sub}".rstrip("/"))
+    return out
+
+
 @libc("NSSearchPathForDirectoriesInDomains")
 def _ns_search_path(L):
     R = L.m.objc
-    home = L.m.env.get("HOME", "/Users/user")
-    sub = {5: "Library/Application Support", 9: "Documents", 13: "Library/Caches", 14: "Library/Application Support",
-           12: "Desktop", 15: "Downloads"}.get(L.iarg(0), "")
-    L.ret(new_array(R, [new_string(R, home + "/" + sub if sub else home)]))
+    paths = search_paths(R, L.iarg(0), L.arg(1) & 0xFFFF, bool(L.arg(2) & 0xFF))
+    L.ret(new_array(R, [new_string(R, p) for p in paths]))
 
 
 # ---------------------------------------------------------------- constant NSString globals (extern NSString *X)

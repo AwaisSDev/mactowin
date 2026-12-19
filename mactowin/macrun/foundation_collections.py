@@ -1701,3 +1701,11 @@ def _miset_shift(R, obj, sel):
     kept = {i for i in s if i < start and not (delta < 0 and i >= start + delta)}
     s.clear()
     s.update(kept | moved)
+
+
+# ======================================================================= NSObject's scripting comparisons
+
+@_new("NSObject", "isEqualTo:", "isNotEqualTo:")
+def _obj_is_equal_to(R, obj, sel):
+    same = _equal(R, obj, R.x(2))
+    R.ret(1 if same == (sel == "isEqualTo:") else 0)

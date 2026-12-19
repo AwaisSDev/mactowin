@@ -76,6 +76,7 @@ class Machine:
         self.search_paths = [Path(p) for p in (search_paths or [])]
         self.lenient_seen: set = set()   # MACTOWIN_LENIENT: what was missing
         self.path_map = dict(path_map or {})
+        self._install_in_applications()
         self.homebrew = homebrew          # homebrew.Homebrew: finds (and fetches) libraries
         self.images: List[MachOImage] = []
         self.slides: Dict[int, int] = {}
@@ -648,6 +649,20 @@ class Machine:
         addr = self.alloc_data(len(b), 1)
         self.write(addr, b)
         return addr
+
+    def _install_in_applications(self) -> None:
+        """An app bundle is seen by its program at /Applications/<Name>.app, where macOS apps live (some
+        refuse to run anywhere else); host paths inside the bundle are shown under it."""
+        from .libsystem import GUEST_ALIASES
+
+        parts = Path(self.exe_path).resolve().parts
+        if len(parts) < 4 or parts[-2] != "MacOS" or parts[-3] != "Contents" or not parts[-4].endswith(".app") \
+                or os.environ.get("MACTOWIN_KEEP_BUNDLE_PATH"):
+            return
+        host = str(Path(*parts[:-3]))
+        guest = "/Applications/" + parts[-4]
+        self.path_map.setdefault(guest, host)
+        GUEST_ALIASES[:] = [(h, g) for h, g in GUEST_ALIASES if g != guest] + [(host.replace("\\", "/"), guest)]
 
     def map_path(self, path: str) -> str:
         """Translate macOS paths (e.g. /opt/homebrew/...) to host paths."""

@@ -2264,3 +2264,315 @@ def _da_op(L):
 __all__ = ["named_image", "image_rgba", "draw_image", "draw_image_view", "status_item_clicked",
            "status_item_icon", "status_item_menu", "status_item_summary", "status_item_tooltip",
            "status_item_visible", "bag_value"]
+
+
+# ======================================================================= Cocoa bindings
+
+class Binding:
+    def __init__(self, target: int, binding: str, observed: int, key_path: str, options: int):
+        self.target, self.binding, self.observed, self.key_path, self.options = (target, binding, observed,
+                                                                                key_path, options)
+
+
+_BINDING_KEYS = {"value": "objectValue", "enabled": "enabled", "hidden": "hidden", "title": "title",
+                 "toolTip": "toolTip", "image": "image", "textColor": "textColor", "font": "font",
+                 "editable": "editable", "selectedIndex": "indexOfSelectedItem", "maxValue": "maxValue",
+                 "minValue": "minValue"}
+
+
+def _bindings(R: Runtime) -> dict:
+    return R.data_cells.setdefault("bindings", {})        # (target, binding) -> Binding
+
+
+def _option(R: Runtime, options: int, name: str) -> int:
+    if not options:
+        return 0
+    return R.send(options, "objectForKey:", new_string(R, name))
+
+
+def _transform(R: Runtime, b: Binding, value: int, reverse: bool = False) -> int:
+    """The binding's value transformer, by object or by name (the built-in ones work without a class)."""
+    from .foundation import new_number
+
+    t = _option(R, b.options, "NSValueTransformer")
+    if not t:
+        name = _option(R, b.options, "NSValueTransformerName")
+        if not name:
+            return value
+        vt = R.host("NSValueTransformer").addr
+        if R.responds(vt, "valueTransformerForName:"):
+            t = R.send(vt, "valueTransformerForName:", name)
+        if not t:
+            text = py_str(R, name)
+            if text == "NSNegateBoolean":
+                return new_number(R, 0 if value and R.send(value, "boolValue") & 0xFF else 1, "c")
+            if text == "NSIsNil":
+                return new_number(R, 0 if value else 1, "c")
+            if text == "NSIsNotNil":
+                return new_number(R, 1 if value else 0, "c")
+            return value
+    return R.send(t, "reverseTransformedValue:" if reverse else "transformedValue:", value)
+
+
+def _push_binding(R: Runtime, b: Binding) -> None:
+    """The observed value changed (or the binding was just made): give it to the bound object."""
+    value = R.send(b.observed, "valueForKeyPath:", new_string(R, b.key_path)) if b.observed else 0
+    value = _transform(R, b, value)
+    key = b.binding
+    base = _host_ancestor(R, R.class_of(b.target))
+    if base and _HOST_CLASSES.get(base, {}).get("module") in APPKIT_MODULES and key in _BINDING_KEYS:
+        key = _BINDING_KEYS[key]
+    if key == "objectValue" and not R.responds(b.target, "setObjectValue:"):
+        key = "value"
+    R.send(b.target, "setValue:forKey:", value, new_string(R, key))
+
+
+def _binding_observer(R: Runtime) -> int:
+    obs = R.data_cells.get("binding_observer")
+    if obs is None:
+        obs = R.data_cells["binding_observer"] = R.alloc(R.host("_MTWBindingObserver"))
+    return obs
+
+
+host_class("_MTWBindingObserver", "NSObject")
+
+
+@_new("_MTWBindingObserver", "observeValueForKeyPath:ofObject:change:context:")
+def _binding_changed(R, obj, sel):
+    b = _bindings(R).get(R.state.get(("binding-context", R.x(5))))
+    if b is not None:
+        _push_binding(R, b)
+
+
+@_new("NSObject", "bind:toObject:withKeyPath:options:")
+def _bind(R, obj, sel):
+    binding = py_str(R, R.x(2))
+    key_path = py_str(R, R.x(4))
+    observed = R.x(3)
+    b = Binding(obj, binding, observed, key_path, R.x(5))
+    old = _bindings(R).get((obj, binding))
+    if old is not None:
+        R.send(obj, "unbind:", R.x(2))
+    _bindings(R)[(obj, binding)] = b
+    ctx = R.m.alloc_data(8)
+    R.state[("binding-context", ctx)] = (obj, binding)
+    R.state[("binding-ctx-of", obj, binding)] = ctx
+    if observed:
+        R.send(observed, "addObserver:forKeyPath:options:context:", _binding_observer(R), R.x(4), 1, ctx)
+    _push_binding(R, b)
+
+
+@_new("NSObject", "unbind:")
+def _unbind(R, obj, sel):
+    binding = py_str(R, R.x(2))
+    b = _bindings(R).pop((obj, binding), None)
+    if b is not None and b.observed:
+        R.send(b.observed, "removeObserver:forKeyPath:", _binding_observer(R), new_string(R, b.key_path))
+
+
+@_new("NSObject", "infoForBinding:")
+def _binding_info(R, obj, sel):
+    from .foundation_collections import new_dictionary
+
+    b = _bindings(R).get((obj, py_str(R, R.x(2))))
+    if b is None:
+        return R.ret(0)
+    R.ret(new_dictionary(R, [(new_string(R, "NSObservedObject"), b.observed),
+                             (new_string(R, "NSObservedKeyPath"), new_string(R, b.key_path))]
+                         + ([(new_string(R, "NSOptions"), b.options)] if b.options else [])))
+
+
+@_new("NSObject", "exposedBindings")
+def _exposed_bindings(R, obj, sel):
+    R.ret(new_array(R, [new_string(R, k) for k in ("value", "enabled", "hidden")]))
+
+
+@_new("NSObject", "valueClassForBinding:")
+def _binding_class(R, obj, sel):
+    R.ret(0)
+
+
+def binding_value_changed(R: Runtime, target: int, binding: str, value: int) -> None:
+    """The user changed a bound control: write the value back to the observed object."""
+    b = _bindings(R).get((target, binding))
+    if b is not None and b.observed:
+        R.send(b.observed, "setValue:forKeyPath:", _transform(R, b, value, reverse=True),
+               new_string(R, b.key_path))
+
+
+# ======================================================================= Core Animation (kept, not drawn)
+
+for _name, _super in (("CALayer", "NSObject"), ("CAShapeLayer", "CALayer"), ("CATextLayer", "CALayer"),
+                      ("CAGradientLayer", "CALayer"), ("CAReplicatorLayer", "CALayer"),
+                      ("CAMetalLayer", "CALayer"), ("CATransaction", "NSObject"), ("CAAnimation", "NSObject"),
+                      ("CAPropertyAnimation", "CAAnimation"), ("CABasicAnimation", "CAPropertyAnimation"),
+                      ("CAKeyframeAnimation", "CAPropertyAnimation"), ("CASpringAnimation", "CABasicAnimation"),
+                      ("CAAnimationGroup", "CAAnimation"), ("CATransition", "CAAnimation"),
+                      ("CAMediaTimingFunction", "NSObject"), ("CADisplayLink", "NSObject")):
+    if _name not in _HOST_CLASSES:
+        host_class(_name, _super)
+APPKIT_MODULES.add("appkit_extras")
+
+
+class LayerState:
+    def __init__(self):
+        self.frame = (0.0, 0.0, 0.0, 0.0)
+        self.sublayers: List[int] = []
+        self.superlayer = 0
+        self.animations = {}
+
+
+def _layer(R: Runtime, obj: int) -> LayerState:
+    st = R.state.get(obj)
+    if not isinstance(st, LayerState):
+        st = R.state[obj] = LayerState()
+    return st
+
+
+@_cls_new("CALayer", "layer")
+@_cls_new("CAAnimation", "animation")
+def _layer_new(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.ret(R.send(obj, "init"))
+
+
+@_new("CALayer", "init", "initWithLayer:")
+def _layer_init(R, obj, sel):
+    _layer(R, obj)
+    R.ret(obj)
+
+
+@_new("CALayer", "frame", "bounds")
+def _layer_frame(R, obj, sel):
+    x, y, w, h = _layer(R, obj).frame
+    R.ret_d(*(x, y, w, h) if sel == "frame" else (0.0, 0.0, w, h))
+
+
+@_new("CALayer", "setFrame:", "setBounds:")
+def _layer_set_frame(R, obj, sel):
+    st = _layer(R, obj)
+    if sel == "setFrame:":
+        st.frame = (R.d(0), R.d(1), R.d(2), R.d(3))
+    else:
+        st.frame = (st.frame[0], st.frame[1], R.d(2), R.d(3))
+
+
+@_new("CALayer", "addSublayer:", "insertSublayer:atIndex:", "insertSublayer:above:", "insertSublayer:below:")
+def _layer_add(R, obj, sel):
+    st = _layer(R, obj)
+    child = R.x(2)
+    if child in st.sublayers:
+        st.sublayers.remove(child)
+    st.sublayers.append(child)
+    _layer(R, child).superlayer = obj
+
+
+@_new("CALayer", "removeFromSuperlayer")
+def _layer_remove(R, obj, sel):
+    st = _layer(R, obj)
+    if st.superlayer:
+        parent = _layer(R, st.superlayer)
+        if obj in parent.sublayers:
+            parent.sublayers.remove(obj)
+        st.superlayer = 0
+
+
+@_new("CALayer", "sublayers")
+def _layer_sublayers(R, obj, sel):
+    R.ret(new_array(R, list(_layer(R, obj).sublayers)))
+
+
+@_new("CALayer", "superlayer")
+def _layer_superlayer(R, obj, sel):
+    R.ret(_layer(R, obj).superlayer)
+
+
+@_new("CALayer", "addAnimation:forKey:")
+def _layer_add_animation(R, obj, sel):
+    _layer(R, obj).animations[py_str(R, R.x(3)) if R.x(3) else str(R.x(2))] = R.x(2)
+
+
+@_new("CALayer", "removeAllAnimations", "removeAnimationForKey:")
+def _layer_remove_animations(R, obj, sel):
+    st = _layer(R, obj)
+    if sel == "removeAllAnimations":
+        st.animations.clear()
+    else:
+        st.animations.pop(py_str(R, R.x(2)), None)
+
+
+@_new("CALayer", "animationForKey:")
+def _layer_animation(R, obj, sel):
+    R.ret(_layer(R, obj).animations.get(py_str(R, R.x(2)), 0))
+
+
+@_new("CALayer", "setNeedsDisplay", "setNeedsLayout", "layoutIfNeeded", "displayIfNeeded", "display",
+      "layoutSublayers")
+def _layer_noop(R, obj, sel):
+    pass
+
+
+@_new("CALayer", "contentsScale", "opacity")
+def _layer_scalar(R, obj, sel):
+    v = bag_value(R, obj, sel, None)
+    if v is None:
+        return R.ret_d(1.0)
+    R.ret_d(R.state[("props", obj)][sel][1])
+
+
+@_cls_new("CATransaction", "begin", "commit", "flush", "lock", "unlock", "setDisableActions:",
+          "setAnimationDuration:", "setAnimationTimingFunction:", "setCompletionBlock:", "setValue:forKey:")
+def _transaction(R, cls, sel):
+    if sel == "setCompletionBlock:" and R.x(2):
+        call_block(R, R.x(2))
+
+
+@_cls_new("CATransaction", "disableActions")
+def _transaction_disabled(R, cls, sel):
+    R.ret(0)
+
+
+@_cls_new("CATransaction", "animationDuration")
+def _transaction_duration(R, cls, sel):
+    R.ret_d(0.25)
+
+
+@_cls_new("CAPropertyAnimation", "animationWithKeyPath:")
+def _animation_with_key_path(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[("props", obj)] = {"keyPath": (R.x(2), 0.0)}
+    R.ret(obj)
+
+
+@_cls_new("CAMediaTimingFunction", "functionWithName:", "functionWithControlPoints::::")
+def _timing_function(R, cls, sel):
+    R.ret(R.alloc(R.by_addr[cls]))
+
+
+@libc("CACurrentMediaTime")
+def _media_time(L):
+    import time as _time
+
+    L.m.set_d(0, _time.monotonic())
+
+
+# ======================================================================= dynamic and named colors
+
+@_cls_new("NSColor", "colorWithName:dynamicProvider:")
+def _color_dynamic(R, cls, sel):
+    block = R.x(3)
+    color = call_block(R, block, _appearance(R, "NSAppearanceNameAqua")) if block else 0
+    R.ret(color or appkit._color(R, (0.0, 0.0, 0.0, 1.0)))
+
+
+@_cls_new("NSColor", "colorNamed:", "colorNamed:bundle:")
+def _color_named(R, cls, sel):
+    name = py_str(R, R.x(2)) if R.x(2) else ""
+    for cat in _catalogs(R):
+        try:
+            rgba = cat.color(name)
+        except Exception:  # noqa: BLE001
+            rgba = None
+        if rgba is not None:
+            return R.ret(appkit._color(R, rgba))
+    R.ret(0)

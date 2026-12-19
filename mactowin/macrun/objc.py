@@ -140,6 +140,80 @@ def message_fallback(fn):
     return fn
 
 
+# framework NSString constants whose names don't say they are data, or whose values aren't their names
+KNOWN_STRING_CONSTANTS = {
+    **{f"_NSCalendarIdentifier{k}": v for k, v in {
+        "Gregorian": "gregorian", "ISO8601": "iso8601", "Buddhist": "buddhist", "Chinese": "chinese",
+        "Coptic": "coptic", "EthiopicAmeteMihret": "ethiopic", "EthiopicAmeteAlem": "ethiopic-amete-alem",
+        "Hebrew": "hebrew", "Indian": "indian", "Islamic": "islamic", "IslamicCivil": "islamic-civil",
+        "IslamicTabular": "islamic-tbla", "IslamicUmmAlQura": "islamic-umalqura", "Japanese": "japanese",
+        "Persian": "persian", "RepublicOfChina": "roc"}.items()},
+    "_NSGregorianCalendar": "gregorian", "_NSISO8601Calendar": "iso8601",
+    "_NSLocaleIdentifier": "locale:", "_NSLocaleLanguageCode": "kCFLocaleLanguageCodeKey",
+    "_NSLocaleCountryCode": "kCFLocaleCountryCodeKey", "_NSLocaleScriptCode": "kCFLocaleScriptCodeKey",
+    "_NSLocaleCalendar": "kCFLocaleCalendarKey", "_NSLocaleDecimalSeparator": "kCFLocaleDecimalSeparatorKey",
+    "_NSLocaleGroupingSeparator": "kCFLocaleGroupingSeparatorKey", "_NSLocaleCurrencySymbol": "kCFLocaleCurrencySymbolKey",
+    "_NSLocaleCurrencyCode": "kCFLocaleCurrencyCodeKey", "_NSLocaleUsesMetricSystem": "kCFLocaleUsesMetricSystemKey",
+    "_NSLocaleMeasurementSystem": "kCFLocaleMeasurementSystemKey",
+    "_NSPasteboardTypeString": "public.utf8-plain-text", "_NSPasteboardTypeURL": "public.url",
+    "_NSPasteboardTypeFileURL": "public.file-url", "_NSPasteboardTypePNG": "public.png",
+    "_NSPasteboardTypeTIFF": "public.tiff", "_NSPasteboardTypeRTF": "public.rtf", "_NSPasteboardTypeRTFD": "com.apple.flat-rtfd",
+    "_NSPasteboardTypeHTML": "public.html", "_NSPasteboardTypePDF": "com.adobe.pdf",
+    "_NSPasteboardTypeTabularText": "public.utf8-tab-separated-values-text", "_NSPasteboardTypeColor": "com.apple.cocoa.pasteboard.color",
+    "_NSPasteboardTypeFont": "com.apple.cocoa.pasteboard.character-formatting",
+    "_NSPasteboardTypeSound": "com.apple.cocoa.pasteboard.sound",
+    "_NSPasteboardTypeMultipleTextSelection": "com.apple.cocoa.pasteboard.multiple-text-selection",
+    "_NSStringPboardType": "NSStringPboardType", "_NSFilenamesPboardType": "NSFilenamesPboardType",
+    "_NSURLPboardType": "Apple URL pasteboard type", "_NSTIFFPboardType": "NeXT TIFF v4.0 pasteboard type",
+    "_NSFontAttributeName": "NSFont", "_NSForegroundColorAttributeName": "NSColor",
+    "_NSBackgroundColorAttributeName": "NSBackgroundColor", "_NSParagraphStyleAttributeName": "NSParagraphStyle",
+    "_NSKernAttributeName": "NSKern", "_NSUnderlineStyleAttributeName": "NSUnderline",
+    "_NSUnderlineColorAttributeName": "NSUnderlineColor", "_NSStrikethroughStyleAttributeName": "NSStrikethrough",
+    "_NSStrikethroughColorAttributeName": "NSStrikethroughColor", "_NSLinkAttributeName": "NSLink",
+    "_NSBaselineOffsetAttributeName": "NSBaselineOffset", "_NSShadowAttributeName": "NSShadow",
+    "_NSToolTipAttributeName": "NSToolTip", "_NSAttachmentAttributeName": "NSAttachment",
+    "_NSObliquenessAttributeName": "NSObliqueness", "_NSStrokeWidthAttributeName": "NSStrokeWidth",
+    "_NSStrokeColorAttributeName": "NSStrokeColor", "_NSCursorAttributeName": "NSCursor",
+    "_NSLigatureAttributeName": "NSLigature", "_NSExpansionAttributeName": "NSExpansion",
+    "_NSSuperscriptAttributeName": "NSSuperScript", "_NSLanguageIdentifierAttributeName": "NSLanguage",
+    "_NSAppearanceNameAqua": "NSAppearanceNameAqua", "_NSAppearanceNameDarkAqua": "NSAppearanceNameDarkAqua",
+    "_NSAppearanceNameVibrantLight": "NSAppearanceNameVibrantLight",
+    "_NSAppearanceNameVibrantDark": "NSAppearanceNameVibrantDark",
+    "_NSModalPanelRunLoopMode": "NSModalPanelRunLoopMode", "_NSEventTrackingRunLoopMode": "NSEventTrackingRunLoopMode",
+    "_NSFileTypeDirectory": "NSFileTypeDirectory", "_NSFileTypeRegular": "NSFileTypeRegular",
+    "_NSFileTypeSymbolicLink": "NSFileTypeSymbolicLink", "_NSFileSize": "NSFileSize",
+    "_NSFileModificationDate": "NSFileModificationDate", "_NSFileCreationDate": "NSFileCreationDate",
+    "_NSFileType": "NSFileType", "_NSFilePosixPermissions": "NSFilePosixPermissions",
+    "_NSFileOwnerAccountName": "NSFileOwnerAccountName", "_NSFileSystemFreeSize": "NSFileSystemFreeSize",
+    "_NSFileSystemSize": "NSFileSystemSize", "_NSFileExtensionHidden": "NSFileExtensionHidden",
+    "_NSFileImmutable": "NSFileImmutable", "_NSFileProtectionKey": "NSFileProtectionKey",
+    "_NSUnderlyingErrorKey": "NSUnderlyingError", "_NSFilePathErrorKey": "NSFilePath",
+    "_NSURLErrorKey": "NSURL", "_NSHelpAnchorErrorKey": "NSHelpAnchor",
+    "_NSLocalizedFailureReasonErrorKey": "NSLocalizedFailureReason",
+    "_NSLocalizedRecoverySuggestionErrorKey": "NSLocalizedRecoverySuggestion",
+    "_NSPOSIXErrorDomain": "NSPOSIXErrorDomain", "_NSOSStatusErrorDomain": "NSOSStatusErrorDomain",
+    "_NSURLErrorDomain": "NSURLErrorDomain", "_NSMachErrorDomain": "NSMachErrorDomain",
+    "_NSKeyValueChangeNewKey": "new", "_NSKeyValueChangeOldKey": "old", "_NSKeyValueChangeKindKey": "kind",
+    "_NSKeyValueChangeIndexesKey": "indexes", "_NSKeyValueChangeNotificationIsPriorKey": "notificationIsPrior",
+    "_NSAllowsEditingMultipleValuesSelectionBindingOption": "NSAllowsEditingMultipleValuesSelection",
+    "_NSValueTransformerNameBindingOption": "NSValueTransformerName",
+    "_NSValueTransformerBindingOption": "NSValueTransformer",
+    "_NSContinuouslyUpdatesValueBindingOption": "NSContinuouslyUpdatesValue",
+    "_NSValueBinding": "value", "_NSEnabledBinding": "enabled", "_NSHiddenBinding": "hidden",
+    "_NSTitleBinding": "title", "_NSContentBinding": "content", "_NSSelectedIndexBinding": "selectedIndex",
+    "_NSSelectedObjectBinding": "selectedObject", "_NSSelectedValueBinding": "selectedValue",
+    "_NSImageBinding": "image", "_NSToolTipBinding": "toolTip", "_NSFontBinding": "font",
+    "_NSTextColorBinding": "textColor", "_NSEditableBinding": "editable", "_NSMaxValueBinding": "maxValue",
+    "_NSMinValueBinding": "minValue", "_NSObservedObjectKey": "NSObservedObject",
+    "_NSObservedKeyPathKey": "NSObservedKeyPath", "_NSOptionsKey": "NSOptions",
+    "_NSNegateBooleanTransformerName": "NSNegateBoolean", "_NSIsNilTransformerName": "NSIsNil",
+    "_NSIsNotNilTransformerName": "NSIsNotNil", "_NSUnarchiveFromDataTransformerName": "NSUnarchiveFromData",
+    "_NSKeyedUnarchiveFromDataTransformerName": "NSKeyedUnarchiveFromData",
+    "_NSSecureUnarchiveFromDataTransformerName": "NSSecureUnarchiveFromData",
+    "_NSAccessibilityTitleAttribute": "AXTitle", "_NSAccessibilityRoleAttribute": "AXRole",
+    "_NSAccessibilityButtonRole": "AXButton", "_NSAccessibilityFocusedUIElementAttribute": "AXFocusedUIElement",
+}
+
 _STRING_CONSTANT = re.compile(
     r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|CA|AV|MTL|UT|WK|UN)[A-Za-z0-9_]*"
     r"(Key|Name|Names|Notification|Type|Identifier|Attribute|Mode|Domain|Option|Exception|Value|Role|"
@@ -288,14 +362,14 @@ class Runtime:
             if sym not in self.data_cells:
                 self.data_cells[sym] = provider(self)
             return self.data_cells[sym]
-        if _STRING_CONSTANT.match(sym):
+        if sym in KNOWN_STRING_CONSTANTS or _STRING_CONSTANT.match(sym):
             # an extern NSString *const of a framework (a notification name, a dictionary key...):
             # most of Apple's have their own name as their value
             if sym not in self.data_cells:
                 from .foundation import new_string
 
                 cell = self.m.alloc_data(8)
-                self.m.put_u64(cell, new_string(self, sym[1:]))
+                self.m.put_u64(cell, new_string(self, KNOWN_STRING_CONSTANTS.get(sym, sym[1:])))
                 self.data_cells[sym] = cell
             return self.data_cells[sym]
         return None

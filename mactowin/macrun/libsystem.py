@@ -14,7 +14,7 @@ import re
 import struct
 import sys
 import time
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from ..util import MacToWinError
 from .errnos import strerror as darwin_strerror
@@ -44,10 +44,18 @@ EBADF, ENOENT, EINVAL, ENOMEM, EEXIST, EACCES, EISDIR, ENOTDIR = 9, 2, 22, 12, 1
 O_WRONLY, O_RDWR, O_APPEND, O_CREAT, O_TRUNC, O_EXCL = 1, 2, 8, 0x200, 0x400, 0x800
 
 
+# (host prefix, guest prefix): host directories a program sees elsewhere (its bundle in /Applications)
+GUEST_ALIASES: List[Tuple[str, str]] = []
+
+
 def guest_path_str(path) -> str:
     """A host path as a macOS program sees it. On Windows: MSYS-style, C:\\Users\\x -> /c/Users/x
     (absolute, '/'-separated and colon-free, so it also works inside PATH-like lists)."""
     s = str(path)
+    for host, guest in GUEST_ALIASES:
+        t = s.replace("\\", "/")
+        if t == host or t.startswith(host.rstrip("/") + "/"):
+            return guest + t[len(host):]
     if os.name != "nt":
         return s
     s = s.replace("\\", "/")
@@ -2185,8 +2193,8 @@ def _sscanf(L):
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
-                "appkit", "autolayout", "nib", "storyboard", "coregraphics", "metal", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "appkit_extras", "swift"):
+                "appkit", "autolayout", "nib", "storyboard", "coregraphics", "corefoundation", "metal", "dispatch",
+                "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "appkit_extras", "swift"):
     importlib.import_module("." + _module, __package__)
 
 

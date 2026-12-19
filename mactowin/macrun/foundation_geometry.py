@@ -1,0 +1,247 @@
+"""Foundation's geometry and range functions (NSInsetRect, NSPointInRect, NSStringFromRect,
+NSUnionRange...) and the singletons empty literals compile to (@[] is ___NSArray0__struct, @{}
+___NSDictionary0__struct).
+
+Apple arm64 passes NSRect, NSPoint and NSSize as homogeneous float aggregates in d registers, and
+returns them the same way; NSRange travels in two integer registers."""
+
+from __future__ import annotations
+
+import math
+import re
+
+from .foundation import new_array, new_string, py_str
+from .libsystem import libc
+from .objc import Runtime, data_provider
+
+
+def _R(L) -> Runtime:
+    return L.m.objc
+
+
+def _d(L, i: int) -> float:
+    return L.m.d(i)
+
+
+def _rect(L, i: int = 0):
+    return tuple(L.m.d(i + k) for k in range(4))
+
+
+def _ret_d(L, *vals: float) -> None:
+    for i, v in enumerate(vals):
+        L.m.set_d(i, float(v))
+
+
+def _norm(r):
+    x, y, w, h = r
+    if w < 0:
+        x, w = x + w, -w
+    if h < 0:
+        y, h = y + h, -h
+    return x, y, w, h
+
+
+def _empty(r) -> bool:
+    return r[2] <= 0 or r[3] <= 0
+
+
+def _fmt(v: float) -> str:
+    """%g, as NSStringFromRect prints numbers."""
+    return "%g" % v
+
+
+# ======================================================================= rectangles
+
+@libc("NSInsetRect")
+def _inset(L):
+    x, y, w, h = _rect(L)
+    dx, dy = _d(L, 4), _d(L, 5)
+    _ret_d(L, x + dx, y + dy, w - 2 * dx, h - 2 * dy)
+
+
+@libc("NSOffsetRect")
+def _offset(L):
+    x, y, w, h = _rect(L)
+    _ret_d(L, x + _d(L, 4), y + _d(L, 5), w, h)
+
+
+@libc("NSIntegralRect", "NSIntegralRectWithOptions")
+def _integral(L):
+    x, y, w, h = _rect(L)
+    if w <= 0 or h <= 0:
+        return _ret_d(L, 0, 0, 0, 0)
+    x0, y0, x1, y1 = math.floor(x), math.floor(y), math.ceil(x + w), math.ceil(y + h)
+    _ret_d(L, x0, y0, x1 - x0, y1 - y0)
+
+
+@libc("NSUnionRect")
+def _union(L):
+    a, b = _rect(L), _rect(L, 4)
+    if _empty(a):
+        return _ret_d(L, *b)
+    if _empty(b):
+        return _ret_d(L, *a)
+    x0, y0 = min(a[0], b[0]), min(a[1], b[1])
+    x1, y1 = max(a[0] + a[2], b[0] + b[2]), max(a[1] + a[3], b[1] + b[3])
+    _ret_d(L, x0, y0, x1 - x0, y1 - y0)
+
+
+@libc("NSIntersectionRect")
+def _intersection(L):
+    a, b = _rect(L), _rect(L, 4)
+    x0, y0 = max(a[0], b[0]), max(a[1], b[1])
+    x1, y1 = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+    if x1 <= x0 or y1 <= y0:
+        return _ret_d(L, 0, 0, 0, 0)
+    _ret_d(L, x0, y0, x1 - x0, y1 - y0)
+
+
+@libc("NSIntersectsRect")
+def _intersects(L):
+    a, b = _rect(L), _rect(L, 4)
+    ok = not _empty(a) and not _empty(b) and a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and \
+        a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+    L.ret(1 if ok else 0)
+
+
+@libc("NSContainsRect")
+def _contains(L):
+    a, b = _rect(L), _rect(L, 4)
+    ok = not _empty(b) and a[0] <= b[0] and a[1] <= b[1] and b[0] + b[2] <= a[0] + a[2] and \
+        b[1] + b[3] <= a[1] + a[3]
+    L.ret(1 if ok else 0)
+
+
+@libc("NSPointInRect")
+def _point_in(L):
+    px, py = _d(L, 0), _d(L, 1)
+    x, y, w, h = _rect(L, 2)
+    L.ret(1 if x <= px < x + w and y <= py < y + h else 0)
+
+
+@libc("NSMouseInRect")
+def _mouse_in(L):
+    px, py = _d(L, 0), _d(L, 1)
+    x, y, w, h = _rect(L, 2)
+    flipped = L.arg(0) & 0xFF
+    inside_y = (y < py <= y + h) if not flipped else (y <= py < y + h)
+    L.ret(1 if x <= px < x + w and inside_y else 0)
+
+
+@libc("NSIsEmptyRect")
+def _is_empty(L):
+    L.ret(1 if _empty(_rect(L)) else 0)
+
+
+@libc("NSEqualRects")
+def _equal_rects(L):
+    L.ret(1 if _rect(L) == _rect(L, 4) else 0)
+
+
+@libc("NSEqualPoints", "NSEqualSizes")
+def _equal_pairs(L):
+    L.ret(1 if (_d(L, 0), _d(L, 1)) == (_d(L, 2), _d(L, 3)) else 0)
+
+
+@libc("NSDivideRect")
+def _divide(L):
+    # (inRect d0-d3, NSRect *slice, NSRect *remainder, amount d4, edge)
+    import struct
+
+    x, y, w, h = _rect(L)
+    amount, edge = _d(L, 4), L.arg(2) & 0xFFFFFFFF
+    if edge in (0, 2):                     # NSMinXEdge, NSMaxXEdge
+        amount = max(0.0, min(amount, w))
+        if edge == 0:
+            sl, rem = (x, y, amount, h), (x + amount, y, w - amount, h)
+        else:
+            sl, rem = (x + w - amount, y, amount, h), (x, y, w - amount, h)
+    else:                                   # NSMinYEdge, NSMaxYEdge
+        amount = max(0.0, min(amount, h))
+        if edge == 1:
+            sl, rem = (x, y, w, amount), (x, y + amount, w, h - amount)
+        else:
+            sl, rem = (x, y + h - amount, w, amount), (x, y, w, h - amount)
+    for ptr, r in ((L.arg(0), sl), (L.arg(1), rem)):
+        if ptr:
+            L.m.write(ptr, struct.pack("<4d", *r))
+
+
+@libc("NSStringFromRect")
+def _str_rect(L):
+    x, y, w, h = _rect(L)
+    L.ret(new_string(_R(L), f"{{{{{_fmt(x)}, {_fmt(y)}}}, {{{_fmt(w)}, {_fmt(h)}}}}}"))
+
+
+@libc("NSStringFromPoint", "NSStringFromSize")
+def _str_pair(L):
+    L.ret(new_string(_R(L), f"{{{_fmt(_d(L, 0))}, {_fmt(_d(L, 1))}}}"))
+
+
+def _numbers(text: str):
+    return [float(v) for v in re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", text)]
+
+
+@libc("NSRectFromString")
+def _rect_from(L):
+    v = (_numbers(py_str(_R(L), L.arg(0))) if L.arg(0) else []) + [0.0] * 4
+    _ret_d(L, *v[:4])
+
+
+@libc("NSPointFromString", "NSSizeFromString")
+def _pair_from(L):
+    v = (_numbers(py_str(_R(L), L.arg(0))) if L.arg(0) else []) + [0.0] * 2
+    _ret_d(L, *v[:2])
+
+
+# ======================================================================= ranges
+
+def _ret_range(L, loc: int, length: int) -> None:
+    L.ret(loc & 0xFFFFFFFFFFFFFFFF)
+    L.m.set_x(1, length & 0xFFFFFFFFFFFFFFFF)
+
+
+@libc("NSUnionRange")
+def _range_union(L):
+    a0, a1, b0, b1 = L.arg(0), L.arg(0) + L.arg(1), L.arg(2), L.arg(2) + L.arg(3)
+    lo, hi = min(a0, b0), max(a1, b1)
+    _ret_range(L, lo, hi - lo)
+
+
+@libc("NSIntersectionRange")
+def _range_intersection(L):
+    a0, a1, b0, b1 = L.arg(0), L.arg(0) + L.arg(1), L.arg(2), L.arg(2) + L.arg(3)
+    lo, hi = max(a0, b0), min(a1, b1)
+    _ret_range(L, lo if hi > lo else 0, max(0, hi - lo))
+
+
+@libc("NSStringFromRange")
+def _str_range(L):
+    L.ret(new_string(_R(L), f"{{{L.arg(0)}, {L.arg(1)}}}"))
+
+
+@libc("NSRangeFromString")
+def _range_from(L):
+    v = [int(x) for x in re.findall(r"\d+", py_str(_R(L), L.arg(0)) if L.arg(0) else "")] + [0, 0]
+    _ret_range(L, v[0], v[1])
+
+
+# ======================================================================= empty literals
+
+@data_provider("___NSArray0__struct")
+def _empty_array(R):
+    return new_array(R, [])
+
+
+@data_provider("___NSDictionary0__struct")
+def _empty_dictionary(R):
+    d = R.alloc(R.host("NSDictionary"))
+    R.state[d] = {}
+    return d
+
+
+@data_provider("___NSOrderedSet0__struct", "___NSSet0__struct")
+def _empty_set(R):
+    from .foundation import new_set
+
+    return new_set(R, [])

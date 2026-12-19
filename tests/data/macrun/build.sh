@@ -39,3 +39,4 @@ objc() {
     rm -f "$out.o"
 }
 objc foundation/foundationtest.m foundation/foundationtest
+build cftest.c cftest

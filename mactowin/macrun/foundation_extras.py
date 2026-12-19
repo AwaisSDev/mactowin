@@ -1211,7 +1211,10 @@ def _known_dir(R: Runtime, which: int, create: bool = False) -> str:
 
 @method("NSFileManager", "URLsForDirectory:inDomains:")
 def _fm_urls_for(R, obj, sel):
-    R.ret(new_array(R, [new_url(R, file_url(_known_dir(R, R.x(2) & 0xFFFFFFFF), True))]))
+    from .foundation import search_paths
+
+    paths = search_paths(R, R.x(2) & 0xFFFFFFFF, R.x(3) & 0xFFFF)
+    R.ret(new_array(R, [new_url(R, file_url(p, True)) for p in paths]))
 
 
 @method("NSFileManager", "URLForDirectory:inDomain:appropriateForURL:create:error:")
