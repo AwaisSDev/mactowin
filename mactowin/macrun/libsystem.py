@@ -2259,7 +2259,7 @@ def _sscanf(L):
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "nib", "storyboard", "coregraphics", "corefoundation", "metal", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "appkit_extras", "commoncrypto", "swift"):
+                "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_document", "commoncrypto", "swift"):
     importlib.import_module("." + _module, __package__)
 
 

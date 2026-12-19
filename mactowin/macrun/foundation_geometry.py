@@ -227,21 +227,51 @@ def _range_from(L):
 
 
 # ======================================================================= empty literals
+# ___NSArray0__struct is the empty array itself (older SDKs: @[] is its address); ___NSArray0__ is a
+# pointer variable holding it (newer SDKs load @[] through it). The same for dictionaries and sets.
 
-@data_provider("___NSArray0__struct")
-def _empty_array(R):
-    return new_array(R, [])
+def _empty_collection(R: Runtime, kind: str) -> int:
+    key = "empty_" + kind
+    if key not in R.data_cells:
+        if kind == "array":
+            obj = new_array(R, [])
+        elif kind == "dictionary":
+            obj = R.alloc(R.host("NSDictionary"))
+            R.state[obj] = {}
+        else:
+            from .foundation import new_set
+
+            obj = new_set(R, [])
+        R.data_cells[key] = obj
+    return R.data_cells[key]
 
 
-@data_provider("___NSDictionary0__struct")
-def _empty_dictionary(R):
-    d = R.alloc(R.host("NSDictionary"))
-    R.state[d] = {}
-    return d
+def _cell_of(R: Runtime, obj: int) -> int:
+    cell = R.m.alloc_data(8)
+    R.m.put_u64(cell, obj)
+    return cell
 
 
-@data_provider("___NSOrderedSet0__struct", "___NSSet0__struct")
-def _empty_set(R):
-    from .foundation import new_set
+data_provider("___NSArray0__struct")(lambda R: _empty_collection(R, "array"))
+data_provider("___NSDictionary0__struct")(lambda R: _empty_collection(R, "dictionary"))
+data_provider("___NSSet0__struct", "___NSOrderedSet0__struct")(lambda R: _empty_collection(R, "set"))
+data_provider("___NSArray0__")(lambda R: _cell_of(R, _empty_collection(R, "array")))
+data_provider("___NSDictionary0__")(lambda R: _cell_of(R, _empty_collection(R, "dictionary")))
+data_provider("___NSSet0__", "___NSOrderedSet0__")(lambda R: _cell_of(R, _empty_collection(R, "set")))
 
-    return new_set(R, [])
+
+# zero geometry constants (extern const NSRect NSZeroRect...) and CoreGraphics' own
+
+@data_provider("_NSZeroPoint", "_NSZeroSize", "_NSZeroRect", "_NSEdgeInsetsZero", "_NSDirectionalEdgeInsetsZero")
+def _zero_geometry(R):
+    return R.m.alloc_data(48)
+
+
+# the frameworks' version numbers (doubles): those of macOS 15, which mactowin presents
+@data_provider("_NSAppKitVersionNumber", "_NSFoundationVersionNumber", "_kCFCoreFoundationVersionNumber")
+def _version_numbers(R):
+    import struct
+
+    cell = R.m.alloc_data(8)
+    R.m.write(cell, struct.pack("<d", 2575.0))
+    return cell

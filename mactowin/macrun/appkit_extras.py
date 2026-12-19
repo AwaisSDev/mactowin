@@ -10,6 +10,7 @@ object is kept, and -x / -isX answer it back (see _property_bag)."""
 from __future__ import annotations
 
 import io
+import math
 import os
 import sys
 from typing import List, Optional, Tuple
@@ -19,7 +20,7 @@ from .appkit import ViewState, app_state, gui, rect_args, view
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _cls_new, _new
 from .libsystem import libc
-from .objc import _HOST_CLASSES, Runtime, call_block, host_class, message_fallback
+from .objc import _HOST_CLASSES, Runtime, call_block, classmethod_, host_class, message_fallback, method
 
 _CLASSES = [
     ("NSStatusBar", "NSObject"), ("NSStatusItem", "NSObject"), ("NSStatusBarButton", "NSButton"),
@@ -2576,3 +2577,558 @@ def _color_named(R, cls, sel):
         if rgba is not None:
             return R.ret(appkit._color(R, rgba))
     R.ret(0)
+
+
+# ======================================================================= fonts: names and glyph metrics
+# A font object's state is (size, bold); its family is kept beside it, so metrics can tell a
+# monospaced font (Menlo, Monaco, Courier, SF Mono...) from a proportional one.
+
+_MONO_HINTS = ("mono", "menlo", "monaco", "courier", "consol", "fixed")
+
+
+def font_name(R: Runtime, font: int) -> str:
+    return R.state.get(("font-name", font), "")
+
+
+def _font_size(R: Runtime, font: int) -> float:
+    st = R.state.get(font)
+    return float(st[0]) if isinstance(st, tuple) and st else 12.0
+
+
+def is_monospaced(R: Runtime, font: int) -> bool:
+    name = font_name(R, font).lower()
+    return any(h in name for h in _MONO_HINTS)
+
+
+def _named_font(R: Runtime, name: str, size: float) -> int:
+    obj = appkit._font(R, size or 12.0, "bold" in name.lower())
+    R.state[("font-name", obj)] = name
+    return obj
+
+
+@classmethod_("NSFont", "fontWithName:size:")
+def _font_with_name(R, cls, sel):
+    name = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(_named_font(R, name, R.d(0)))
+
+
+@classmethod_("NSFont", "monospacedSystemFontOfSize:weight:", "userFixedPitchFontOfSize:")
+def _font_mono(R, cls, sel):
+    R.ret(_named_font(R, "SFMono-Regular" if sel.startswith("monospaced") else "Menlo-Regular", R.d(0)))
+
+
+def glyph_advance(R: Runtime, font: int, ch: str) -> float:
+    size = _font_size(R, font)
+    if is_monospaced(R, font):
+        return round(size * 0.6021, 4)            # Menlo/Monaco/SF Mono: 1233 of 2048 units
+    from .coregraphics import _measure
+
+    return _measure(R, ch, R.state.get(font) if isinstance(R.state.get(font), tuple) else (size, False))
+
+
+@method("NSFont", "fontName", "familyName", "displayName")
+def _font_names(R, obj, sel):
+    name = font_name(R, obj)
+    if not name:
+        st = R.state.get(obj)
+        bold = isinstance(st, tuple) and len(st) > 1 and st[1]
+        name = ".AppleSystemUIFont" + ("Bold" if bold and sel == "fontName" else "")
+    if sel == "familyName":
+        name = name.split("-")[0]
+    elif sel == "displayName":
+        name = name.replace("-", " ")
+    R.ret(new_string(R, name))
+
+
+@method("NSFont", "isFixedPitch")
+def _font_fixed_pitch(R, obj, sel):
+    R.ret(1 if is_monospaced(R, obj) else 0)
+
+
+@_new("NSFont", "advancementForGlyph:", "advancementForCGGlyph:")
+def _font_advance(R, obj, sel):
+    R.ret_d(glyph_advance(R, obj, chr(R.x(2) & 0xFFFF or 32)), 0.0)
+
+
+@_new("NSFont", "maximumAdvancement")
+def _font_max_advance(R, obj, sel):
+    R.ret_d(_font_size(R, obj) * (0.6021 if is_monospaced(R, obj) else 1.0), 0.0)
+
+
+@_new("NSFont", "boundingRectForGlyph:", "boundingRectForCGGlyph:")
+def _font_glyph_rect(R, obj, sel):
+    s = _font_size(R, obj)
+    R.ret_d(0.0, -0.24 * s, glyph_advance(R, obj, chr(R.x(2) & 0xFFFF or 32)), 1.19 * s)
+
+
+@_new("NSFont", "glyphWithName:")
+def _font_glyph_named(R, obj, sel):
+    name = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(ord(name) if len(name) == 1 else 0)
+
+
+@_new("NSFont", "numberOfGlyphs")
+def _font_glyph_count(R, obj, sel):
+    R.ret(65535)
+
+
+@_new("NSFont", "fontWithSize:")
+def _font_with_size(R, obj, sel):
+    new = appkit._font(R, R.d(0), bool(R.state.get(obj, (0, False))[1]) if isinstance(R.state.get(obj), tuple)
+                       else False)
+    if font_name(R, obj):
+        R.state[("font-name", new)] = font_name(R, obj)
+    R.ret(new)
+
+
+@_new("NSLayoutManager", "defaultLineHeightForFont:")
+def _lm_line_height(R, obj, sel):
+    s = _font_size(R, R.x(2)) if R.x(2) else 12.0
+    R.ret_d(float(math.ceil(s * (1.1641 if is_monospaced(R, R.x(2)) else 1.193))))
+
+
+@_new("NSLayoutManager", "defaultBaselineOffsetForFont:")
+def _lm_baseline(R, obj, sel):
+    s = _font_size(R, R.x(2)) if R.x(2) else 12.0
+    R.ret_d(float(math.ceil(s * 0.928)))
+
+
+@_new("NSLayoutManager", "init")
+def _lm_init(R, obj, sel):
+    R.ret(obj)
+
+
+@_new("NSWindow", "registerForDraggedTypes:", "unregisterDraggedTypes", "setRestorable:", "setRestorationClass:",
+      "setTabbingMode:", "setTabbingIdentifier:", "setCollectionBehavior:", "setAnimationBehavior:",
+      "setFrameAutosaveName:", "setHidesOnDeactivate:", "setReleasedWhenClosed:", "setExcludedFromWindowsMenu:",
+      "setPreventsApplicationTerminationWhenModal:", "setAllowsConcurrentViewDrawing:", "setOpaque:",
+      "setHasShadow:", "setMovableByWindowBackground:", "setTitleVisibility:", "setTitlebarAppearsTransparent:",
+      "setToolbar:", "setRepresentedURL:", "setRepresentedFilename:", "setDocumentEdited:", "setCanHide:",
+      "setDisplaysWhenScreenProfileChanges:", "setSharingType:", "setAutorecalculatesKeyViewLoop:",
+      "setInitialFirstResponder:", "setAppearance:", "setAlphaValue:", "setIgnoresMouseEvents:", "invalidateShadow",
+      "setContentMinSize:", "setContentMaxSize:", "setMinSize:", "setMaxSize:", "setLevel:", "setMovable:",
+      "setShowsResizeIndicator:", "setStyleMask:", "setDelegateForTabs:", "useOptimizedDrawing:",
+      "setAutodisplay:", "disableCursorRects", "enableCursorRects", "setAcceptsMouseMovedEvents:")
+def _window_noop_more(R, obj, sel):
+    pass
+
+
+@_new("NSWindow", "minSize", "maxSize", "contentMinSize", "contentMaxSize")
+def _window_size_limits(R, obj, sel):
+    R.ret_d(*((0.0, 0.0) if sel.lower().startswith(("min", "contentmin")) else (10000.0, 10000.0)))
+
+
+@_new("NSWindow", "standardWindowButton:")
+def _window_button(R, obj, sel):
+    cache = R.data_cells.setdefault("window_buttons", {})
+    key = (obj, R.x(2))
+    if key not in cache:
+        cache[key] = R.send(R.send(R.host("NSButton").addr, "alloc"), "initWithFrame:", fargs=(0.0, 0.0, 14.0, 16.0))
+    R.ret(cache[key])
+
+
+@_new("NSWindow", "isRestorable", "isDocumentEdited", "hidesOnDeactivate", "isExcludedFromWindowsMenu",
+      "titlebarAppearsTransparent", "isMovableByWindowBackground", "ignoresMouseEvents", "isSheet",
+      "isMiniaturized", "isZoomed", "isOnActiveSpace", "inLiveResize")
+def _window_flags_more(R, obj, sel):
+    R.ret(1 if sel == "isOnActiveSpace" else 0)
+
+
+@_new("NSWindow", "toolbar", "attachedSheet", "sheetParent", "parentWindow", "representedURL", "tabbedWindows",
+      "initialFirstResponder", "screen", "childWindows")
+def _window_nil_more(R, obj, sel):
+    if sel == "screen":
+        return R.ret(R.send(R.host("NSScreen").addr, "mainScreen"))
+    R.ret(0)
+
+
+@_new("NSWindow", "level", "styleMask", "tabbingMode", "collectionBehavior", "windowNumber", "titleVisibility",
+      "backingType", "orderedIndex")
+def _window_ints_more(R, obj, sel):
+    st = R.state.get(obj)
+    if sel == "styleMask":
+        return R.ret(getattr(st, "style", 15))
+    if sel == "windowNumber":
+        return R.ret(obj & 0xFFFF)
+    R.ret(0)
+
+
+@_new("NSWindow", "backingScaleFactor", "alphaValue", "userSpaceScaleFactor")
+def _window_scale(R, obj, sel):
+    R.ret_d(1.0)
+
+
+# CoreText at the glyph level
+
+@libc("CTFontGetGlyphsForCharacters")
+def _ct_glyphs(L):
+    # (font, const UniChar *characters, CGGlyph *glyphs, CFIndex count) -> bool
+    n = L.arg(3)
+    chars = L.m.read(L.arg(1), 2 * n) if n else b""
+    if L.arg(2):
+        L.m.write(L.arg(2), chars)          # one glyph per UTF-16 unit, numbered by its character
+    L.ret(1)
+
+
+@libc("CTFontGetAdvancesForGlyphs")
+def _ct_advances(L):
+    # (font, orientation, const CGGlyph *glyphs, CGSize *advances, CFIndex count) -> double total
+    import struct
+
+    R = L.m.objc
+    n = L.arg(4)
+    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(2), 2 * n)) if n else ()
+    total = 0.0
+    for i, g in enumerate(glyphs):
+        w = glyph_advance(R, L.arg(0), chr(g or 32))
+        total += w
+        if L.arg(3):
+            L.m.write(L.arg(3) + 16 * i, struct.pack("<dd", w, 0.0))
+    L.m.set_d(0, total)
+
+
+@libc("CTFontGetBoundingRectsForGlyphs", "CTFontGetOpticalBoundsForGlyphs")
+def _ct_glyph_rects(L):
+    # (font, orientation, const CGGlyph *glyphs, CGRect *rects, CFIndex count) -> CGRect (d0..d3)
+    import struct
+
+    R = L.m.objc
+    n = L.arg(4)
+    s = _font_size(R, L.arg(0))
+    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(2), 2 * n)) if n else ()
+    width = 0.0
+    for i, g in enumerate(glyphs):
+        w = glyph_advance(R, L.arg(0), chr(g or 32))
+        width = max(width, w)
+        if L.arg(3):
+            L.m.write(L.arg(3) + 32 * i, struct.pack("<4d", 0.0, -0.24 * s, w, 1.19 * s))
+    for i, v in enumerate((0.0, -0.24 * s, width, 1.19 * s)):
+        L.m.set_d(i, v)
+
+
+@libc("CTFontGetBoundingBox")
+def _ct_bbox(L):
+    s = _font_size(L.m.objc, L.arg(0))
+    for i, v in enumerate((-0.3 * s, -0.3 * s, 1.6 * s, 1.3 * s)):
+        L.m.set_d(i, v)
+
+
+@libc("CTFontGetUnitsPerEm")
+def _ct_units(L):
+    L.ret(2048)
+
+
+@libc("CTFontGetUnderlinePosition", "CTFontGetUnderlineThickness", "CTFontGetSlantAngle")
+def _ct_underline(L):
+    s = _font_size(L.m.objc, L.arg(0))
+    L.m.set_d(0, {"CTFontGetUnderlinePosition": -0.12 * s, "CTFontGetUnderlineThickness": 0.05 * s,
+                  "CTFontGetSlantAngle": 0.0}[L.stub_kind])
+
+
+@libc("CTFontGetSymbolicTraits")
+def _ct_traits(L):
+    R = L.m.objc
+    st = R.state.get(L.arg(0))
+    bold = isinstance(st, tuple) and len(st) > 1 and st[1]
+    L.ret((2 if bold else 0) | (1 << 10 if is_monospaced(R, L.arg(0)) else 0))
+
+
+@libc("CTFontCopyFullName", "CTFontCopyFamilyName", "CTFontCopyPostScriptName", "CTFontCopyDisplayName")
+def _ct_names(L):
+    R = L.m.objc
+    name = font_name(R, L.arg(0)) or ".AppleSystemUIFont"
+    if L.stub_kind == "CTFontCopyFamilyName":
+        name = name.split("-")[0]
+    L.ret(new_string(R, name))
+
+
+@libc("CTFontGetGlyphWithName")
+def _ct_glyph_named(L):
+    R = L.m.objc
+    name = py_str(R, L.arg(1)) if L.arg(1) else ""
+    L.ret(ord(name) if len(name) == 1 else 0)
+
+
+@libc("CTFontDrawGlyphs")
+def _ct_draw_glyphs(L):
+    # (font, const CGGlyph *glyphs, const CGPoint *positions, size_t count, CGContextRef context)
+    import struct
+
+    R = L.m.objc
+    n = L.arg(3)
+    p = appkit.painter(R)
+    if p is None or not n:
+        return
+    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n))
+    pts = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(n)]
+    size = _font_size(R, L.arg(0))
+    for g, (x, y) in zip(glyphs, pts):
+        dx, dy = appkit.to_device(R, x, y + size * 0.93)
+        p.text(dx, dy, chr(g), size, False, appkit.app_state(R).fill)
+
+
+@libc("CFStringGetNameOfEncoding")
+def _cf_encoding_name(L):
+    names = {0x08000100: "Unicode (UTF-8)", 0x0600: "Western (ASCII)", 0x0201: "Western (ISO Latin 1)",
+             0x0100: "Unicode (UTF-16)", 0: "Western (Mac OS Roman)", 0x0500: "Western (Windows Latin 1)"}
+    n = names.get(L.arg(0) & 0xFFFFFFFF)
+    L.ret(new_string(L.m.objc, n) if n else 0)
+
+
+# ======================================================================= view geometry between views
+
+def _win_height(R: Runtime, v: ViewState) -> float:
+    w = appkit.window(R, v.window) if v.window else None
+    if w is not None:
+        return w.frame[3]
+    root = v
+    while root.superview:
+        root = view(R, root.superview)
+    return root.frame[3]
+
+
+def to_window(R: Runtime, obj: int, x: float, y: float):
+    """A point in obj's coordinates (nil: the window's) to window coordinates (bottom-left origin)."""
+    if not obj:
+        return x, y
+    v = view(R, obj)
+    wx, wy_top, _w, h = appkit.window_rect(R, v)
+    top = wy_top + (y if v.flipped else h - y)
+    return wx + x, _win_height(R, v) - top
+
+
+def from_window(R: Runtime, obj: int, x: float, y: float):
+    if not obj:
+        return x, y
+    v = view(R, obj)
+    wx, wy_top, _w, h = appkit.window_rect(R, v)
+    top = (_win_height(R, v) - y) - wy_top
+    return x - wx, (top if v.flipped else h - top)
+
+
+def _convert_point(R: Runtime, src: int, dst: int, x: float, y: float):
+    return from_window(R, dst, *to_window(R, src, x, y))
+
+
+@method("NSView", "convertPoint:fromView:")
+def _cv_point_from(R, obj, sel):
+    R.ret_d(*_convert_point(R, R.x(2), obj, R.d(0), R.d(1)))
+
+
+@method("NSView", "convertPoint:toView:")
+def _cv_point_to(R, obj, sel):
+    R.ret_d(*_convert_point(R, obj, R.x(2), R.d(0), R.d(1)))
+
+
+def _convert_rect(R: Runtime, src: int, dst: int, r):
+    x, y, w, h = r
+    x0, y0 = _convert_point(R, src, dst, x, y)
+    x1, y1 = _convert_point(R, src, dst, x + w, y + h)
+    return min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)
+
+
+@method("NSView", "convertRect:fromView:")
+def _cv_rect_from(R, obj, sel):
+    R.ret_d(*_convert_rect(R, R.x(2), obj, rect_args(R)))
+
+
+@method("NSView", "convertRect:toView:")
+def _cv_rect_to(R, obj, sel):
+    R.ret_d(*_convert_rect(R, obj, R.x(2), rect_args(R)))
+
+
+@method("NSView", "convertSize:fromView:", "convertSize:toView:")
+def _cv_size(R, obj, sel):
+    R.ret_d(R.d(0), R.d(1))
+
+
+@method("NSView", "convertPointToBacking:", "convertPointFromBacking:", "convertSizeToBacking:",
+        "convertSizeFromBacking:", "convertPointToLayer:", "convertPointFromLayer:")
+def _cv_backing(R, obj, sel):
+    R.ret_d(R.d(0), R.d(1))
+
+
+@method("NSView", "convertRectToBacking:", "convertRectFromBacking:", "backingAlignedRect:options:",
+        "centerScanRect:", "convertRectToLayer:", "convertRectFromLayer:")
+def _cv_backing_rect(R, obj, sel):
+    R.ret_d(*rect_args(R))
+
+
+@method("NSView", "autoresizingMask")
+def _view_autoresizing(R, obj, sel):
+    R.ret(view(R, obj).autoresizing)
+
+
+@method("NSView", "setAutoresizingMask:")
+def _view_set_autoresizing(R, obj, sel):
+    view(R, obj).autoresizing = R.x(2)
+
+
+@_new("NSView", "autoresizesSubviews", "postsFrameChangedNotifications", "postsBoundsChangedNotifications")
+def _view_yes(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSView", "visibleRect")
+def _view_visible_rect(R, obj, sel):
+    v = view(R, obj)
+    R.ret_d(0.0, 0.0, v.frame[2], v.frame[3])
+
+
+@_new("NSView", "enclosingScrollView")
+def _view_enclosing_scroll(R, obj, sel):
+    cur = view(R, obj).superview
+    while cur:
+        if R.is_kind(cur, "NSScrollView"):
+            return R.ret(cur)
+        cur = view(R, cur).superview
+    R.ret(0)
+
+
+@_new("NSView", "isDescendantOf:")
+def _view_descendant(R, obj, sel):
+    cur = obj
+    while cur:
+        if cur == R.x(2):
+            return R.ret(1)
+        cur = view(R, cur).superview
+    R.ret(0)
+
+
+@_new("NSView", "ancestorSharedWithView:")
+def _view_common_ancestor(R, obj, sel):
+    mine = []
+    cur = obj
+    while cur:
+        mine.append(cur)
+        cur = view(R, cur).superview
+    cur = R.x(2)
+    while cur:
+        if cur in mine:
+            return R.ret(cur)
+        cur = view(R, cur).superview
+    R.ret(0)
+
+
+# ---------------------------------------------------------------- scrollers, tables, windows' content borders
+
+@_cls_new("NSScroller", "scrollerWidthForControlSize:scrollerStyle:", "scrollerWidth",
+          "scrollerWidthForControlSize:")
+def _scroller_width(R, cls, sel):
+    style = R.x(3) if sel == "scrollerWidthForControlSize:scrollerStyle:" else 0
+    R.ret_d(0.0 if style == 1 else 15.0)          # NSScrollerStyleOverlay: no width
+
+
+@_cls_new("NSScroller", "preferredScrollerStyle")
+def _scroller_style(R, cls, sel):
+    R.ret(0)
+
+
+@_new("NSControl", "controlSize")
+def _control_size(R, obj, sel):
+    R.ret(bag_value(R, obj, "controlSize", 0))
+
+
+@_new("NSTableView", "numberOfRows")
+def _table_rows(R, obj, sel):
+    ds = R.send(obj, "dataSource") if R.responds(obj, "dataSource") else bag_value(R, obj, "dataSource")
+    if ds and R.responds(ds, "numberOfRowsInTableView:"):
+        return R.ret(R.send(ds, "numberOfRowsInTableView:", obj))
+    if ds and R.responds(ds, "outlineView:numberOfChildrenOfItem:"):
+        return R.ret(R.send(ds, "outlineView:numberOfChildrenOfItem:", obj, 0))
+    R.ret(0)
+
+
+@_new("NSTableView", "numberOfColumns")
+def _table_columns(R, obj, sel):
+    R.ret(len(R.state.get(("table-columns", obj), [])))
+
+
+@_new("NSTableView", "tableColumns")
+def _table_columns_list(R, obj, sel):
+    R.ret(new_array(R, list(R.state.get(("table-columns", obj), []))))
+
+
+@_new("NSTableView", "addTableColumn:")
+def _table_add_column(R, obj, sel):
+    R.state.setdefault(("table-columns", obj), []).append(R.x(2))
+
+
+@_new("NSTableView", "removeTableColumn:")
+def _table_remove_column(R, obj, sel):
+    cols = R.state.setdefault(("table-columns", obj), [])
+    if R.x(2) in cols:
+        cols.remove(R.x(2))
+
+
+@_new("NSTableView", "tableColumnWithIdentifier:")
+def _table_column_with_id(R, obj, sel):
+    want = py_str(R, R.x(2)) if R.x(2) else ""
+    for c in R.state.get(("table-columns", obj), []):
+        ident = R.state.get(("props", c), {}).get("identifier")
+        if ident and ident[0] and py_str(R, ident[0]) == want:
+            return R.ret(c)
+    R.ret(0)
+
+
+@_new("NSTableView", "selectedRow", "clickedRow", "clickedColumn", "selectedColumn", "editedRow", "editedColumn")
+def _table_no_row(R, obj, sel):
+    R.ret(0xFFFFFFFFFFFFFFFF)
+
+
+@_new("NSTableView", "selectedRowIndexes", "selectedColumnIndexes")
+def _table_selection(R, obj, sel):
+    from .foundation_collections import new_index_set
+
+    R.ret(new_index_set(R, []))
+
+
+@_new("NSTableView", "noteNumberOfRowsChanged", "reloadData", "reloadDataForRowIndexes:columnIndexes:",
+      "deselectAll:", "selectRowIndexes:byExtendingSelection:", "scrollRowToVisible:", "sizeToFit",
+      "sizeLastColumnToFit", "beginUpdates", "endUpdates", "insertRowsAtIndexes:withAnimation:",
+      "removeRowsAtIndexes:withAnimation:", "moveRowAtIndex:toIndex:", "noteHeightOfRowsWithIndexesChanged:",
+      "registerNib:forIdentifier:", "setDraggingSourceOperationMask:forLocal:", "expandItem:", "collapseItem:",
+      "expandItem:expandChildren:", "collapseItem:collapseChildren:", "reloadItem:", "reloadItem:reloadChildren:")
+def _table_noop(R, obj, sel):
+    pass
+
+
+@_new("NSTableColumn", "initWithIdentifier:")
+def _column_init(R, obj, sel):
+    R.state[("props", obj)] = {"identifier": (R.x(2), 0.0)}
+    R.ret(obj)
+
+
+@_new("NSTableColumn", "identifier")
+def _column_identifier(R, obj, sel):
+    R.ret(bag_value(R, obj, "identifier"))
+
+
+@_new("NSTableColumn", "width")
+def _column_width(R, obj, sel):
+    v = R.state.get(("props", obj), {}).get("width")
+    R.ret_d(v[1] if v else 100.0)
+
+
+@_new("NSTableColumn", "headerCell", "dataCell")
+def _column_cell(R, obj, sel):
+    key = ("column-cell", obj, sel)
+    if key not in R.state:
+        R.state[key] = R.send(R.send(R.host("NSTextFieldCell").addr, "alloc"), "init") \
+            if "NSTextFieldCell" in _HOST_CLASSES else R.alloc(R.host("NSObject"))
+    R.ret(R.state[key])
+
+
+@_new("NSWindow", "setContentBorderThickness:forEdge:", "setAutorecalculatesContentBorderThickness:forEdge:")
+def _window_border(R, obj, sel):
+    pass
+
+
+@_new("NSWindow", "contentBorderThicknessForEdge:")
+def _window_border_thickness(R, obj, sel):
+    R.ret_d(0.0)
+
+
+@libc("_availability_version_check")
+def _availability_alias(L):
+    L.ret(1)

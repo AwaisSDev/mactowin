@@ -237,6 +237,9 @@ def _app_run(R, obj, sel):
         backend.set_menu(st.main_menu)
     _delegate_call(R, "applicationDidFinishLaunching:", note)
     post_notification(R, "NSApplicationDidFinishLaunchingNotification", obj)
+    from .appkit_document import open_at_launch
+
+    open_at_launch(R)
     backend.run()
     terminate(R)
 

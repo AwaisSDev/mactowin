@@ -686,9 +686,13 @@ def _wc_window(R, obj, sel):
             n = R.send(obj, "windowNibName")
             nib = py_str(R, n) if n else None
         if nib:
+            from .appkit_document import after_window_nib, before_window_nib
+
             R.send(obj, "windowWillLoad")
+            before_window_nib(R, obj, st["owner"])
             load_nib(R, nib, st["owner"])
             R.send(obj, "windowDidLoad")
+            after_window_nib(R, obj, st["owner"])
     R.ret(st["window"])
 
 

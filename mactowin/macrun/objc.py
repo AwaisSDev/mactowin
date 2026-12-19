@@ -210,6 +210,7 @@ KNOWN_STRING_CONSTANTS = {
     "_NSIsNotNilTransformerName": "NSIsNotNil", "_NSUnarchiveFromDataTransformerName": "NSUnarchiveFromData",
     "_NSKeyedUnarchiveFromDataTransformerName": "NSKeyedUnarchiveFromData",
     "_NSSecureUnarchiveFromDataTransformerName": "NSSecureUnarchiveFromData",
+    "_NSAppleScriptErrorNumber": "NSAppleScriptErrorNumber", "_NSAppleScriptErrorMessage": "NSAppleScriptErrorMessage",
     "_NSAccessibilityTitleAttribute": "AXTitle", "_NSAccessibilityRoleAttribute": "AXRole",
     "_NSAccessibilityButtonRole": "AXButton", "_NSAccessibilityFocusedUIElementAttribute": "AXFocusedUIElement",
 }
@@ -225,9 +226,11 @@ _FUNCTIONS_NAMED_LIKE_CONSTANTS = {
 }
 
 _STRING_CONSTANT = re.compile(
-    r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|CA|AV|MTL|UT|WK|UN)[A-Za-z0-9_]*"
+    r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|kDA|kSM|kIO|kMI|kSC|kCV|kCM|kAuthorization|CA|AV|MTL|UT|WK|UN)"
+    r"[A-Za-z0-9_]*"
     r"(Key|Name|Names|Notification|Type|Identifier|Attribute|Mode|Domain|Option|Exception|Value|Role|"
-    r"Subrole|Action|Orientation|Format|Style|Scheme|Label|Kind|Level|Binding|Event|Appearance)$")
+    r"Subrole|Action|Orientation|Format|Style|Scheme|Label|Kind|Level|Binding|Event|Appearance|Message|"
+    r"Launchd|Right|Environment)$")
 
 # MACTOWIN_TRACE_MSG=NSUserDefaults,stringForKey: logs matching messages (class name or selector)
 _MSG_TRACE = [t for t in os.environ.get("MACTOWIN_TRACE_MSG", "").split(",") if t]
@@ -617,7 +620,14 @@ class Runtime:
             self.ret(0)
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
-        c = start or self.class_of(obj)
+        try:
+            c = start or self.class_of(obj)
+        except Exception as e:  # noqa: BLE001 - an unreadable receiver: say which message, from where
+            from unicorn.arm64_const import UC_ARM64_REG_LR
+
+            caller = self.m.describe(self.m.uc.reg_read(UC_ARM64_REG_LR)) if hasattr(self.m, "uc") else "?"
+            raise ObjCError(f"-[? {sel}] sent to {obj:#x}, which is not an Objective-C object "
+                            f"(called from {caller}): {e}") from None
         k = self.by_addr.get(obj) if c.is_meta else c
         if k is not None and k.guest and k.addr not in self.initialized:
             self._initialize_in_stub(k)
