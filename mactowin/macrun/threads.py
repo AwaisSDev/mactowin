@@ -188,6 +188,24 @@ class Scheduler:
         t.deadline = deadline
         self._switch(t, self.m.current_stub, retry=True)
 
+    def wait_off_main(self, deadline: Optional[float]) -> bool:
+        """A run loop run on a thread other than the main one: mactowin's run loop sources (windows,
+        timers, the main queue) all belong to the main thread, so the thread just sleeps until the
+        date. Returns False on the main thread (the caller runs the real loop); True once the wait is
+        over (the call then returns); otherwise parks the thread, which retries the call when woken."""
+        t = self.current
+        if t is self.main:
+            return False
+        w = t.wait if isinstance(t.wait, dict) and t.wait.get("kind") == "runloop" else None
+        if w is None:
+            t.wait = w = {"kind": "runloop", "deadline": deadline}
+        if w["deadline"] is not None and time.time() >= w["deadline"]:
+            t.wait = None
+            return True
+        # "forever" sleeps in one-second naps, so it never looks like a deadlock to run_others
+        self.block(w["deadline"] if w["deadline"] is not None else time.time() + 1.0)
+        return True
+
     def yield_(self) -> None:
         if self.m.call_depth or self.alive < 2:
             return
@@ -330,6 +348,10 @@ class Scheduler:
         def tick():
             self.tick_pending = False
             if self.in_run_others or self.m.current_stub is None:
+                # not a moment the others can run (a nested run, or outside any call): try again
+                # later rather than leave them waiting for a tick nobody schedules
+                if self.alive >= 2:
+                    self.schedule_tick()
                 return
             self.run_others(max_slices=max(1, len(self._others(self.current))))
             others = self._others(self.current)
@@ -338,7 +360,8 @@ class Scheduler:
             else:
                 timed = [t.deadline for t in others if t.blocked and t.deadline is not None]
                 if timed:
-                    self.tick_pending = True
+                    # a wake-up for the sleepers; it does not count as the pending tick, so work that
+                    # arrives meanwhile (a new thread, a queued item) still gets one right away
                     backend.after(max(0.0, min(timed) - time.time()), tick)
         backend.after(0.01, tick)
 

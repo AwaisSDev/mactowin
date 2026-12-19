@@ -114,6 +114,11 @@ class Backend:
             if cmd == "wait":
                 delay += float(arg) / 1000
                 continue
+            if cmd == "shot":
+                # draw once first: work a view starts while drawing (glyph loading, layout passes,
+                # image decoding on other threads) then has time to finish before the picture
+                self.after(delay, lambda: self._step("prerender", ""))
+                delay += 0.5
             self.after(delay, lambda c=cmd, a=arg: self._step(c, a))
             delay += 0.2
 
@@ -121,7 +126,8 @@ class Backend:
         from .. import appkit
 
         R = self.R
-        sys.stderr.write(f"[gui] {cmd} {arg}\n")
+        if cmd != "prerender":
+            sys.stderr.write(f"[gui] {cmd} {arg}\n")
         if cmd == "click":
             v = self.find(lambda v: v.kind in ("button", "checkbox") and v.text == arg)
             if v is None:
@@ -146,6 +152,10 @@ class Backend:
             w = self.front_window()
             if w is not None:
                 self.screenshot(w, arg)
+        elif cmd == "prerender":
+            w = self.front_window()
+            if w is not None and hasattr(self, "render"):
+                self.render(w)
         elif cmd == "close":
             w = self.front_window()
             if w is not None and appkit.window_should_close(R, w.obj):
