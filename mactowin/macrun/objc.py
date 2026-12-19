@@ -214,6 +214,16 @@ KNOWN_STRING_CONSTANTS = {
     "_NSAccessibilityButtonRole": "AXButton", "_NSAccessibilityFocusedUIElementAttribute": "AXFocusedUIElement",
 }
 
+# functions whose names end the way constants' do (they must stay functions)
+_FUNCTIONS_NAMED_LIKE_CONSTANTS = {
+    "_NSUserName", "_NSFullUserName", "_NSAccessibilityPostNotification",
+    "_NSAccessibilityPostNotificationWithUserInfo", "_NSAccessibilityUnignoredAncestor", "_NSEventMaskFromType",
+    "_NSAccessibilityRoleDescriptionForUIElement", "_NSAccessibilityActionDescription",
+    "_NSAccessibilityRoleDescription", "_NSRunAlertPanelRelativeToWindow", "_NSFileTypeForHFSTypeCode",
+    "_NSHFSTypeOfFile", "_NSHFSTypeCodeFromFileType", "_NSCreateFileContentsPboardType",
+    "_NSGetFileType", "_NSGetFileTypes", "_NSCreateFilenamePboardType", "_kSecRandomDefault",
+}
+
 _STRING_CONSTANT = re.compile(
     r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|CA|AV|MTL|UT|WK|UN)[A-Za-z0-9_]*"
     r"(Key|Name|Names|Notification|Type|Identifier|Attribute|Mode|Domain|Option|Exception|Value|Role|"
@@ -362,7 +372,9 @@ class Runtime:
             if sym not in self.data_cells:
                 self.data_cells[sym] = provider(self)
             return self.data_cells[sym]
-        if sym in KNOWN_STRING_CONSTANTS or _STRING_CONSTANT.match(sym) or sym.startswith(("_kSec", "_kUTType")):
+        if sym in KNOWN_STRING_CONSTANTS or ((_STRING_CONSTANT.match(sym) or sym.startswith(("_kSec", "_kUTType")))
+                                             and sym not in _FUNCTIONS_NAMED_LIKE_CONSTANTS
+                                             and self.m.libc.lookup(sym) is None):
             # an extern NSString *const of a framework (a notification name, a dictionary key...):
             # most of Apple's have their own name as their value
             if sym not in self.data_cells:

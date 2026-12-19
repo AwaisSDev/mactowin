@@ -15,8 +15,8 @@ from .loader import Import, MachOImage, load_macho
 from .swift import FOUNDATION_FRAMEWORK, runtime_library as swift_runtime_library
 
 try:
-    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_ALL, Uc,
-                         UcError)
+    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_ALL,
+                         Uc, UcError)
     from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
                                      UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0)
     import unicorn.arm64_const as A
@@ -105,6 +105,8 @@ class Machine:
         self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, TLS_BASE)
         self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
+        self.uc.hook_add(UC_HOOK_INTR, self._on_trap)
+        self.trap_error: Optional[str] = None
 
         from .libsystem import LibSystem
         from .threads import Scheduler
@@ -294,6 +296,34 @@ class Machine:
         for i, where in enumerate(self.backtrace(), 1):
             print(f"[macrun]   #{i} {where}", file=sys.stderr)
         return False
+
+    def _on_trap(self, uc, intno, user):
+        """A CPU exception the program raised itself: brk (assertions, __builtin_trap, Swift's fatal
+        errors), udf, or an svc outside the stubs. Report where, with the callers, and stop."""
+        pc = uc.reg_read(UC_ARM64_REG_PC)
+        what = f"CPU exception {intno}"
+        for at in (pc - 4, pc):
+            try:
+                insn = struct.unpack("<I", bytes(uc.mem_read(at, 4)))[0]
+            except UcError:
+                continue
+            if insn & 0xFFE0001F == 0xD4200000:
+                imm = (insn >> 5) & 0xFFFF
+                kind = {1: "a trap (__builtin_trap, a Swift runtime failure or an assertion)",
+                        0xC471: "an Objective-C runtime check", 0xF000: "a sanitizer check"}.get(imm, "a breakpoint")
+                what = f"brk #{imm:#x}: {kind}"
+                pc = at
+                break
+            if insn & 0xFFFF0000 == 0:
+                what = f"udf #{insn & 0xFFFF}: an undefined instruction (a trap the compiler placed)"
+                pc = at
+                break
+        print(f"[macrun] {what} at {pc:#x} ({self.describe(pc)})", file=sys.stderr)
+        for i, where in enumerate(self.backtrace(), 1):
+            print(f"[macrun]   #{i} {where}", file=sys.stderr)
+        if self.trap_error is None:
+            self.trap_error = f"the program stopped on {what} at {self.describe(pc)}"
+        uc.emu_stop()
 
     def backtrace(self, limit: int = 16) -> List[str]:
         """The guest's callers, from LR and the frame-pointer (x29) chain."""
@@ -564,6 +594,8 @@ class Machine:
                 self.slice_armed = outer_armed or bool(slice_n)
                 # Slices are counted in instructions (deterministic), not wall-clock time.
                 self.uc.emu_start(pc, self.return_trap, count=slice_n)
+                if self.trap_error is not None:
+                    raise MacToWinError(self.trap_error)
                 if self.exit_code is not None:
                     return
                 if self.resume_pc is not None:

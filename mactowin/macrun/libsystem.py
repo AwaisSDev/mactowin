@@ -1746,9 +1746,74 @@ def _objc_pool(L):
 
 # ======================================================================= more POSIX / Darwin
 
-@libc("__chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize", "_os_log_impl", "os_log_create")
+@libc("__chkstk_darwin", "___chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize", "_os_log_impl", "os_log_create")
 def _noop(L):
     pass
+
+
+# ---------------------------------------------------------------- <uuid/uuid.h>: uuid_t is 16 bytes
+
+@libc("uuid_generate", "uuid_generate_random", "uuid_generate_time", "uuid_generate_early_random")
+def _uuid_generate(L):
+    import uuid as pyuuid
+
+    L.m.write(L.arg(0), (pyuuid.uuid1() if L.stub_kind == "uuid_generate_time" else pyuuid.uuid4()).bytes)
+
+
+@libc("uuid_parse")
+def _uuid_parse(L):
+    import uuid as pyuuid
+
+    text = L.s(0).decode("ascii", "replace")
+    if len(text) != 36:
+        return L.ret(0xFFFFFFFF)
+    try:
+        L.m.write(L.arg(1), pyuuid.UUID(text).bytes)
+        L.ret(0)
+    except ValueError:
+        L.ret(0xFFFFFFFF)
+
+
+@libc("uuid_unparse", "uuid_unparse_lower", "uuid_unparse_upper")
+def _uuid_unparse(L):
+    import uuid as pyuuid
+
+    text = str(pyuuid.UUID(bytes=L.m.read(L.arg(0), 16)))
+    L.m.write(L.arg(1), (text.upper() if L.stub_kind == "uuid_unparse_upper" else text).encode() + b"\0")
+
+
+@libc("uuid_clear")
+def _uuid_clear(L):
+    L.m.write(L.arg(0), bytes(16))
+
+
+@libc("uuid_copy")
+def _uuid_copy(L):
+    L.m.write(L.arg(0), L.m.read(L.arg(1), 16))
+
+
+@libc("uuid_compare")
+def _uuid_compare(L):
+    a, b = L.m.read(L.arg(0), 16), L.m.read(L.arg(1), 16)
+    L.ret(((a > b) - (a < b)) & 0xFFFFFFFF)
+
+
+@libc("uuid_is_null")
+def _uuid_is_null(L):
+    L.ret(1 if L.m.read(L.arg(0), 16) == bytes(16) else 0)
+
+
+@libc("gethostuuid")
+def _gethostuuid(L):
+    import uuid as pyuuid
+
+    L.m.write(L.arg(0), pyuuid.uuid5(pyuuid.NAMESPACE_DNS, str(pyuuid.getnode())).bytes)
+    L.ret(0)
+
+
+@libc("availability_version_check")
+def _availability(L):
+    L.ret(1)     # "is this OS at least version x?": yes (mactowin presents a current macOS)
 
 
 @libc("___mb_cur_max", "___mb_cur_max_l", "__mb_cur_max", "__mb_cur_max_l")
