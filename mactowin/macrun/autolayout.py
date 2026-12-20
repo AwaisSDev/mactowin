@@ -364,6 +364,20 @@ class _Vars:
         self.height = kiwi.Variable(name + ".h")
 
 
+WINDOW_STAY_PUT = 500.0
+
+
+def _resize_window_to_content(R: Runtime, w, width: float, height: float) -> None:
+    """Content constraints decided the window's content size: the window takes it (keeping its top edge)."""
+    from .appkit import view
+
+    x, y, ow, oh = w.frame
+    w.frame = (x, y + oh - height, width, height)
+    root = view(R, w.content)
+    rx, ry, _rw, _rh = root.frame
+    root.frame = (rx, ry, width, height)
+
+
 def _strength(kiwi, priority: float):
     if priority >= REQUIRED:
         return "required"
@@ -418,8 +432,15 @@ def layout_window(R: Runtime, w) -> bool:
     abs_frame = {v.obj: window_rect(R, v) for v in views}
     W, H = w.frame[2], w.frame[3]
     rv = var[root.obj]
-    for e in (rv.left == 0, rv.top == 0, rv.width == W, rv.height == H):
+    for e in (rv.left == 0, rv.top == 0):
         solver.addConstraint(e | "required")
+    # the window's size holds at NSLayoutPriorityWindowSizeStayPut (500): content constraints of higher
+    # priority resize the window, as they do on macOS
+    stay = _strength(kiwi, WINDOW_STAY_PUT)
+    for e in (rv.width == W, rv.height == H):
+        solver.addConstraint(e | stay)
+    solver.addConstraint((rv.width >= 0) | "required")
+    solver.addConstraint((rv.height >= 0) | "required")
     constrained = set()
     for c in cons:
         constrained.update(i for i in (c.first, c.second) if i)
@@ -430,7 +451,11 @@ def layout_window(R: Runtime, w) -> bool:
         x, y, fw, fh = abs_frame[v.obj]
         solver.addConstraint((vv.width >= 0) | "required")
         solver.addConstraint((vv.height >= 0) | "required")
-        if getattr(v, "translates", True) and v.obj not in constrained and not _in_stack(R, v):
+        # a view whose autoresizing mask becomes constraints (translatesAutoresizingMaskIntoConstraints,
+        # the default for views made in code) keeps its frame even when constraints mention it, e.g. those
+        # placing its own subviews; views a nib laid out with constraints archive translates = NO
+        if getattr(v, "translates", True) and not _in_stack(R, v) and \
+                (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]
             px, py, _pw, _ph = abs_frame[v.superview]
@@ -501,7 +526,11 @@ def layout_window(R: Runtime, w) -> bool:
         R.data_cells["layout_warned"] = True
         sys.stderr.write(f"[layout] Unable to simultaneously satisfy constraints: broke {broken}\n")
     solver.updateVariables()
+    nw, nh = rv.width.value(), rv.height.value()
+    if abs(nw - W) > 0.5 or abs(nh - H) > 0.5:
+        _resize_window_to_content(R, w, round(nw, 3), round(nh, 3))
     # back to frames relative to each superview (bottom-left origin unless the superview is flipped)
+    changed = []
     for v in views:
         if v is root:
             continue
@@ -511,9 +540,56 @@ def layout_window(R: Runtime, w) -> bool:
         ty = vv.top.value() - pv.top.value()
         wd, ht = vv.width.value(), vv.height.value()
         y = ty if parent.flipped else pv.height.value() - (ty + ht)
-        v.frame = (round(lx, 3), round(y, 3), round(wd, 3), round(ht, 3))
+        new = (round(lx, 3), round(y, 3), round(wd, 3), round(ht, 3))
+        if new != v.frame:
+            changed.append((v, v.frame))
+        v.frame = new
     R.data_cells["layout_dirty"] = False
+    _tell_resized_views(R, changed)
     return True
+
+
+def _tell_resized_views(R: Runtime, changed) -> None:
+    """Views the engine moved or resized hear about it as in AppKit: their own -setFrameSize: /
+    -setFrame: overrides run, then -layout, and NSViewFrameDidChangeNotification goes out."""
+    if not changed or R.data_cells.get("in_layout_notify"):
+        return
+    from .foundation import post_notification
+
+    R.data_cells["in_layout_notify"] = True
+    try:
+        for v, old in changed:
+            c = R.class_of(v.obj)
+            frame = v.frame
+            for sel in ("setFrame:", "setFrameSize:"):
+                found = R.lookup(c, sel)
+                if found and found[0] == "guest":
+                    if sel == "setFrame:":
+                        R.send(v.obj, sel, fargs=frame)
+                    else:
+                        R.send(v.obj, sel, fargs=frame[2:])
+                    break
+            if old[2:] != frame[2:]:
+                from .appkit_extras import resize_subviews
+                resize_subviews(R, v.obj, old[2:])        # frame-based subviews follow their masks
+            found = R.lookup(c, "layout")
+            if found and found[0] == "guest":
+                R.send(v.obj, "layout")
+            if old[2:] != frame[2:] and \
+                    R.state.get(("props", v.obj), {}).get("postsFrameChangedNotifications", (1, 0.0))[0]:
+                post_notification(R, "NSViewFrameDidChangeNotification", v.obj)
+    finally:
+        R.data_cells["in_layout_notify"] = False
+
+
+def _positioned_by_constraints(v, cons) -> bool:
+    """Does any constraint place v relative to something other than its own subviews?"""
+    for c in cons:
+        if c.first == v.obj and c.second not in v.subviews:
+            return True
+        if c.second == v.obj and c.first not in v.subviews:
+            return True
+    return False
 
 
 def _in_stack(R: Runtime, v) -> bool:

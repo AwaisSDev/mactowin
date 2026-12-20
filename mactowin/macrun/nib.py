@@ -471,6 +471,8 @@ def _apply_cell(R: Runtime, v, cell: int) -> None:
         v.kind = cs["kind"]
     v.editable = cs.get("editable", v.editable)
     v.state = cs.get("state", v.state)
+    if cs.get("image") and not R.state.get(("image", v.obj)):
+        R.state[("image", v.obj)] = cs["image"]
     if cs.get("menu"):
         from .appkit import _popup_items, popup_select
 
@@ -517,6 +519,11 @@ def _cell_init_coder(R, obj, sel):
         cobj = st.loader.decode(color.index)
         if isinstance(R.state.get(cobj), tuple) and len(R.state[cobj]) == 4:
             cs["color"] = R.state[cobj]
+    image = a.get("NSNormalImage") or a.get("NSContents") if R.is_kind(obj, "NSImageCell") else a.get("NSNormalImage")
+    if isinstance(image, ObjectRef):
+        iobj = st.loader.decode(image.index)
+        if iobj and R.is_kind(iobj, "NSImage"):
+            cs["image"] = iobj
     name = R.class_of(obj).name
     flags = a.get("NSCellFlags") or 0
     if name == "NSTextFieldCell" or R.is_kind(obj, "NSTextFieldCell"):

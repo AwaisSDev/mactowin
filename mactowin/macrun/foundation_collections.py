@@ -1448,6 +1448,16 @@ def _moset_move(R, obj, sel):
 
 # ======================================================================= NSIndexSet
 
+MAX_INDEX_RANGE = 1 << 24      # index sets are Python sets here: a bigger range is a bogus one
+
+
+def _rng(location: int, length: int) -> range:
+    """The indexes of an NSRange (clamped: past MAX_INDEX_RANGE it can only be garbage or NSNotFound)."""
+    if location >= NOT_FOUND:
+        return range(0)
+    return range(location, location + min(length, MAX_INDEX_RANGE))
+
+
 def _indexes(R: Runtime, obj: int) -> List[int]:
     v = R.state.get(obj) if obj else None
     return sorted(v) if isinstance(v, set) else []
@@ -1482,7 +1492,7 @@ def _iset_with_index(R, cls, sel):
 
 @_cls_new("NSIndexSet", "indexSetWithIndexesInRange:")
 def _iset_with_range(R, cls, sel):
-    R.ret(new_index_set(R, range(R.x(2), R.x(2) + R.x(3)), _iset_mutable(R, cls)))
+    R.ret(new_index_set(R, _rng(R.x(2), R.x(3)), _iset_mutable(R, cls)))
 
 
 @_new("NSIndexSet", "init")
@@ -1499,7 +1509,7 @@ def _iset_init_index(R, obj, sel):
 
 @_new("NSIndexSet", "initWithIndexesInRange:")
 def _iset_init_range(R, obj, sel):
-    R.state[obj] = set(range(R.x(2), R.x(2) + R.x(3)))
+    R.state[obj] = set(_rng(R.x(2), R.x(3)))
     R.ret(obj)
 
 
@@ -1538,17 +1548,17 @@ def _iset_contains_all(R, obj, sel):
 
 @_new("NSIndexSet", "containsIndexesInRange:")
 def _iset_contains_range(R, obj, sel):
-    R.ret(1 if set(range(R.x(2), R.x(2) + R.x(3))) <= _iset(R, obj) else 0)
+    R.ret(1 if set(_rng(R.x(2), R.x(3))) <= _iset(R, obj) else 0)
 
 
 @_new("NSIndexSet", "intersectsIndexesInRange:")
 def _iset_intersects(R, obj, sel):
-    R.ret(1 if set(range(R.x(2), R.x(2) + R.x(3))) & _iset(R, obj) else 0)
+    R.ret(1 if set(_rng(R.x(2), R.x(3))) & _iset(R, obj) else 0)
 
 
 @_new("NSIndexSet", "countOfIndexesInRange:")
 def _iset_count_range(R, obj, sel):
-    R.ret(len(set(range(R.x(2), R.x(2) + R.x(3))) & _iset(R, obj)))
+    R.ret(len(set(_rng(R.x(2), R.x(3))) & _iset(R, obj)))
 
 
 @_new("NSIndexSet", "indexGreaterThanIndex:", "indexGreaterThanOrEqualToIndex:", "indexLessThanIndex:",
@@ -1670,7 +1680,7 @@ def _miset_add_set(R, obj, sel):
 
 @_new("NSMutableIndexSet", "addIndexesInRange:")
 def _miset_add_range(R, obj, sel):
-    _iset(R, obj).update(range(R.x(2), R.x(2) + R.x(3)))
+    _iset(R, obj).update(_rng(R.x(2), R.x(3)))
 
 
 @_new("NSMutableIndexSet", "removeIndex:")
@@ -1685,7 +1695,7 @@ def _miset_remove_set(R, obj, sel):
 
 @_new("NSMutableIndexSet", "removeIndexesInRange:")
 def _miset_remove_range(R, obj, sel):
-    _iset(R, obj).difference_update(range(R.x(2), R.x(2) + R.x(3)))
+    _iset(R, obj).difference_update(_rng(R.x(2), R.x(3)))
 
 
 @_new("NSMutableIndexSet", "removeAllIndexes")

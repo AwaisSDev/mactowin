@@ -392,7 +392,7 @@ def _string_with_string(R, cls, sel):
     R.ret(new_string(R, py_str(R, R.x(2)), R.by_addr[cls].name))
 
 
-@classmethod_("NSString", "stringWithFormat:")
+@classmethod_("NSString", "stringWithFormat:", "localizedStringWithFormat:")
 def _string_format(R, cls, sel):
     R.ret(new_string(R, ns_format(R, py_str(R, R.x(2)), R.m.sp), R.by_addr[cls].name))
 
@@ -1446,7 +1446,8 @@ def _schedule(R: Runtime, timer_obj: int) -> None:
             t.handle = gui(R).after(t.interval, fire)
         else:
             t.valid = False
-    t.handle = gui(R).after(t.interval, fire)
+    first = getattr(t, "first", None)
+    t.handle = gui(R).after(t.interval if first is None else max(0.0, first), fire)
 
 
 def _fire(R: Runtime, timer_obj: int) -> None:

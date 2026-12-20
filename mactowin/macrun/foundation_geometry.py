@@ -277,6 +277,24 @@ def _version_numbers(R):
     return cell
 
 
+@data_provider("_NSViewNoIntrinsicMetric", "_NSViewNoInstrinsicMetric")
+def _no_intrinsic_metric(R):
+    import struct
+
+    cell = R.m.alloc_data(8)
+    R.m.write(cell, struct.pack("<d", -1.0))
+    return cell
+
+
+@data_provider("_CATransform3DIdentity")
+def _transform3d_identity(R):
+    import struct
+
+    cell = R.m.alloc_data(128)
+    R.m.write(cell, struct.pack("<16d", 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+    return cell
+
+
 # NSFontWeight values (CGFloat constants)
 _FONT_WEIGHTS = {"UltraLight": -0.8, "Thin": -0.6, "Light": -0.4, "Regular": 0.0, "Medium": 0.23,
                  "Semibold": 0.3, "Bold": 0.4, "Heavy": 0.56, "Black": 0.62}

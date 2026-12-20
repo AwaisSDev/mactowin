@@ -161,6 +161,35 @@ KNOWN_STRING_CONSTANTS = {
     "_NSLocaleQuotationEndDelimiterKey": "kCFLocaleQuotationEndDelimiterKey",
     "_NSLocaleAlternateQuotationBeginDelimiterKey": "kCFLocaleAlternateQuotationBeginDelimiterKey",
     "_NSLocaleAlternateQuotationEndDelimiterKey": "kCFLocaleAlternateQuotationEndDelimiterKey",
+    "_kCACornerCurveContinuous": "continuous", "_kCACornerCurveCircular": "circular",
+    "_NSGeneralPboard": "Apple CFPasteboard general", "_NSFindPboard": "Apple CFPasteboard find",
+    "_NSFontPboard": "Apple CFPasteboard font", "_NSRulerPboard": "Apple CFPasteboard ruler",
+    "_NSDragPboard": "Apple CFPasteboard drag",
+    "_NSCalibratedRGBColorSpace": "NSCalibratedRGBColorSpace", "_NSDeviceRGBColorSpace": "NSDeviceRGBColorSpace",
+    "_NSDeviceWhiteColorSpace": "NSDeviceWhiteColorSpace", "_NSCalibratedWhiteColorSpace": "NSCalibratedWhiteColorSpace",
+    "_NSDeviceCMYKColorSpace": "NSDeviceCMYKColorSpace", "_NSNamedColorSpace": "NSNamedColorSpace",
+    "_NSPatternColorSpace": "NSPatternColorSpace", "_NSCustomColorSpace": "NSCustomColorSpace",
+    "_NSDeviceBlackColorSpace": "NSDeviceBlackColorSpace", "_NSCalibratedBlackColorSpace": "NSCalibratedBlackColorSpace",
+    "_NSDeviceResolution": "NSDeviceResolution", "_NSDeviceIsScreen": "NSDeviceIsScreen",
+    "_NSDeviceSize": "NSDeviceSize", "_NSDeviceColorSpaceName": "NSDeviceColorSpaceName",
+    "_NSDeviceBitsPerSample": "NSDeviceBitsPerSample", "_NSDeviceIsPrinter": "NSDeviceIsPrinter",
+    "_NSImageCurrentFrame": "NSImageCurrentFrame", "_NSImageCurrentFrameDuration": "NSImageCurrentFrameDuration",
+    "_NSImageFrameCount": "NSImageFrameCount", "_NSImageHintInterpolation": "NSImageHintInterpolation",
+    "_NSFileHFSCreatorCode": "NSFileHFSCreatorCode", "_NSFileHFSTypeCode": "NSFileHFSTypeCode",
+    "_NSPrintHeaderAndFooter": "NSPrintHeaderAndFooter", "_NSFontTextStyleBody": "UICTFontTextStyleBody",
+    "_NSProgressKindFile": "NSProgressKindFile", "_NSProgressFileOperationKindDownloading": "NSProgressFileOperationKindDownloading",
+    "_NSURLAuthenticationMethodServerTrust": "NSURLAuthenticationMethodServerTrust",
+    "_NSURLAuthenticationMethodHTTPBasic": "NSURLAuthenticationMethodHTTPBasic",
+    "_NSURLAuthenticationMethodHTTPDigest": "NSURLAuthenticationMethodHTTPDigest",
+    "_NSURLAuthenticationMethodClientCertificate": "NSURLAuthenticationMethodClientCertificate",
+    "_NSURLAuthenticationMethodNTLM": "NSURLAuthenticationMethodNTLM",
+    "_NSURLAuthenticationMethodNegotiate": "NSURLAuthenticationMethodNegotiate",
+    "_NSSharingServiceNameComposeEmail": "com.apple.share.Mail.compose",
+    "_NSTouchBarItemIdentifierFlexibleSpace": "NSTouchBarItemIdentifierFlexibleSpace",
+    "_NSTouchBarItemIdentifierFixedSpaceSmall": "NSTouchBarItemIdentifierFixedSpaceSmall",
+    "_NSTouchBarItemIdentifierFixedSpaceLarge": "NSTouchBarItemIdentifierFixedSpaceLarge",
+    "_NSTouchBarItemIdentifierOtherItemsProxy": "NSTouchBarItemIdentifierOtherItemsProxy",
+    "_NSTouchBarItemIdentifierCharacterPicker": "NSTouchBarItemIdentifierCharacterPicker",
     "_NSPasteboardNameGeneral": "Apple CFPasteboard general", "_NSPasteboardNameFind": "Apple CFPasteboard find",
     "_NSPasteboardNameDrag": "Apple CFPasteboard drag", "_NSPasteboardNameFont": "Apple CFPasteboard font",
     "_NSPasteboardNameRuler": "Apple CFPasteboard ruler",
@@ -241,7 +270,8 @@ _FUNCTIONS_NAMED_LIKE_CONSTANTS = {
 }
 
 _STRING_CONSTANT = re.compile(
-    r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|kDA|kSM|kIO|kMI|kSC|kCV|kCM|kAuthorization|CA|AV|MTL|UT|WK|UN)"
+    r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|kDA|kSM|kIO|kMI|kSC|kCV|kCM|kAuthorization|CA|AV|MTL|UT|WK|UN|"
+    r"k[A-Z]{2,5}[a-z]|[A-Z]{2,4}(?=[A-Z][a-z]))"
     r"[A-Za-z0-9_]*"
     r"(Key|Name|Names|Notification|Type|Identifier|Attribute|Mode|Domain|Option|Exception|Value|Role|"
     r"Subrole|Action|Orientation|Format|Style|Scheme|Label|Kind|Level|Binding|Event|Appearance|Message|"
@@ -389,6 +419,17 @@ class Runtime:
         if provider is not None:
             if sym not in self.data_cells:
                 self.data_cells[sym] = provider(self)
+            return self.data_cells[sym]
+        if sym.startswith(("_NSImageName", "_NSSoundName")) and self.m.libc.lookup(sym) is None:
+            # NSImageNameActionTemplate = @"NSActionTemplate": "NS" and the rest of the name
+            if sym not in self.data_cells:
+                from .foundation import new_string
+
+                cell = self.m.alloc_data(8)
+                prefix = "_NSImageName" if sym.startswith("_NSImageName") else "_NSSoundName"
+                value = KNOWN_STRING_CONSTANTS.get(sym, "NS" + sym[len(prefix):])
+                self.m.put_u64(cell, new_string(self, value))
+                self.data_cells[sym] = cell
             return self.data_cells[sym]
         if sym in KNOWN_STRING_CONSTANTS or ((_STRING_CONSTANT.match(sym) or sym.startswith(("_kSec", "_kUTType")))
                                              and sym not in _FUNCTIONS_NAMED_LIKE_CONSTANTS
@@ -672,6 +713,8 @@ class Runtime:
                     return
             self.unrecognized(obj, c, sel)
             self.ret(0)                      # (MACTOWIN_LENIENT only: otherwise it raised)
+            self.m.set_x(1, 0)
+            self.ret_d(0.0, 0.0, 0.0, 0.0)   # nil, a zero NSRange or a zero NSRect
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
         kind, target = found

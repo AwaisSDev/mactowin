@@ -201,8 +201,20 @@ class ImageBackend(Backend):
         if v.custom_draw:
             appkit.paint_view(R, v, PilPainter(d, x, y))
         elif v.kind == "button":
-            d.rounded_rectangle([x + 1, y + 3, x + w - 2, y + h - 4], radius=6, fill=(255, 255, 255, 255),
-                                outline=(190, 190, 190, 255))
+            image = R.state.get(("image", v.obj), 0)
+            if not (image and not v.text):           # an image-only button is usually borderless
+                d.rounded_rectangle([x + 1, y + 3, x + w - 2, y + h - 4], radius=6, fill=(255, 255, 255, 255),
+                                    outline=(190, 190, 190, 255))
+            if image:
+                from .. import appkit_extras
+
+                iw, ih = appkit_extras._img(R, image).size
+                iw, ih = min(iw or 16, w - 4, 32), min(ih or 16, h - 4, 32)
+                ix = x + 4 if v.text else x + (w - iw) / 2
+                appkit_extras.draw_image(R, image, (ix - x, (h - ih) / 2, iw, ih), PilPainter(d, x, y))
+                if v.text:
+                    d.text((ix + iw + 4, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
+                return
             l, t, r, b = d.multiline_textbbox((0, 0), v.text, font=font)
             d.multiline_text((x + (w - (r - l)) / 2, y + (h - (b - t)) / 2 - t), v.text, fill=color, font=font,
                              align="center")
@@ -226,6 +238,28 @@ class ImageBackend(Backend):
             d.text((x + 8, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
             d.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
                       fill=(90, 90, 90, 255))
+        elif v.kind == "segmented":
+            from .. import appkit_controls
+
+            segs = appkit_controls.segment_titles(R, v.obj)
+            if segs:
+                fixed = sum(s[2] for s in segs)
+                free = [s for s in segs if not s[2]]
+                each = (w - fixed) / len(free) if free else 0
+                sx = x
+                d.rounded_rectangle([x, y + 1, x + w - 1, y + h - 2], radius=5, fill=(255, 255, 255, 255),
+                                    outline=(190, 190, 190, 255))
+                for i, (label, has_image, width, selected) in enumerate(segs):
+                    sw = width or each
+                    if selected:
+                        d.rectangle([sx + 1, y + 2, sx + sw - 2, y + h - 3], fill=(225, 225, 225, 255))
+                    if i:
+                        d.line([(sx, y + 4), (sx, y + h - 5)], fill=(200, 200, 200, 255))
+                    text = label or ("□" if has_image else "")
+                    if text:
+                        l, t, r, b = d.textbbox((0, 0), text, font=font)
+                        d.text((sx + (sw - (r - l)) / 2, y + (h - (b - t)) / 2 - t), text, fill=color, font=font)
+                    sx += sw
         elif v.kind == "image":
             from .. import appkit_extras
 
