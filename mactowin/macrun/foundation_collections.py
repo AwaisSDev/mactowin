@@ -1719,3 +1719,46 @@ def _miset_shift(R, obj, sel):
 def _obj_is_equal_to(R, obj, sel):
     same = _equal(R, obj, R.x(2))
     R.ret(1 if same == (sel == "isEqualTo:") else 0)
+
+
+# ======================================================================= compiler-emitted constant literals
+
+# Newer compilers emit @[...], @{...} and number literals as static objects in the binary's
+# __objc_arrayobj / __objc_dictobj / __objc_intobj / __objc_doubleobj / __objc_floatobj sections, whose
+# isa is one of these classes; load_constant_literals gives each its Python state when the image loads.
+for _n, _s in (("NSConstantArray", "NSArray"), ("NSConstantDictionary", "NSDictionary"),
+               ("NSConstantIntegerNumber", "NSNumber"), ("NSConstantDoubleNumber", "NSNumber"),
+               ("NSConstantFloatNumber", "NSNumber")):
+    host_class(_n, _s)
+
+
+def load_constant_literals(R: Runtime, sections: dict) -> None:
+    import struct
+    m = R.m
+
+    def each(name: str, size: int):
+        if name in sections:
+            addr, total = sections[name]
+            for off in range(0, total - size + 1, size):
+                yield addr + off
+
+    for obj in each("__objc_intobj", 24):
+        enc_ptr, value = struct.unpack("<Qq", m.read(obj + 8, 16))
+        kind = m.cstr(enc_ptr).decode("latin-1")[:1] if enc_ptr else "q"
+        R.state[obj] = (value, kind or "q")
+    for obj in each("__objc_doubleobj", 16):
+        R.state[obj] = (struct.unpack("<d", m.read(obj + 8, 8))[0], "d")
+    for obj in each("__objc_floatobj", 16):
+        R.state[obj] = (struct.unpack("<f", m.read(obj + 8, 4))[0], "f")
+    # arrays before dictionaries; elements may be strings, numbers or other constant objects
+    for obj in each("__objc_arrayobj", 24):
+        count, items = struct.unpack("<QQ", m.read(obj + 8, 16))
+        R.state[obj] = [m.u64(items + 8 * i) for i in range(count)] if count and items else []
+    for obj in each("__objc_dictobj", 40):
+        _options, count, keys, values = struct.unpack("<QQQQ", m.read(obj + 8, 32))
+        entries: Dict = {}
+        for i in range(count):
+            k, v = m.u64(keys + 8 * i), m.u64(values + 8 * i)
+            if k and v:
+                entries[py_value(R, k)] = (k, v)
+        R.state[obj] = entries

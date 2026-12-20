@@ -742,6 +742,7 @@ NS_SWIFT_NAME(Bundle)
 @property (nullable, readonly, copy) NSURL *resourceURL;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext;
+- (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName NS_SWIFT_NAME(localizedString(forKey:value:table:));
 @end
 
 NS_SWIFT_NAME(UserDefaults)

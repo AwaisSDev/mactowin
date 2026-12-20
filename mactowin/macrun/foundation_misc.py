@@ -1601,10 +1601,16 @@ def _str_range_regex(R, obj, sel):
     R.m.set_x(1, offsets[lo + i + len(needle)] - offsets[lo + i])
 
 
-@method("NSString", "rangeOfString:options:")
+@method("NSString", "rangeOfString:options:", "rangeOfString:")
 def _str_range_options(R, obj, sel):
     length = len(utf16_offsets(py_str(R, obj))) - 1
-    R.send(obj, "rangeOfString:options:range:", R.x(2), R.x(3), 0, length)
+    opts = R.x(3) if sel == "rangeOfString:options:" else 0
+    R.send(obj, "rangeOfString:options:range:", R.x(2), opts, 0, length)
+
+
+@method("NSString", "rangeOfString:options:range:locale:")
+def _str_range_locale(R, obj, sel):
+    R.send(obj, "rangeOfString:options:range:", R.x(2), R.x(3), R.x(4), R.x(5))
 
 
 @method("NSString", "stringByReplacingOccurrencesOfString:withString:options:range:")

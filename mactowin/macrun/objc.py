@@ -469,8 +469,31 @@ class Runtime:
                 addr, size = sections["__objc_catlist"]
                 for i in range(size // 8):
                     self._attach_category(m.u64(addr + 8 * i))
+            if any(k in sections for k in ("__objc_arrayobj", "__objc_dictobj", "__objc_intobj",
+                                           "__objc_doubleobj", "__objc_floatobj")):
+                from .foundation_collections import load_constant_literals
+                load_constant_literals(self, sections)
+            if "__objc_nlcatlist" in sections:
+                # categories with +load: their +load runs too (after the classes' own)
+                addr, size = sections["__objc_nlcatlist"]
+                for i in range(size // 8):
+                    cat = m.u64(addr + 8 * i)
+                    cls_ref = m.u64(cat + 8) & 0x0000FFFFFFFFFFFF
+                    cmeths = m.u64(cat + 24)
+                    c = self.by_addr.get(cls_ref) or (self.realize(cls_ref) if cls_ref else None)
+                    if c is not None and cmeths:
+                        imp = self._category_load_imp(cmeths)
+                        if imp:
+                            loads.append((c, imp))
         for c, imp in loads:
             m.call(imp, c.addr, self.sel("load"))
+
+    def _category_load_imp(self, mlist: int) -> int:
+        """The +load implementation in a category's class-method list, if it has one."""
+        for name, imp in self._method_list(mlist):
+            if name == "load":
+                return imp
+        return 0
 
     def realize(self, addr: int) -> ObjCClass:
         c = self.by_addr.get(addr)

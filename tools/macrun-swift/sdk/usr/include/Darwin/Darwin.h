@@ -116,7 +116,14 @@ uint32_t arc4random_uniform(uint32_t);
 size_t strlen(const char *);
 int puts(const char *);
 int putchar(int);
-typedef struct __sFILE FILE;
+struct __sbuf { unsigned char *_base; int _size; };
+typedef struct __sFILE {
+    unsigned char *_p; int _r; int _w; short _flags; short _file; struct __sbuf _bf; int _lbfsize;
+    void *_cookie; int (*_close)(void *); int (*_read)(void *, char *, int);
+    long long (*_seek)(void *, long long, int); int (*_write)(void *, const char *, int);
+    struct __sbuf _ub; void *_extra; int _ur; unsigned char _ubuf[3]; unsigned char _nbuf[1];
+    struct __sbuf _lb; int _blksize; long long _offset;
+} FILE;
 extern FILE *__stdinp;
 extern FILE *__stdoutp;
 extern FILE *__stderrp;
@@ -139,3 +146,21 @@ void *memcpy(void *, const void *, size_t);
 void *memset(void *, int, size_t);
 int memcmp(const void *, const void *, size_t);
 int munmap(void *, size_t);
+
+/* for the Swift Darwin overlay */
+typedef int32_t OSStatus;
+typedef unsigned short mode_t;
+typedef void (*sig_t)(int);
+typedef int sem_t;
+typedef int kern_return_t;
+typedef long off_t;
+typedef int pid_t;
+int *__error(void);
+char ***_NSGetEnviron(void);
+int mactowin_open(const char *path, int oflag, mode_t mode);
+int mactowin_openat(int fd, const char *path, int oflag, mode_t mode);
+int mactowin_fcntl(int fd, int cmd, long value);
+int mactowin_ioctl(int fd, unsigned long request, long value);
+int close(int);
+long read(int, void *, size_t);
+long write(int, const void *, size_t);

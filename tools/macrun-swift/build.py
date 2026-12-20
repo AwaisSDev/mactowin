@@ -33,6 +33,8 @@ LD = os.environ.get("LD64", shutil.which("ld64.lld-18") or shutil.which("ld64.ll
 
 # (module, sources, install name, extra swiftc flags)
 OVERLAYS = [
+    ("Darwin", ["overlays/Darwin/Darwin.swift"], "/usr/lib/swift/libswiftDarwin.dylib",
+     ["-I", str(SDK / "usr/include/Darwin")]),
     ("ObjectiveC", ["overlays/ObjectiveC/ObjectiveC.swift"], "/usr/lib/swift/libswiftObjectiveC.dylib",
      ["-I", str(SDK / "usr/include/objc")]),
     ("CoreGraphics", ["overlays/CoreGraphics/CGFloat.swift", "overlays/CoreGraphics/CoreGraphics.swift"],
@@ -46,7 +48,8 @@ OVERLAYS = [
                     "overlays/Foundation/CharacterSet.swift", "overlays/Foundation/NSRange.swift",
                     "overlays/Foundation/Date.swift", "overlays/Foundation/JSONEncoder.swift",
                     "overlays/Foundation/Collections.swift",
-                    "overlays/Foundation/ErrorAPI.swift", "overlays/Foundation/Decimal.swift"],
+                    "overlays/Foundation/ErrorAPI.swift", "overlays/Foundation/Decimal.swift",
+                    "overlays/Foundation/LocalizedString.swift"],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
 ]
 
@@ -169,7 +172,7 @@ def build_overlays(toolchain: Path, res: Path) -> None:
             "-Xfrontend", "-disable-objc-attr-requires-foundation-module", "-O", "-wmo", "-c",
             *[HERE / s for s in sources], "-o", obj])
         dylib = OUT / Path(install).name
-        deps = [OUT / "libswiftObjectiveC.dylib"] if module != "ObjectiveC" else []
+        deps = [OUT / "libswiftObjectiveC.dylib"] if module not in ("ObjectiveC", "Darwin") else []
         if module == "Foundation":
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
         if module == "CoreGraphics":

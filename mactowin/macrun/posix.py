@@ -29,9 +29,46 @@ def _put_i32(L, addr: int, v: int) -> None:
     L.m.write(addr, struct.pack("<i", v))
 
 
+VA_OVERRIDE: list = []      # variadic arguments a non-variadic helper passes in registers (see below)
+
+
 def _va(L, i: int) -> int:
     """The i-th variadic argument: Apple's arm64 ABI passes them on the stack in 8-byte slots."""
+    if VA_OVERRIDE:
+        return VA_OVERRIDE[-1][i] if i < len(VA_OVERRIDE[-1]) else 0
     return L.m.u64(L.m.sp + 8 * i)
+
+
+def _with_va(L, impl, values) -> None:
+    VA_OVERRIDE.append(list(values))
+    try:
+        impl(L)
+    finally:
+        VA_OVERRIDE.pop()
+
+
+# Non-variadic forms of open, openat, fcntl and ioctl for mactowin's Swift Darwin overlay (Swift cannot
+# call C variadic functions; Apple's overlay calls private shims of the same kind).
+@libc("mactowin_open")
+def _mt_open(L):
+    from .libsystem import _open
+    _with_va(L, _open, (L.arg(2) & 0xFFFF,))
+
+
+@libc("mactowin_openat")
+def _mt_openat(L):
+    _with_va(L, _openat, (L.arg(3) & 0xFFFF,))
+
+
+@libc("mactowin_fcntl")
+def _mt_fcntl(L):
+    _with_va(L, _fcntl, (L.arg(2),))
+
+
+@libc("mactowin_ioctl")
+def _mt_ioctl(L):
+    from .terminal import do_ioctl
+    do_ioctl(L, L.iarg(0), L.arg(1) & 0xFFFFFFFF, L.arg(2))
 
 
 def _fail(L, e: int, ret: int = -1) -> None:

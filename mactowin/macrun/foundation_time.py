@@ -461,7 +461,7 @@ def _cal_min_days(R, obj, sel):
 
 
 def _local_dt(R: Runtime, cal: int, unix: float) -> dt.datetime:
-    return dt.datetime.fromtimestamp(unix, _zone(_cal(R, cal).zone or _local_zone_name()))
+    return local_datetime(unix, _zone(_cal(R, cal).zone or _local_zone_name()))
 
 
 def _fill(R: Runtime, cal: int, d: dt.datetime, units: int) -> int:
@@ -913,8 +913,19 @@ def _df_noop(R, obj, sel):
     pass
 
 
+MIN_UNIX, MAX_UNIX = -62135596800.0 + 86400, 253402300799.0 - 86400     # years 1 ... 9999
+
+
+def local_datetime(unix: float, tz) -> dt.datetime:
+    """A datetime for any NSDate: Foundation's dates reach far beyond Python's years 1-9999
+    (distantFuture is year 4001, a garbage interval much further), so clamp to what Python holds."""
+    if unix != unix:                              # NaN
+        unix = 0.0
+    return dt.datetime.fromtimestamp(min(max(unix, MIN_UNIX), MAX_UNIX), tz)
+
+
 def format_date(R: Runtime, f: Formatter, unix: float) -> str:
-    d = dt.datetime.fromtimestamp(unix, _zone(f.zone or _local_zone_name()))
+    d = local_datetime(unix, _zone(f.zone or _local_zone_name()))
     if f.relative and not f.pattern and f.date_style:
         today = dt.datetime.now(d.tzinfo).date()
         rel = {0: "Today", -1: "Yesterday", 1: "Tomorrow"}.get((d.date() - today).days)
