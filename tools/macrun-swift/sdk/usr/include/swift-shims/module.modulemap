@@ -2,3 +2,8 @@ module _SwiftObjectiveCOverlayShims {
   header "ObjectiveCOverlayShims.h"
   export *
 }
+
+module _SwiftDispatchOverlayShims {
+  header "DispatchOverlayShims.h"
+  export *
+}

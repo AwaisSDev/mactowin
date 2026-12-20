@@ -728,3 +728,265 @@ def _data_bytes(R, obj, sel):
 
 
 __all__ = ["main_queue", "drain_main", "enqueue", "new_queue", "on_backend_ready"]
+
+
+# ======================================================================= more of libdispatch: what the Swift
+# Dispatch overlay links against (dispatch I/O, block objects, data regions, queue assertions)
+
+def _call_later(R: Runtime, fn) -> None:
+    """Run a Python callable from the run loop soon (where handlers of asynchronous calls run)."""
+    from .appkit import app_state
+
+    backend = app_state(R).backend
+    if backend is not None:
+        backend.after(0.0, fn)
+    else:
+        fn()
+
+
+def _copy_block(R: Runtime, block: int) -> int:
+    return R.send(block, "copy") or block if block else 0
+
+
+@libc("dispatch_assert_queue", "dispatch_assert_queue$V2", "dispatch_assert_queue_not", "dispatch_assert_queue_not$V2",
+      "dispatch_assert_queue_barrier")
+def _assert_queue(L):
+    pass                                  # mactowin's queues are not checked
+
+
+# a dispatch block object (dispatch_block_create): the block itself, with its cancel and done state
+@libc("dispatch_block_create", "dispatch_block_create_with_qos_class")
+def _block_create(L):
+    R = _R(L)
+    block = L.arg(1) if L.stub_kind == "dispatch_block_create" else L.arg(3)
+    b = _copy_block(R, block)
+    R.state[("dispatch-block", b)] = {"cancelled": False, "notify": []}
+    L.ret(b)
+
+
+@libc("dispatch_block_cancel")
+def _block_cancel(L):
+    st = _R(L).state.setdefault(("dispatch-block", L.arg(0)), {"cancelled": False, "notify": []})
+    st["cancelled"] = True
+
+
+@libc("dispatch_block_testcancel")
+def _block_testcancel(L):
+    st = _R(L).state.get(("dispatch-block", L.arg(0)))
+    L.ret(1 if st and st["cancelled"] else 0)
+
+
+@libc("dispatch_block_wait")
+def _block_wait(L):
+    L.ret(0)                              # blocks run to completion before anyone can wait here
+
+
+@libc("dispatch_block_notify")
+def _block_notify(L):
+    R = _R(L)
+    enqueue(R, L.arg(1), _block_item(R, L.arg(2)))
+
+
+@libc("dispatch_block_perform")
+def _block_perform(L):
+    from .objc import call_block
+    call_block(_R(L), L.arg(1))
+
+
+@libc("dispatch_data_copy_region")
+def _data_copy_region(L):
+    # (data, location, size_t *offset_ptr) -> the region (here: the whole data, which is contiguous)
+    if L.arg(2):
+        L.m.put_u64(L.arg(2), 0)
+    L.ret(L.arg(0))
+
+
+def _destructor_cell(R: Runtime, name: str) -> int:
+    cells = R.data_cells.setdefault("dispatch-destructors", {})
+    if name not in cells:
+        from .appkit_controls import noop_block
+        cell = R.m.alloc_data(8)
+        R.m.put_u64(cell, noop_block(R))
+        cells[name] = cell
+    return cells[name]
+
+
+for _d in ("free", "munmap", "default", "vm_deallocate", "inline"):
+    data_provider(f"__dispatch_data_destructor_{_d}")(lambda R, n=_d: _destructor_cell(R, n))
+
+
+# dispatch I/O over the program's file descriptors (whole requests at once, reported as done)
+class Channel:
+    def __init__(self, fd: int, path: str = "", own: bool = False):
+        self.fd, self.path, self.own = fd, path, own
+        self.closed = False
+
+
+def _fd_read(L, fd: int, length: int, offset: int = -1) -> tuple:
+    f = L.fds.get(fd) if hasattr(L, "fds") else None
+    if f is None or getattr(f, "fh", None) is None:
+        return b"", 9                     # EBADF
+    try:
+        if offset >= 0:
+            f.fh.seek(offset)
+        data = f.fh.read(length if length and length < (1 << 62) else -1)
+        return data or b"", 0
+    except OSError as e:
+        return b"", e.errno or 5
+
+
+def _fd_write(L, fd: int, data: bytes, offset: int = -1) -> int:
+    f = L.fds.get(fd) if hasattr(L, "fds") else None
+    if fd in (1, 2) and f is None:
+        import sys
+        (sys.stdout if fd == 1 else sys.stderr).write(data.decode("utf-8", "replace"))
+        return 0
+    if f is None or getattr(f, "fh", None) is None:
+        return 9
+    try:
+        if offset >= 0:
+            f.fh.seek(offset)
+        f.fh.write(data)
+        f.fh.flush()
+        return 0
+    except OSError as e:
+        return e.errno or 5
+
+
+@libc("dispatch_read")
+def _dispatch_read(L):
+    # (fd, length, queue, ^(dispatch_data_t data, int error))
+    R = _R(L)
+    data, err = _fd_read(L, L.iarg(0), L.arg(1))
+    handler = _copy_block(R, L.arg(3))
+    from .objc import call_block
+    _call_later(R, lambda: call_block(R, handler, new_data(R, data), err))
+
+
+@libc("dispatch_write")
+def _dispatch_write(L):
+    # (fd, data, queue, ^(dispatch_data_t remaining, int error))
+    R = _R(L)
+    d = R.state.get(L.arg(1))
+    err = _fd_write(L, L.iarg(0), d if isinstance(d, bytes) else b"")
+    handler = _copy_block(R, L.arg(3))
+    from .objc import call_block
+    _call_later(R, lambda: call_block(R, handler, 0, err))
+
+
+@libc("dispatch_io_create")
+def _io_create(L):
+    # (type, fd, queue, ^(int error) cleanup)
+    R = _R(L)
+    obj = R.alloc(R.host("OS_dispatch_io"), 32)
+    R.state[obj] = Channel(L.iarg(1))
+    R.state[("io-cleanup", obj)] = _copy_block(R, L.arg(3))
+    L.ret(obj)
+
+
+@libc("dispatch_io_create_with_path")
+def _io_create_path(L):
+    # (type, path, oflag, mode, queue, cleanup)
+    R = _R(L)
+    from .libsystem import _open
+    path = L.s(1).decode("utf-8", "replace")
+    saved = (L.m.x(0), L.m.x(1), L.m.x(2))
+    L.m.set_x(0, L.arg(1))
+    L.m.set_x(1, L.arg(2))
+    _open(L)
+    fd = L.m.x(0)
+    L.m.set_x(0, saved[0])
+    obj = R.alloc(R.host("OS_dispatch_io"), 32)
+    R.state[obj] = Channel(fd if fd < (1 << 31) else -1, path, True)
+    R.state[("io-cleanup", obj)] = _copy_block(R, L.arg(5))
+    L.ret(obj)
+
+
+@libc("dispatch_io_create_with_io")
+def _io_create_io(L):
+    R = _R(L)
+    src = R.state.get(L.arg(1))
+    obj = R.alloc(R.host("OS_dispatch_io"), 32)
+    R.state[obj] = Channel(src.fd if isinstance(src, Channel) else -1)
+    R.state[("io-cleanup", obj)] = _copy_block(R, L.arg(3))
+    L.ret(obj)
+
+
+@libc("dispatch_io_read")
+def _io_read(L):
+    # (channel, off_t offset, size_t length, queue, ^(bool done, dispatch_data_t data, int error))
+    R = _R(L)
+    ch = R.state.get(L.arg(0))
+    offset = L.sarg(1)
+    data, err = _fd_read(L, ch.fd, L.arg(2), offset) if isinstance(ch, Channel) else (b"", 9)
+    handler = _copy_block(R, L.arg(4))
+    from .objc import call_block
+    _call_later(R, lambda: call_block(R, handler, 1, new_data(R, data), err))
+
+
+@libc("dispatch_io_write")
+def _io_write(L):
+    # (channel, off_t offset, dispatch_data_t data, queue, ^(bool done, dispatch_data_t remaining, int error))
+    R = _R(L)
+    ch = R.state.get(L.arg(0))
+    d = R.state.get(L.arg(2))
+    err = _fd_write(L, ch.fd, d if isinstance(d, bytes) else b"", L.sarg(1)) if isinstance(ch, Channel) else 9
+    handler = _copy_block(R, L.arg(4))
+    from .objc import call_block
+    _call_later(R, lambda: call_block(R, handler, 1, 0, err))
+
+
+@libc("dispatch_io_close")
+def _io_close(L):
+    R = _R(L)
+    ch = R.state.get(L.arg(0))
+    if not isinstance(ch, Channel) or ch.closed:
+        return
+    ch.closed = True
+    if ch.own and ch.fd >= 0 and hasattr(L, "fds") and ch.fd in L.fds:
+        try:
+            f = L.fds.pop(ch.fd)
+            if getattr(f, "fh", None):
+                f.fh.close()
+        except OSError:
+            pass
+    cleanup = R.state.get(("io-cleanup", L.arg(0)))
+    if cleanup:
+        from .objc import call_block
+        _call_later(R, lambda: call_block(R, cleanup, 0))
+
+
+@libc("dispatch_io_set_interval", "dispatch_io_set_low_water", "dispatch_io_set_high_water", "dispatch_io_barrier")
+def _io_settings(L):
+    if L.stub_kind == "dispatch_io_barrier":
+        from .objc import call_block
+        call_block(_R(L), L.arg(1))
+
+
+@libc("dispatch_io_get_descriptor")
+def _io_descriptor(L):
+    ch = _R(L).state.get(L.arg(0))
+    L.ret((ch.fd if isinstance(ch, Channel) else -1) & 0xFFFFFFFF)
+
+
+@libc("_swift_dispatch_source_create_abort")
+def _source_create_abort(L):
+    from ..util import MacToWinError
+    raise MacToWinError("dispatch_source_create failed (the Swift Dispatch overlay aborts here)")
+
+
+@libc("dispatch_queue_get_qos_class")
+def _queue_qos(L):
+    if L.arg(1):
+        L.m.write(L.arg(1), b"\0\0\0\0")
+    L.ret(0x15)                           # QOS_CLASS_DEFAULT
+
+
+@libc("dispatch_source_set_registration_handler")
+def _source_registration(L):
+    # the source is registered when it is resumed; mactowin's are at once, so run the handler soon
+    R = _R(L)
+    handler = _copy_block(R, L.arg(1))
+    if handler:
+        from .objc import call_block
+        _call_later(R, lambda: call_block(R, handler))

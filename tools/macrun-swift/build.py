@@ -37,6 +37,11 @@ OVERLAYS = [
      ["-I", str(SDK / "usr/include/Darwin")]),
     ("ObjectiveC", ["overlays/ObjectiveC/ObjectiveC.swift"], "/usr/lib/swift/libswiftObjectiveC.dylib",
      ["-I", str(SDK / "usr/include/objc")]),
+    ("Dispatch", ["overlays/Dispatch/Block.swift", "overlays/Dispatch/Data.swift",
+                  "overlays/Dispatch/Dispatch.swift", "overlays/Dispatch/IO.swift", "overlays/Dispatch/Private.swift",
+                  "overlays/Dispatch/Queue.swift", "overlays/Dispatch/Source.swift", "overlays/Dispatch/Time.swift"],
+     "/usr/lib/swift/libswiftDispatch.dylib",
+     ["-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
     ("CoreGraphics", ["overlays/CoreGraphics/CGFloat.swift", "overlays/CoreGraphics/CoreGraphics.swift"],
      "/usr/lib/swift/libswiftCoreGraphics.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
     ("Foundation", ["overlays/Foundation/Bridging.swift", "overlays/Foundation/Numbers.swift",
@@ -49,8 +54,10 @@ OVERLAYS = [
                     "overlays/Foundation/Date.swift", "overlays/Foundation/JSONEncoder.swift",
                     "overlays/Foundation/Collections.swift",
                     "overlays/Foundation/ErrorAPI.swift", "overlays/Foundation/Decimal.swift",
-                    "overlays/Foundation/LocalizedString.swift"],
-     "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
+                    "overlays/Foundation/LocalizedString.swift",
+                    "overlays/Foundation/DispatchDataProtocol.swift"],
+     "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
+                                                 "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
 ]
 
 
@@ -80,7 +87,10 @@ def _in(modules, module: str, name: str) -> bool:
 LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp", "_optind", "_opterr", "_optopt",
                   "_optreset", "_optarg", "_environ", "___progname", "_mach_task_self_", "__dispatch_main_q",
                   "__dispatch_queue_attr_concurrent", "__dispatch_source_type_timer", "__dispatch_source_type_read", "dyld_stub_binder",
-                  "__NSConcreteStackBlock", "__NSConcreteGlobalBlock", "__NSConcreteMallocBlock"]
+                  "__NSConcreteStackBlock", "__NSConcreteGlobalBlock", "__NSConcreteMallocBlock",
+                  *[f"__dispatch_source_type_{k}" for k in ("write", "signal", "proc", "vnode", "data_add", "data_or",
+                                                            "data_replace", "mach_recv", "mach_send", "memorypressure")],
+                  *[f"__dispatch_data_destructor_{k}" for k in ("free", "munmap", "default")], "__dispatch_data_empty"]
 
 
 def _tbd(path: Path, install: str, symbols, classes=()) -> None:

@@ -153,7 +153,7 @@ typedef unsigned short mode_t;
 typedef void (*sig_t)(int);
 typedef int sem_t;
 typedef int kern_return_t;
-typedef long off_t;
+typedef long long off_t;
 typedef int pid_t;
 int *__error(void);
 char ***_NSGetEnviron(void);
