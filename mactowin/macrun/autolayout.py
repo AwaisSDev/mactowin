@@ -838,3 +838,27 @@ def parse_visual_format(fmt: str, views: Dict[str, int], metrics: Dict[str, floa
         if c.first == 0 and c.a1 in (TRAILING, BOTTOM) and superview:
             c.first = superview
     return out
+
+
+@method("NSStackView", "initWithCoder:")
+def _stack_init_coder(R, obj, sel):
+    """A stack view from a nib: Interface Builder archives its orientation, alignment, spacing, insets
+    and distribution; its subviews (decoded by NSView) are its arranged views, in order."""
+    from .nib import _arch
+
+    st_arch = _arch(R, R.x(2))
+    R.ret(R.send(obj, "initWithCoder:", R.x(2), cls=R.host("NSView")) or obj)
+    a = st_arch.arch
+    st = _stack(R, obj)
+    st.vertical = a.get("NSStackViewOrientation", 0) == 1
+    if isinstance(a.get("NSStackViewSpacing"), (int, float)):
+        st.spacing = float(a.get("NSStackViewSpacing"))
+    if isinstance(a.get("NSStackViewAlignment"), int):
+        st.alignment = a.get("NSStackViewAlignment")
+    if isinstance(a.get("NSStackViewdistribution"), int):
+        st.distribution = a.get("NSStackViewdistribution")
+    st.insets = tuple(float(a.get(f"NSStackViewEdgeInsets.{k}", 0.0) or 0.0) for k in ("top", "left", "bottom", "right"))
+    from .appkit import view
+    for s in view(R, obj).subviews:
+        view(R, s).translates = False
+    request_layout(R)

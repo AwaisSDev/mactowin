@@ -1650,7 +1650,7 @@ def _skip(R: Runtime, st: ScanState) -> None:
         from .foundation_extras import charset
 
         pred = charset(R, st.skip)
-        while st.pos < len(st.text) and pred(ord(st.text[st.pos])):
+        while st.pos < len(st.text) and pred(st.text[st.pos]):
             st.pos += 1
     else:
         while st.pos < len(st.text) and st.text[st.pos].isspace():
@@ -1773,7 +1773,7 @@ def _sc_set(R, obj, sel):
     pred = charset(R, R.x(2))
     up_to = sel.startswith("scanUpTo")
     end = st.pos
-    while end < len(st.text) and bool(pred(ord(st.text[end]))) != up_to:
+    while end < len(st.text) and bool(pred(st.text[end])) != up_to:
         end += 1
     if end == st.pos:
         st.pos = start

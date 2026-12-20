@@ -333,7 +333,8 @@ def set_outlet(R: Runtime, source: int, name: str, value: int) -> None:
 
 def find_nib(R: Runtime, name: str, bundle: Optional[str] = None) -> Optional[Path]:
     base = Path(bundle or bundle_dir(R) or os.path.dirname(str(R.m.exe_path)))
-    res = base / "Contents" / "Resources" if (base / "Contents").is_dir() else base
+    res = base / "Contents" / "Resources" if (base / "Contents").is_dir() else \
+        base / "Resources" if (base / "Resources").is_dir() else base       # a framework
     lang = [d for d in ("Base.lproj", "en.lproj", "English.lproj") if (res / d).is_dir()]
     for d in [res] + [res / x for x in lang] + sorted(res.glob("*.lproj")):
         for cand in (d / f"{name}.nib", d / name):
@@ -701,7 +702,15 @@ def _wc_window(R, obj, sel):
 
             R.send(obj, "windowWillLoad")
             before_window_nib(R, obj, st["owner"])
-            load_nib(R, nib, st["owner"])
+            # AppKit looks in the bundle of the owner's class first (a framework's own window controllers)
+            bundle = None
+            owner = st["owner"] or obj
+            if owner:
+                from .foundation_extras import _image_bundle_root
+                root = _image_bundle_root(R, R.class_of(owner).addr)
+                if root and find_nib(R, nib, root) is not None:
+                    bundle = root
+            load_nib(R, nib, st["owner"], bundle)
             R.send(obj, "windowDidLoad")
             after_window_nib(R, obj, st["owner"])
     R.ret(st["window"])
