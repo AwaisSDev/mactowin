@@ -731,6 +731,16 @@ NS_SWIFT_NAME(ISO8601DateFormatter)
 @property NSISO8601DateFormatOptions formatOptions;
 @end
 
+FOUNDATION_EXPORT NSString *NSTemporaryDirectory(void);
+FOUNDATION_EXPORT NSString *NSHomeDirectory(void);
+
+@interface NSLock : NSObject
+- (void)lock;
+- (void)unlock;
+- (BOOL)tryLock NS_SWIFT_NAME(try());
+@property (nullable, copy) NSString *name;
+@end
+
 NS_SWIFT_NAME(Bundle)
 @interface NSBundle : NSObject
 @property (class, readonly, strong) NSBundle *mainBundle;

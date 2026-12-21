@@ -739,10 +739,10 @@ def _control_double(R, obj, sel):
         R.ret_d(val)
 
 
-@method("NSControl", "setDoubleValue:")
+@method("NSControl", "setDoubleValue:", "setFloatValue:")
 def _control_set_double(R, obj, sel):
     v = view(R, obj)
-    v.value = R.d(0)
+    v.value = R.f(0) if sel == "setFloatValue:" else R.d(0)
     v.text = ("%g" % v.value)
     _changed(R, v)
 

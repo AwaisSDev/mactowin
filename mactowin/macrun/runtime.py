@@ -117,6 +117,7 @@ class Machine:
 
         self.objc = ObjCRuntime(self)
         self.redirect_pc: Optional[int] = None
+        self.counting = False                    # the outermost run counts instructions (time slices)
         self.return_trap = self._make_stub("<return>", self._return_trap)
 
     # ------------------------------------------------------------------ memory
@@ -247,6 +248,11 @@ class Machine:
         if fn is None:
             return None
         return self._make_stub(symbol, fn)
+
+    def restart_after_stub(self) -> None:
+        """Leave and re-enter the CPU loop once the current host function is done (where it returns to, or
+        the code it redirected to, stays the same)."""
+        self.nested_calls += 1
 
     def _on_stub(self, uc, address, size, user):
         idx = (address - STUB_BASE) // 4
@@ -583,6 +589,12 @@ class Machine:
         return self._make_stub(symbol, missing)
 
     # ------------------------------------------------------------------ calls
+    def nested_count(self) -> int:
+        """The instruction count for a run that is not sliced. When such a run is nested in a sliced one it
+        still needs a count (one never reached): given none, Unicorn deletes its counting hook, which the
+        outer run is in the middle of using."""
+        return 1 << 60 if self.counting else 0
+
     def _run_until_return(self, addr: int) -> None:
         """Execute guest code from addr until it returns to the trap (or the program exits)."""
         pc = addr
@@ -592,8 +604,10 @@ class Machine:
                 self.resume_pc = None
                 slice_n = self.sched.slice_instructions()
                 self.slice_armed = outer_armed or bool(slice_n)
+                if self.call_depth == 0:
+                    self.counting = bool(slice_n)
                 # Slices are counted in instructions (deterministic), not wall-clock time.
-                self.uc.emu_start(pc, self.return_trap, count=slice_n)
+                self.uc.emu_start(pc, self.return_trap, count=slice_n or self.nested_count())
                 if self.trap_error is not None:
                     raise MacToWinError(self.trap_error)
                 if self.exit_code is not None:
@@ -621,7 +635,7 @@ class Machine:
         regs = (UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
                 *[getattr(A, f"UC_ARM64_REG_X{i}") for i in range(1, 31)])
         saved = {r: self.uc.reg_read(r) for r in regs}
-        saved_resume = self.resume_pc
+        saved_resume, saved_stub = self.resume_pc, self.current_stub
         for i, a in enumerate(args):
             self.set_x(i, a)
         self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
@@ -634,7 +648,7 @@ class Machine:
         result = self.x(0)
         for r, v in saved.items():
             self.uc.reg_write(r, v)
-        self.resume_pc = saved_resume
+        self.resume_pc, self.current_stub = saved_resume, saved_stub      # (a blocked call is retried by its stub)
         if self.exit_code is not None:
             raise GuestExit(self.exit_code)
         return result

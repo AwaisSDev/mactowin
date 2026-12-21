@@ -364,11 +364,11 @@ def _perform_later(R, obj, sel):
 # ======================================================================= blocks as objects
 
 @method("__NSStackBlock", "copy")
+@method("__NSMallocBlock", "copy")
 def _block_copy_msg(R, obj, sel):
     R.ret(R.m.call(R.m.stub_for("__Block_copy"), obj))
 
 
-@method("__NSMallocBlock", "copy")
 @method("__NSGlobalBlock", "copy")
 def _block_copy_self(R, obj, sel):
     R.ret(obj)
@@ -1298,7 +1298,7 @@ def _ud_int(R, obj, sel):
 @method("NSUserDefaults", "doubleForKey:", "floatForKey:")
 def _ud_double(R, obj, sel):
     v = _default(R, py_str(R, R.x(2)))
-    R.ret_d(float(v) if isinstance(v, (int, float)) else 0.0)
+    R.result(sel, float(v) if isinstance(v, (int, float)) else 0.0)
 
 
 @method("NSUserDefaults", "setObject:forKey:", "setValue:forKey:")
@@ -1642,6 +1642,18 @@ def _exc_raise_obj(R, obj, sel):
     raise ObjCError(f"{py_str(R, name)}: {py_str(R, reason)}")
 
 
+def error_fields(R: Runtime, obj: int) -> tuple:
+    """An NSError's (domain, code, userInfo). The Swift runtime's own subclass (__SwiftNativeNSError, a
+    Swift error seen as an NSError) keeps them in the object, laid out as in a CFError."""
+    st = R.state.get(obj)
+    if isinstance(st, tuple) and len(st) == 3:
+        return st
+    if obj and R.class_of(obj).guest and R.class_of(obj).name.startswith("__SwiftNative"):
+        code, domain, info = (R.m.u64(obj + off) for off in (16, 24, 32))
+        return domain, code, info
+    return 0, 0, 0
+
+
 @classmethod_("NSError", "errorWithDomain:code:userInfo:")
 def _error_make(R, cls, sel):
     obj = R.alloc(R.by_addr[cls])
@@ -1657,12 +1669,12 @@ def _error_init(R, obj, sel):
 
 @method("NSError", "domain")
 def _error_domain(R, obj, sel):
-    R.ret(R.state.get(obj, (0, 0, 0))[0])
+    R.ret(error_fields(R, obj)[0])
 
 
 @method("NSError", "userInfo")
 def _error_user_info(R, obj, sel):
-    info = R.state.get(obj, (0, 0, 0))[2]
+    info = error_fields(R, obj)[2]
     if not info:
         info = R.alloc(R.host("NSDictionary"))
         R.state[info] = {}
@@ -1671,7 +1683,7 @@ def _error_user_info(R, obj, sel):
 
 @method("NSError", "localizedDescription", "description")
 def _error_description(R, obj, sel):
-    domain, code, info = R.state.get(obj, (0, 0, 0))
+    domain, code, info = error_fields(R, obj)
     if info and isinstance(R.state.get(info), dict):
         hit = R.state[info].get(("s", "NSLocalizedDescription"))
         if hit:
@@ -1681,7 +1693,7 @@ def _error_description(R, obj, sel):
 
 @method("NSError", "code")
 def _error_code(R, obj, sel):
-    R.ret(R.state.get(obj, (0, 0, 0))[1])
+    R.ret(error_fields(R, obj)[1])
 
 
 # ======================================================================= functions

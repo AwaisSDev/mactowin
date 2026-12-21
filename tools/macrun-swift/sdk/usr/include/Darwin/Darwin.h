@@ -164,3 +164,11 @@ int mactowin_ioctl(int fd, unsigned long request, long value);
 int close(int);
 long read(int, void *, size_t);
 long write(int, const void *, size_t);
+int unlink(const char *);
+#define O_RDONLY 0x0000
+#define O_WRONLY 0x0001
+#define O_RDWR 0x0002
+#define O_APPEND 0x0008
+#define O_CREAT 0x0200
+#define O_TRUNC 0x0400
+#define O_EXCL 0x0800

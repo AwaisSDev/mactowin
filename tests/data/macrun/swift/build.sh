@@ -11,6 +11,8 @@ build() {   # build <source name> <output>
 }
 build Basics Basics
 build Bridging Bridging
+build Values Values
+build Queues Queues
 mkdir -p Sketch.app/Contents/MacOS
 build Sketch Sketch.app/Contents/MacOS/Sketch
 cat > Sketch.app/Contents/Info.plist <<PLIST

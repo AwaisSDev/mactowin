@@ -93,12 +93,13 @@ for _sel in ("stringValue", "title", "font", "alignment", "isEnabled", "integerV
     def _cell_get(R, obj, sel, _s=_sel):
         control = _control(R, obj)
         if control and R.responds(control, _s):
-            r = R.send(control, _s, float_result=_s in ("doubleValue", "floatValue"))
             if _s in ("doubleValue", "floatValue"):
-                return R.ret_d(r)
-            return R.ret(r)
+                return R.result(_s, R.send(control, "doubleValue", float_result=True))
+            return R.ret(R.send(control, _s))
         bag = R.state.get(("props", obj), {})
         key = _s[2].lower() + _s[3:] if _s.startswith("is") else _s
+        if _s == "floatValue":
+            return R.ret_f(bag.get("doubleValue", (0, 0.0))[1])
         if key in bag:
             x, d = bag[key]
             R.ret(x)
@@ -123,9 +124,10 @@ for _sel in ("setStringValue:", "setTitle:", "setFont:", "setAlignment:", "setEn
 @_new("NSCell", "setDoubleValue:", "setFloatValue:")
 def _cell_set_double(R, obj, sel):
     control = _control(R, obj)
-    R.state.setdefault(("props", obj), {})[sel[3].lower() + sel[4:-1]] = (0, R.d(0))
-    if control and R.responds(control, sel):
-        R.send(control, sel, fargs=(R.d(0),))
+    v = R.f(0) if sel == "setFloatValue:" else R.d(0)
+    R.state.setdefault(("props", obj), {})["doubleValue"] = (0, v)
+    if control and R.responds(control, "setDoubleValue:"):
+        R.send(control, "setDoubleValue:", fargs=(v,))
 
 
 @_new("NSCell", "initTextCell:", "initImageCell:")
@@ -138,9 +140,12 @@ def _cell_init_text(R, obj, sel):
 @_new("NSCell", "cellSize", "cellSizeForBounds:")
 def _cell_size(R, obj, sel):
     control = _control(R, obj)
-    if control and R.responds(control, "intrinsicContentSize"):
-        R.send(control, "intrinsicContentSize", float_result=True)
-        return                                     # the control's answer is still in d0/d1
+    if control:
+        from .appkit import view
+        from .autolayout import intrinsic_size
+        w, h = intrinsic_size(R, view(R, control))
+        if w >= 0 and h >= 0:
+            return R.ret_d(w, h)
     R.ret_d(40.0, 17.0)
 
 

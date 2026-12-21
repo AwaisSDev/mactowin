@@ -406,6 +406,48 @@ def test_swift_foundation_bridging():
     assert b"hi there 42" in r.stderr                       # NSLog(_:_:) with Swift arguments
 
 
+def test_swift_foundation_values():
+    """Foundation's Swift API on real values: string searching and replacing, URL, Data, FileManager,
+    JSONEncoder/Decoder, Decimal, Date, errors as NSError, character sets and collections."""
+    r = run_mac(SWIFT / "Values", env={"TZ": "UTC"})
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'search: bananas 10 Bananas true false true true',
+        'replace: a+b+c x|y|z [pad] 700',
+        'url: example.com 8080 /a/b.txt q=1 frag txt | /tmp/dir/x y.tar.gz file:///tmp/dir/x%20y.tar.gz x y.tar true',
+        'data: 8 SmVsbG8hAP8= hello 50000 70 true true',
+        'file: [1, 2, 3, 4] 4 [1, 2, 3, 4] -1 true',
+        'json: {"name":"p\\/q","on":true,"tags":["a","é"],"x":3,"y":2.5} true',
+        'json error: typeMismatch Int',
+        'decimal: 0.3 true 2.5 -0.3 true',
+        'date: 21692800.0 2001-09-09 01:46:40 +0000 true',
+        'error: it broke | 0',
+        'sets: true false 3 true',
+        'localized: 3 files in Docs Hello',
+        'collections: 2 v 6 {4, 9} true',
+        'dispatch: 155 true work true 42',
+    ]
+
+
+def test_swift_dispatch_queues():
+    """Dispatch from Swift: closures' captured values, groups, barriers, sync's place in the queue, work
+    items (waited for, cancelled, followed by others), suspension, delays, and captures released."""
+    r = run_mac(SWIFT / "Queues")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'group true [1, 2, 3]',
+        'barrier [1, 2, 3, 11, 12, 13, 0]',
+        'items [100, 200, 201, 400] true',
+        'suspended []',
+        'resumed [1, 2, 3, 4]',
+        'early [] true',
+        'delayed [1, 2]',
+        'ran',
+        'released',
+        'end',
+    ]
+
+
 def test_swift_runtime_archive_matches_pins(tmp_path, monkeypatch):
     """The bundled Swift runtime unpacks and every library matches its pinned checksum."""
     from mactowin.macrun import swift
@@ -525,6 +567,46 @@ def test_foundation_breadth(tmp_path):
 
 
 @needs_unicorn
+def test_objcxx_ivars_and_searching():
+    """Objective-C++ objects with C++ ivars (constructed by +alloc, superclass first) and NSString searches."""
+    r = run_mac(DATA / "foundation" / "objcxxtest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'ivars 41 41, order 1 2, linked 1',
+        'first 0+3',
+        'two 4+3',
+        'last 8+3',
+        'within 8+3',
+        'missing none 1',
+    ]
+
+
+def test_blocks_operations_and_predicates():
+    """Blocks that outlive the function that made them (__block variables, captured blocks); NSOperation
+    with dependencies, priorities, cancellation, barriers and asynchronous subclasses; NSPredicate."""
+    r = run_mac(DATA / "foundation" / "operationtest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'counters 12 22 111, wrapped 7',
+        'suspended: 4 waiting, a ready 0, b ready 1',
+        'order: high b a',
+        'finished 1, gone finished 1 cancelled 1, left 0',
+        'slow finished yet 0',
+        'slow: after slow barrier last',
+        'predicate 0: Grace,linus',
+        'predicate 1: Ada,linus',
+        'predicate 2: Ada',
+        'predicate 3: Grace',
+        'predicate 4: Ada,linus',
+        'predicate 5: Ada,Grace',
+        'predicate 6: Ada',
+        'predicate 7: Grace,linus',
+        'predicate 8: Grace,linus',
+        'format: name BEGINSWITH[c] "L" OR age == 36',
+        'self: 1 0',
+    ]
+
+
 def test_corefoundation():
     """CoreFoundation's C API over Foundation's objects: strings, arrays and dictionaries with and
     without object callbacks, numbers, booleans, data, URLs, UUIDs, preferences, property lists, the

@@ -28,10 +28,10 @@ __attribute__((objc_root_class))
 }
 + (void)load;
 + (void)initialize;
-- (instancetype)init;
-+ (instancetype)new;
+- (nonnull instancetype)init;
++ (nonnull instancetype)new;
 + (instancetype)allocWithZone:(struct _NSZone *)zone;
-+ (instancetype)alloc;
++ (nonnull instancetype)alloc;
 - (void)dealloc;
 - (id)copy;
 - (id)mutableCopy;

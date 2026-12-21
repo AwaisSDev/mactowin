@@ -134,6 +134,20 @@ Functions:
   SwiftName: 'DispatchQueue.sync(self:execute:)'
 - Name: dispatch_set_target_queue
   SwiftName: 'DispatchObject.setTarget(self:queue:)'
+- Name: dispatch_semaphore_create
+  SwiftName: 'DispatchSemaphore.init(value:)'
+- Name: dispatch_group_create
+  SwiftName: 'DispatchGroup.init()'
+- Name: dispatch_group_enter
+  SwiftName: 'DispatchGroup.enter(self:)'
+- Name: dispatch_group_leave
+  SwiftName: 'DispatchGroup.leave(self:)'
+- Name: dispatch_suspend
+  SwiftName: 'DispatchObject.suspend(self:)'
+- Name: dispatch_resume
+  SwiftName: 'DispatchObject.resume(self:)'
+- Name: dispatch_activate
+  SwiftName: 'DispatchObject.activate(self:)'
 Typedefs:
 - Name: dispatch_autorelease_frequency_t
   SwiftPrivate: true

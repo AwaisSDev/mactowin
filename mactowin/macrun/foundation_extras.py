@@ -24,12 +24,11 @@ from .foundation import (_dict, bundle_dir, fast_enumerate, from_python, info_pl
 from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
 
-for _n in ("NSURL", "NSCharacterSet", "NSMapTable", "NSHashTable", "NSOperationQueue", "NSOperation",
+for _n in ("NSURL", "NSCharacterSet", "NSMapTable", "NSHashTable",
            "NSAssertionHandler", "NSFileManager", "NSDirectoryEnumerator"):
     if _n not in ("NSURL", "NSFileManager"):
         host_class(_n, "NSObject")
 host_class("NSMutableCharacterSet", "NSCharacterSet")
-host_class("NSBlockOperation", "NSOperation")
 host_class("NSDirectoryEnumerator", "NSEnumerator")
 
 NSNotFound = 0x7FFFFFFFFFFFFFFF
@@ -1835,14 +1834,43 @@ def _is_scalar(t: Optional[str]) -> bool:
     return bool(t) and (t in _INT_KINDS or t in ("d", "f"))
 
 
+# The scalar types of properties mactowin's own classes implement (the program's methods and ivars carry theirs).
+_HOST_TYPES = {name: t for t, names in {
+    "Q": "length count hash numberOfItems styleMask autoresizingMask keyEquivalentModifierMask qualityOfService",
+    "q": "tag state alignment integerValue longLongValue numberOfRows numberOfColumns selectedRow selectedColumn "
+         "selectedSegment segmentCount indexOfSelectedItem numberOfTabViewItems level code second minute hour day "
+         "weekday month year weekOfYear",
+    "i": "intValue processIdentifier",
+    "f": "floatValue opacity shadowOpacity priority",
+    "d": "doubleValue alphaValue constant multiplier timeInterval timeIntervalSince1970 timeIntervalSinceNow "
+         "timeIntervalSinceReferenceDate timeoutInterval interval tolerance minValue maxValue rowHeight lineWidth "
+         "borderWidth cornerRadius pointSize spacing alphaComponent redComponent greenComponent blueComponent "
+         "backingScaleFactor contentsScale",
+    "B": "boolValue enabled hidden editable selectable bordered bezeled opaque flipped highlighted visible continuous "
+         "needsDisplay needsLayout wantsLayer translatesAutoresizingMaskIntoConstraints drawsBackground "
+         "autoresizesSubviews hidesOnDeactivate allowsMixedState allowsEmptySelection allowsMultipleSelection "
+         "automaticallyAdjustsSize releasedWhenClosed acceptsFirstResponder hasShadow hasChanges canUndo canRedo",
+}.items() for name in names.split()}
+
+
+def _value_type(R: Runtime, c, sel: str) -> Optional[str]:
+    """The type code a getter returns (None: an object, or not known)."""
+    types = R.method_types(c, sel)
+    if types:
+        return split_types(types)[0]
+    found = R.lookup(c, sel)
+    if found is None or found[0] == "guest":
+        return None
+    return "B" if re.match("(is|has|can)[A-Z]", sel) else _HOST_TYPES.get(sel)
+
+
 def _kvc_get(R: Runtime, obj: int, key: str) -> int:
     if not obj or not key:
         return 0
     c = R.class_of(obj)
     for sel in (key, "get" + key[:1].upper() + key[1:], "is" + key[:1].upper() + key[1:]):
         if R.responds(obj, sel):
-            types = R.method_types(c, sel)
-            t = split_types(types)[0] if types else None
+            t = _value_type(R, c, sel)
             if _is_scalar(t):
                 if t in ("d", "f"):
                     return box_scalar(R, t, 0, R.send(obj, sel, float_result=True))
@@ -1870,9 +1898,14 @@ def _kvc_set_scalar(R: Runtime, obj: int, key: str, value: int) -> bool:
         types = R.method_types(c, setter)
         parts = split_types(types) if types else []
         t = parts[3] if len(parts) > 3 else None
+        if not types and R.lookup(c, setter)[0] != "guest":
+            t = _HOST_TYPES.get(key)
         if not _is_scalar(t):
             return False
-        if t in ("d", "f"):
+        if t == "f":
+            f = R.send(value, "doubleValue", float_result=True) if value else 0.0
+            R.send(obj, setter, fargs=(struct.unpack("<d", struct.pack("<f4x", f))[0],))
+        elif t == "d":
             R.send(obj, setter, fargs=(R.send(value, "doubleValue", float_result=True) if value else 0.0,))
         else:
             R.send(obj, setter, (R.send(value, "longLongValue") if value else 0) & 0xFFFFFFFFFFFFFFFF)
@@ -2041,6 +2074,9 @@ def _kvo_will(R, obj, sel):
 @method("NSObject", "didChangeValueForKey:", "didChange:valuesAtIndexes:forKey:")
 def _kvo_did(R, obj, sel):
     key = py_str(R, R.x(2) if sel == "didChangeValueForKey:" else R.x(4))
+    if key in ("isFinished", "finished", "isReady", "ready") and ("op", obj) in R.state:
+        from .foundation_operation import changed
+        changed(R, obj)                            # NSOperationQueue watches its operations this way
     lst = _observers(R).get((obj, key))
     pending = _kvo_pending(R)
     entry = pending.get((obj, key))
@@ -2078,19 +2114,21 @@ def _kvc_mutable_collection(R, obj, sel):
 PERFORM = "_mactowin_perform"
 
 
-def _perform_item(R: Runtime, target: int, sel: int, arg: int):
+def _perform_item(R: Runtime, target: int, sel: int, arg: int, delayed: bool = False):
     """A dispatch work item that sends [target sel:arg] (through objc_msgSend, as guest code)."""
     table = R.data_cells.setdefault("perform_table", {})
     key = R.data_cells.get("perform_next", 1)
     R.data_cells["perform_next"] = key + 1
-    table[key] = (target, sel, arg)
+    table[key] = (target, sel, arg, delayed)
     return (R.m.stub_for(PERFORM), key, 0, False)
 
 
 @libc(PERFORM.lstrip("_"))
 def _perform_trampoline(L):
     R = L.m.objc
-    target, sel, arg = R.data_cells["perform_table"].pop(L.arg(0))
+    target, sel, arg, _delayed = R.data_cells["perform_table"].pop(L.arg(0), (0, 0, 0, True))
+    if not target:                                 # cancelled (cancelPreviousPerformRequestsWithTarget:)
+        return
     L.m.set_x(0, target)
     L.m.set_x(1, sel)
     L.m.set_x(2, arg)
@@ -2171,7 +2209,7 @@ def _perform_main(R, obj, sel):
 def _perform_delay(R, obj, sel):
     from .dispatch import _enqueue_later, main_queue
 
-    _enqueue_later(R, max(0.0, R.d(0)), main_queue(R), _perform_item(R, obj, R.x(2), R.x(3)))
+    _enqueue_later(R, max(0.0, R.d(0)), main_queue(R), _perform_item(R, obj, R.x(2), R.x(3), True))
 
 
 @method("NSObject", "performSelector:onThread:withObject:waitUntilDone:")
@@ -2187,197 +2225,14 @@ def _perform_on_thread(R, obj, sel):
 
 @classmethod_("NSObject", "cancelPreviousPerformRequestsWithTarget:", "cancelPreviousPerformRequestsWithTarget:selector:object:")
 def _perform_cancel(R, cls, sel):
-    pass
-
-
-# ======================================================================= NSOperationQueue
-
-class OpQueue:
-    def __init__(self, queue: int):
-        self.queue = queue
-        self.name = ""
-        self.max = -1
-        self.suspended = False
-
-
-def _opq(R: Runtime, obj: int) -> OpQueue:
-    st = R.state.get(obj)
-    if not isinstance(st, OpQueue):
-        from .dispatch import new_queue
-
-        st = R.state[obj] = OpQueue(new_queue(R, "NSOperationQueue", True))
-    return st
-
-
-@classmethod_("NSOperationQueue", "mainQueue")
-def _opq_main(R, cls, sel):
-    if "op_main" not in R.data_cells:
-        from .dispatch import main_queue
-
-        obj = R.alloc(R.by_addr[cls])
-        R.state[obj] = OpQueue(main_queue(R))
-        R.data_cells["op_main"] = obj
-    R.ret(R.data_cells["op_main"])
-
-
-@classmethod_("NSOperationQueue", "currentQueue")
-def _opq_current(R, cls, sel):
-    if R.m.sched.current is R.m.sched.main:
-        return R.ret(R.send(cls, "mainQueue"))
-    R.ret(0)
-
-
-@method("NSOperationQueue", "init")
-def _opq_init(R, obj, sel):
-    _opq(R, obj)
-    R.ret(obj)
-
-
-@method("NSOperationQueue", "setMaxConcurrentOperationCount:")
-def _opq_max(R, obj, sel):
-    from .dispatch import new_queue
-
-    q = _opq(R, obj)
-    q.max = R.x(2)
-    if q.max == 1:
-        q.queue = new_queue(R, q.name or "NSOperationQueue", False)
-
-
-@method("NSOperationQueue", "maxConcurrentOperationCount")
-def _opq_get_max(R, obj, sel):
-    R.ret(_opq(R, obj).max & 0xFFFFFFFFFFFFFFFF)
-
-
-@method("NSOperationQueue", "setName:")
-def _opq_set_name(R, obj, sel):
-    _opq(R, obj).name = py_str(R, R.x(2))
-
-
-@method("NSOperationQueue", "name")
-def _opq_name(R, obj, sel):
-    R.ret(new_string(R, _opq(R, obj).name))
-
-
-@method("NSOperationQueue", "addOperationWithBlock:", "addBarrierBlock:")
-def _opq_add_block(R, obj, sel):
-    from .dispatch import _block_item, enqueue
-
-    enqueue(R, _opq(R, obj).queue, _block_item(R, R.x(2)))
-
-
-@method("NSOperationQueue", "addOperation:")
-def _opq_add(R, obj, sel):
-    from .dispatch import enqueue
-
-    enqueue(R, _opq(R, obj).queue, _perform_item(R, R.x(2), R.sel("start"), 0))
-
-
-@method("NSOperationQueue", "addOperations:waitUntilFinished:")
-def _opq_add_many(R, obj, sel):
-    for op in R.state.get(R.x(2), []):
-        R.send(obj, "addOperation:", op)
-
-
-@method("NSOperationQueue", "operationCount")
-def _opq_count(R, obj, sel):
-    from .dispatch import _queue
-
-    q = _queue(R, _opq(R, obj).queue)
-    R.ret(len(q.items) if q else 0)
-
-
-@method("NSOperationQueue", "operations")
-def _opq_operations(R, obj, sel):
-    R.ret(new_array(R, []))
-
-
-@method("NSOperationQueue", "cancelAllOperations", "setQualityOfService:", "setUnderlyingQueue:")
-def _opq_noop(R, obj, sel):
-    pass
-
-
-@method("NSOperationQueue", "setSuspended:")
-def _opq_suspend(R, obj, sel):
-    _opq(R, obj).suspended = bool(R.x(2) & 0xFF)
-
-
-@method("NSOperationQueue", "isSuspended")
-def _opq_is_suspended(R, obj, sel):
-    R.ret(1 if _opq(R, obj).suspended else 0)
-
-
-@method("NSOperationQueue", "waitUntilAllOperationsAreFinished")
-def _opq_wait(R, obj, sel):
-    from .dispatch import _queue, drain_main
-
-    q = _queue(R, _opq(R, obj).queue)
-    if q is None:
-        return
-    if q.main:
-        drain_main(R)
-    elif q.items or q.workers:
-        R.m.sched.block(time.time() + 0.01)
-
-
-# --- operations
-def _op(R: Runtime, obj: int) -> dict:
-    return R.state.setdefault(("op", obj), {"blocks": [], "done": False, "cancelled": False, "completion": 0})
-
-
-@classmethod_("NSBlockOperation", "blockOperationWithBlock:")
-def _blockop_new(R, cls, sel):
-    obj = R.send(R.send(cls, "alloc"), "init")
-    _op(R, obj)["blocks"].append(R.send(R.x(2), "copy") or R.x(2))
-    R.ret(obj)
-
-
-@method("NSBlockOperation", "addExecutionBlock:")
-def _blockop_add(R, obj, sel):
-    _op(R, obj)["blocks"].append(R.send(R.x(2), "copy") or R.x(2))
-
-
-@method("NSOperation", "init")
-def _op_init(R, obj, sel):
-    _op(R, obj)
-    R.ret(obj)
-
-
-@method("NSOperation", "start")
-def _op_start(R, obj, sel):
-    st = _op(R, obj)
-    if not st["cancelled"]:
-        R.send(obj, "main")
-    st["done"] = True
-    if st["completion"]:
-        call_block(R, st["completion"])
-
-
-@method("NSOperation", "main")
-def _op_main(R, obj, sel):
-    for block in _op(R, obj)["blocks"]:
-        call_block(R, block)
-
-
-@method("NSOperation", "cancel")
-def _op_cancel(R, obj, sel):
-    _op(R, obj)["cancelled"] = True
-
-
-@method("NSOperation", "isCancelled", "isFinished", "isExecuting", "isReady", "isConcurrent", "isAsynchronous")
-def _op_flags(R, obj, sel):
-    st = _op(R, obj)
-    R.ret(1 if (sel == "isCancelled" and st["cancelled"]) or (sel == "isFinished" and st["done"])
-          or sel == "isReady" else 0)
-
-
-@method("NSOperation", "setCompletionBlock:")
-def _op_completion(R, obj, sel):
-    _op(R, obj)["completion"] = R.send(R.x(2), "copy") or R.x(2) if R.x(2) else 0
-
-
-@method("NSOperation", "addDependency:", "setQueuePriority:", "setQualityOfService:", "setName:", "waitUntilFinished")
-def _op_noop(R, obj, sel):
-    pass
+    from .foundation_collections import _equal
+
+    target, wanted, arg = R.x(2), R.x(3), R.x(4)
+    table = R.data_cells.get("perform_table", {})
+    for key, (t, s, a, delayed) in list(table.items()):
+        if delayed and t == target and (not sel.endswith("object:") or
+                                        (s == wanted and (a == arg or bool(a and arg) and _equal(R, a, arg)))):
+            del table[key]
 
 
 # ======================================================================= assertions

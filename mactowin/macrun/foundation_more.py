@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 
-from .foundation import Timer, new_string, py_str
+from .foundation import Timer, error_fields, new_string, py_str
 from .foundation_collections import _new
 from .foundation_time import UNITS, _cal, _comps, _from_components, _local_dt, date_value, new_date
 from .libsystem import libc
@@ -230,8 +230,7 @@ def _timer_tolerance(R, obj, sel):
 # ======================================================================= NSError
 
 def _info_string(R: Runtime, err: int, key: str) -> int:
-    st = R.state.get(err)
-    info = st[2] if isinstance(st, tuple) and len(st) > 2 else 0
+    info = error_fields(R, err)[2]
     d = R.state.get(info) if info else None
     if isinstance(d, dict):
         hit = d.get(("s", key))

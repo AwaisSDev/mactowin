@@ -296,7 +296,7 @@ class Scheduler:
                 m.resume_pc = None
                 self.nothing_runnable = False
                 self.slice_over = None
-                m.uc.emu_start(pc, m.return_trap)
+                m.uc.emu_start(pc, m.return_trap, count=m.nested_count())
                 if m.exit_code is not None:
                     raise GuestExit(m.exit_code)
                 if self.nothing_runnable:

@@ -649,7 +649,7 @@ for _sel in ("decodeIntegerForKey:", "decodeIntForKey:", "decodeInt32ForKey:", "
 for _sel in ("decodeDoubleForKey:", "decodeFloatForKey:"):
     def _decode_double(R, obj, sel):
         v = _value(R, obj, 2)
-        R.ret_d(float(v) if isinstance(v, (int, float)) else 0.0)
+        R.result(sel, float(v) if isinstance(v, (int, float)) else 0.0)
     _data_or_nib(_sel)(_decode_double)
 
 

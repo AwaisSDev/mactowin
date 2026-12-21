@@ -12,6 +12,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 from typing import List, Optional, Tuple
 
 from .foundation import (_defaults, bool_number, _save_defaults, info_plist, new_array, new_number, new_string,
@@ -231,7 +232,7 @@ def _ud_bool(R, obj, sel):
 
 @method("NSUserDefaults", "doubleForKey:", "floatForKey:")
 def _ud_double(R, obj, sel):
-    R.ret_d(_scalar(_lookup(R, obj, py_str(R, R.x(2)))))
+    R.result(sel, _scalar(_lookup(R, obj, py_str(R, R.x(2)))))
 
 
 @method("NSUserDefaults", "setObject:forKey:", "setValue:forKey:")
@@ -1573,12 +1574,14 @@ def _tcr_type(R, obj, sel):
 
 
 # NSString's regular-expression search option (NSRegularExpressionSearch = 1024)
-@method("NSString", "rangeOfString:options:range:")
+@method("NSString", "rangeOfString:", "rangeOfString:options:", "rangeOfString:options:range:",
+        "rangeOfString:options:range:locale:")
 def _str_range_regex(R, obj, sel):
     text = py_str(R, obj)
     needle = py_str(R, R.x(2)) if R.x(2) else ""
-    opts, loc, length = R.x(3), R.x(4), R.x(5)
+    opts = R.x(3) if "options:" in sel else 0
     offsets = utf16_offsets(text)
+    loc, length = (R.x(4), R.x(5)) if "range:" in sel else (0, offsets[-1])
     lo, hi = _py_index(offsets, loc), _py_index(offsets, loc + length)
     if opts & 1024:
         rx = Regex(needle, 1 if opts & 1 else 0)
@@ -1588,29 +1591,47 @@ def _str_range_regex(R, obj, sel):
             return R.m.set_x(1, 0)
         R.ret(offsets[m.start()])
         return R.m.set_x(1, offsets[m.end()] - offsets[m.start()])
-    hay = text[lo:hi]
-    h, n = (hay.casefold(), needle.casefold()) if opts & 1 else (hay, needle)
-    if opts & 8:                                       # anchored
-        i = (len(h) - len(n) if h.endswith(n) else -1) if opts & 4 else (0 if h.startswith(n) else -1)
-    else:
-        i = h.rfind(n) if opts & 4 else h.find(n)
-    if i < 0 or not needle:
+    found = find_text(text[lo:hi], needle, opts)
+    if found is None:
         R.ret(0x7FFFFFFFFFFFFFFF)
         return R.m.set_x(1, 0)
-    R.ret(offsets[lo + i])
-    R.m.set_x(1, offsets[lo + i + len(needle)] - offsets[lo + i])
+    R.ret(offsets[lo + found[0]])
+    R.m.set_x(1, offsets[lo + found[1]] - offsets[lo + found[0]])
 
 
-@method("NSString", "rangeOfString:options:", "rangeOfString:")
-def _str_range_options(R, obj, sel):
-    length = len(utf16_offsets(py_str(R, obj))) - 1
-    opts = R.x(3) if sel == "rangeOfString:options:" else 0
-    R.send(obj, "rangeOfString:options:range:", R.x(2), opts, 0, length)
+def _folded(text: str, opts: int):
+    """text folded for comparison, and for each folded character (and the end) its index in text, or -1
+    in the middle of a character that folds to several ("\u00df" to "ss")."""
+    if not opts & (1 | 128):
+        return text, range(len(text) + 1)
+    out, index = [], []
+    for i, c in enumerate(text):
+        if opts & 128:                             # NSDiacriticInsensitiveSearch
+            c = "".join(d for d in unicodedata.normalize("NFD", c) if not unicodedata.combining(d))
+        if opts & 1:                               # NSCaseInsensitiveSearch
+            c = c.casefold()
+        out.append(c)
+        index += [i] + [-1] * (len(c) - 1) if c else []
+    return "".join(out), index + [len(text)]
 
 
-@method("NSString", "rangeOfString:options:range:locale:")
-def _str_range_locale(R, obj, sel):
-    R.send(obj, "rangeOfString:options:range:", R.x(2), R.x(3), R.x(4), R.x(5))
+def find_text(text: str, needle: str, opts: int):
+    """(start, end) of needle in text under NSStringCompareOptions, or None."""
+    hay, index = _folded(text, opts)
+    n, _ = _folded(needle, opts)
+    if not n:
+        return None
+    backwards = bool(opts & 4)
+    if opts & 8:                                   # NSAnchoredSearch
+        i = len(hay) - len(n) if backwards else 0
+        return (index[i], index[i + len(n)]) if i >= 0 and hay.startswith(n, i) and \
+            index[i] >= 0 and index[i + len(n)] >= 0 else None
+    i = hay.rfind(n) if backwards else hay.find(n)
+    while i >= 0:
+        if index[i] >= 0 and index[i + len(n)] >= 0:
+            return index[i], index[i + len(n)]
+        i = hay.rfind(n, 0, i + len(n) - 1) if backwards else hay.find(n, i + 1)
+    return None
 
 
 @method("NSString", "stringByReplacingOccurrencesOfString:withString:options:range:")

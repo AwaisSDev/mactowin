@@ -335,6 +335,17 @@ class Runtime:
         for i, v in enumerate(vals):
             self.m.set_d(i, float(v))
 
+    def f(self, i: int) -> float:
+        """A C float argument (s registers; self.d reads a double)."""
+        return struct.unpack("<f", struct.pack("<d", self.m.d(i))[:4])[0]
+
+    def ret_f(self, v: float) -> None:
+        self.m.set_s(0, float(v))
+
+    def result(self, sel: str, v: float) -> None:
+        """A floating-point result in the C type the selector's name says: -floatValue, -doubleForKey:..."""
+        self.ret_f(v) if "loat" in sel else self.ret_d(v)
+
     # ------------------------------------------------------------------ selectors
     def sel(self, name: str) -> int:
         """The canonical SEL (a pointer to the selector's name) for name."""
@@ -680,7 +691,23 @@ class Runtime:
         p = self.m.libc.malloc_(size)
         self.m.write(p, bytes(size))
         self.m.put_u64(p, c.addr)
+        if c.guest:
+            for imp in self._cxx_constructors(c):
+                self.m.call(imp, p, self.sel(".cxx_construct"))
         return p
+
+    def _cxx_constructors(self, c: ObjCClass) -> List[int]:
+        """The .cxx_construct methods building an instance's C++ ivars, superclass first."""
+        key = (c.addr, "all .cxx_construct")
+        if key not in self.cache:
+            imps, k = [], c
+            while k is not None:
+                found = k.methods.get(".cxx_construct")
+                if found and found[0] == "guest":
+                    imps.insert(0, found[1])
+                k = k.superclass
+            self.cache[key] = imps
+        return self.cache[key]
 
     def unrecognized(self, obj: int, c: ObjCClass, sel: str) -> None:
         kind = "+" if c.is_meta else "-"
@@ -1068,8 +1095,11 @@ def _block_copy(L):
     b = L.arg(0)
     if not b:
         return L.ret(0)
+    refs = R.data_cells.setdefault("block-refs", {})
     if R.m.u64(b) != R.host("__NSStackBlock").addr:
-        return L.ret(b)   # global and heap blocks live forever
+        if b in refs:
+            refs[b] += 1
+        return L.ret(b)   # global blocks live forever
     flags = struct.unpack("<i", R.m.read(b + 8, 4))[0]
     desc = R.m.u64(b + 24)
     size = R.m.u64(desc + 8)
@@ -1080,22 +1110,90 @@ def _block_copy(L):
         copy_helper = R.m.u64(desc + 16)
         if copy_helper:
             L.m.call(copy_helper, heap, b)
+    refs[heap] = 1
     L.ret(heap)
 
 
 @libc("_Block_release")
-def _block_release(L):
-    pass
+def _block_release_fn(L):
+    block_release(_R(L), L.arg(0))
+
+
+def block_release(R: Runtime, b: int) -> None:
+    """The last release of a copied block runs its dispose helper, which releases what it captured (the
+    Swift runtime checks that: a closure still referenced after a non-escaping call aborts the program).
+    The block's memory is kept, as all objects' is here."""
+    refs = R.data_cells.setdefault("block-refs", {})
+    if b not in refs:
+        return
+    refs[b] -= 1
+    if refs[b]:
+        return
+    del refs[b]
+    if struct.unpack("<i", R.m.read(b + 8, 4))[0] & BLOCK_HAS_COPY_DISPOSE:
+        dispose = R.m.u64(R.m.u64(b + 24) + 24)
+        if dispose:
+            R.m.call(dispose, b)
+
+
+# what _Block_object_assign/_dispose are told about a captured variable
+BLOCK_FIELD_IS_BLOCK = 7
+BLOCK_FIELD_IS_BYREF = 8
+BLOCK_BYREF_CALLER = 128
+BYREF_NEEDS_FREE = 1 << 24                       # in the box's own flags: it lives on the heap
 
 
 @libc("_Block_object_assign")
 def _block_object_assign(L):
-    L.m.put_u64(L.arg(0), L.arg(1))
+    """A block being copied captures a variable: a block is copied too, a __block variable's box moves
+    to the heap (once, shared by every block and the function that declared it); an object is stored
+    (objects are not counted here)."""
+    dest, value, flags = L.arg(0), L.arg(1), L.arg(2) & 0xFFFFFFFF
+    if value and not flags & BLOCK_BYREF_CALLER:
+        if flags & 0xF == BLOCK_FIELD_IS_BLOCK:
+            value = L.m.call(L.m.stub_for("__Block_copy"), value)
+        elif flags & BLOCK_FIELD_IS_BYREF:
+            value = _byref_copy(L, value)
+    L.m.put_u64(dest, value)
+
+
+def _byref_copy(L, src: int) -> int:
+    # struct { void *isa; box *forwarding; int32 flags; uint32 size; [keep, destroy;] ... }
+    m = L.m
+    box = m.u64(src + 8)
+    refs = _R(L).data_cells.setdefault("byref-refs", {})
+    flags, size = struct.unpack("<iI", m.read(box + 16, 8))
+    if flags & BYREF_NEEDS_FREE:
+        refs[box] = refs.get(box, 0) + 1
+        return box
+    heap = L.malloc_(size)
+    m.write(heap, m.read(src, size))
+    m.write(heap + 16, struct.pack("<i", flags | BYREF_NEEDS_FREE))
+    m.put_u64(heap + 8, heap)
+    m.put_u64(src + 8, heap)                     # the declaring function goes on with the heap's copy
+    refs[heap] = 2                               # that function's reference and the block's
+    if flags & BLOCK_HAS_COPY_DISPOSE:
+        m.call(m.u64(src + 24), heap, src)
+    return heap
 
 
 @libc("_Block_object_dispose")
 def _block_object_dispose(L):
-    pass
+    value, flags = L.arg(0), L.arg(1) & 0xFFFFFFFF
+    if not value or flags & BLOCK_BYREF_CALLER:
+        return
+    if flags & 0xF == BLOCK_FIELD_IS_BLOCK:
+        block_release(_R(L), value)
+    elif flags & BLOCK_FIELD_IS_BYREF:
+        box = L.m.u64(value + 8)
+        refs = _R(L).data_cells.setdefault("byref-refs", {})
+        if box not in refs:
+            return
+        refs[box] -= 1
+        if refs[box] == 0:
+            del refs[box]
+            if struct.unpack("<i", L.m.read(box + 16, 4))[0] & BLOCK_HAS_COPY_DISPOSE:
+                L.m.call(L.m.u64(box + 32), box)
 
 
 def call_block(R: Runtime, block: int, *args: int, fargs: Tuple[float, ...] = ()) -> int:

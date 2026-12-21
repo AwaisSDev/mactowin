@@ -2517,8 +2517,8 @@ def _layer_noop(R, obj, sel):
 def _layer_scalar(R, obj, sel):
     v = bag_value(R, obj, sel, None)
     if v is None:
-        return R.ret_d(1.0)
-    R.ret_d(R.state[("props", obj)][sel][1])
+        return R.ret_f(1.0) if sel == "opacity" else R.ret_d(1.0)
+    R.ret_d(R.state[("props", obj)][sel][1])       # (a float's bits, as they were set)
 
 
 @_cls_new("CATransaction", "begin", "commit", "flush", "lock", "unlock", "setDisableActions:",

@@ -11,9 +11,10 @@ runs as ordinary guest code, free to block (semaphores, locks, sleeps) as any th
 from __future__ import annotations
 
 import collections
-
+import heapq
+import struct
 import time
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
 
 from .libsystem import libc
 from .objc import Runtime, data_provider, host_class
@@ -26,10 +27,17 @@ host_class("OS_dispatch_queue_main", "OS_dispatch_queue")
 
 FOREVER = 0xFFFFFFFFFFFFFFFF
 WORKER = "_mactowin_dispatch_worker"
+TIMER = "_mactowin_dispatch_timer"
 CONCURRENT_WORKERS = 4
 
-# a work item: (function, context, group, is_block)
-Item = Tuple[int, int, int, bool]
+class Item(NamedTuple):
+    """A work item: call fn(ctx)."""
+    fn: int
+    ctx: int
+    group: int = 0
+    is_block: bool = False                 # ctx is a copied block, released afterwards
+    barrier: bool = False                  # runs alone, even on a concurrent queue
+    waiter: Optional[dict] = None          # instead of code: a dispatch_sync waiting for its turn
 
 
 class Queue:
@@ -38,9 +46,35 @@ class Queue:
         self.concurrent = concurrent
         self.main = main
         self.items: Deque[Item] = collections.deque()
-        self.workers = 0
+        self.workers = 0                                # threads made for this queue
+        self.starting = 0                               # those that have not taken an item yet
+        self.running = 0                                # items being run
+        self.exclusive = False                          # ... by one that runs alone
+        self.suspended = 0
         self.specific: Dict[int, int] = {}
         self.label_ptr = 0
+
+    def next(self) -> Optional[Item]:
+        """Take the first item if it may run now: a serial queue's items and barriers run alone."""
+        if not self.items or self.suspended or self.exclusive:
+            return None
+        alone = not self.concurrent or self.items[0].barrier
+        if alone and self.running:
+            return None
+        self.running += 1
+        self.exclusive = alone
+        return self.items.popleft()
+
+    def next_waiter(self, R: Runtime) -> bool:
+        """If a dispatch_sync is first in line and may run now, wake it."""
+        if not self.items or self.items[0].waiter is None:
+            return False
+        item = self.next()
+        if item is None:
+            return False
+        item.waiter["ready"] = True
+        R.m.sched.wake_all()
+        return True
 
 
 class Group:
@@ -106,10 +140,33 @@ def _concurrent_attr_symbol(R):
     return st["concurrent_attr"]
 
 
+def _finished(R: Runtime, item: Item) -> None:
+    """An item has run: its group is told, and its block let go."""
+    if item.group:
+        _group_leave(R, item.group)
+    if item.is_block:
+        from .objc import block_release
+        block_release(R, item.ctx)
+
+
+def _pump(R: Runtime, qobj: int, q: Queue) -> None:
+    """Something changed: let dispatch_sync calls whose turn it is go on, and give the rest threads."""
+    while q.next_waiter(R):
+        pass
+    if q.items and q.items[0].waiter is None:
+        _ensure_worker(R, qobj, q)
+
+
+def _leave_queue(R: Runtime, qobj: int, q: Queue) -> None:
+    q.running -= 1
+    q.exclusive = False
+    _pump(R, qobj, q)
+
+
 def _block_item(R: Runtime, block: int, group: int = 0) -> Item:
     """A block to run later: copied (Block_copy), called through its invoke pointer."""
     copied = R.send(block, "copy") or block
-    return (R.m.u64(copied + 16), copied, group, True)
+    return Item(R.m.u64(copied + 16), copied, group, True)
 
 
 # ======================================================================= running work
@@ -119,11 +176,11 @@ def enqueue(R: Runtime, qobj: int, item: Item) -> None:
     if q is None:
         q = _queue(R, main_queue(R))
         qobj = main_queue(R)
-    q.items.append(item)
+    q.items.append(Item(*item))
     if q.main:
         _schedule_main(R)
     else:
-        _ensure_worker(R, qobj, q)
+        _pump(R, qobj, q)
 
 
 def _schedule_main(R: Runtime) -> None:
@@ -143,37 +200,44 @@ def drain_main(R: Runtime) -> int:
     q = _queue(R, main_queue(R))
     done = 0
     while q.items:
-        fn, ctx, group, _is_block = q.items.popleft()
-        R.m.call(fn, ctx)
+        item = q.items.popleft()
+        R.m.call(item.fn, item.ctx)
         done += 1
-        if group:
-            _group_leave(R, group)
+        _finished(R, item)
     return done
 
 
 def on_backend_ready(R: Runtime) -> None:
-    """The GUI backend exists now: run main-queue work queued before it."""
+    """The GUI backend exists now: run main-queue work queued before it, and let it keep the timers."""
+    timers = _state(R).get("timers", [])
+    if timers:
+        from .appkit import app_state
+
+        waiting, timers[:] = sorted(timers), []
+        for when, _n, fn in waiting:
+            app_state(R).backend.after(max(0.0, when - time.time()), fn)
+        R.m.sched.wake_all()                         # (the timer thread sees it has nothing left to do)
     if _queue(R, main_queue(R)).items:
         _schedule_main(R)
 
 
 def _ensure_worker(R: Runtime, qobj: int, q: Queue) -> None:
     limit = CONCURRENT_WORKERS if q.concurrent else 1
-    if q.workers >= limit or q.workers >= len(q.items):
-        return
+    if q.starting >= min(limit, len(q.items)) or q.workers >= CONCURRENT_WORKERS or q.suspended or q.exclusive:
+        return                                       # (after an exclusive item, _leave_queue asks again)
     q.workers += 1
+    q.starting += 1
+    _start_thread(R, WORKER, qobj)
+
+
+def _start_thread(R: Runtime, stub: str, arg: int) -> None:
     m = R.m
     S = m.sched
     if S.base_ctx is None:
         S.base_ctx = m.uc.context_save()
-    S.create(m.stub_for(WORKER), qobj, 0x40_0000)
+    S.create(m.stub_for(stub), arg, 0x40_0000)
     if m.call_depth == 0 and m.current_stub is not None:
-        # restart the CPU loop so time slicing includes the new thread (as pthread_create does)
-        from unicorn.arm64_const import UC_ARM64_REG_LR
-
-        if m.resume_pc is None:
-            m.resume_pc = m.uc.reg_read(UC_ARM64_REG_LR)
-            m.uc.emu_stop()
+        m.restart_after_stub()                       # so time slicing includes the new thread
 
 
 @libc(WORKER.lstrip("_"))
@@ -187,18 +251,25 @@ def _worker(L):
     me = m.stub_for(WORKER)
     st = getattr(t, "dispatch", None)
     if st is None:                                   # first entry: x0 is the queue
-        st = t.dispatch = {"queue": L.arg(0), "lr": m.uc.reg_read(UC_ARM64_REG_LR), "group": 0}
+        st = t.dispatch = {"queue": L.arg(0), "lr": m.uc.reg_read(UC_ARM64_REG_LR), "item": None}
         _state(R)["thread_queue"][t.handle] = L.arg(0)
-    elif st["group"]:                                # back from an item of a group
-        _group_leave(R, st["group"])
-        st["group"] = 0
+        _queue(R, st["queue"]).starting -= 1
     q = _queue(R, st["queue"])
-    if q.items:
-        fn, ctx, group, _is_block = q.items.popleft()
-        st["group"] = group
-        m.set_x(0, ctx)
+    if st["item"] is not None:                       # back from an item
+        item, st["item"] = st["item"], None
+        q.running -= 1
+        q.exclusive = False
+        _finished(R, item)
+    while q.next_waiter(R):
+        pass
+    item = q.next() if q.items and q.items[0].waiter is None else None
+    if item is not None:
+        st["item"] = item
+        if q.items:
+            _ensure_worker(R, st["queue"], q)        # others may run beside this one
+        m.set_x(0, item.ctx)
         m.uc.reg_write(UC_ARM64_REG_LR, me)          # the item returns into this stub
-        m.redirect_pc = fn
+        m.redirect_pc = item.fn
         return
     q.workers -= 1
     _state(R)["thread_queue"].pop(t.handle, None)
@@ -223,14 +294,16 @@ def _get_main_queue(L):
     L.ret(main_queue(_R(L)))
 
 
-@libc("dispatch_get_global_queue")
-def _get_global_queue(L):
-    R = _R(L)
+def _get_global(R: Runtime, key: int = 0) -> int:
     globals_ = _state(R)["globals"]
-    key = L.sarg(0)
     if key not in globals_:
         globals_[key] = new_queue(R, f"com.apple.root.qos.{key}", True)
-    L.ret(globals_[key])
+    return globals_[key]
+
+
+@libc("dispatch_get_global_queue")
+def _get_global_queue(L):
+    L.ret(_get_global(_R(L), L.sarg(0)))
 
 
 @libc("dispatch_queue_create", "dispatch_queue_create_with_target$V2", "dispatch_queue_create_with_target")
@@ -299,28 +372,49 @@ def _get_specific(L):
 @libc("dispatch_async", "dispatch_barrier_async")
 def _async(L):
     R = _R(L)
-    enqueue(R, L.arg(0), _block_item(R, L.arg(1)))
+    enqueue(R, L.arg(0), _block_item(R, L.arg(1))._replace(barrier="barrier" in L.stub_kind))
 
 
 @libc("dispatch_async_f", "dispatch_barrier_async_f")
 def _async_f(L):
-    enqueue(_R(L), L.arg(0), (L.arg(2), L.arg(1), 0, False))
+    enqueue(_R(L), L.arg(0), Item(L.arg(2), L.arg(1), barrier="barrier" in L.stub_kind))
 
 
 SYNC_RETURN = "_mactowin_dispatch_sync_return"
 
 
+def _on_queue(R: Runtime, qobj: int) -> bool:
+    """Is the current thread running an item of this queue already?"""
+    t = R.m.sched.current
+    st = getattr(t, "dispatch", None)
+    return bool(st and st["queue"] == qobj) or any(q == qobj for _lr, q, _h in getattr(t, "dispatch_sync", ()))
+
+
 def _run_inline(L, qobj: int, fn: int, ctx: int) -> None:
-    """dispatch_sync: run fn(ctx) now, on this thread, as code of queue qobj (dispatch_get_specific
-    sees its data), returning to the caller through SYNC_RETURN, which restores the queue."""
+    """dispatch_sync: when the queue gets to it, run fn(ctx) on this thread as code of queue qobj
+    (dispatch_get_specific sees its data), returning to the caller through SYNC_RETURN, which restores
+    the queue."""
     from unicorn.arm64_const import UC_ARM64_REG_LR
 
+    R = _R(L)
     m = L.m
     t = m.sched.current
+    q = _queue(R, qobj)
+    held = False
+    if q is not None and not q.main and not _on_queue(R, qobj):
+        w = t.wait if isinstance(t.wait, dict) and t.wait.get("kind") == "dispatch_sync" else None
+        if w is None:
+            t.wait = w = {"kind": "dispatch_sync", "ready": False}
+            q.items.append(Item(0, 0, barrier="barrier" in L.stub_kind, waiter=w))
+            _pump(R, qobj, q)
+        if not w["ready"]:
+            return m.sched.block()                   # (retries this call when woken)
+        t.wait = None
+        held = True
     stack = getattr(t, "dispatch_sync", None)
     if stack is None:
         stack = t.dispatch_sync = []
-    stack.append((m.uc.reg_read(UC_ARM64_REG_LR), qobj))
+    stack.append((m.uc.reg_read(UC_ARM64_REG_LR), qobj, held))
     m.uc.reg_write(UC_ARM64_REG_LR, m.stub_for(SYNC_RETURN))
     m.set_x(0, ctx)
     m.redirect_pc = fn
@@ -330,9 +424,13 @@ def _run_inline(L, qobj: int, fn: int, ctx: int) -> None:
 def _sync_return(L):
     from unicorn.arm64_const import UC_ARM64_REG_LR
 
-    t = L.m.sched.current
-    lr, _q = t.dispatch_sync.pop()
-    L.m.uc.reg_write(UC_ARM64_REG_LR, lr)       # x0 (the function's result) is left as it is
+    R = _R(L)
+    result = L.m.x(0)
+    lr, qobj, held = L.m.sched.current.dispatch_sync.pop()
+    if held:
+        _leave_queue(R, qobj, _queue(R, qobj))
+    L.m.uc.reg_write(UC_ARM64_REG_LR, lr)
+    L.ret(result)                                    # the function's result is left as it is
 
 
 @libc("dispatch_sync", "dispatch_barrier_sync", "dispatch_async_and_wait")
@@ -367,12 +465,41 @@ def _delay(when: int) -> float:
     return max(0.0, when / 1e9 - time.time())
 
 
-def _enqueue_later(R: Runtime, seconds: float, qobj: int, item: Item) -> None:
+def later(R: Runtime, seconds: float, fn) -> None:
+    """Call a Python function after a delay: by the GUI's event loop, or without one by a thread that
+    sleeps until then."""
     from .appkit import app_state
 
     backend = app_state(R).backend
-    if seconds > 0 and backend is not None:
-        backend.after(seconds, lambda: enqueue(R, qobj, item))
+    if backend is not None:
+        backend.after(seconds, fn)
+        return
+    st = _state(R)
+    st["timer_count"] = st.get("timer_count", 0) + 1
+    timers = st.setdefault("timers", [])
+    heapq.heappush(timers, (time.time() + seconds, st["timer_count"], fn))
+    if not st.get("timer_thread"):
+        st["timer_thread"] = True
+        _start_thread(R, TIMER, 0)
+    else:
+        R.m.sched.wake_all()                         # (it may be earlier than what the thread waits for)
+
+
+@libc(TIMER.lstrip("_"))
+def _timer_thread(L):
+    R = _R(L)
+    st = _state(R)
+    timers = st["timers"]
+    while timers and timers[0][0] <= time.time():
+        heapq.heappop(timers)[2]()
+    if timers:
+        return L.m.sched.block(timers[0][0])         # (retries this call)
+    st["timer_thread"] = False                       # nothing left: the thread ends
+
+
+def _enqueue_later(R: Runtime, seconds: float, qobj: int, item: Item) -> None:
+    if seconds > 0:
+        later(R, seconds, lambda: enqueue(R, qobj, item))
     else:
         enqueue(R, qobj, item)
 
@@ -390,7 +517,7 @@ def _after_f(L):
     R = _R(L)
     seconds = _delay(L.arg(0))
     if seconds >= 0:
-        _enqueue_later(R, seconds, L.arg(1), (L.arg(3), L.arg(2), 0, False))
+        _enqueue_later(R, seconds, L.arg(1), Item(L.arg(3), L.arg(2)))
 
 
 @libc("dispatch_main")
@@ -466,7 +593,7 @@ def _group_async_f(L):
     g = _group(R, L.arg(0))
     if g is not None:
         g.count += 1
-    enqueue(R, L.arg(1), (L.arg(3), L.arg(2), L.arg(0) if g else 0, False))
+    enqueue(R, L.arg(1), Item(L.arg(3), L.arg(2), L.arg(0) if g else 0))
 
 
 @libc("dispatch_group_notify")
@@ -484,7 +611,7 @@ def _group_notify(L):
 def _group_notify_f(L):
     R = _R(L)
     g = _group(R, L.arg(0))
-    item = (L.arg(3), L.arg(2), 0, False)
+    item = Item(L.arg(3), L.arg(2))
     if g is None or g.count == 0:
         enqueue(R, L.arg(1), item)
     else:
@@ -547,7 +674,7 @@ def _source_set_timer(L):
     R = _R(L)
     s = _source(R, L.arg(0))
     if s is not None:
-        s.start = _delay(L.arg(1)) if L.arg(1) not in (0, FOREVER) else 0.0
+        s.start = _delay(L.arg(1)) if L.arg(1) else 0.0      # (-1: never)
         s.interval = L.arg(2) / 1e9 if L.arg(2) != FOREVER else 0.0
         s.generation += 1
         if s.active:
@@ -571,7 +698,7 @@ def _source_set_handler_f(L):
     R = _R(L)
     s = _source(R, L.arg(0))
     if s is not None and L.arg(1):
-        item = (L.arg(1), 0, 0, False)
+        item = Item(L.arg(1), 0)
         if L.stub_kind.endswith("cancel_handler_f"):
             s.cancel_handler = item
         else:
@@ -579,23 +706,19 @@ def _source_set_handler_f(L):
 
 
 def _arm(R: Runtime, obj: int, s: Source) -> None:
-    from .appkit import app_state
-
-    if s.kind != "timer" or s.handler is None or s.cancelled:
-        return
-    backend = app_state(R).backend
-    if backend is None:
+    if s.kind != "timer" or s.handler is None or s.cancelled or s.start < 0:
         return
     gen = s.generation
 
     def fire():
         if s.cancelled or s.generation != gen or not s.active:
             return
-        fn, _ctx, _g, is_block = s.handler
-        enqueue(R, s.queue, (fn, s.handler[1] if is_block else _source_context(R, obj), 0, is_block))
+        # the source keeps its handler (a block here is not released after it runs)
+        ctx = s.handler.ctx if s.handler.is_block else _source_context(R, obj)
+        enqueue(R, s.queue, Item(s.handler.fn, ctx))
         if s.interval > 0:
-            backend.after(s.interval, fire)
-    backend.after(s.start, fire)
+            later(R, s.interval, fire)
+    later(R, s.start, fire)
 
 
 def _source_context(R: Runtime, obj: int) -> int:
@@ -609,6 +732,10 @@ def _resume(L):
     if s is not None and not s.active:
         s.active = True
         _arm(R, L.arg(0), s)
+    q = _queue(R, L.arg(0))
+    if q is not None and q.suspended:
+        q.suspended -= 1
+        _pump(R, L.arg(0), q)
 
 
 @libc("dispatch_suspend")
@@ -617,6 +744,9 @@ def _suspend(L):
     if s is not None:
         s.active = False
         s.generation += 1
+    q = _queue(_R(L), L.arg(0))
+    if q is not None and not q.main:
+        q.suspended += 1
 
 
 @libc("dispatch_source_cancel")
@@ -754,37 +884,119 @@ def _assert_queue(L):
     pass                                  # mactowin's queues are not checked
 
 
-# a dispatch block object (dispatch_block_create): the block itself, with its cancel and done state
+# A dispatch block object (dispatch_block_create, Swift's DispatchWorkItem): a block of mactowin's own around
+# the program's, so that however it is run it can be cancelled, waited for and followed by others.
+BLOCK_RUN, BLOCK_RETURN, BLOCK_DISPOSE = ("_mactowin_dispatch_block_run", "_mactowin_dispatch_block_return",
+                                          "_mactowin_dispatch_block_dispose")
+
+
 @libc("dispatch_block_create", "dispatch_block_create_with_qos_class")
 def _block_create(L):
     R = _R(L)
-    block = L.arg(1) if L.stub_kind == "dispatch_block_create" else L.arg(3)
-    b = _copy_block(R, block)
-    R.state[("dispatch-block", b)] = {"cancelled": False, "notify": []}
+    m = L.m
+    from .objc import BLOCK_HAS_COPY_DISPOSE
+    inner = _copy_block(R, L.arg(1) if L.stub_kind == "dispatch_block_create" else L.arg(3))
+    st = _state(R)
+    if "block_descriptor" not in st:
+        st["block_descriptor"] = d = m.alloc_data(32)
+        m.write(d, struct.pack("<QQQQ", 0, 40, 0, m.stub_for(BLOCK_DISPOSE)))
+    b = L.malloc_(40)
+    m.write(b, struct.pack("<QiiQQQ", R.host("__NSMallocBlock").addr, BLOCK_HAS_COPY_DISPOSE, 0,
+                           m.stub_for(BLOCK_RUN), st["block_descriptor"], inner))
+    R.data_cells.setdefault("block-refs", {})[b] = 1
+    R.state[("dispatch-block", b)] = {"cancelled": False, "done": False, "notify": []}
     L.ret(b)
+
+
+def _block_state(L, b: int) -> dict:
+    st = _R(L).state.get(("dispatch-block", b))
+    if st is None:
+        from ..util import MacToWinError
+        raise MacToWinError(f"{L.stub_kind}: the block was not made by dispatch_block_create")
+    return st
+
+
+@libc(BLOCK_RUN.lstrip("_"))
+def _block_run(L):
+    from unicorn.arm64_const import UC_ARM64_REG_LR
+
+    m = L.m
+    b = L.arg(0)
+    if _block_state(L, b)["cancelled"]:
+        return _block_done(L, b)
+    t = m.sched.current
+    if not hasattr(t, "dispatch_blocks"):
+        t.dispatch_blocks = []
+    t.dispatch_blocks.append((m.uc.reg_read(UC_ARM64_REG_LR), b))
+    m.uc.reg_write(UC_ARM64_REG_LR, m.stub_for(BLOCK_RETURN))
+    inner = m.u64(b + 32)
+    m.set_x(0, inner)
+    m.redirect_pc = m.u64(inner + 16)
+
+
+@libc(BLOCK_RETURN.lstrip("_"))
+def _block_return(L):
+    from unicorn.arm64_const import UC_ARM64_REG_LR
+
+    lr, b = L.m.sched.current.dispatch_blocks.pop()
+    L.m.uc.reg_write(UC_ARM64_REG_LR, lr)
+    _block_done(L, b)
+
+
+def _block_done(L, b: int) -> None:
+    R = _R(L)
+    st = _block_state(L, b)
+    st["done"] = True
+    waiting, st["notify"] = st["notify"], []
+    for qobj, item in waiting:
+        enqueue(R, qobj, item)
+    R.m.sched.wake_all()
+
+
+@libc(BLOCK_DISPOSE.lstrip("_"))
+def _block_dispose(L):
+    from .objc import block_release
+
+    R = _R(L)
+    R.state.pop(("dispatch-block", L.arg(0)), None)
+    block_release(R, L.m.u64(L.arg(0) + 32))
 
 
 @libc("dispatch_block_cancel")
 def _block_cancel(L):
-    st = _R(L).state.setdefault(("dispatch-block", L.arg(0)), {"cancelled": False, "notify": []})
-    st["cancelled"] = True
+    _block_state(L, L.arg(0))["cancelled"] = True
 
 
 @libc("dispatch_block_testcancel")
 def _block_testcancel(L):
-    st = _R(L).state.get(("dispatch-block", L.arg(0)))
-    L.ret(1 if st and st["cancelled"] else 0)
+    L.ret(1 if _block_state(L, L.arg(0))["cancelled"] else 0)
 
 
 @libc("dispatch_block_wait")
 def _block_wait(L):
-    L.ret(0)                              # blocks run to completion before anyone can wait here
+    if _block_state(L, L.arg(0))["done"]:
+        return L.ret(0)
+    timeout = L.arg(1)
+    deadline = None if timeout == FOREVER else timeout / 1e9
+    if deadline is not None and time.time() >= deadline:
+        return L.ret(49)                               # KERN_OPERATION_TIMED_OUT
+    R = _R(L)
+    if L.m.sched.current is L.m.sched.main and _queue(R, main_queue(R)).items:
+        drain_main(R)                                  # (work the block may wait for)
+        if _block_state(L, L.arg(0))["done"]:
+            return L.ret(0)
+    L.m.sched.block(deadline)
 
 
 @libc("dispatch_block_notify")
 def _block_notify(L):
     R = _R(L)
-    enqueue(R, L.arg(1), _block_item(R, L.arg(2)))
+    st = _block_state(L, L.arg(0))
+    item = _block_item(R, L.arg(2))
+    if st["done"]:
+        enqueue(R, L.arg(1), item)
+    else:
+        st["notify"].append((L.arg(1), item))
 
 
 @libc("dispatch_block_perform")
