@@ -1,4 +1,4 @@
-"""More of AppKit: controls' cells, NSShadow, titlebar accessories, NSAppleEventManager, NSTableView spacing,
+"""More of AppKit: controls' cells, NSShadow, titlebar accessories, NSAppleEventManager,
 NSSegmentedControl images, Quick Look's panel and NSBackgroundActivityScheduler.
 
 A control's cell (-[NSControl cell]) is the cell its nib archived, or one made on first request; the cell
@@ -72,12 +72,14 @@ def _control_cell_class(R, cls, sel):
 
 
 def _control(R: Runtime, cell: int) -> int:
-    return R.state.get(("cell-control", cell), 0)
+    """The control that has this cell as its own (a table only draws with its columns' cells)."""
+    control = R.state.get(("cell-control", cell), 0)
+    return control if control and R.state.get(("cell", control)) == cell else 0
 
 
 @_new("NSCell", "controlView")
 def _cell_control_view(R, obj, sel):
-    R.ret(_control(R, obj))
+    R.ret(R.state.get(("cell-control", obj), 0))
 
 
 @_new("NSCell", "setControlView:")
@@ -245,19 +247,6 @@ def _window_accessories(R, obj, sel):
 @_new("NSTitlebarAccessoryViewController", "layoutAttribute", "fullScreenMinHeight", "isHidden")
 def _accessory_attr(R, obj, sel):
     R.ret(bag_value(R, obj, sel[2].lower() + sel[3:] if sel.startswith("is") else sel))
-
-
-# ======================================================================= NSTableView spacing
-
-@_new("NSTableView", "intercellSpacing")
-def _table_spacing(R, obj, sel):
-    v = R.state.get(("intercell", obj), (3.0, 2.0))
-    R.ret_d(*v)
-
-
-@_new("NSTableView", "setIntercellSpacing:")
-def _table_set_spacing(R, obj, sel):
-    R.state[("intercell", obj)] = (R.d(0), R.d(1))
 
 
 # ======================================================================= NSSegmentedControl
@@ -658,154 +647,6 @@ def _toolbar_item_init(R, obj, sel):
 @_new("NSToolbarItem", "itemIdentifier")
 def _toolbar_item_ident(R, obj, sel):
     R.ret(new_string(R, R.state.get(("item-ident", obj), "")))
-
-
-# ======================================================================= NSTableView geometry
-
-NOT_FOUND = 0xFFFFFFFFFFFFFFFF
-
-
-def _row_height(R: Runtime, table: int) -> float:
-    v = R.state.get(("props", table), {}).get("rowHeight")
-    return v[1] if v and v[1] > 0 else 17.0
-
-
-def _spacing(R: Runtime, table: int):
-    return R.state.get(("intercell", table), (3.0, 2.0))
-
-
-def _row_heights(R: Runtime, table: int, rows: int):
-    """Each row's height: the delegate's tableView:heightOfRow:, else the table's rowHeight (+ spacing)."""
-    d = R.send(table, "delegate") if R.responds(table, "delegate") else bag_value(R, table, "delegate")
-    base = _row_height(R, table) + _spacing(R, table)[1]
-    if d and R.responds(d, "tableView:heightOfRow:") and rows <= 2000:
-        return [R.send(d, "tableView:heightOfRow:", table, i, float_result=True) + _spacing(R, table)[1]
-                for i in range(rows)]
-    return [base] * rows
-
-
-def _rows(R: Runtime, table: int) -> int:
-    n = R.send(table, "numberOfRows")
-    return n if n < 1 << 31 else 0
-
-
-def _row_rect(R: Runtime, table: int, row: int):
-    heights = _row_heights(R, table, _rows(R, table))
-    if not 0 <= row < len(heights):
-        return (0.0, 0.0, 0.0, 0.0)
-    width = view_width(R, table)
-    return (0.0, sum(heights[:row]), width, heights[row])
-
-
-def view_width(R: Runtime, obj: int) -> float:
-    from .appkit import view
-    return view(R, obj).frame[2]
-
-
-def _columns(R: Runtime, table: int):
-    out, x = [], 0.0
-    for c in R.state.get(("table-columns", table), []):
-        w = R.state.get(("props", c), {}).get("width")
-        cw = (w[1] if w else 100.0) + _spacing(R, table)[0]
-        out.append((x, cw))
-        x += cw
-    return out
-
-
-@_new("NSTableView", "rowHeight")
-def _table_row_height(R, obj, sel):
-    R.ret_d(_row_height(R, obj))
-
-
-@_new("NSTableView", "rowsInRect:")
-def _table_rows_in_rect(R, obj, sel):
-    top, height = R.d(1), R.d(3)
-    heights = _row_heights(R, obj, _rows(R, obj))
-    first, y, count = None, 0.0, 0
-    for i, h in enumerate(heights):
-        if y + h > top and y < top + height:
-            if first is None:
-                first = i
-            count += 1
-        y += h
-    R.ret(first or 0)
-    R.m.set_x(1, count)
-
-
-@_new("NSTableView", "rectOfRow:")
-def _table_rect_of_row(R, obj, sel):
-    R.ret_d(*_row_rect(R, obj, R.x(2)))
-
-
-@_new("NSTableView", "rectOfColumn:")
-def _table_rect_of_column(R, obj, sel):
-    cols = _columns(R, obj)
-    i = R.x(2)
-    if not 0 <= i < len(cols):
-        return R.ret_d(0.0, 0.0, 0.0, 0.0)
-    total = sum(_row_heights(R, obj, _rows(R, obj)))
-    R.ret_d(cols[i][0], 0.0, cols[i][1], total)
-
-
-@_new("NSTableView", "frameOfCellAtColumn:row:")
-def _table_cell_frame(R, obj, sel):
-    cols = _columns(R, obj)
-    _x, ry, _w, rh = _row_rect(R, obj, R.x(3))
-    c = R.x(2)
-    if not 0 <= c < len(cols) or not rh:
-        return R.ret_d(0.0, 0.0, 0.0, 0.0)
-    sx, sy = _spacing(R, obj)
-    R.ret_d(cols[c][0] + sx / 2, ry + sy / 2, cols[c][1] - sx, rh - sy)
-
-
-@_new("NSTableView", "rowAtPoint:")
-def _table_row_at(R, obj, sel):
-    y, acc = R.d(1), 0.0
-    for i, h in enumerate(_row_heights(R, obj, _rows(R, obj))):
-        if acc <= y < acc + h:
-            return R.ret(i)
-        acc += h
-    R.ret(NOT_FOUND)
-
-
-@_new("NSTableView", "columnAtPoint:")
-def _table_column_at(R, obj, sel):
-    x = R.d(0)
-    for i, (cx, cw) in enumerate(_columns(R, obj)):
-        if cx <= x < cx + cw:
-            return R.ret(i)
-    R.ret(NOT_FOUND)
-
-
-@_new("NSTableView", "columnIndexesInRect:")
-def _table_columns_in_rect(R, obj, sel):
-    from .foundation_collections import new_index_set
-    x, w = R.d(0), R.d(2)
-    R.ret(new_index_set(R, [i for i, (cx, cw) in enumerate(_columns(R, obj)) if cx + cw > x and cx < x + w]))
-
-
-@_new("NSTableView", "columnWithIdentifier:")
-def _table_column_index(R, obj, sel):
-    want = py_str(R, R.x(2)) if R.x(2) else ""
-    for i, c in enumerate(R.state.get(("table-columns", obj), [])):
-        ident = R.state.get(("props", c), {}).get("identifier")
-        if ident and ident[0] and py_str(R, ident[0]) == want:
-            return R.ret(i)
-    R.ret(NOT_FOUND)
-
-
-@_new("NSTableView", "numberOfSelectedRows", "numberOfSelectedColumns")
-def _table_selected_count(R, obj, sel):
-    from .foundation_collections import _indexes
-    key = "selectedRowIndexes" if "Rows" in sel else "selectedColumnIndexes"
-    R.ret(len(_indexes(R, R.send(obj, key))))
-
-
-@_new("NSTableView", "isRowSelected:", "isColumnSelected:")
-def _table_is_selected(R, obj, sel):
-    from .foundation_collections import _indexes
-    key = "selectedRowIndexes" if "Row" in sel else "selectedColumnIndexes"
-    R.ret(1 if R.x(2) in _indexes(R, R.send(obj, key)) else 0)
 
 
 # ======================================================================= animator proxies, sizing

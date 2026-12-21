@@ -266,14 +266,24 @@ def _image(R, image: int):
 
 def draw_view(b, R, v, p) -> None:
     """Draw one view (not its subviews) with the painter's origin at the view's top left corner."""
-    from .. import appkit, appkit_extras
+    from .. import appkit
 
-    w, h = v.frame[2], v.frame[3]
-    rect = (0.0, 0.0, w, h)
     if v.custom_draw or v.kind in appkit.HOST_DRAW:
         appkit.paint_view(R, v, p)
         return
-    color = v.text_color or TEXT
+    from ..appkit_cells import paint_custom_cell
+
+    if not paint_custom_cell(R, v, p):
+        draw_control(b, R, v, p)
+
+
+def draw_control(b, R, v, p) -> None:
+    """A control as its state says, whatever its cell class."""
+    from .. import appkit_extras
+
+    w, h = v.frame[2], v.frame[3]
+    rect = (0.0, 0.0, w, h)
+    color = WHITE if v.on_dark and v.kind in ("label", "checkbox", "radio") else v.text_color or TEXT
     if v.kind == "button":
         def bag(key, default):
             return appkit_extras.bag_value(R, v.obj, key, default)
@@ -297,7 +307,7 @@ def draw_view(b, R, v, p) -> None:
             p.fill_rect(rect, v.background)
         many = "\n" in v.text or h > 2.2 * line_height(v.font)
         text_in(b, p, rect, v.text, v.font, color, v.alignment if v.alignment in (1, 2) else 0,
-                middle=not many, wraps=many)
+                middle=not many, wraps=many, ellipsis=not many)
     elif v.kind == "popup":
         popup(b, p, rect, v.text, v.font, v.enabled, color)
     elif v.kind == "segmented":

@@ -134,6 +134,10 @@ def end(R: Runtime, s: FieldEditor, movement: int = 0) -> None:
     if s.changed and movement != RETURN and bag_value(R, v.obj, "sendsActionOnEndEditing") and v.action:
         appkit.perform_action(R, v.action, v.target, v.obj)
     appkit._changed(R, v)
+    if ("cell-edit", v.obj) in R.state:
+        from .appkit_table import finish_edit
+
+        finish_edit(R, v.obj, s.changed)
 
 
 def end_editing(R: Runtime, win: int) -> bool:

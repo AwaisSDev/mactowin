@@ -105,6 +105,106 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 - (NSMenuItem *)addItemWithTitle:(NSString *)t action:(SEL)a keyEquivalent:(NSString *)k;
 @end
 
+
+@interface NSNotificationCenter : NSObject
++ (NSNotificationCenter *)defaultCenter;
+- (void)addObserver:(id)o selector:(SEL)s name:(NSString *)n object:(id)obj;
+@end
+@interface NSIndexSet : NSObject
++ (instancetype)indexSetWithIndex:(NSUInteger)i;
++ (instancetype)indexSetWithIndexesInRange:(NSRange)r;
+- (NSUInteger)count;
+- (NSUInteger)firstIndex;
+- (NSUInteger)lastIndex;
+@end
+@interface NSMutableArray (More)
++ (instancetype)arrayWithArray:(NSArray *)a;
+- (void)sortUsingDescriptors:(NSArray *)d;
+- (void)setObject:(id)o atIndexedSubscript:(NSUInteger)i;
+@end
+@interface NSSortDescriptor : NSObject
++ (instancetype)sortDescriptorWithKey:(NSString *)k ascending:(BOOL)a;
+@property (readonly) NSString *key;
+@property (readonly) BOOL ascending;
+@end
+@interface NSView (Scrolling)
+- (BOOL)scrollRectToVisible:(NSRect)r;
+- (void)scrollPoint:(NSPoint)p;
+@property (copy) NSString *identifier;
+@end
+@interface NSScroller : NSControl
+@property double knobProportion;
+@end
+@interface NSClipView : NSView
+@property (strong) NSView *documentView;
+@property BOOL postsBoundsChangedNotifications;
+@end
+@interface NSScrollView : NSView
+@property (strong) NSView *documentView;
+@property (strong) NSClipView *contentView;
+@property BOOL hasVerticalScroller, hasHorizontalScroller, autohidesScrollers;
+@property NSUInteger borderType;
+@property (strong) NSScroller *verticalScroller, *horizontalScroller;
+- (NSRect)documentVisibleRect;
+- (NSSize)contentSize;
+@end
+@interface NSCell : NSObject
+@property (copy) NSString *stringValue;
+@property (strong) id objectValue;
+@property (getter=isHighlighted) BOOL highlighted;
+- (void)drawInteriorWithFrame:(NSRect)f inView:(NSView *)v;
+@end
+@interface NSTextFieldCell : NSCell @end
+@interface NSButtonCell : NSCell
+- (void)setButtonType:(NSUInteger)t;
+@property (copy) NSString *title;
+@end
+@interface NSTableColumn : NSObject
+- (instancetype)initWithIdentifier:(NSString *)i;
+@property (copy) NSString *identifier, *title;
+@property CGFloat width, minWidth, maxWidth;
+@property (strong) NSSortDescriptor *sortDescriptorPrototype;
+@property (strong) id dataCell;
+@property (getter=isEditable) BOOL editable;
+@end
+@interface NSTableView : NSControl
+@property (weak) id dataSource, delegate;
+@property (strong) NSView *headerView;
+@property CGFloat rowHeight;
+@property BOOL allowsMultipleSelection, allowsEmptySelection, usesAlternatingRowBackgroundColors;
+@property (copy) NSArray *sortDescriptors;
+@property SEL doubleAction;
+@property (readonly) NSInteger clickedRow, clickedColumn, selectedRow, numberOfRows;
+@property (readonly) NSIndexSet *selectedRowIndexes;
+- (void)addTableColumn:(NSTableColumn *)c;
+- (void)reloadData;
+- (NSView *)makeViewWithIdentifier:(NSString *)i owner:(id)o;
+- (void)selectRowIndexes:(NSIndexSet *)i byExtendingSelection:(BOOL)e;
+- (void)scrollRowToVisible:(NSInteger)r;
+- (NSInteger)rowForView:(NSView *)v;
+- (void)insertRowsAtIndexes:(NSIndexSet *)i withAnimation:(NSUInteger)o;
+- (void)removeRowsAtIndexes:(NSIndexSet *)i withAnimation:(NSUInteger)o;
+- (NSRect)rectOfRow:(NSInteger)r;
+- (NSRange)rowsInRect:(NSRect)r;
+@end
+@interface NSOutlineView : NSTableView
+@property (strong) NSTableColumn *outlineTableColumn;
+- (void)expandItem:(id)i;
+- (void)collapseItem:(id)i;
+- (BOOL)isItemExpanded:(id)i;
+- (id)itemAtRow:(NSInteger)r;
+- (NSInteger)rowForItem:(id)i;
+- (NSInteger)levelForRow:(NSInteger)r;
+- (id)parentForItem:(id)i;
+@end
+@interface NSTableCellView : NSView
+@property (strong) NSTextField *textField;
+@property (strong) id objectValue;
+@end
+@interface NSTextField (Label)
++ (instancetype)labelWithString:(NSString *)s;
+@end
+
 static inline void say(NSString *format, ...) __attribute__((format(__NSString__, 1, 2)));
 @interface NSString (Args)
 - (instancetype)initWithFormat:(NSString *)f arguments:(__builtin_va_list)a;

@@ -3023,6 +3023,19 @@ def _view_descendant(R, obj, sel):
     R.ret(0)
 
 
+for _cls in ("NSView", "NSWindow", "NSMenuItem", "NSMenu"):
+    @_new(_cls, "identifier", "toolTip")
+    def _identifier(R, obj, sel):
+        R.ret(bag_value(R, obj, sel))
+
+
+for _what, _default in (("wantsLayer", 0), ("autoresizesSubviews", 1), ("focusRingType", 0), ("appearance", 0),
+                        ("accessibilityLabel", 0)):
+    @_new("NSView", _what)
+    def _view_kept(R, obj, sel, _default=_default):
+        R.ret(bag_value(R, obj, sel, _default))
+
+
 @_new("NSView", "ancestorSharedWithView:")
 def _view_common_ancestor(R, obj, sel):
     mine = []
@@ -3055,96 +3068,6 @@ def _scroller_style(R, cls, sel):
 @_new("NSControl", "controlSize")
 def _control_size(R, obj, sel):
     R.ret(bag_value(R, obj, "controlSize", 0))
-
-
-@_new("NSTableView", "numberOfRows")
-def _table_rows(R, obj, sel):
-    ds = R.send(obj, "dataSource") if R.responds(obj, "dataSource") else bag_value(R, obj, "dataSource")
-    if ds and R.responds(ds, "numberOfRowsInTableView:"):
-        return R.ret(R.send(ds, "numberOfRowsInTableView:", obj))
-    if ds and R.responds(ds, "outlineView:numberOfChildrenOfItem:"):
-        return R.ret(R.send(ds, "outlineView:numberOfChildrenOfItem:", obj, 0))
-    R.ret(0)
-
-
-@_new("NSTableView", "numberOfColumns")
-def _table_columns(R, obj, sel):
-    R.ret(len(R.state.get(("table-columns", obj), [])))
-
-
-@_new("NSTableView", "tableColumns")
-def _table_columns_list(R, obj, sel):
-    R.ret(new_array(R, list(R.state.get(("table-columns", obj), []))))
-
-
-@_new("NSTableView", "addTableColumn:")
-def _table_add_column(R, obj, sel):
-    R.state.setdefault(("table-columns", obj), []).append(R.x(2))
-
-
-@_new("NSTableView", "removeTableColumn:")
-def _table_remove_column(R, obj, sel):
-    cols = R.state.setdefault(("table-columns", obj), [])
-    if R.x(2) in cols:
-        cols.remove(R.x(2))
-
-
-@_new("NSTableView", "tableColumnWithIdentifier:")
-def _table_column_with_id(R, obj, sel):
-    want = py_str(R, R.x(2)) if R.x(2) else ""
-    for c in R.state.get(("table-columns", obj), []):
-        ident = R.state.get(("props", c), {}).get("identifier")
-        if ident and ident[0] and py_str(R, ident[0]) == want:
-            return R.ret(c)
-    R.ret(0)
-
-
-@_new("NSTableView", "selectedRow", "clickedRow", "clickedColumn", "selectedColumn", "editedRow", "editedColumn")
-def _table_no_row(R, obj, sel):
-    R.ret(0xFFFFFFFFFFFFFFFF)
-
-
-@_new("NSTableView", "selectedRowIndexes", "selectedColumnIndexes")
-def _table_selection(R, obj, sel):
-    from .foundation_collections import new_index_set
-
-    R.ret(new_index_set(R, []))
-
-
-@_new("NSTableView", "noteNumberOfRowsChanged", "reloadData", "reloadDataForRowIndexes:columnIndexes:",
-      "deselectAll:", "selectRowIndexes:byExtendingSelection:", "scrollRowToVisible:", "sizeToFit",
-      "sizeLastColumnToFit", "beginUpdates", "endUpdates", "insertRowsAtIndexes:withAnimation:",
-      "removeRowsAtIndexes:withAnimation:", "moveRowAtIndex:toIndex:", "noteHeightOfRowsWithIndexesChanged:",
-      "registerNib:forIdentifier:", "setDraggingSourceOperationMask:forLocal:", "expandItem:", "collapseItem:",
-      "expandItem:expandChildren:", "collapseItem:collapseChildren:", "reloadItem:", "reloadItem:reloadChildren:")
-def _table_noop(R, obj, sel):
-    pass
-
-
-@_new("NSTableColumn", "initWithIdentifier:")
-def _column_init(R, obj, sel):
-    R.state[("props", obj)] = {"identifier": (R.x(2), 0.0)}
-    R.ret(obj)
-
-
-@_new("NSTableColumn", "identifier")
-def _column_identifier(R, obj, sel):
-    R.ret(bag_value(R, obj, "identifier"))
-
-
-@_new("NSTableColumn", "width")
-def _column_width(R, obj, sel):
-    v = R.state.get(("props", obj), {}).get("width")
-    R.ret_d(v[1] if v else 100.0)
-
-
-@_new("NSTableColumn", "headerCell", "dataCell")
-def _column_cell(R, obj, sel):
-    key = ("column-cell", obj, sel)
-    if key not in R.state:
-        R.state[key] = R.send(R.send(R.host("NSTextFieldCell").addr, "alloc"), "init") \
-            if "NSTextFieldCell" in _HOST_CLASSES else R.alloc(R.host("NSObject"))
-    R.ret(R.state[key])
 
 
 @_new("NSWindow", "setContentBorderThickness:forEdge:", "setAutorecalculatesContentBorderThickness:forEdge:")
@@ -3383,6 +3306,15 @@ def _view_resize_with_old(R, obj, sel):
     R.send(obj, "setFrame:", fargs=new)
 
 
+# fn(R, view state, old frame), called when a view's frame has changed
+FRAME_HOOKS = []
+
+
+def frame_changed(R: Runtime, v: ViewState, old) -> None:
+    for hook in FRAME_HOOKS:
+        hook(R, v, old)
+
+
 def _wrap_frame_setter(sel: str) -> None:
     from .objc import _HOST_METHODS
 
@@ -3394,6 +3326,8 @@ def _wrap_frame_setter(sel: str) -> None:
         old_frame = v.frame
         inner(R, obj, s)
         resize_subviews(R, obj, (old_frame[2], old_frame[3]))
+        if v.frame != old_frame:
+            frame_changed(R, v, old_frame)
         if v.frame != old_frame and \
                 R.state.get(("props", obj), {}).get("postsFrameChangedNotifications", (1, 0.0))[0]:
             from .foundation import post_notification

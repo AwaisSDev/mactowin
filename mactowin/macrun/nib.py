@@ -171,7 +171,7 @@ class NibLoader:
             c = R.by_name.get(n)
             if c is not None and not getattr(c, "missing", False):
                 return c
-            if n in _KNOWN_HOST:
+            if n in _KNOWN_HOST or not _HOST_CLASSES.get(n, {"missing": True}).get("missing"):
                 return R.host(n)
         # A class mactowin does not implement: stand in with the closest thing that works.
         stand_in = "NSView" if arch.get("NSFrame") is not None or arch.get("NSFrameSize") is not None else "NSObject"
@@ -441,6 +441,9 @@ def _view_init_coder(R, obj, sel):
     v.autoresizing = flags & 0x3F
     v.translates = not a.get("NSDoNotTranslateAutoresizingMask")
     v.tag = int(a.get("NSTag") or 0)
+    for key, name in (("NSReuseIdentifierKey", "identifier"), ("NSToolTip", "toolTip")):
+        if isinstance(a.get(key), ObjectRef) and st.loader.text(a.get(key)):
+            R.state.setdefault(("props", obj), {})[name] = (new_string(R, st.loader.text(a.get(key))), 0.0)
     for key, attr in (("NSHuggingPriority", "hug"), ("NSAntiCompressionPriority", "resist")):
         pair = st.loader.text(a.get(key)) if a.get(key) is not None else ""
         nums = re.findall(r"-?[\d.]+", pair)
@@ -521,6 +524,7 @@ def _control_init_coder(R, obj, sel):
     if isinstance(cell_ref, ObjectRef):
         cell = st.loader.decode(cell_ref.index)
         R.state[("cell", obj)] = cell
+        R.state[("cell-control", cell)] = obj
         _apply_cell(R, v, cell)
     R.ret(obj)
 

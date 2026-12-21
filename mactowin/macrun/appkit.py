@@ -9,6 +9,7 @@ Win32 windows and controls on Windows, or offscreen images for tests. Custom vie
 from __future__ import annotations
 
 import struct
+from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from .foundation import new_array, new_string, post_notification, py_str
@@ -65,6 +66,7 @@ class ViewState:
         self.background: Optional[tuple] = None
         self.pressed: Optional[bool] = None  # a button being held down
         self.toggles = False                # a push button that stays in (NSButtonTypeToggle...)
+        self.on_dark = False                # in a selected table row: text shows white
 
 
 class WindowState:
@@ -498,6 +500,7 @@ def _window_show(R, obj, sel):
     w.visible = True
     layout_window(R, w)
     gui(R).show_window(w)
+    gui(R).rows_soon()
 
 
 @method("NSWindow", "orderOut:", "miniaturize:")
@@ -711,16 +714,16 @@ def _view_needs_display(R, obj, sel):
 
 
 @method("NSView", "viewDidMoveToWindow", "viewWillMoveToWindow:", "layout", "updateLayer",
-        "setWantsLayer:", "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:",
-        "setAutoresizesSubviews:", "setNeedsLayout:", "layoutSubtreeIfNeeded", "setToolTip:", "setIdentifier:",
-        "setAccessibilityLabel:", "setFocusRingType:", "setAppearance:", "addTrackingArea:", "updateTrackingAreas")
+        "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:", "setNeedsLayout:",
+        "layoutSubtreeIfNeeded", "addTrackingArea:", "updateTrackingAreas")
 def _view_noop(R, obj, sel):
     R.ret(0)
 
 
 @method("NSView", "isFlipped")
 def _view_is_flipped(R, obj, sel):
-    R.ret(0)
+    v = R.state.get(obj)                                 # asked while the view state is being made, too
+    R.ret(1 if isinstance(v, ViewState) and v.flipped else 0)
 
 
 @method("NSView", "isHidden")
@@ -1334,19 +1337,26 @@ def device_rect(R: Runtime, r: Rect) -> Rect:
     return (dx, dy, w, h)
 
 
-def paint_view(R: Runtime, v: ViewState, p) -> None:
-    """Called by a backend: draw v against painter p, with the program's own -drawRect: if it has one."""
-    if not v.custom_draw:
-        HOST_DRAW[v.kind](R, v, p)
-        return
+@contextmanager
+def painting(R: Runtime, v: ViewState, p):
+    """While v is being drawn with painter p."""
     st = app_state(R)
     prev = (st.painter, st.paint_view, st.fill, st.stroke)
     st.painter, st.paint_view = p, v
     st.fill, st.stroke = (0, 0, 0, 1), (0, 0, 0, 1)
     try:
-        R.send(v.obj, "drawRect:", fargs=visible_rect(R, v))
+        yield
     finally:
         st.painter, st.paint_view, st.fill, st.stroke = prev
+
+
+def paint_view(R: Runtime, v: ViewState, p) -> None:
+    """Called by a backend: draw v against painter p, with the program's own -drawRect: if it has one."""
+    with painting(R, v, p):
+        if v.custom_draw:
+            R.send(v.obj, "drawRect:", fargs=visible_rect(R, v))
+        else:
+            HOST_DRAW[v.kind](R, v, p)
 
 
 @method("NSView", "drawRect:")

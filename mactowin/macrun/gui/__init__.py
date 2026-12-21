@@ -97,6 +97,22 @@ class Backend:
                     self.update_view(w, appkit.view(self.R, w.content), layout=True)
         self.after(0.0, run)
 
+    def rows_soon(self) -> None:
+        """Tables have rows to fill in: do it once, soon."""
+        if getattr(self, "_rows_pending", False):
+            return
+        self._rows_pending = True
+
+        def run():
+            from .. import appkit
+            from ..appkit_table import fill_all
+
+            self._rows_pending = False
+            for w in self.windows():
+                if w.visible and fill_all(self.R, w.obj) and w.native is not None:
+                    self.update_view(w, appkit.view(self.R, w.content), layout=True)
+        self.after(0.0, run)
+
     def measure_text(self, text: str, font) -> Optional[Tuple[float, float]]:
         """(width, height) of text in this backend's font for (size, bold); None: estimate."""
         return None
@@ -119,8 +135,11 @@ class Backend:
         from .. import appkit
         from .draw import draw_view
 
+        from ..appkit_table import fill_all
+
         if not w.content:
             return
+        fill_all(self.R, w.obj)
         for v, rect, seen in appkit.shown_views(self.R, w.content):
             if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
                 continue
@@ -196,11 +215,13 @@ class Backend:
             *mods, name = arg.split("+") if arg != "+" else [arg]
             flags = sum({"cmd": ev.COMMAND, "shift": ev.SHIFT, "alt": ev.OPTION, "ctrl": ev.CONTROL}[m] for m in mods)
             ev.key(R, self.front_window(), name, flags)
+            ev.events(R).flags = 0           # and lets go of them
         elif cmd == "keys":         # types text through key events
             from .. import appkit_events as ev
 
             for ch in arg:
                 ev.key(R, self.front_window(), ch, ev.SHIFT if ch.isupper() else 0)
+            ev.events(R).flags = 0
         elif cmd == "menu":
             item = self.find_menu_item(arg)
             if item is None:

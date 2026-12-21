@@ -339,6 +339,10 @@ def _win_send_event(R, obj, sel):
         hit = hit_view(R, w, e["location"])
         if not hit:
             return
+        if kind == DOWN:
+            from .appkit_table import takes_click
+
+            hit = takes_click(R, hit, e)
         if kind == DOWN and R.state.get(("first-responder", obj), 0) != hit and \
                 R.send(hit, "acceptsFirstResponder") & 0xFF:
             R.send(obj, "makeFirstResponder:", hit)

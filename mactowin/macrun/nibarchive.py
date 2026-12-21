@@ -286,7 +286,11 @@ def load_nib_file(path: Path) -> NibArchive:
         candidates = sorted(path.glob("keyedobjects*.nib"), key=lambda p: p.name)
         newest = [p for p in candidates if p.name != "keyedobjects.nib"]
         path = (newest[-1] if newest else candidates[0]) if candidates else path / "keyedobjects.nib"
-    data = path.read_bytes()
+    return parse_nib(path.read_bytes())
+
+
+def parse_nib(data: bytes) -> NibArchive:
+    """The contents of a nib file."""
     if data.startswith(b"NIBArchive"):
         return parse_nibarchive(data)
     return parse_keyed_archive(data)

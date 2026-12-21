@@ -697,3 +697,42 @@ def test_gui_mouse_and_keys():
     assert out == ["down 10,10 clicks 1", "up 10,10", "down 20,20 clicks 1", "up 20,20", "down 20,20 clicks 2",
                    "up 20,20", "down 10,10 clicks 1", "drag 18,14", "drag 26,18", "drag 34,22", "drag 42,26",
                    "drag 50,30", "up 50,30", "wheel", "key a code 0 shift 0", "key B code 11 shift 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_scroll_views():
+    """Scrolling by program, wheel and scroller; clicks land where the scrolled document says."""
+    out = gui_test("scroll", "clickat:50,100;wheel:100,150,-3;clickat:50,100;drag:312,110,312,150")
+    assert out[:7] == ["content 283x183 knob 0.183", "at 0,367 283x183 bar 0.45", "at 40,817 283x183 bar 1.00",
+                       "at 0,0 283x183 bar 0.00", "hit 29,19", "at 0,48 283x183 bar 0.06", "hit 29,67"]
+    assert out[-1] == "at 0,267 283x183 bar 0.33"
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_view_based_table(tmp_path):
+    out = gui_test("table", "wait:200;clickat:60,100;clickat:60,140;key:down;key:shift+down;clickat:60,60;"
+                            "dblclickat:260,200;wheel:100,150,-30;menu:About;clickat:300,50;clickat:300,50",
+                   shot=tmp_path / "table.png")
+    assert out == ["selected 1: 1-1", "selected 1: 2-2", "sort name 1 first Person 00 of 1", "selected 1: 6-6",
+                   "open Person 06 column 1", "rows 21+11, few cells made: 1", "sort age 1 first Person 00 of 2",
+                   "sort age 0 first Person 27 of 2"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_cell_based_table(tmp_path):
+    """Checkbox cells, a program's own cell class drawing in green, and editing in place."""
+    from PIL import Image
+
+    shot = tmp_path / "cells.png"
+    out = gui_test("cells", "wait:200;clickat:35,75;clickat:80,75;dblclickat:80,95;keys:gamma;key:return", shot)
+    assert out == ["selected 0", "set on 0 to 0", "selected 1", "set name 1 to gamma"]
+    assert Image.open(shot).convert("RGB").getpixel((290, 139)) == (102, 204, 102)
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_outline_view():
+    out = gui_test("outline", "wait:200;clickat:60,50;key:down;key:down;key:right;key:down;clickat:46,87;"
+                              "clickat:31,49;key:down")
+    assert out == ["expanded fruit rows 5", "rows 5 level 1", "selected 0 fruit", "selected 1 apple",
+                   "selected 2 berry", "expanded berry rows 7", "selected 3 blue", "selected -1 -",
+                   "collapsed berry rows 5", "collapsed fruit rows 3", "selected 0 fruit"]

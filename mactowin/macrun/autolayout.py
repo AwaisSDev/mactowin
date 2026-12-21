@@ -384,7 +384,7 @@ def _strength(kiwi, priority: float):
     return kiwi.strength.create(0.0, max(1.0, min(999.0, priority)), 0.0)
 
 
-def layout_window(R: Runtime, w) -> bool:
+def layout_window(R: Runtime, w, again: bool = False) -> bool:
     """Solve the window's constraints and update view frames. False if there was nothing to do."""
     from .appkit import ViewState, view, window_rect
 
@@ -429,7 +429,12 @@ def layout_window(R: Runtime, w) -> bool:
 
     solver = kiwi.Solver()
     var: Dict[int, _Vars] = {v.obj: _Vars(kiwi, f"v{v.obj:x}") for v in views}
+    scrolled = [(v, v.origin) for v in views if v.origin != (0.0, 0.0)]
+    for v, _at in scrolled:                              # constraints know nothing of how far things have scrolled
+        v.origin = (0.0, 0.0)
     abs_frame = {v.obj: window_rect(R, v) for v in views}
+    for v, at in scrolled:
+        v.origin = at
     W, H = w.frame[2], w.frame[3]
     rv = var[root.obj]
     for e in (rv.left == 0, rv.top == 0):
@@ -545,7 +550,10 @@ def layout_window(R: Runtime, w) -> bool:
             changed.append((v, v.frame))
         v.frame = new
     R.data_cells["layout_dirty"] = False
+    before = {v.obj: v.frame for v in views} if changed and not again else {}
     _tell_resized_views(R, changed)
+    if any(v.frame != before[v.obj] for v in views if v.obj in before):     # scroll views and tables moved things
+        layout_window(R, w, again=True)
     return True
 
 
@@ -569,9 +577,11 @@ def _tell_resized_views(R: Runtime, changed) -> None:
                     else:
                         R.send(v.obj, sel, fargs=frame[2:])
                     break
+            from .appkit_extras import frame_changed, resize_subviews
             if old[2:] != frame[2:]:
-                from .appkit_extras import resize_subviews
                 resize_subviews(R, v.obj, old[2:])        # frame-based subviews follow their masks
+            if old != frame:
+                frame_changed(R, v, old)
             found = R.lookup(c, "layout")
             if found and found[0] == "guest":
                 R.send(v.obj, "layout")
