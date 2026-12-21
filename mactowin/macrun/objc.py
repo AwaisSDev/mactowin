@@ -628,6 +628,10 @@ class Runtime:
         c = self.by_addr.get(isa)
         if c is None:
             if self._looks_like_class(isa):
+                ro = self.m.u64(isa + 32) & 0x00007FFFFFFFFFF8
+                if self.m.u32(ro) & 1:           # RO_META: obj is itself a class nobody has met yet
+                    self.realize(obj)
+                    return self.by_addr[isa]
                 return self.realize(isa)
             where = self.m.describe(obj) if hasattr(self.m, "describe") else "?"
             hint = f" (it is {where}: an imported symbol mactowin does not provide as data)" \
@@ -1138,8 +1142,8 @@ def _sel_isEqual(L):
 
 @libc("object_getClass")
 def _object_getClass(L):
-    R = _R(L)
-    L.ret(R.class_of(L.arg(0)).addr if L.arg(0) else 0)
+    # the isa itself: the Swift runtime asks about classes it is still building, too early to realize
+    L.ret(L.m.u64(L.arg(0)) & 0x00007FFFFFFFFFF8 if L.arg(0) else 0)
 
 
 @libc("object_getClassName", "class_getName")

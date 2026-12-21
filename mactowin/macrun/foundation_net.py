@@ -168,6 +168,16 @@ def _request_set_misc(R, obj, sel):
         _req(R, obj).cache_policy = R.x(2)
 
 
+@_new("NSURLRequest", "networkServiceType", "HTTPBodyStream", "mainDocumentURL", "HTTPShouldUsePipelining")
+def _request_none(R, obj, sel):
+    R.ret(0)
+
+
+@_new("NSURLRequest", "HTTPShouldHandleCookies", "allowsCellularAccess")
+def _request_yes(R, obj, sel):
+    R.ret(1)
+
+
 @_new("NSURLRequest", "copy", "copyWithZone:", "mutableCopy", "mutableCopyWithZone:")
 def _request_copy(R, obj, sel):
     src = _req(R, obj)

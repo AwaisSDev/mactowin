@@ -9,6 +9,7 @@ bag every AppKit object has here.
 
 from __future__ import annotations
 
+import math
 import struct
 
 from . import appkit
@@ -861,3 +862,117 @@ def _str_bounding(R, obj, sel):
     wrap = bool(R.x(2) & 1)
     w, h = attributed_size(R, attr, R.d(0) if wrap else 0.0)
     R.ret_d(0.0, 0.0, w, h)
+
+
+# ======================================================================= windows on screen, color panel and lists
+
+host_class("NSColorList", "NSObject")
+
+
+@_new("NSWindow", "occlusionState")
+def _window_occlusion(R, obj, sel):
+    R.ret(2 if R.send(obj, "isVisible") & 0xFF else 0)      # NSWindowOcclusionStateVisible
+
+
+@_new("NSWindow", "convertRectToScreen:", "convertRectFromScreen:")
+def _window_convert_rect(R, obj, sel):
+    x, y, w, h = (R.d(i) for i in range(4))
+    fx, fy = appkit.window(R, obj).frame[:2]
+    s = 1 if "To" in sel else -1
+    R.ret_d(x + s * fx, y + s * fy, w, h)
+
+
+@_new("NSWindow", "convertPointToScreen:", "convertPointFromScreen:", "convertBaseToScreen:", "convertScreenToBase:")
+def _window_convert_point(R, obj, sel):
+    fx, fy = appkit.window(R, obj).frame[:2]
+    s = 1 if sel in ("convertPointToScreen:", "convertBaseToScreen:") else -1
+    R.ret_d(R.d(0) + s * fx, R.d(1) + s * fy)
+
+
+@_new("NSBezierPath", "CGPath")
+def _bezier_cgpath(R, obj, sel):
+    from . import coregraphics as cg
+
+    path, data = appkit._path(R, obj), cg.PathData()
+    for part in path.parts:
+        if part[0] == "poly":
+            data.subpaths.append((list(part[1]), bool(part[2])))
+        elif part[0] == "oval":
+            data.subpaths.append((cg._ellipse_points(*part[1]), True))
+        elif part[0] == "round":
+            (x, y, w, h), rx, ry = part[1], min(part[2], part[1][2] / 2), min(part[3], part[1][3] / 2)
+            pts = []
+            for cx, cy, a in ((x + w - rx, y + ry, -90), (x + w - rx, y + h - ry, 0),
+                              (x + rx, y + h - ry, 90), (x + rx, y + ry, 180)):
+                pts += [(cx + rx * math.cos(math.radians(a + 11.25 * i)),
+                         cy + ry * math.sin(math.radians(a + 11.25 * i))) for i in range(9)]
+            data.subpaths.append((pts, True))
+        else:
+            data.subpaths.append((cg._rect_points(*part[1]), True))
+    data.current = list(path.current)
+    R.ret(cg._new_path(R, data))
+
+
+@_cls_new("NSColorPanel", "sharedColorPanel")
+def _color_panel(R, cls, sel):
+    if "color-panel" not in R.data_cells:
+        R.data_cells["color-panel"] = R.send(R.alloc(R.by_addr[cls]), "init")
+    R.ret(R.data_cells["color-panel"])
+
+
+@_cls_new("NSColorPanel", "sharedColorPanelExists")
+def _color_panel_exists(R, cls, sel):
+    R.ret(1 if "color-panel" in R.data_cells else 0)
+
+
+@_new("NSColorPanel", "color")
+def _color_panel_color(R, obj, sel):
+    R.ret(bag_value(R, obj, "color") or R.send(R.host("NSColor").addr, "whiteColor"))
+
+
+@_new("NSColorPanel", "attachColorList:", "detachColorList:")
+def _color_panel_list(R, obj, sel):
+    pass
+
+
+def _color_list(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(("color-list", obj), {"name": "", "colors": {}})
+
+
+@_new("NSColorList", "initWithName:", "initWithName:fromFile:")
+def _color_list_init(R, obj, sel):
+    _color_list(R, obj)["name"] = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(obj)
+
+
+@_new("NSColorList", "name")
+def _color_list_name(R, obj, sel):
+    R.ret(new_string(R, _color_list(R, obj)["name"]))
+
+
+@_new("NSColorList", "allKeys")
+def _color_list_keys(R, obj, sel):
+    from .foundation import new_array
+    R.ret(new_array(R, [new_string(R, k) for k in _color_list(R, obj)["colors"]]))
+
+
+@_new("NSColorList", "colorWithKey:")
+def _color_list_get(R, obj, sel):
+    R.ret(_color_list(R, obj)["colors"].get(py_str(R, R.x(2)), 0))
+
+
+@_new("NSColorList", "setColor:forKey:", "insertColor:key:atIndex:")
+def _color_list_set(R, obj, sel):
+    colors, key = _color_list(R, obj)["colors"], py_str(R, R.x(3))
+    if sel.startswith("insert"):
+        items = [(k, v) for k, v in colors.items() if k != key]
+        items.insert(min(R.x(4), len(items)), (key, R.x(2)))
+        colors.clear()
+        colors.update(items)
+    else:
+        colors[key] = R.x(2)
+
+
+@_new("NSColorList", "removeColorWithKey:")
+def _color_list_remove(R, obj, sel):
+    _color_list(R, obj)["colors"].pop(py_str(R, R.x(2)), None)
