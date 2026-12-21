@@ -1,5 +1,5 @@
-"""Dates and times: NSDate (more of it), NSTimeZone, NSLocale, NSCalendar, NSDateComponents and
-NSDateFormatter, on Python's datetime and zoneinfo. NSDate holds Unix time (float seconds)."""
+"""Dates and times: NSDate (more of it), NSTimeZone, NSLocale and NSDateFormatter, on Python's datetime and
+zoneinfo. NSDate holds Unix time (float seconds). NSCalendar is in foundation_calendar."""
 
 from __future__ import annotations
 
@@ -13,8 +13,7 @@ from typing import Optional
 from .foundation import new_array, new_number, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
 
-for _n in ("NSTimeZone", "NSCalendar", "NSDateComponents"):
-    host_class(_n, "NSObject")
+host_class("NSTimeZone", "NSObject")
 REFERENCE = 978307200.0          # 2001-01-01 00:00:00 UTC, NSDate's reference date
 UNDEFINED = 0x7FFFFFFFFFFFFFFF   # NSDateComponentUndefined
 
@@ -168,9 +167,23 @@ def zone_name(R: Runtime, obj: int) -> str:
     return st[1] if isinstance(st, tuple) and st and st[0] == "tz" else _local_zone_name()
 
 
-@classmethod_("NSTimeZone", "localTimeZone", "systemTimeZone", "defaultTimeZone")
-def _tz_local(R, cls, sel):
+@classmethod_("NSTimeZone", "systemTimeZone")
+def _tz_system(R, cls, sel):
+    R.ret(new_zone(R, _local_zone_name()))
+
+
+@classmethod_("NSTimeZone", "defaultTimeZone")
+def _tz_default(R, cls, sel):
     R.ret(new_zone(R, R.data_cells.get("default_tz") or _local_zone_name()))
+
+
+@classmethod_("NSTimeZone", "localTimeZone")
+def _tz_local(R, cls, sel):
+    obj = R.state.get(("local-zone",))                 # one object that follows the default (Swift compares it)
+    if not obj:
+        obj = R.state[("local-zone",)] = R.alloc(R.host("NSTimeZone"))
+    R.state[obj] = ("tz", R.data_cells.get("default_tz") or _local_zone_name())
+    R.ret(obj)
 
 
 @classmethod_("NSTimeZone", "setDefaultTimeZone:")
@@ -178,25 +191,91 @@ def _tz_set_default(R, cls, sel):
     R.data_cells["default_tz"] = zone_name(R, R.x(2))
 
 
-@classmethod_("NSTimeZone", "timeZoneWithName:")
+def _known_zone(name: str) -> bool:
+    if name in ("UTC", "GMT") or re.fullmatch(r"GMT[+-]\d\d(\d\d)?", name):
+        return True
+    try:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(name)
+        return True
+    except Exception:  # noqa: BLE001 - not a zone (or an impossible file name)
+        return False
+
+
+@classmethod_("NSTimeZone", "timeZoneWithName:", "timeZoneWithName:data:")
 def _tz_named(R, cls, sel):
-    R.ret(new_zone(R, py_str(R, R.x(2))))
+    name = py_str(R, R.x(2)) if R.x(2) else ""
+    R.ret(new_zone(R, name) if _known_zone(name) else 0)
+
+
+@method("NSTimeZone", "initWithName:", "initWithName:data:")
+def _tz_init(R, obj, sel):
+    name = py_str(R, R.x(2)) if R.x(2) else ""
+    if not _known_zone(name):
+        return R.ret(0)
+    R.state[obj] = ("tz", name)
+    R.ret(obj)
+
+
+ABBREVIATIONS = {
+    "ADT": "America/Halifax", "AKDT": "America/Juneau", "AKST": "America/Juneau", "ART": "America/Argentina/Buenos_Aires",
+    "AST": "America/Halifax", "BDT": "Asia/Dhaka", "BRST": "America/Sao_Paulo", "BRT": "America/Sao_Paulo",
+    "BST": "Europe/London", "CAT": "Africa/Harare", "CDT": "America/Chicago", "CEST": "Europe/Paris",
+    "CET": "Europe/Paris", "CLST": "America/Santiago", "CLT": "America/Santiago", "COT": "America/Bogota",
+    "CST": "America/Chicago", "EAT": "Africa/Addis_Ababa", "EDT": "America/New_York", "EEST": "Europe/Athens",
+    "EET": "Europe/Athens", "EST": "America/New_York", "GMT": "GMT", "GST": "Asia/Dubai", "HKT": "Asia/Hong_Kong",
+    "HST": "Pacific/Honolulu", "ICT": "Asia/Bangkok", "IRST": "Asia/Tehran", "IST": "Asia/Kolkata", "JST": "Asia/Tokyo",
+    "KST": "Asia/Seoul", "MDT": "America/Denver", "MSD": "Europe/Moscow", "MSK": "Europe/Moscow",
+    "MST": "America/Phoenix", "NDT": "America/St_Johns", "NST": "America/St_Johns", "NZDT": "Pacific/Auckland",
+    "NZST": "Pacific/Auckland", "PDT": "America/Los_Angeles", "PET": "America/Lima", "PHT": "Asia/Manila",
+    "PKT": "Asia/Karachi", "PST": "America/Los_Angeles", "SGT": "Asia/Singapore", "TRT": "Europe/Istanbul",
+    "UTC": "UTC", "WAT": "Africa/Lagos", "WEST": "Europe/Lisbon", "WET": "Europe/Lisbon", "WIT": "Asia/Jakarta"}
 
 
 @classmethod_("NSTimeZone", "timeZoneWithAbbreviation:")
 def _tz_abbrev(R, cls, sel):
-    abbr = py_str(R, R.x(2))
-    names = {"UTC": "UTC", "GMT": "GMT", "EST": "America/New_York", "PST": "America/Los_Angeles",
-             "CET": "Europe/Paris", "CST": "America/Chicago", "MST": "America/Denver", "JST": "Asia/Tokyo"}
-    R.ret(new_zone(R, names.get(abbr, "UTC")))
+    abbr = py_str(R, R.x(2)) if R.x(2) else ""
+    m = re.fullmatch(r"(?:GMT|UTC)([+-])(\d{1,2})(?::?(\d\d))?", abbr)
+    if m:
+        return R.ret(new_zone(R, "GMT%s%02d%s" % (m.group(1), int(m.group(2)), m.group(3) or "00")))
+    name = R.data_cells.get("tz_abbreviations", ABBREVIATIONS).get(abbr)
+    R.ret(new_zone(R, name) if name else 0)
+
+
+@classmethod_("NSTimeZone", "abbreviationDictionary")
+def _tz_abbreviations(R, cls, sel):
+    from .foundation import from_python
+
+    R.ret(from_python(R, dict(R.data_cells.get("tz_abbreviations", ABBREVIATIONS))))
+
+
+@classmethod_("NSTimeZone", "setAbbreviationDictionary:")
+def _tz_set_abbreviations(R, cls, sel):
+    from .foundation import to_python
+
+    R.data_cells["tz_abbreviations"] = to_python(R, R.x(2)) if R.x(2) else dict(ABBREVIATIONS)
+
+
+@classmethod_("NSTimeZone", "timeZoneDataVersion")
+def _tz_version(R, cls, sel):
+    from importlib import metadata
+
+    try:
+        year, release = metadata.version("tzdata").split(".")[:2]      # 2025.2 is the IANA's 2025b
+        R.ret(new_string(R, year + chr(96 + int(release))))
+    except (metadata.PackageNotFoundError, ValueError):
+        R.ret(new_string(R, "2025b"))                # (the system's own time zone files do not say)
 
 
 @classmethod_("NSTimeZone", "timeZoneForSecondsFromGMT:")
 def _tz_offset(R, cls, sel):
     off = R.x(2)
     off = off - (1 << 64) if off >> 63 else off
-    R.ret(new_zone(R, "UTC" if off == 0 else "GMT%+03d%02d" % (off // 3600 if off >= 0 else -((-off) // 3600),
-                                                                abs(off) % 3600 // 60)))
+    if abs(off) > 18 * 3600:
+        return R.ret(0)
+    minutes = (abs(off) + 30) // 60
+    R.ret(new_zone(R, "GMT" if minutes == 0 else "GMT%s%02d%02d" % ("-" if off < 0 else "+", minutes // 60, minutes % 60)))
 
 
 @classmethod_("NSTimeZone", "knownTimeZoneNames")
@@ -210,34 +289,114 @@ def _tz_known(R, cls, sel):
     R.ret(new_array(R, [new_string(R, n) for n in names]))
 
 
-@method("NSTimeZone", "name", "description")
+@method("NSTimeZone", "name")
 def _tz_name(R, obj, sel):
     R.ret(new_string(R, zone_name(R, obj)))
 
 
-@method("NSTimeZone", "abbreviation")
+def _zone_time(R: Runtime, obj: int, reg: Optional[int]) -> dt.datetime:
+    return local_datetime(date_value(R, R.x(reg)) if reg else time.time(), _zone(zone_name(R, obj)))
+
+
+def gmt_name(offset: Optional[dt.timedelta]) -> str:
+    """GMT, GMT+3, GMT-4:30: what a zone without letters of its own is called."""
+    minutes = int((offset or dt.timedelta()).total_seconds() // 60)
+    if not minutes:
+        return "GMT"
+    hours, rest = divmod(abs(minutes), 60)
+    return f"GMT{'-' if minutes < 0 else '+'}{hours}" + (f":{rest:02d}" if rest else "")
+
+
+def _abbreviation(d: dt.datetime) -> str:
+    name = d.tzname() or ""
+    return name if re.fullmatch(r"[A-Z]{3,5}", name) else gmt_name(d.utcoffset())
+
+
+@method("NSTimeZone", "abbreviation", "abbreviationForDate:")
 def _tz_abbreviation(R, obj, sel):
-    now = dt.datetime.now(_zone(zone_name(R, obj)))
-    R.ret(new_string(R, now.tzname() or "GMT"))
+    R.ret(new_string(R, _abbreviation(_zone_time(R, obj, 2 if sel.endswith(":") else None))))
 
 
-@method("NSTimeZone", "secondsFromGMT")
+@method("NSTimeZone", "secondsFromGMT", "secondsFromGMTForDate:")
 def _tz_seconds(R, obj, sel):
-    off = dt.datetime.now(_zone(zone_name(R, obj))).utcoffset() or dt.timedelta()
+    off = _zone_time(R, obj, 2 if sel.endswith(":") else None).utcoffset() or dt.timedelta()
     R.ret(int(off.total_seconds()) & 0xFFFFFFFFFFFFFFFF)
-
-
-@method("NSTimeZone", "secondsFromGMTForDate:")
-def _tz_seconds_for(R, obj, sel):
-    when = dt.datetime.fromtimestamp(date_value(R, R.x(2)), _zone(zone_name(R, obj)))
-    R.ret(int((when.utcoffset() or dt.timedelta()).total_seconds()) & 0xFFFFFFFFFFFFFFFF)
 
 
 @method("NSTimeZone", "isDaylightSavingTime", "isDaylightSavingTimeForDate:")
 def _tz_dst(R, obj, sel):
-    when = (dt.datetime.fromtimestamp(date_value(R, R.x(2)), _zone(zone_name(R, obj))) if sel.endswith(":")
-            else dt.datetime.now(_zone(zone_name(R, obj))))
-    R.ret(1 if when.dst() else 0)
+    R.ret(1 if _zone_time(R, obj, 2 if sel.endswith(":") else None).dst() else 0)
+
+
+@method("NSTimeZone", "daylightSavingTimeOffset", "daylightSavingTimeOffsetForDate:")
+def _tz_dst_offset(R, obj, sel):
+    R.ret_d((_zone_time(R, obj, 2 if sel.endswith(":") else None).dst() or dt.timedelta()).total_seconds())
+
+
+def next_transition(tz: dt.tzinfo, unix: float) -> Optional[float]:
+    """The next clock change after a time (within two years: a zone that changes does so every year)."""
+    before = local_datetime(unix, tz).utcoffset()
+    lo = unix
+    for _ in range(110):
+        hi = lo + 7 * 86400
+        if local_datetime(hi, tz).utcoffset() != before:
+            while hi - lo > 0.5:
+                mid = (lo + hi) / 2
+                if local_datetime(mid, tz).utcoffset() == before:
+                    lo = mid
+                else:
+                    hi = mid
+            return float(round(hi))
+        lo = hi
+    return None
+
+
+@method("NSTimeZone", "nextDaylightSavingTimeTransition", "nextDaylightSavingTimeTransitionAfterDate:")
+def _tz_next(R, obj, sel):
+    when = next_transition(_zone(zone_name(R, obj)), date_value(R, R.x(2)) if sel.endswith(":") else time.time())
+    R.ret(new_date(R, when) if when is not None else 0)
+
+
+_ZONE_WORDS = {"E": "Eastern", "C": "Central", "M": "Mountain", "P": "Pacific", "AK": "Alaska", "H": "Hawaii-Aleutian",
+               "A": "Atlantic", "N": "Newfoundland"}
+_ZONE_NAMES = {"GMT": "Greenwich Mean Time", "UTC": "Coordinated Universal Time", "BST": "British Summer Time",
+               "CET": "Central European Standard Time", "CEST": "Central European Summer Time",
+               "EET": "Eastern European Standard Time", "EEST": "Eastern European Summer Time",
+               "WET": "Western European Standard Time", "WEST": "Western European Summer Time",
+               "JST": "Japan Standard Time", "KST": "Korean Standard Time", "IST": "India Standard Time",
+               "PKT": "Pakistan Standard Time", "MSK": "Moscow Standard Time", "HKT": "Hong Kong Standard Time",
+               "SAST": "South Africa Standard Time", "NZST": "New Zealand Standard Time",
+               "NZDT": "New Zealand Daylight Time", "AEST": "Australian Eastern Standard Time",
+               "AEDT": "Australian Eastern Daylight Time", "AWST": "Australian Western Standard Time"}
+
+
+@method("NSTimeZone", "localizedName:locale:")
+def _tz_localized(R, obj, sel):
+    style, name = R.x(2), zone_name(R, obj)
+    tz = _zone(name)
+    now = dt.datetime.now(dt.timezone.utc)
+    times = [(now + dt.timedelta(days=30 * i)).astimezone(tz) for i in range(12)]
+    daylight = style in (2, 3)
+    d = next((x for x in times if bool(x.dst()) == daylight), times[0])
+    short = _abbreviation(d)
+    if style in (1, 3):
+        return R.ret(new_string(R, short))
+    region = name.split("/")[0]
+    m = re.fullmatch(r"(AK|[ECMPHAN])([SD])T", short)
+    if m and region in ("America", "US", "Canada", "Pacific"):
+        words = _ZONE_WORDS[m.group(1)]
+        text = short[:-2] + "T" if style == 5 else words + (" Time" if style == 4 else
+                                                            " Daylight Time" if m.group(2) == "D" else " Standard Time")
+    elif style >= 4:
+        text = name.split("/")[-1].replace("_", " ") + " Time" if "/" in name else short
+    else:
+        text = _ZONE_NAMES.get(short, "GMT" + short[3:] if short.startswith("GMT") else short)
+    R.ret(new_string(R, text))
+
+
+@method("NSTimeZone", "hash")
+def _tz_hash(R, obj, sel):
+    R.ret(hash(zone_name(R, obj)) & 0x7FFFFFFFFFFFFFFF)
 
 
 @method("NSTimeZone", "isEqual:", "isEqualToTimeZone:")
@@ -361,307 +520,6 @@ def _locale_display(R, obj, sel):
 @method("NSLocale", "copy", "copyWithZone:")
 def _locale_copy(R, obj, sel):
     R.ret(obj)
-
-
-# ======================================================================= NSCalendar, NSDateComponents
-
-UNITS = {"era": 2, "year": 4, "month": 8, "day": 16, "hour": 32, "minute": 64, "second": 128, "weekday": 512,
-         "weekdayOrdinal": 1024, "quarter": 2048, "weekOfMonth": 4096, "weekOfYear": 8192, "yearForWeekOfYear": 16384,
-         "nanosecond": 32768}
-
-
-class Components:
-    def __init__(self):
-        self.values = {}
-
-
-def _comps(R: Runtime, obj: int) -> Components:
-    c = R.state.get(obj)
-    if not isinstance(c, Components):
-        c = R.state[obj] = Components()
-    return c
-
-
-class Calendar:
-    def __init__(self, ident: str = "gregorian"):
-        self.ident = ident
-        self.zone: Optional[str] = None
-        self.first_weekday = 1
-        self.locale = ""
-
-
-def _cal(R: Runtime, obj: int) -> Calendar:
-    c = R.state.get(obj)
-    if not isinstance(c, Calendar):
-        c = R.state[obj] = Calendar()
-    return c
-
-
-def new_calendar(R: Runtime, ident: str = "gregorian") -> int:
-    obj = R.alloc(R.host("NSCalendar"))
-    R.state[obj] = Calendar(ident)
-    return obj
-
-
-@classmethod_("NSCalendar", "currentCalendar", "autoupdatingCurrentCalendar")
-def _cal_current(R, cls, sel):
-    R.ret(new_calendar(R))
-
-
-@classmethod_("NSCalendar", "calendarWithIdentifier:")
-def _cal_with(R, cls, sel):
-    R.ret(new_calendar(R, py_str(R, R.x(2))))
-
-
-@method("NSCalendar", "initWithCalendarIdentifier:")
-def _cal_init(R, obj, sel):
-    R.state[obj] = Calendar(py_str(R, R.x(2)))
-    R.ret(obj)
-
-
-@method("NSCalendar", "calendarIdentifier")
-def _cal_ident(R, obj, sel):
-    R.ret(new_string(R, _cal(R, obj).ident))
-
-
-@method("NSCalendar", "timeZone")
-def _cal_zone(R, obj, sel):
-    R.ret(new_zone(R, _cal(R, obj).zone or _local_zone_name()))
-
-
-@method("NSCalendar", "setTimeZone:")
-def _cal_set_zone(R, obj, sel):
-    _cal(R, obj).zone = zone_name(R, R.x(2))
-
-
-@method("NSCalendar", "firstWeekday")
-def _cal_first(R, obj, sel):
-    R.ret(_cal(R, obj).first_weekday)
-
-
-@method("NSCalendar", "setFirstWeekday:")
-def _cal_set_first(R, obj, sel):
-    _cal(R, obj).first_weekday = R.x(2)
-
-
-@method("NSCalendar", "locale")
-def _cal_locale(R, obj, sel):
-    R.ret(new_locale(R, _cal(R, obj).locale or _host_locale()))
-
-
-@method("NSCalendar", "setLocale:", "setMinimumDaysInFirstWeek:")
-def _cal_set_locale(R, obj, sel):
-    if sel == "setLocale:":
-        _cal(R, obj).locale = locale_id(R, R.x(2))
-
-
-@method("NSCalendar", "minimumDaysInFirstWeek")
-def _cal_min_days(R, obj, sel):
-    R.ret(1)
-
-
-def _local_dt(R: Runtime, cal: int, unix: float) -> dt.datetime:
-    return local_datetime(unix, _zone(_cal(R, cal).zone or _local_zone_name()))
-
-
-def _fill(R: Runtime, cal: int, d: dt.datetime, units: int) -> int:
-    obj = R.alloc(R.host("NSDateComponents"))
-    c = _comps(R, obj)
-    weekday = (d.isoweekday() % 7) + 1                   # Sunday 1 ... Saturday 7
-    iso_year, iso_week, _ = d.isocalendar()
-    values = {"era": 1, "year": d.year, "month": d.month, "day": d.day, "hour": d.hour, "minute": d.minute,
-              "second": d.second, "weekday": weekday, "weekdayOrdinal": (d.day - 1) // 7 + 1,
-              "quarter": (d.month - 1) // 3 + 1, "weekOfMonth": (d.day + d.replace(day=1).isoweekday() % 7 - 1) // 7 + 1,
-              "weekOfYear": iso_week, "yearForWeekOfYear": iso_year, "nanosecond": d.microsecond * 1000}
-    for name, bit in UNITS.items():
-        if units & bit:
-            c.values[name] = values[name]
-    return obj
-
-
-@method("NSCalendar", "components:fromDate:")
-def _cal_components(R, obj, sel):
-    R.ret(_fill(R, obj, _local_dt(R, obj, date_value(R, R.x(3))), R.x(2)))
-
-
-@method("NSCalendar", "componentsInTimeZone:fromDate:")
-def _cal_components_in(R, obj, sel):
-    d = dt.datetime.fromtimestamp(date_value(R, R.x(3)), _zone(zone_name(R, R.x(2))))
-    R.ret(_fill(R, obj, d, 0xFFFFF))
-
-
-@method("NSCalendar", "component:fromDate:")
-def _cal_component(R, obj, sel):
-    comps = _fill(R, obj, _local_dt(R, obj, date_value(R, R.x(3))), R.x(2))
-    vals = _comps(R, comps).values
-    R.ret(next(iter(vals.values()), 0))
-
-
-def _from_components(R: Runtime, cal: int, values: dict) -> Optional[float]:
-    tz = _zone(_cal(R, cal).zone or _local_zone_name())
-    try:
-        d = dt.datetime(values.get("year", 2001), 1, 1, tzinfo=tz)
-        d += dt.timedelta(days=0)
-        month = values.get("month", 1)
-        year = d.year + (month - 1) // 12
-        month = (month - 1) % 12 + 1
-        d = d.replace(year=year, month=month)
-        d += dt.timedelta(days=values.get("day", 1) - 1, hours=values.get("hour", 0), minutes=values.get("minute", 0),
-                          seconds=values.get("second", 0), microseconds=values.get("nanosecond", 0) // 1000)
-        return d.timestamp()
-    except (ValueError, OverflowError):
-        return None
-
-
-@method("NSCalendar", "dateFromComponents:")
-def _cal_date_from(R, obj, sel):
-    unix = _from_components(R, obj, _comps(R, R.x(2)).values)
-    R.ret(new_date(R, unix) if unix is not None else 0)
-
-
-@method("NSCalendar", "dateByAddingComponents:toDate:options:")
-def _cal_add_components(R, obj, sel):
-    d = _local_dt(R, obj, date_value(R, R.x(3)))
-    add = _comps(R, R.x(2)).values
-    R.ret(new_date(R, _shift(d, add).timestamp()))
-
-
-def _shift(d: dt.datetime, add: dict) -> dt.datetime:
-    months = add.get("year", 0) * 12 + add.get("month", 0)
-    if months:
-        total = d.month - 1 + months
-        year, month = d.year + total // 12, total % 12 + 1
-        import calendar
-
-        day = min(d.day, calendar.monthrange(year, month)[1])
-        d = d.replace(year=year, month=month, day=day)
-    return d + dt.timedelta(days=add.get("day", 0) + 7 * add.get("weekOfYear", 0) + 7 * add.get("weekOfMonth", 0),
-                            hours=add.get("hour", 0), minutes=add.get("minute", 0), seconds=add.get("second", 0))
-
-
-@method("NSCalendar", "dateByAddingUnit:value:toDate:options:")
-def _cal_add_unit(R, obj, sel):
-    unit, value = R.x(2), R.x(3)
-    value = value - (1 << 64) if value >> 63 else value
-    name = next((n for n, b in UNITS.items() if b == unit), "day")
-    d = _local_dt(R, obj, date_value(R, R.x(4)))
-    R.ret(new_date(R, _shift(d, {name: value}).timestamp()))
-
-
-@method("NSCalendar", "startOfDayForDate:")
-def _cal_start_of_day(R, obj, sel):
-    d = _local_dt(R, obj, date_value(R, R.x(2)))
-    R.ret(new_date(R, d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()))
-
-
-@method("NSCalendar", "isDateInToday:", "isDateInYesterday:", "isDateInTomorrow:", "isDateInWeekend:")
-def _cal_is_day(R, obj, sel):
-    d = _local_dt(R, obj, date_value(R, R.x(2))).date()
-    today = _local_dt(R, obj, time.time()).date()
-    ok = {"isDateInToday:": d == today, "isDateInYesterday:": d == today - dt.timedelta(days=1),
-          "isDateInTomorrow:": d == today + dt.timedelta(days=1), "isDateInWeekend:": d.weekday() >= 5}[sel]
-    R.ret(1 if ok else 0)
-
-
-@method("NSCalendar", "isDate:inSameDayAsDate:")
-def _cal_same_day(R, obj, sel):
-    a = _local_dt(R, obj, date_value(R, R.x(2))).date()
-    b = _local_dt(R, obj, date_value(R, R.x(3))).date()
-    R.ret(1 if a == b else 0)
-
-
-@method("NSCalendar", "components:fromDate:toDate:options:")
-def _cal_difference(R, obj, sel):
-    a, b = date_value(R, R.x(3)), date_value(R, R.x(4))
-    units = R.x(2)
-    comp = R.alloc(R.host("NSDateComponents"))
-    c = _comps(R, comp)
-    delta = b - a
-    da, db = _local_dt(R, obj, a), _local_dt(R, obj, b)
-    if units & UNITS["year"]:
-        c.values["year"] = db.year - da.year - ((db.month, db.day) < (da.month, da.day))
-    if units & UNITS["month"]:
-        c.values["month"] = (db.year - da.year) * 12 + db.month - da.month - (db.day < da.day)
-    if units & UNITS["day"]:
-        c.values["day"] = int(delta // 86400)
-    if units & UNITS["hour"]:
-        c.values["hour"] = int(delta // 3600)
-    if units & UNITS["minute"]:
-        c.values["minute"] = int(delta // 60)
-    if units & UNITS["second"]:
-        c.values["second"] = int(delta)
-    R.ret(comp)
-
-
-@method("NSCalendar", "rangeOfUnit:inUnit:forDate:")
-def _cal_range(R, obj, sel):
-    import calendar
-
-    d = _local_dt(R, obj, date_value(R, R.x(4)))
-    small, big = R.x(2), R.x(3)
-    if small == UNITS["day"] and big == UNITS["month"]:
-        R.ret(1)
-        R.m.set_x(1, calendar.monthrange(d.year, d.month)[1])
-    elif small == UNITS["month"] and big == UNITS["year"]:
-        R.ret(1)
-        R.m.set_x(1, 12)
-    elif small == UNITS["weekday"]:
-        R.ret(1)
-        R.m.set_x(1, 7)
-    else:
-        R.ret(0)
-        R.m.set_x(1, 0)
-
-
-@method("NSCalendar", "shortWeekdaySymbols", "weekdaySymbols", "veryShortWeekdaySymbols",
-        "shortStandaloneWeekdaySymbols")
-def _cal_weekdays(R, obj, sel):
-    full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-    names = full if sel == "weekdaySymbols" else [n[:1] for n in full] if sel.startswith("veryShort") else [n[:3] for n in full]
-    R.ret(new_array(R, [new_string(R, n) for n in names]))
-
-
-@method("NSCalendar", "monthSymbols", "shortMonthSymbols", "standaloneMonthSymbols")
-def _cal_months(R, obj, sel):
-    full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-            "November", "December"]
-    R.ret(new_array(R, [new_string(R, n[:3] if sel.startswith("short") else n) for n in full]))
-
-
-@method("NSCalendar", "copy", "copyWithZone:")
-def _cal_copy(R, obj, sel):
-    c = _cal(R, obj)
-    new = new_calendar(R, c.ident)
-    _cal(R, new).__dict__.update(c.__dict__)
-    R.ret(new)
-
-
-for _name in UNITS:
-    def _getter(R, obj, sel, name=_name):
-        R.ret(_comps(R, obj).values.get(name, UNDEFINED) & 0xFFFFFFFFFFFFFFFF)
-
-    def _setter(R, obj, sel, name=_name):
-        v = R.x(2)
-        _comps(R, obj).values[name] = v - (1 << 64) if v >> 63 else v
-    method("NSDateComponents", _name)(_getter)
-    method("NSDateComponents", "set" + _name[0].upper() + _name[1:] + ":")(_setter)
-
-
-@method("NSDateComponents", "init")
-def _comps_init(R, obj, sel):
-    _comps(R, obj)
-    R.ret(obj)
-
-
-@method("NSDateComponents", "setCalendar:", "setTimeZone:")
-def _comps_noop(R, obj, sel):
-    pass
-
-
-@method("NSDateComponents", "date")
-def _comps_date(R, obj, sel):
-    unix = _from_components(R, new_calendar(R), _comps(R, obj).values)
-    R.ret(new_date(R, unix) if unix is not None else 0)
 
 
 # ======================================================================= NSDateFormatter
@@ -966,6 +824,8 @@ def _df_template(R, cls, sel):
 @method("NSDateFormatter", "shortWeekdaySymbols", "weekdaySymbols", "veryShortWeekdaySymbols", "monthSymbols",
         "shortMonthSymbols", "standaloneMonthSymbols", "shortStandaloneWeekdaySymbols")
 def _df_symbols(R, obj, sel):
+    from .foundation_calendar import new_calendar
+
     R.ret(R.send(new_calendar(R), sel))
 
 

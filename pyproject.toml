@@ -23,7 +23,8 @@ dependencies = []
 
 [project.optional-dependencies]
 icons = ["Pillow>=9"]
-run = ["unicorn>=2.1", "kiwisolver>=1.4", "Pillow>=9; sys_platform != 'win32'"]   # Pillow: GUI apps without a display
+# Pillow: GUI apps without a display; tzdata: Windows has no time zone database Python can read
+run = ["unicorn>=2.1", "kiwisolver>=1.4", "Pillow>=9; sys_platform != 'win32'", "tzdata; sys_platform == 'win32'"]
 dev = ["pytest>=7"]
 
 [project.scripts]

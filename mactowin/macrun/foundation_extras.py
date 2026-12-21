@@ -13,14 +13,13 @@ import shutil
 import stat
 import struct
 import sys
-import time
 import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .foundation import (_dict, bundle_dir, fast_enumerate, from_python, info_plist, new_array, new_enumerator,
-                         new_number, new_string, py_str, py_value)
+from .foundation import (_dict, bundle_dir, fast_enumerate, fill_error, from_python, info_plist, new_array,
+                         new_enumerator, new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
 
@@ -51,7 +50,7 @@ def _set_error(R: Runtime, ptr: int, message: str, code: int = 4) -> None:
     if ptr:
         err = R.alloc(R.host("NSError"))
         info = from_python(R, {"NSLocalizedDescription": message})
-        R.state[err] = (new_string(R, "NSCocoaErrorDomain"), code, info)
+        fill_error(R, err, new_string(R, "NSCocoaErrorDomain"), code, info)
         R.m.put_u64(ptr, err)
 
 
@@ -591,32 +590,6 @@ def _url_reachable(R, obj, sel):
     R.ret(1 if ok else 0)
 
 
-@method("NSURL", "getResourceValue:forKey:error:")
-def _url_resource_value(R, obj, sel):
-    key = py_str(R, R.x(3))
-    host = _host(R, url_path(R, obj))
-    value = 0
-    if os.path.exists(host):
-        st = os.stat(host)
-        if key == "NSURLIsDirectoryKey":
-            value = new_number(R, 1 if os.path.isdir(host) else 0, "c")
-        elif key == "NSURLIsRegularFileKey":
-            value = new_number(R, 1 if os.path.isfile(host) else 0, "c")
-        elif key == "NSURLIsPackageKey":
-            value = new_number(R, 1 if os.path.isdir(host) and host.endswith((".app", ".bundle", ".framework")) else 0, "c")
-        elif key == "NSURLFileSizeKey":
-            value = new_number(R, st.st_size)
-        elif key in ("NSURLNameKey", "NSURLLocalizedNameKey"):
-            value = new_string(R, os.path.basename(host.rstrip(os.sep)))
-        elif key == "NSURLIsHiddenKey":
-            value = new_number(R, 1 if os.path.basename(host).startswith(".") else 0, "c")
-        elif key in ("NSURLContentModificationDateKey", "NSURLCreationDateKey"):
-            value = _date(R, st.st_mtime)
-    if R.x(2):
-        R.m.put_u64(R.x(2), value)
-    R.ret(1)
-
-
 @method("NSURL", "startAccessingSecurityScopedResource")
 def _url_scoped(R, obj, sel):
     R.ret(1)
@@ -1062,32 +1035,28 @@ def _fm_list_url(R, obj, sel):
     R.ret(new_array(R, out))
 
 
-def _walk(R: Runtime, guest: str) -> List[str]:
-    host = _host(R, guest)
-    out = []
-    for root, dirs, files in os.walk(host):
-        dirs.sort()
-        rel = os.path.relpath(root, host)
-        for n in sorted(dirs) + sorted(files):
-            out.append((n if rel == "." else os.path.join(rel, n)).replace(os.sep, "/"))
+def _walk(R: Runtime, guest: str, rel: str = "") -> List[str]:
+    """Everything under a folder, each folder before what is in it."""
+    host, out = _host(R, guest + "/" + rel if rel else guest), []
+    for n in _listing_of(host):
+        path = f"{rel}/{n}" if rel else n
+        out.append(path)
+        full = os.path.join(host, n)
+        if os.path.isdir(full) and not os.path.islink(full):
+            out += _walk(R, guest, path)
     return out
+
+
+def _listing_of(host: str) -> List[str]:
+    try:
+        return sorted(os.listdir(host))
+    except OSError:
+        return []
 
 
 @method("NSFileManager", "subpathsOfDirectoryAtPath:error:", "subpathsAtPath:")
 def _fm_subpaths(R, obj, sel):
     R.ret(new_array(R, [new_string(R, p) for p in _walk(R, py_str(R, R.x(2)))]))
-
-
-@method("NSFileManager", "enumeratorAtPath:")
-def _fm_enum(R, obj, sel):
-    R.ret(new_enumerator(R, [new_string(R, p) for p in _walk(R, py_str(R, R.x(2)))]))
-
-
-@method("NSFileManager", "enumeratorAtURL:includingPropertiesForKeys:options:errorHandler:")
-def _fm_enum_url(R, obj, sel):
-    base = url_path(R, R.x(2)).rstrip("/")
-    R.ret(new_enumerator(R, [new_url(R, file_url(base + "/" + p, os.path.isdir(_host(R, base + "/" + p))))
-                             for p in _walk(R, base)]))
 
 
 @method("NSFileManager", "createDirectoryAtPath:withIntermediateDirectories:attributes:error:",

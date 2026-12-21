@@ -2580,5 +2580,5 @@ extension JSONSerialization {
 
 // mactowin: macOS's two shared CFBoolean objects; mactowin's NSNumber(value:) for a Bool returns the same
 // two objects, so the identity checks above work.
-private let _kCFBooleanTrue: NSNumber = NSNumber(value: true)
-private let _kCFBooleanFalse: NSNumber = NSNumber(value: false)
+internal let _kCFBooleanTrue: NSNumber = NSNumber(value: true)
+internal let _kCFBooleanFalse: NSNumber = NSNumber(value: false)

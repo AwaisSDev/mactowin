@@ -1,6 +1,7 @@
 """Unit tests for pieces of the macOS layer that are plain Python: JSON5 reading, NSDecimal's memory layout,
 the text-encoding table and CoreGraphics pixel-format conversion (no emulated program needed)."""
 
+import datetime as dt
 import struct
 from decimal import Decimal
 
@@ -10,6 +11,7 @@ from mactowin.macrun import encodings
 from mactowin.macrun import foundation_decimal as dec
 from mactowin.macrun.coregraphics_image import (ALPHA_LAST, ALPHA_NONE, ALPHA_PREMUL_FIRST, ORDER_32_LITTLE,
                                                 Format, from_rgba, to_rgba)
+from mactowin.macrun.foundation_calendar import NEXT_PRESERVING, NEXT_TIME, STRICT, UNITS, Calendar
 from mactowin.macrun.foundation_misc import json5_loads
 
 
@@ -81,3 +83,49 @@ def test_pixel_format_bgra_layout():
     assert from_rgba(bytes([10, 20, 30, 255]), fmt) == bytes([30, 20, 10, 255])
     rgb = Format(1, 1, 8, 24, 0, ALPHA_NONE, 3)
     assert to_rgba(bytes([1, 2, 3]), rgb) == bytes([1, 2, 3, 255])
+
+
+def new_york():
+    cal = Calendar("gregorian", "en_US")
+    cal.zone = "America/New_York"
+    return cal
+
+
+def test_calendar_iso_weeks_match_python():
+    cal = Calendar("iso8601")
+    cal.zone = "UTC"
+    day = dt.datetime(1999, 12, 20)
+    for _ in range(4000):
+        f, iso = cal.fields(day), day.isocalendar()
+        assert (f["yearForWeekOfYear"], f["weekOfYear"]) == iso[:2], day
+        day += dt.timedelta(days=1)
+
+
+def test_calendar_month_arithmetic():
+    cal = new_york()
+    jan31 = cal.make({"year": 2024, "month": 1, "day": 31, "hour": 9})
+    feb = cal.fields(cal.local(cal.add(jan31, {"month": 1})))
+    assert (feb["month"], feb["day"], feb["hour"]) == (2, 29, 9)            # a short month pins the day
+    later = cal.make({"year": 2025, "month": 3, "day": 2, "hour": 10})
+    units = UNITS["year"] | UNITS["month"] | UNITS["day"] | UNITS["hour"]
+    assert cal.difference(jan31, later, units) == {"year": 1, "month": 1, "day": 2, "hour": 1}
+
+
+def test_calendar_daylight_saving():
+    cal = new_york()
+    noon = cal.make({"year": 2024, "month": 3, "day": 9, "hour": 12})
+    assert cal.add(noon, {"day": 1}) - noon == 23 * 3600                     # the same clock time
+    assert cal.add(noon, {"hour": 24}) - noon == 24 * 3600                   # 24 real hours
+    # 2:30 is skipped on March 10: what the matching policies answer
+    want = {"hour": 2, "minute": 30}
+    hits = {}
+    for policy in (NEXT_TIME, NEXT_PRESERVING, STRICT):
+        unix, _exact = next(iter(cal.matches(noon, want, policy)))
+        f = cal.fields(cal.local(unix))
+        hits[policy] = (f["day"], f["hour"], f["minute"])
+    assert hits == {NEXT_TIME: (10, 3, 0), NEXT_PRESERVING: (10, 3, 30), STRICT: (11, 2, 30)}
+
+
+def test_calendar_first_weekday_follows_the_region():
+    assert Calendar("gregorian", "en_US").first_weekday == 1
+    assert (Calendar("gregorian", "de_DE").first_weekday, Calendar("gregorian", "de_DE").min_days) == (2, 4)

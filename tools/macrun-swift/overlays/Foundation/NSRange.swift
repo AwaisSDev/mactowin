@@ -7,6 +7,9 @@
 
 @_exported import Foundation // Clang module
 
+/// (Programs call its getter: the SDK header has it as a macro.)
+public var NSNotFound: Int { return Int.max }
+
 extension NSRange : Hashable {
     public func hash(into hasher: inout Hasher) {
         hasher.combine(location)

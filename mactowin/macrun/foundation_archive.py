@@ -40,19 +40,27 @@ def _classes_of(R: Runtime, obj: int) -> List[str]:
     return out
 
 
+def _codes_itself(R: Runtime, obj: int) -> bool:
+    """Whether the program's own code writes this object. (Swift's strings and collections are the program's
+    classes too, but are archived as the Foundation classes they stand for.)"""
+    c = R.class_of(obj)
+    found = R.lookup(c, "encodeWithCoder:") if c.guest else None
+    return found is not None and found[0] == "guest"
+
+
 def _public_class(R: Runtime, obj: int) -> List[str]:
     """The class names Foundation archives its own objects under."""
     for base, mutable in (("NSArray", "NSMutableArray"), ("NSDictionary", "NSMutableDictionary"),
                           ("NSSet", "NSMutableSet"), ("NSOrderedSet", "NSMutableOrderedSet"),
                           ("NSIndexSet", "NSMutableIndexSet"), ("NSData", "NSMutableData"),
                           ("NSAttributedString", "NSMutableAttributedString")):
-        if R.is_kind(obj, base) and not R.class_of(obj).guest:
+        if R.is_kind(obj, base) and not _codes_itself(R, obj):
             if R.is_kind(obj, mutable):
                 return [mutable, base, "NSObject"]
             return [base, "NSObject"]
     for name in ("NSDate", "NSURL", "NSUUID", "NSNull", "NSColor", "NSFont", "NSValue", "NSError", "NSLocale",
                  "NSTimeZone", "NSCharacterSet"):
-        if R.is_kind(obj, name) and not R.class_of(obj).guest:
+        if R.is_kind(obj, name) and not _codes_itself(R, obj):
             return [name, "NSObject"]
     return _classes_of(R, obj)
 
@@ -90,7 +98,7 @@ def encode_object(R: Runtime, enc: Encoder, obj: int) -> UID:
     if obj in enc.uids:
         return UID(enc.uids[obj])
     pv = py_value(R, obj)
-    if pv[0] == "s" and not R.class_of(obj).guest:
+    if pv[0] == "s" and not _codes_itself(R, obj):
         idx = len(enc.objects)
         enc.uids[obj] = idx
         if R.is_kind(obj, "NSMutableString"):
@@ -99,7 +107,7 @@ def encode_object(R: Runtime, enc: Encoder, obj: int) -> UID:
         else:
             enc.objects.append(pv[1])
         return UID(idx)
-    if pv[0] == "n" and not R.class_of(obj).guest:
+    if pv[0] == "n" and not _codes_itself(R, obj):
         st = R.state.get(obj)
         kind = st[1] if isinstance(st, tuple) and len(st) > 1 else "q"
         idx = len(enc.objects)

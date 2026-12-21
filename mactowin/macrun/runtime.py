@@ -248,6 +248,8 @@ class Machine:
     def stub_for(self, symbol: str) -> Optional[int]:
         if symbol in self.stub_index:
             return STUB_BASE + self.stub_index[symbol] * 4
+        if symbol in self.objc.arc:
+            return self.objc.arc[symbol]
         fn = self.libc.lookup(symbol)
         if fn is None:
             return None
@@ -509,6 +511,7 @@ class Machine:
             self._fixup(img)
         for img in images:
             self._setup_tlv(self.images.index(img), img)
+        self.objc.link_swift(self.exported)
 
     def image_handle(self, img: MachOImage) -> int:
         return img.base + self.slides[id(img)]   # the address of its Mach-O header, as dyld uses

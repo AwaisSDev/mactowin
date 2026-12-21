@@ -765,7 +765,7 @@ def _as_init_data(R, obj, sel):
 def _as_init_url(R, obj, sel):
     import os
 
-    from .foundation_extras import url_text
+    from .foundation_extras import _set_error, url_text
     from .libsystem import host_path_str
 
     if "Path" in sel:
@@ -784,9 +784,7 @@ def _as_init_url(R, obj, sel):
             data = f.read()
     except OSError:
         if sel.endswith("error:") and R.x(5):
-            from .foundation import new_error
-
-            R.m.put_u64(R.x(5), new_error(R, "NSCocoaErrorDomain", 260))
+            _set_error(R, R.x(5), "The file couldn’t be opened because there is no such file.", 260)
         return R.ret(0)
     _finish(R, obj, *read_document(R, data, options, path), out)
 

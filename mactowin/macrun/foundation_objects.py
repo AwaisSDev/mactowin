@@ -13,7 +13,7 @@ import time
 import urllib.parse
 import uuid
 
-from .foundation import from_python, new_array, new_enumerator, new_number, new_string, py_str
+from .foundation import fill_error, from_python, new_array, new_enumerator, new_number, new_string, py_str
 from .foundation_collections import _cls_new, _items, _new, _raise, new_dictionary, signed
 from .foundation_extras import _guest, _set_error, bundle_root, data_bytes, file_url, new_data, new_url, url_path, url_text
 from .libsystem import libc
@@ -826,8 +826,8 @@ def _nobody(R: Runtime, obj: int, c, sel: str) -> bool:
     handler = R.state.get(obj)
     if handler:
         err = R.alloc(R.host("NSError"))
-        R.state[err] = (new_string(R, "NSCocoaErrorDomain"), 4099,
-                        from_python(R, {"NSLocalizedDescription": "Couldn’t communicate with a helper application."}))
+        fill_error(R, err, new_string(R, "NSCocoaErrorDomain"), 4099,
+                   from_python(R, {"NSLocalizedDescription": "Couldn’t communicate with a helper application."}))
         call_block(R, handler, err)
     R.ret(0)
     return True
@@ -1320,11 +1320,6 @@ def _fm_relationship(R, obj, sel):
     same = any(d.rstrip("/") == path for d in dirs)
     inside = any(path.startswith(d.rstrip("/") + "/") for d in dirs)
     R.m.put_u64(R.x(2), 1 if same else 0 if inside else 2)     # same, contains, other
-    R.ret(1)
-
-
-@_new("NSURL", "setResourceValue:forKey:error:", "setResourceValues:error:")
-def _url_set_value(R, obj, sel):
     R.ret(1)
 
 

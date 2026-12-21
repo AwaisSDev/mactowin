@@ -62,13 +62,24 @@ extension Substring: _ObjectiveCBridgeable {
   }
 }
 
-extension String: CVarArg {
-  // %@ in a format string: the bridged NSString (kept alive for the call, as autorelease would)
+// NSObject's own conformances, which need String bridging.
+extension NSObject: CustomStringConvertible {}
+extension NSObject: CustomDebugStringConvertible {}
+
+// Bridged types as format arguments: the Objective-C object (kept alive for the call, as autorelease would).
+extension CVarArg where Self: _ObjectiveCBridgeable {
+  /// Default implementation for bridgeable types.
   public var _cVarArgEncoding: [Int] {
-    let object = Unmanaged.passRetained(_bridgeToObjectiveC())
-    return [Int(bitPattern: object.toOpaque())]
+    let object = self._bridgeToObjectiveC()
+    _autorelease(object)
+    return _encodeBitsAsWords(object)
   }
 }
+
+extension String: CVarArg {}
+extension Array: CVarArg {}
+extension Dictionary: CVarArg {}
+extension Set: CVarArg {}
 
 // MARK: - Array
 
@@ -223,6 +234,14 @@ extension NSError: Error {
   @nonobjc public var _code: Int { return code }
   @nonobjc public var _userInfo: AnyObject? { return userInfo as NSDictionary }
   @nonobjc public func _getEmbeddedNSError() -> AnyObject? { return self }
+}
+
+// The Swift runtime looks this conformance up by name to treat an NSError as an Error.
+extension CFError: Error {
+  public var _domain: String { return unsafeBitCast(self, to: NSError.self).domain }
+  public var _code: Int { return unsafeBitCast(self, to: NSError.self).code }
+  public var _userInfo: AnyObject? { return unsafeBitCast(self, to: NSError.self).userInfo as NSDictionary }
+  public func _getEmbeddedNSError() -> AnyObject? { return self }
 }
 
 internal enum _GenericObjCError: Error {

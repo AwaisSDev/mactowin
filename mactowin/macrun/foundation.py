@@ -25,7 +25,7 @@ host_class("__NSMallocBlock", "NSObject")
 host_class("__NSGlobalBlock", "NSObject")
 for _n in ("NSString", "NSNumber", "NSArray", "NSDictionary", "NSSet", "NSProcessInfo", "NSNotification",
            "NSNotificationCenter", "NSTimer", "NSRunLoop", "NSAutoreleasePool", "NSBundle", "NSUserDefaults",
-           "NSDate", "NSThread", "NSException", "NSError", "NSValue", "NSNull", "NSData", "NSFileManager",
+           "NSDate", "NSThread", "NSException", "NSValue", "NSNull", "NSData", "NSFileManager",
            "NSURL", "NSCharacterSet", "NSUUID", "NSOperationQueue", "NSLocale", "NSDateFormatter"):
     host_class(_n, "NSObject")
 host_class("NSMutableString", "NSString")
@@ -1141,11 +1141,6 @@ def _process_info(R, cls, sel):
     R.ret(R.data_cells.get("procinfo") or R.data_cells.setdefault("procinfo", R.alloc(R.by_addr[cls])))
 
 
-@method("NSProcessInfo", "processName")
-def _process_name(R, obj, sel):
-    R.ret(new_string(R, R.m.argv[0].replace("\\", "/").rsplit("/", 1)[-1]))
-
-
 @method("NSProcessInfo", "arguments")
 def _process_arguments(R, obj, sel):
     R.ret(new_array(R, [new_string(R, a) for a in R.m.argv]))
@@ -1694,6 +1689,18 @@ def _exc_raise_obj(R, obj, sel):
     raise ObjCError(f"{py_str(R, name)}: {py_str(R, reason)}")
 
 
+host_class("NSError", "NSObject", size=32)       # reserved, code, domain, userInfo
+
+
+def fill_error(R: Runtime, obj: int, domain: int, code: int, info: int) -> int:
+    """Give an NSError its parts, in its memory too: Swift's runtime tells an NSError from a Swift error it
+    still has to convert by the domain it reads there."""
+    R.state[obj] = (domain, code, info)
+    for off, v in ((16, code), (24, domain), (32, info)):
+        R.m.put_u64(obj + off, v & 0xFFFFFFFFFFFFFFFF)
+    return obj
+
+
 def error_fields(R: Runtime, obj: int) -> tuple:
     """An NSError's (domain, code, userInfo). The Swift runtime's own subclass (__SwiftNativeNSError, a
     Swift error seen as an NSError) keeps them in the object, laid out as in a CFError."""
@@ -1708,15 +1715,12 @@ def error_fields(R: Runtime, obj: int) -> tuple:
 
 @classmethod_("NSError", "errorWithDomain:code:userInfo:")
 def _error_make(R, cls, sel):
-    obj = R.alloc(R.by_addr[cls])
-    R.state[obj] = (R.x(2), R.x(3), R.x(4))
-    R.ret(obj)
+    R.ret(fill_error(R, R.alloc(R.by_addr[cls]), R.x(2), R.x(3), R.x(4)))
 
 
 @method("NSError", "initWithDomain:code:userInfo:")
 def _error_init(R, obj, sel):
-    R.state[obj] = (R.x(2), R.x(3), R.x(4))
-    R.ret(obj)
+    R.ret(fill_error(R, obj, R.x(2), R.x(3), R.x(4)))
 
 
 @method("NSError", "domain")
@@ -1733,14 +1737,59 @@ def _error_user_info(R, obj, sel):
     R.ret(info)
 
 
-@method("NSError", "localizedDescription", "description")
-def _error_description(R, obj, sel):
+# What Foundation says for a Cocoa error that carries no text of its own.
+_COCOA_ERRORS = {
+    4: "The file doesn’t exist.", 255: "The file couldn’t be locked.", 256: "The file couldn’t be opened.",
+    257: "The file couldn’t be opened because you don’t have permission to view it.",
+    258: "The file couldn’t be opened because the filename is invalid.",
+    259: "The file couldn’t be opened because it isn’t in the correct format.",
+    260: "The file couldn’t be opened because there is no such file.",
+    261: "The file couldn’t be opened using the specified text encoding.",
+    263: "The file couldn’t be opened because it is too large.", 512: "The file couldn’t be saved.",
+    513: "You don’t have permission.", 514: "The file couldn’t be saved because the filename is invalid.",
+    516: "The file couldn’t be saved because a file with the same name already exists.",
+    517: "The file couldn’t be saved using the specified text encoding.",
+    640: "The file couldn’t be saved because there isn’t enough space.",
+    642: "The file couldn’t be saved because the volume is read only.",
+    3072: "The operation couldn’t be completed. The user canceled the operation."}
+
+
+def error_text(R: Runtime, obj: int) -> str:
     domain, code, info = error_fields(R, obj)
-    if info and isinstance(R.state.get(info), dict):
-        hit = R.state[info].get(("s", "NSLocalizedDescription"))
-        if hit:
-            return R.ret(hit[1])
-    R.ret(new_string(R, f"The operation couldn’t be completed. ({py_str(R, domain)} error {code}.)"))
+    name, code = py_str(R, domain) if domain else "", code - (1 << 64) if code >> 63 == 1 else code
+    entries = R.state.get(info) if info else None
+    entries = entries if isinstance(entries, dict) else {}
+    hit = entries.get(("s", "NSLocalizedDescription"))
+    if hit:
+        return py_str(R, hit[1])
+    reason = entries.get(("s", "NSLocalizedFailureReason"))
+    if reason:
+        return f"The operation couldn’t be completed. {py_str(R, reason[1])}"
+    if name == "NSCocoaErrorDomain" and code in _COCOA_ERRORS:
+        return _COCOA_ERRORS[code]
+    if name == "NSPOSIXErrorDomain" and code > 0:
+        from .errnos import strerror
+
+        return f"The operation couldn’t be completed. {strerror(code)}"
+    label = {"NSCocoaErrorDomain": "Cocoa", "NSOSStatusErrorDomain": "OSStatus"}.get(name, name)
+    return f"The operation couldn’t be completed. ({label} error {code}.)"
+
+
+@method("NSError", "localizedDescription")
+def _error_localized(R, obj, sel):
+    R.ret(new_string(R, error_text(R, obj)))
+
+
+@method("NSError", "description")
+def _error_description(R, obj, sel):
+    domain, code, _info = error_fields(R, obj)
+    code -= (1 << 64) if code >> 63 == 1 else 0
+    name = py_str(R, domain) if domain else ""
+    info = {str(k): v for k, v in (to_python(R, R.send(obj, "userInfo")) or {}).items()}
+    text = f'Error Domain={name} Code={code} "{info.pop("NSLocalizedDescription", None) or error_text(R, obj)}"'
+    if info:
+        text += " UserInfo={" + ", ".join(f"{k}={v}" for k, v in info.items()) + "}"
+    R.ret(new_string(R, text))
 
 
 @method("NSError", "code")
@@ -1868,6 +1917,7 @@ def _string_constant(text: str):
 
 
 for _sym, _text in {
+        "_NSKeyedArchiveRootObjectKey": "root",
         "_NSDefaultRunLoopMode": "kCFRunLoopDefaultMode", "_NSRunLoopCommonModes": "kCFRunLoopCommonModes",
         "_NSInvalidArgumentException": "NSInvalidArgumentException",
         "_NSGenericException": "NSGenericException", "_NSRangeException": "NSRangeException",

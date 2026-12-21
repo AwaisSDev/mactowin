@@ -172,3 +172,10 @@ int unlink(const char *);
 #define O_CREAT 0x0200
 #define O_TRUNC 0x0400
 #define O_EXCL 0x0800
+
+/* <uuid/uuid.h> */
+typedef unsigned char uuid_t[16];
+typedef char uuid_string_t[37];
+void uuid_generate_random(unsigned char * _Nonnull out);
+int uuid_parse(const char * _Nonnull in, unsigned char * _Nonnull uu);
+void uuid_unparse(const unsigned char * _Nonnull uu, char * _Nonnull out);

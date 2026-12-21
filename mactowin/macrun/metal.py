@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .foundation import new_array, new_string, py_str
+from .foundation import fill_error, new_array, new_string, py_str
 from .libsystem import libc
 from .objc import Runtime, call_block, host_class, method
 
@@ -165,7 +165,7 @@ def _check(R: Runtime, ok, what: str) -> bool:
 def _error_out(R: Runtime, ptr: int, message: str) -> None:
     if ptr:
         err = R.alloc(R.host("NSError"))
-        R.state[err] = (new_string(R, "MTLLibraryErrorDomain"), 1, 0)
+        fill_error(R, err, new_string(R, "MTLLibraryErrorDomain"), 1, 0)
         R.state.setdefault(("error-message", err), message)
         R.m.put_u64(ptr, err)
 

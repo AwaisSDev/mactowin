@@ -17,9 +17,9 @@
 - (BOOL)isMemberOfClass:(Class)aClass;
 - (BOOL)conformsToProtocol:(Protocol *)aProtocol;
 - (BOOL)respondsToSelector:(SEL)aSelector;
-@property (readonly, copy) NSString *description;
+@property (readonly, copy, nonnull) NSString *description;
 @optional
-@property (readonly, copy) NSString *debugDescription;
+@property (readonly, copy, nonnull) NSString *debugDescription;
 @end
 
 __attribute__((objc_root_class))
@@ -42,5 +42,6 @@ __attribute__((objc_root_class))
 + (BOOL)isSubclassOfClass:(Class)aClass;
 + (Class)superclass;
 + (Class)class __attribute__((availability(swift, unavailable, message="use 'self' instead")));
-+ (NSString *)description;
++ (nonnull NSString *)description;
+@property (readonly, copy, nonnull) NSString *debugDescription;
 @end

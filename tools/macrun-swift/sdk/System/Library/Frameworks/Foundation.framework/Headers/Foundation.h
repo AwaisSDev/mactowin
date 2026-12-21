@@ -5,6 +5,7 @@
 #include <objc/objc.h>
 #include <objc/NSObject.h>
 #include <objc/Protocol.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <stdarg.h>
 
 #define NS_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
@@ -19,6 +20,8 @@
 #define NS_FORMAT_FUNCTION(F, A) __attribute__((format(__NSString__, F, A)))
 #define NS_EXTENSIBLE_STRING_ENUM __attribute__((swift_wrapper(struct)))
 #define NS_TYPED_EXTENSIBLE_ENUM __attribute__((swift_wrapper(struct)))
+#define NS_STRING_ENUM __attribute__((swift_wrapper(enum)))
+#define NS_NOESCAPE __attribute__((noescape))
 #define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel(0, 1)))
 #define FOUNDATION_EXPORT extern
 typedef unsigned short unichar;
@@ -37,6 +40,7 @@ typedef NSUInteger NSStringEncoding;
 enum { NSASCIIStringEncoding = 1, NSUTF8StringEncoding = 4, NSISOLatin1StringEncoding = 5,
        NSUnicodeStringEncoding = 10, NSUTF16StringEncoding = 10 };
 
+@class NSCoder, NSURLRequest, NSCalendar, NSTimeZone, NSLocale, NSIndexSet, NSInputStream, NSOutputStream, NSDateInterval, NSPersonNameComponents, NSSet<ObjectType>, NSMeasurement<UnitType>;
 @class NSString, NSArray<ObjectType>, NSDictionary<KeyType, ObjectType>, NSError, NSData, NSURL, NSDate, NSNumber;
 
 @protocol NSCopying
@@ -45,8 +49,13 @@ enum { NSASCIIStringEncoding = 1, NSUTF8StringEncoding = 4, NSISOLatin1StringEnc
 @protocol NSMutableCopying
 - (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
-@protocol NSSecureCoding @end
-@protocol NSCoding @end
+@protocol NSCoding
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder;
+@end
+@protocol NSSecureCoding <NSCoding>
+@property (class, readonly) BOOL supportsSecureCoding;
+@end
 
 typedef struct {
     unsigned long state;
@@ -191,6 +200,7 @@ __attribute__((swift_bridge("Swift.Set")))
 - (instancetype)init NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)cnt NS_DESIGNATED_INITIALIZER;
 @property (readonly, copy) NSArray<ObjectType> *allObjects;
+- (BOOL)containsObject:(ObjectType)anObject;
 - (instancetype)initWithArray:(NSArray<ObjectType> *)array;
 - (instancetype)initWithSet:(NSSet<ObjectType> *)set;
 @end
@@ -219,6 +229,17 @@ FOUNDATION_EXPORT NSString *const NSFilePathErrorKey;
 FOUNDATION_EXPORT NSErrorDomain const NSCocoaErrorDomain;
 FOUNDATION_EXPORT NSErrorDomain const NSPOSIXErrorDomain;
 FOUNDATION_EXPORT NSErrorDomain const NSOSStatusErrorDomain;
+FOUNDATION_EXPORT NSErrorDomain const NSMachErrorDomain;
+FOUNDATION_EXPORT NSErrorDomain const NSURLErrorDomain;
+FOUNDATION_EXPORT NSString *const NSStringEncodingErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLStringErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorFailingURLPeerTrustErrorKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorBackgroundTaskCancelledReasonKey;
+FOUNDATION_EXPORT NSString *const NSURLErrorNetworkUnavailableReasonKey;
+FOUNDATION_EXPORT NSString *const NSURLSessionDownloadTaskResumeData;
+enum { NSCoderValueNotFoundError = 4865, NSCoderReadCorruptError = 4864 };
 
 /* ---- attributed strings ---- */
 typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
@@ -345,6 +366,136 @@ FOUNDATION_EXPORT void NSCopyMemoryPages(const void *source, void *dest, NSUInte
 - (nullable instancetype)initWithLength:(NSUInteger)length;
 @end
 
+typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
+typedef NSString *NSURLFileResourceType NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLFileResourceType);
+typedef NSString *NSURLFileProtectionType NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLFileProtection);
+typedef NSString *NSURLUbiquitousItemDownloadingStatus NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus);
+typedef NSString *NSURLUbiquitousSharedItemRole NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLUbiquitousSharedItemRole);
+typedef NSString *NSURLUbiquitousSharedItemPermissions NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLUbiquitousSharedItemPermissions);
+FOUNDATION_EXPORT NSURLResourceKey const NSURLAddedToDirectoryDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLApplicationIsScriptableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLAttributeModificationDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLCanonicalPathKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLContentAccessDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLContentModificationDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLCreationDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLDocumentIdentifierKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileAllocatedSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileProtectionKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileResourceIdentifierKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileResourceTypeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileSecurityKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLFileSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLGenerationIdentifierKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLHasHiddenExtensionKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsAliasFileKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsApplicationKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsDirectoryKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsExcludedFromBackupKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsExecutableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsHiddenKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsMountTriggerKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsPackageKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsReadableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsRegularFileKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsSymbolicLinkKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsSystemImmutableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsUbiquitousItemKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsUserImmutableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsVolumeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLIsWritableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLLabelNumberKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLLinkCountKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedLabelKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLLocalizedTypeDescriptionKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLParentDirectoryURLKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLPathKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLPreferredIOBlockSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLQuarantinePropertiesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLTagNamesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLTotalFileAllocatedSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLTotalFileSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLTypeIdentifierKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemContainerDisplayNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemDownloadRequestedKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemDownloadingErrorKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemDownloadingStatusKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemHasUnresolvedConflictsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsDownloadingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsSharedKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsUploadedKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemIsUploadingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousItemUploadingErrorKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousSharedItemCurrentUserPermissionsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousSharedItemCurrentUserRoleKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousSharedItemMostRecentEditorNameComponentsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLUbiquitousSharedItemOwnerNameComponentsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeAvailableCapacityForImportantUsageKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeAvailableCapacityForOpportunisticUsageKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeAvailableCapacityKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeCreationDateKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIdentifierKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsAutomountedKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsBrowsableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsEjectableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsEncryptedKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsInternalKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsJournalingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsLocalKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsReadOnlyKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsRemovableKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeIsRootFileSystemKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeLocalizedFormatDescriptionKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeLocalizedNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeMaximumFileSizeKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeNameKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeResourceCountKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsAccessPermissionsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsAdvisoryFileLockingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCasePreservedNamesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCaseSensitiveNamesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsCompressionKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsExclusiveRenamingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsExtendedSecurityKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsFileCloningKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsHardLinksKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsImmutableFilesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsJournalingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsPersistentIDsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsRenamingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsRootDirectoryDatesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSparseFilesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSwapRenamingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsSymbolicLinksKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsVolumeSizesKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeSupportsZeroRunsKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeTotalCapacityKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeURLForRemountingKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeURLKey;
+FOUNDATION_EXPORT NSURLResourceKey const NSURLVolumeUUIDStringKey;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeNamedPipe;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeCharacterSpecial;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeDirectory;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeBlockSpecial;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeRegular;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeSymbolicLink;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeSocket;
+FOUNDATION_EXPORT NSURLFileResourceType const NSURLFileResourceTypeUnknown;
+
+@interface NSFileSecurity : NSObject <NSCopying, NSSecureCoding>
+@end
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkCreationOptions) {
+    NSURLBookmarkCreationMinimalBookmark NS_SWIFT_NAME(minimalBookmark) = 1UL << 9, NSURLBookmarkCreationSuitableForBookmarkFile NS_SWIFT_NAME(suitableForBookmarkFile) = 1UL << 10,
+    NSURLBookmarkCreationWithSecurityScope NS_SWIFT_NAME(withSecurityScope) = 1UL << 11,
+    NSURLBookmarkCreationSecurityScopeAllowOnlyReadAccess NS_SWIFT_NAME(securityScopeAllowOnlyReadAccess) = 1UL << 12,
+} NS_SWIFT_NAME(NSURL.BookmarkCreationOptions);
+typedef NS_OPTIONS(NSUInteger, NSURLBookmarkResolutionOptions) {
+    NSURLBookmarkResolutionWithoutUI NS_SWIFT_NAME(withoutUI) = 1UL << 8, NSURLBookmarkResolutionWithoutMounting NS_SWIFT_NAME(withoutMounting) = 1UL << 9,
+    NSURLBookmarkResolutionWithSecurityScope NS_SWIFT_NAME(withSecurityScope) = 1UL << 10,
+} NS_SWIFT_NAME(NSURL.BookmarkResolutionOptions);
+
 __attribute__((swift_bridge("Foundation.URL")))
 @interface NSURL : NSObject <NSCopying, NSSecureCoding>
 - (nullable instancetype)initWithString:(NSString *)URLString;
@@ -359,8 +510,8 @@ __attribute__((swift_bridge("Foundation.URL")))
 + (nullable instancetype)URLWithString:(NSString *)URLString relativeToURL:(nullable NSURL *)baseURL;
 @property (nullable, readonly, copy) NSString *absoluteString;
 @property (readonly, copy) NSString *relativeString;
-@property (nullable, readonly, copy) NSURL *baseURL;
-@property (nullable, readonly, copy) NSURL *absoluteURL;
+@property (nullable, readonly, copy) NSURL *baseURL NS_SWIFT_NAME(baseURL);
+@property (nullable, readonly, copy) NSURL *absoluteURL NS_SWIFT_NAME(absoluteURL);
 @property (nullable, readonly, copy) NSString *scheme;
 @property (nullable, readonly, copy) NSString *resourceSpecifier;
 @property (nullable, readonly, copy) NSString *host;
@@ -385,6 +536,28 @@ __attribute__((swift_bridge("Foundation.URL")))
 @property (nullable, readonly, copy) NSURL *URLByStandardizingPath;
 @property (nullable, readonly, copy) NSURL *URLByResolvingSymlinksInPath;
 - (BOOL)checkResourceIsReachableAndReturnError:(NSError **)error NS_SWIFT_NOTHROW;
+- (BOOL)checkPromisedItemIsReachableAndReturnError:(NSError **)error NS_SWIFT_NOTHROW;
+- (instancetype)initFileURLWithFileSystemRepresentation:(const char *)path isDirectory:(BOOL)isDir relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+- (instancetype)initAbsoluteURLWithDataRepresentation:(NSData *)data relativeToURL:(nullable NSURL *)baseURL NS_DESIGNATED_INITIALIZER;
+@property (readonly, copy) NSData *dataRepresentation;
+@property (nullable, readonly, copy) NSString *parameterString;
+- (BOOL)isFileReferenceURL;
+@property (nullable, readonly, copy) NSURL *filePathURL NS_SWIFT_NAME(filePathURL);
+- (nullable NSDictionary<NSURLResourceKey, id> *)resourceValuesForKeys:(NSArray<NSURLResourceKey> *)keys error:(NSError **)error;
+- (nullable NSDictionary<NSURLResourceKey, id> *)promisedItemResourceValuesForKeys:(NSArray<NSURLResourceKey> *)keys error:(NSError **)error;
+- (BOOL)setResourceValues:(NSDictionary<NSURLResourceKey, id> *)keyedValues error:(NSError **)error;
+- (void)removeCachedResourceValueForKey:(NSURLResourceKey)key;
+- (void)removeAllCachedResourceValues;
+- (void)setTemporaryResourceValue:(nullable id)value forKey:(NSURLResourceKey)key;
+- (nullable NSData *)bookmarkDataWithOptions:(NSURLBookmarkCreationOptions)options includingResourceValuesForKeys:(nullable NSArray<NSURLResourceKey> *)keys relativeToURL:(nullable NSURL *)relativeURL error:(NSError **)error;
+- (nullable instancetype)initByResolvingBookmarkData:(NSData *)bookmarkData options:(NSURLBookmarkResolutionOptions)options relativeToURL:(nullable NSURL *)relativeURL bookmarkDataIsStale:(BOOL * _Nullable)isStale error:(NSError **)error NS_SWIFT_NAME(init(resolvingBookmarkData:options:relativeTo:bookmarkDataIsStale:));
++ (nullable NSDictionary<NSURLResourceKey, id> *)resourceValuesForKeys:(NSArray<NSURLResourceKey> *)keys fromBookmarkData:(NSData *)bookmarkData;
++ (BOOL)writeBookmarkData:(NSData *)bookmarkData toURL:(NSURL *)bookmarkFileURL options:(NSUInteger)options error:(NSError **)error;
++ (nullable NSData *)bookmarkDataWithContentsOfURL:(NSURL *)bookmarkFileURL error:(NSError **)error;
++ (nullable instancetype)URLByResolvingAliasFileAtURL:(NSURL *)url options:(NSURLBookmarkResolutionOptions)options error:(NSError **)error NS_SWIFT_NAME(init(resolvingAliasFileAt:options:));
+- (BOOL)startAccessingSecurityScopedResource;
+- (void)stopAccessingSecurityScopedResource;
 @property (readonly) const char *fileSystemRepresentation NS_RETURNS_INNER_POINTER;
 @end
 
@@ -568,6 +741,10 @@ typedef NS_OPTIONS(NSUInteger, NSLinguisticTaggerOptions) {
 - (NSRange)paragraphRangeForRange:(NSRange)range;
 - (void)enumerateSubstringsInRange:(NSRange)range options:(NSStringEnumerationOptions)opts usingBlock:(void (__attribute__((noescape)) ^)(NSString * _Nullable substring, NSRange substringRange, NSRange enclosingRange, BOOL *stop))block;
 - (void)enumerateLinesUsingBlock:(void (__attribute__((noescape)) ^)(NSString *line, BOOL *stop))block;
+- (NSString *)stringByAppendingPathComponent:(NSString *)str;
+@property (readonly, copy) NSString *stringByDeletingLastPathComponent;
+@property (readonly, copy) NSString *lastPathComponent;
+@property (readonly, copy) NSString *pathExtension;
 @property (readonly) NSStringEncoding fastestEncoding;
 @property (readonly) NSStringEncoding smallestEncoding;
 - (nullable NSData *)dataUsingEncoding:(NSStringEncoding)encoding allowLossyConversion:(BOOL)lossy NS_SWIFT_NAME(data(using:allowLossyConversion:));
@@ -751,6 +928,7 @@ NS_SWIFT_NAME(Bundle)
 @property (readonly, copy) NSURL *bundleURL;
 @property (nullable, readonly, copy) NSURL *resourceURL;
 - (nullable NSURL *)URLForResource:(nullable NSString *)name withExtension:(nullable NSString *)ext;
++ (NSBundle *)bundleForClass:(Class)aClass;
 - (nullable NSString *)pathForResource:(nullable NSString *)name ofType:(nullable NSString *)ext;
 - (NSString *)localizedStringForKey:(NSString *)key value:(nullable NSString *)value table:(nullable NSString *)tableName NS_SWIFT_NAME(localizedString(forKey:value:table:));
 @end
@@ -793,7 +971,577 @@ NS_SWIFT_NAME(RunLoop)
 
 NS_SWIFT_NAME(Thread)
 @interface NSThread : NSObject
+@property (class, readonly, strong) NSThread *currentThread;
+@property (readonly, retain) NSMutableDictionary *threadDictionary;
 @property (class, readonly) BOOL isMainThread;
+@end
+
+/* ---------------------------------------------------------------- UUIDs, index sets and paths */
+
+@interface NSUUID : NSObject <NSCopying, NSSecureCoding>
++ (instancetype)UUID;
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithUUIDString:(NSString *)string;
+- (instancetype)initWithUUIDBytes:(const unsigned char * _Nullable)bytes NS_SWIFT_NAME(init(uuidBytes:));
+- (void)getUUIDBytes:(unsigned char *)uuid NS_SWIFT_NAME(getBytes(_:));
+@property (readonly, copy) NSString *UUIDString;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) { NSEnumerationConcurrent NS_SWIFT_NAME(concurrent) = 1UL << 0, NSEnumerationReverse NS_SWIFT_NAME(reverse) = 1UL << 1 };
+
+__attribute__((swift_bridge("Foundation.IndexSet")))
+@interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
++ (instancetype)indexSet;
++ (instancetype)indexSetWithIndex:(NSUInteger)value;
++ (instancetype)indexSetWithIndexesInRange:(NSRange)range;
+- (instancetype)initWithIndexesInRange:(NSRange)range NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithIndexSet:(NSIndexSet *)indexSet NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithIndex:(NSUInteger)value;
+- (BOOL)isEqualToIndexSet:(NSIndexSet *)indexSet;
+@property (readonly) NSUInteger count;
+@property (readonly) NSUInteger firstIndex;
+@property (readonly) NSUInteger lastIndex;
+- (NSUInteger)indexGreaterThanIndex:(NSUInteger)value;
+- (NSUInteger)indexLessThanIndex:(NSUInteger)value;
+- (NSUInteger)indexGreaterThanOrEqualToIndex:(NSUInteger)value;
+- (NSUInteger)indexLessThanOrEqualToIndex:(NSUInteger)value;
+- (NSUInteger)countOfIndexesInRange:(NSRange)range;
+- (BOOL)containsIndex:(NSUInteger)value;
+- (BOOL)containsIndexesInRange:(NSRange)range;
+- (BOOL)containsIndexes:(NSIndexSet *)indexSet;
+- (BOOL)intersectsIndexesInRange:(NSRange)range;
+- (NSUInteger)indexInRange:(NSRange)range options:(NSEnumerationOptions)opts passingTest:(BOOL (NS_NOESCAPE ^)(NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesInRange:(NSRange)range options:(NSEnumerationOptions)opts passingTest:(BOOL (NS_NOESCAPE ^)(NSUInteger idx, BOOL *stop))predicate;
+@end
+@interface NSMutableIndexSet : NSIndexSet
+- (void)addIndexes:(NSIndexSet *)indexSet;
+- (void)removeIndexes:(NSIndexSet *)indexSet;
+- (void)removeAllIndexes;
+- (void)addIndex:(NSUInteger)value;
+- (void)removeIndex:(NSUInteger)value;
+- (void)addIndexesInRange:(NSRange)range;
+- (void)removeIndexesInRange:(NSRange)range;
+- (void)shiftIndexesStartingAtIndex:(NSUInteger)index by:(NSInteger)delta;
+@end
+
+__attribute__((swift_bridge("Foundation.IndexPath")))
+@interface NSIndexPath : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)initWithIndexes:(const NSUInteger [_Nullable])indexes length:(NSUInteger)length NS_DESIGNATED_INITIALIZER NS_SWIFT_NAME(init(indexes:length:));
++ (instancetype)indexPathWithIndex:(NSUInteger)index;
+- (instancetype)initWithIndex:(NSUInteger)index;
+- (void)getIndexes:(NSUInteger *)indexes range:(NSRange)positionRange NS_SWIFT_NAME(getIndexes(_:range:));
+@property (readonly) NSUInteger length;
+- (NSUInteger)indexAtPosition:(NSUInteger)position;
+- (NSComparisonResult)compare:(NSIndexPath *)otherObject;
+@end
+
+/* ---------------------------------------------------------------- dates */
+
+typedef NSString *NSCalendarIdentifier NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSCalendar.Identifier);
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierGregorian;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierBuddhist;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierChinese;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierCoptic;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteMihret;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierEthiopicAmeteAlem;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierHebrew;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierISO8601 NS_SWIFT_NAME(ISO8601);
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIndian;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamic;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamicCivil;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierJapanese;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierPersian;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierRepublicOfChina;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamicTabular;
+FOUNDATION_EXPORT NSCalendarIdentifier const NSCalendarIdentifierIslamicUmmAlQura;
+typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
+    NSCalendarUnitEra NS_SWIFT_NAME(era) = 1UL << 1,
+    NSCalendarUnitYear NS_SWIFT_NAME(year) = 1UL << 2,
+    NSCalendarUnitMonth NS_SWIFT_NAME(month) = 1UL << 3,
+    NSCalendarUnitDay NS_SWIFT_NAME(day) = 1UL << 4,
+    NSCalendarUnitHour NS_SWIFT_NAME(hour) = 1UL << 5,
+    NSCalendarUnitMinute NS_SWIFT_NAME(minute) = 1UL << 6,
+    NSCalendarUnitSecond NS_SWIFT_NAME(second) = 1UL << 7,
+    NSCalendarUnitWeekday NS_SWIFT_NAME(weekday) = 1UL << 9,
+    NSCalendarUnitWeekdayOrdinal NS_SWIFT_NAME(weekdayOrdinal) = 1UL << 10,
+    NSCalendarUnitQuarter NS_SWIFT_NAME(quarter) = 1UL << 11,
+    NSCalendarUnitWeekOfMonth NS_SWIFT_NAME(weekOfMonth) = 1UL << 12,
+    NSCalendarUnitWeekOfYear NS_SWIFT_NAME(weekOfYear) = 1UL << 13,
+    NSCalendarUnitYearForWeekOfYear NS_SWIFT_NAME(yearForWeekOfYear) = 1UL << 14,
+    NSCalendarUnitNanosecond NS_SWIFT_NAME(nanosecond) = 1UL << 15,
+    NSCalendarUnitCalendar NS_SWIFT_NAME(calendar) = 1UL << 20,
+    NSCalendarUnitTimeZone NS_SWIFT_NAME(timeZone) = 1UL << 21,
+} NS_SWIFT_NAME(NSCalendar.Unit);
+typedef NS_OPTIONS(NSUInteger, NSCalendarOptions) {
+    NSCalendarWrapComponents NS_SWIFT_NAME(wrapComponents) = 1UL << 0, NSCalendarMatchStrictly NS_SWIFT_NAME(matchStrictly) = 1UL << 1,
+    NSCalendarSearchBackwards NS_SWIFT_NAME(searchBackwards) = 1UL << 2,
+    NSCalendarMatchPreviousTimePreservingSmallerUnits NS_SWIFT_NAME(matchPreviousTimePreservingSmallerUnits) = 1UL << 8,
+    NSCalendarMatchNextTimePreservingSmallerUnits NS_SWIFT_NAME(matchNextTimePreservingSmallerUnits) = 1UL << 9,
+    NSCalendarMatchNextTime NS_SWIFT_NAME(matchNextTime) = 1UL << 10,
+    NSCalendarMatchFirst NS_SWIFT_NAME(matchFirst) = 1UL << 12, NSCalendarMatchLast NS_SWIFT_NAME(matchLast) = 1UL << 13,
+} NS_SWIFT_NAME(NSCalendar.Options);
+enum : NSInteger { NSDateComponentUndefined = 0x7fffffffffffffffL };
+
+__attribute__((swift_bridge("Foundation.DateComponents")))
+@interface NSDateComponents : NSObject <NSCopying, NSSecureCoding>
+@property (nullable, copy) NSCalendar *calendar;
+@property (nullable, copy) NSTimeZone *timeZone;
+@property NSInteger era;
+@property NSInteger year;
+@property NSInteger month;
+@property NSInteger day;
+@property NSInteger hour;
+@property NSInteger minute;
+@property NSInteger second;
+@property NSInteger nanosecond;
+@property NSInteger weekday;
+@property NSInteger weekdayOrdinal;
+@property NSInteger quarter;
+@property NSInteger weekOfMonth;
+@property NSInteger weekOfYear;
+@property NSInteger yearForWeekOfYear;
+@property (getter=isLeapMonth) BOOL leapMonth;
+@property (nullable, readonly, copy) NSDate *date;
+- (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit;
+- (NSInteger)valueForComponent:(NSCalendarUnit)unit;
+@property (getter=isValidDate, readonly) BOOL validDate;
+- (BOOL)isValidDateInCalendar:(NSCalendar *)calendar;
+@end
+
+__attribute__((swift_bridge("Foundation.Calendar")))
+@interface NSCalendar : NSObject <NSCopying, NSSecureCoding>
+@property (class, readonly, copy) NSCalendar *currentCalendar;
+@property (class, readonly, strong) NSCalendar *autoupdatingCurrentCalendar;
++ (nullable NSCalendar *)calendarWithIdentifier:(NSCalendarIdentifier)calendarIdentifierConstant;
+- (nullable id)initWithCalendarIdentifier:(NSCalendarIdentifier)ident NS_DESIGNATED_INITIALIZER;
+@property (readonly, copy) NSCalendarIdentifier calendarIdentifier;
+@property (nullable, copy) NSLocale *locale;
+@property (copy) NSTimeZone *timeZone;
+@property NSUInteger firstWeekday;
+@property NSUInteger minimumDaysInFirstWeek;
+@property (readonly, copy) NSArray<NSString *> *eraSymbols;
+@property (readonly, copy) NSArray<NSString *> *longEraSymbols;
+@property (readonly, copy) NSArray<NSString *> *monthSymbols;
+@property (readonly, copy) NSArray<NSString *> *shortMonthSymbols;
+@property (readonly, copy) NSArray<NSString *> *veryShortMonthSymbols;
+@property (readonly, copy) NSArray<NSString *> *standaloneMonthSymbols;
+@property (readonly, copy) NSArray<NSString *> *shortStandaloneMonthSymbols;
+@property (readonly, copy) NSArray<NSString *> *veryShortStandaloneMonthSymbols;
+@property (readonly, copy) NSArray<NSString *> *weekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *shortWeekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *veryShortWeekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *standaloneWeekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *shortStandaloneWeekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *veryShortStandaloneWeekdaySymbols;
+@property (readonly, copy) NSArray<NSString *> *quarterSymbols;
+@property (readonly, copy) NSArray<NSString *> *shortQuarterSymbols;
+@property (readonly, copy) NSArray<NSString *> *standaloneQuarterSymbols;
+@property (readonly, copy) NSArray<NSString *> *shortStandaloneQuarterSymbols;
+@property (readonly, copy) NSString *AMSymbol NS_SWIFT_NAME(amSymbol);
+@property (readonly, copy) NSString *PMSymbol NS_SWIFT_NAME(pmSymbol);
+- (NSRange)minimumRangeOfUnit:(NSCalendarUnit)unit;
+- (NSRange)maximumRangeOfUnit:(NSCalendarUnit)unit;
+- (NSRange)rangeOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date;
+- (NSUInteger)ordinalityOfUnit:(NSCalendarUnit)smaller inUnit:(NSCalendarUnit)larger forDate:(NSDate *)date;
+- (BOOL)rangeOfUnit:(NSCalendarUnit)unit startDate:(NSDate * _Nullable * _Nullable)datep interval:(nullable NSTimeInterval *)tip forDate:(NSDate *)date;
+- (nullable NSDate *)dateFromComponents:(NSDateComponents *)comps;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)date;
+- (nullable NSDate *)dateByAddingComponents:(NSDateComponents *)comps toDate:(NSDate *)date options:(NSCalendarOptions)opts;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDate:(NSDate *)startingDate toDate:(NSDate *)resultDate options:(NSCalendarOptions)opts;
+- (NSInteger)component:(NSCalendarUnit)unit fromDate:(NSDate *)date;
+- (NSDate *)startOfDayForDate:(NSDate *)date;
+- (NSDateComponents *)componentsInTimeZone:(NSTimeZone *)timezone fromDate:(NSDate *)date;
+- (NSComparisonResult)compareDate:(NSDate *)date1 toDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (BOOL)isDate:(NSDate *)date1 equalToDate:(NSDate *)date2 toUnitGranularity:(NSCalendarUnit)unit;
+- (BOOL)isDate:(NSDate *)date1 inSameDayAsDate:(NSDate *)date2;
+- (BOOL)isDateInToday:(NSDate *)date NS_SWIFT_NAME(isDateInToday(_:));
+- (BOOL)isDateInYesterday:(NSDate *)date NS_SWIFT_NAME(isDateInYesterday(_:));
+- (BOOL)isDateInTomorrow:(NSDate *)date NS_SWIFT_NAME(isDateInTomorrow(_:));
+- (BOOL)isDateInWeekend:(NSDate *)date NS_SWIFT_NAME(isDateInWeekend(_:));
+- (BOOL)rangeOfWeekendStartDate:(NSDate * _Nullable * _Nullable)datep interval:(nullable NSTimeInterval *)tip containingDate:(NSDate *)date;
+- (BOOL)nextWeekendStartDate:(NSDate * _Nullable * _Nullable)datep interval:(nullable NSTimeInterval *)tip options:(NSCalendarOptions)options afterDate:(NSDate *)date;
+- (NSDateComponents *)components:(NSCalendarUnit)unitFlags fromDateComponents:(NSDateComponents *)startingDateComp toDateComponents:(NSDateComponents *)resultDateComp options:(NSCalendarOptions)options;
+- (nullable NSDate *)dateByAddingUnit:(NSCalendarUnit)unit value:(NSInteger)value toDate:(NSDate *)date options:(NSCalendarOptions)options;
+- (void)enumerateDatesStartingAfterDate:(NSDate *)start matchingComponents:(NSDateComponents *)comps options:(NSCalendarOptions)opts usingBlock:(void (NS_NOESCAPE ^)(NSDate * _Nullable date, BOOL exactMatch, BOOL *stop))block NS_SWIFT_NAME(enumerateDates(startingAfter:matching:options:using:));
+- (nullable NSDate *)nextDateAfterDate:(NSDate *)date matchingComponents:(NSDateComponents *)comps options:(NSCalendarOptions)options;
+- (nullable NSDate *)dateBySettingUnit:(NSCalendarUnit)unit value:(NSInteger)v ofDate:(NSDate *)date options:(NSCalendarOptions)opts;
+- (nullable NSDate *)dateBySettingHour:(NSInteger)h minute:(NSInteger)m second:(NSInteger)s ofDate:(NSDate *)date options:(NSCalendarOptions)opts;
+- (BOOL)date:(NSDate *)date matchesComponents:(NSDateComponents *)components;
+@end
+
+typedef NS_ENUM(NSInteger, NSTimeZoneNameStyle) {
+    NSTimeZoneNameStyleStandard NS_SWIFT_NAME(standard), NSTimeZoneNameStyleShortStandard NS_SWIFT_NAME(shortStandard),
+    NSTimeZoneNameStyleDaylightSaving NS_SWIFT_NAME(daylightSaving), NSTimeZoneNameStyleShortDaylightSaving NS_SWIFT_NAME(shortDaylightSaving),
+    NSTimeZoneNameStyleGeneric NS_SWIFT_NAME(generic), NSTimeZoneNameStyleShortGeneric NS_SWIFT_NAME(shortGeneric)
+} NS_SWIFT_NAME(NSTimeZone.NameStyle);
+__attribute__((swift_bridge("Foundation.TimeZone")))
+@interface NSTimeZone : NSObject <NSCopying, NSSecureCoding>
+@property (readonly, copy) NSString *name;
+- (NSInteger)secondsFromGMTForDate:(NSDate *)aDate;
+- (nullable NSString *)abbreviationForDate:(NSDate *)aDate;
+- (BOOL)isDaylightSavingTimeForDate:(NSDate *)aDate;
+- (NSTimeInterval)daylightSavingTimeOffsetForDate:(NSDate *)aDate;
+- (nullable NSDate *)nextDaylightSavingTimeTransitionAfterDate:(NSDate *)aDate;
+@property (class, readonly, copy) NSTimeZone *systemTimeZone;
+@property (class, copy) NSTimeZone *defaultTimeZone;
+@property (class, readonly, copy) NSTimeZone *localTimeZone;
+@property (class, readonly, copy) NSArray<NSString *> *knownTimeZoneNames;
+@property (class, copy) NSDictionary<NSString *, NSString *> *abbreviationDictionary;
+@property (class, readonly, copy) NSString *timeZoneDataVersion;
+@property (nullable, readonly, copy) NSDate *nextDaylightSavingTimeTransition;
+- (nullable NSString *)localizedName:(NSTimeZoneNameStyle)style locale:(nullable NSLocale *)locale;
++ (nullable instancetype)timeZoneWithName:(NSString *)tzName;
+- (nullable instancetype)initWithName:(NSString *)tzName;
++ (instancetype)timeZoneForSecondsFromGMT:(NSInteger)seconds;
++ (nullable instancetype)timeZoneWithAbbreviation:(NSString *)abbreviation;
+@end
+
+__attribute__((swift_bridge("Foundation.DateInterval")))
+@interface NSDateInterval : NSObject <NSCopying, NSSecureCoding>
+@property (readonly, copy) NSDate *startDate;
+@property (readonly, copy) NSDate *endDate;
+@property (readonly) NSTimeInterval duration;
+- (instancetype)init;
+- (instancetype)initWithStartDate:(NSDate *)startDate duration:(NSTimeInterval)duration NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate;
+@end
+
+/* ---------------------------------------------------------------- URL components and requests */
+
+__attribute__((swift_bridge("Foundation.URLQueryItem")))
+@interface NSURLQueryItem : NSObject <NSSecureCoding, NSCopying>
+- (instancetype)initWithName:(NSString *)name value:(nullable NSString *)value NS_DESIGNATED_INITIALIZER;
+@property (readonly) NSString *name;
+@property (nullable, readonly) NSString *value;
+@end
+__attribute__((swift_bridge("Foundation.URLComponents")))
+@interface NSURLComponents : NSObject <NSCopying>
+- (instancetype)init;
+- (nullable instancetype)initWithURL:(NSURL *)url resolvingAgainstBaseURL:(BOOL)resolve;
+- (nullable instancetype)initWithString:(NSString *)URLString;
+@property (nullable, readonly, copy) NSURL *URL;
+- (nullable NSURL *)URLRelativeToURL:(nullable NSURL *)baseURL NS_SWIFT_NAME(url(relativeTo:));
+@property (nullable, readonly, copy) NSString *string;
+@property (nullable, copy) NSString *scheme;
+@property (nullable, copy) NSString *user;
+@property (nullable, copy) NSString *password;
+@property (nullable, copy) NSString *host;
+@property (nullable, copy) NSString *path;
+@property (nullable, copy) NSString *query;
+@property (nullable, copy) NSString *fragment;
+@property (nullable, copy) NSString *percentEncodedUser;
+@property (nullable, copy) NSString *percentEncodedPassword;
+@property (nullable, copy) NSString *percentEncodedHost;
+@property (nullable, copy) NSString *percentEncodedPath;
+@property (nullable, copy) NSString *percentEncodedQuery;
+@property (nullable, copy) NSString *percentEncodedFragment;
+@property (nullable, copy) NSNumber *port;
+@property (readonly) NSRange rangeOfScheme;
+@property (readonly) NSRange rangeOfUser;
+@property (readonly) NSRange rangeOfPassword;
+@property (readonly) NSRange rangeOfHost;
+@property (readonly) NSRange rangeOfPort;
+@property (readonly) NSRange rangeOfPath;
+@property (readonly) NSRange rangeOfQuery;
+@property (readonly) NSRange rangeOfFragment;
+@property (nullable, copy) NSArray<NSURLQueryItem *> *queryItems;
+@property (nullable, copy) NSArray<NSURLQueryItem *> *percentEncodedQueryItems;
+@end
+
+typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
+    NSURLRequestUseProtocolCachePolicy NS_SWIFT_NAME(useProtocolCachePolicy) = 0, NSURLRequestReloadIgnoringLocalCacheData NS_SWIFT_NAME(reloadIgnoringLocalCacheData) = 1,
+    NSURLRequestReturnCacheDataElseLoad NS_SWIFT_NAME(returnCacheDataElseLoad) = 2, NSURLRequestReturnCacheDataDontLoad NS_SWIFT_NAME(returnCacheDataDontLoad) = 3,
+    NSURLRequestReloadIgnoringLocalAndRemoteCacheData NS_SWIFT_NAME(reloadIgnoringLocalAndRemoteCacheData) = 4, NSURLRequestReloadRevalidatingCacheData NS_SWIFT_NAME(reloadRevalidatingCacheData) = 5,
+} NS_SWIFT_NAME(NSURLRequest.CachePolicy);
+typedef NS_ENUM(NSUInteger, NSURLRequestNetworkServiceType) {
+    NSURLNetworkServiceTypeDefault NS_SWIFT_NAME(default) = 0, NSURLNetworkServiceTypeVoIP NS_SWIFT_NAME(voip) = 1, NSURLNetworkServiceTypeVideo NS_SWIFT_NAME(video) = 2,
+    NSURLNetworkServiceTypeBackground NS_SWIFT_NAME(background) = 3, NSURLNetworkServiceTypeVoice NS_SWIFT_NAME(voice) = 4,
+    NSURLNetworkServiceTypeResponsiveData NS_SWIFT_NAME(responsiveData) = 6, NSURLNetworkServiceTypeCallSignaling NS_SWIFT_NAME(callSignaling) = 11,
+} NS_SWIFT_NAME(NSURLRequest.NetworkServiceType);
+NS_SWIFT_NAME(Stream)
+@interface NSStream : NSObject
+- (void)open;
+- (void)close;
+@end
+NS_SWIFT_NAME(InputStream)
+@interface NSInputStream : NSStream
+@end
+NS_SWIFT_NAME(OutputStream)
+@interface NSOutputStream : NSStream
+@end
+__attribute__((swift_bridge("Foundation.URLRequest")))
+@interface NSURLRequest : NSObject <NSSecureCoding, NSCopying, NSMutableCopying>
+- (instancetype)initWithURL:(NSURL *)URL;
+- (instancetype)initWithURL:(NSURL *)URL cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeoutInterval:(NSTimeInterval)timeoutInterval NS_DESIGNATED_INITIALIZER;
+@property (nullable, readonly, copy) NSURL *URL;
+@property (readonly) NSURLRequestCachePolicy cachePolicy;
+@property (readonly) NSTimeInterval timeoutInterval;
+@property (nullable, readonly, copy) NSURL *mainDocumentURL;
+@property (readonly) NSURLRequestNetworkServiceType networkServiceType;
+@property (readonly) BOOL allowsCellularAccess;
+@property (readonly) BOOL allowsExpensiveNetworkAccess;
+@property (readonly) BOOL allowsConstrainedNetworkAccess;
+@property (nullable, readonly, copy) NSString *HTTPMethod;
+@property (nullable, readonly, copy) NSDictionary<NSString *, NSString *> *allHTTPHeaderFields;
+- (nullable NSString *)valueForHTTPHeaderField:(NSString *)field;
+@property (nullable, readonly, copy) NSData *HTTPBody;
+@property (nullable, readonly, retain) NSInputStream *HTTPBodyStream;
+@property (readonly) BOOL HTTPShouldHandleCookies;
+@property (readonly) BOOL HTTPShouldUsePipelining;
+@end
+@interface NSMutableURLRequest : NSURLRequest
+@property (nullable, copy) NSURL *URL;
+@property NSURLRequestCachePolicy cachePolicy;
+@property NSTimeInterval timeoutInterval;
+@property (nullable, copy) NSURL *mainDocumentURL;
+@property NSURLRequestNetworkServiceType networkServiceType;
+@property BOOL allowsCellularAccess;
+@property BOOL allowsExpensiveNetworkAccess;
+@property BOOL allowsConstrainedNetworkAccess;
+@property (copy) NSString *HTTPMethod;
+@property (nullable, copy) NSDictionary<NSString *, NSString *> *allHTTPHeaderFields;
+- (void)setValue:(nullable NSString *)value forHTTPHeaderField:(NSString *)field;
+- (void)addValue:(NSString *)value forHTTPHeaderField:(NSString *)field;
+@property (nullable, copy) NSData *HTTPBody;
+@property (nullable, retain) NSInputStream *HTTPBodyStream;
+@property BOOL HTTPShouldHandleCookies;
+@property BOOL HTTPShouldUsePipelining;
+@end
+
+/* ---------------------------------------------------------------- archives and property lists */
+
+@interface NSCoder : NSObject
+- (void)encodeObject:(nullable id)object;
+- (void)encodeObject:(nullable id)object forKey:(NSString *)key;
+- (nullable id)decodeObject;
+- (nullable id)decodeObjectForKey:(NSString *)key;
+- (nullable id)decodeTopLevelObjectAndReturnError:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable id)decodeTopLevelObjectOfClass:(Class)aClass forKey:(NSString *)key error:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable id)decodeTopLevelObjectOfClasses:(nullable NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key NS_REFINED_FOR_SWIFT;
+- (nullable id)decodeObjectOfClasses:(nullable NSSet<Class> *)classes forKey:(NSString *)key NS_REFINED_FOR_SWIFT;
+@property (readonly) BOOL allowsKeyedCoding;
+- (BOOL)containsValueForKey:(NSString *)key;
+- (void)failWithError:(NSError *)error;
+@end
+@interface NSKeyedArchiver : NSCoder
+- (instancetype)initRequiringSecureCoding:(BOOL)requiresSecureCoding NS_DESIGNATED_INITIALIZER;
++ (nullable NSData *)archivedDataWithRootObject:(id)object requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError **)error;
++ (NSData *)archivedDataWithRootObject:(id)rootObject;
+- (void)finishEncoding;
+@property (readonly, strong) NSData *encodedData;
+@end
+@interface NSKeyedUnarchiver : NSCoder
+- (nullable instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error NS_DESIGNATED_INITIALIZER;
++ (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
++ (nullable id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
++ (nullable id)unarchiveObjectWithData:(NSData *)data;
++ (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (void)finishDecoding;
+@property BOOL requiresSecureCoding;
+@end
+FOUNDATION_EXPORT NSString * const NSKeyedArchiveRootObjectKey;
+
+typedef NS_OPTIONS(NSUInteger, NSPropertyListMutabilityOptions) {
+    NSPropertyListImmutable = 0, NSPropertyListMutableContainers NS_SWIFT_NAME(mutableContainers) = 1, NSPropertyListMutableContainersAndLeaves NS_SWIFT_NAME(mutableContainersAndLeaves) = 2
+} NS_SWIFT_NAME(PropertyListSerialization.MutabilityOptions);
+typedef NS_ENUM(NSUInteger, NSPropertyListFormat) {
+    NSPropertyListOpenStepFormat NS_SWIFT_NAME(openStep) = 1, NSPropertyListXMLFormat_v1_0 NS_SWIFT_NAME(xml) = 100, NSPropertyListBinaryFormat_v1_0 NS_SWIFT_NAME(binary) = 200
+} NS_SWIFT_NAME(PropertyListSerialization.PropertyListFormat);
+typedef NSPropertyListMutabilityOptions NSPropertyListReadOptions;
+typedef NSUInteger NSPropertyListWriteOptions;
+NS_SWIFT_NAME(PropertyListSerialization)
+@interface NSPropertyListSerialization : NSObject
++ (BOOL)propertyList:(id)plist isValidForFormat:(NSPropertyListFormat)format;
++ (nullable NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format options:(NSPropertyListWriteOptions)opt error:(NSError **)error NS_SWIFT_NAME(data(fromPropertyList:format:options:));
++ (nullable id)propertyListWithData:(NSData *)data options:(NSPropertyListReadOptions)opt format:(nullable NSPropertyListFormat *)format error:(NSError **)error NS_SWIFT_NAME(propertyList(from:options:format:));
+@end
+
+/* ---------------------------------------------------------------- key-value coding and observing */
+
+typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
+    NSKeyValueObservingOptionNew NS_SWIFT_NAME(new) = 0x01, NSKeyValueObservingOptionOld NS_SWIFT_NAME(old) = 0x02,
+    NSKeyValueObservingOptionInitial NS_SWIFT_NAME(initial) = 0x04, NSKeyValueObservingOptionPrior NS_SWIFT_NAME(prior) = 0x08
+};
+typedef NS_ENUM(NSUInteger, NSKeyValueChange) {
+    NSKeyValueChangeSetting NS_SWIFT_NAME(setting) = 1, NSKeyValueChangeInsertion NS_SWIFT_NAME(insertion) = 2,
+    NSKeyValueChangeRemoval NS_SWIFT_NAME(removal) = 3, NSKeyValueChangeReplacement NS_SWIFT_NAME(replacement) = 4
+};
+typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
+    NSKeyValueUnionSetMutation NS_SWIFT_NAME(union) = 1, NSKeyValueMinusSetMutation NS_SWIFT_NAME(minus) = 2,
+    NSKeyValueIntersectSetMutation NS_SWIFT_NAME(intersect) = 3, NSKeyValueSetSetMutation NS_SWIFT_NAME(set) = 4
+};
+typedef NSString *NSKeyValueChangeKey NS_STRING_ENUM;
+FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeKindKey;
+FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeNewKey;
+FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeOldKey;
+FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeIndexesKey;
+FOUNDATION_EXPORT NSKeyValueChangeKey const NSKeyValueChangeNotificationIsPriorKey;
+@interface NSObject (NSKeyValueObserving)
+- (void)observeValueForKeyPath:(nullable NSString *)keyPath ofObject:(nullable id)object change:(nullable NSDictionary<NSKeyValueChangeKey, id> *)change context:(nullable void *)context;
+- (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options context:(nullable void *)context;
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath context:(nullable void *)context;
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath;
+- (void)willChangeValueForKey:(NSString *)key;
+- (void)didChangeValueForKey:(NSString *)key;
+- (void)willChange:(NSKeyValueChange)changeKind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key;
+- (void)didChange:(NSKeyValueChange)changeKind valuesAtIndexes:(NSIndexSet *)indexes forKey:(NSString *)key;
+- (void)willChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutationKind usingObjects:(NSSet *)objects NS_SWIFT_NAME(willChangeValue(forKey:withSetMutation:using:));
+- (void)didChangeValueForKey:(NSString *)key withSetMutation:(NSKeyValueSetMutationKind)mutationKind usingObjects:(NSSet *)objects NS_SWIFT_NAME(didChangeValue(forKey:withSetMutation:using:));
++ (NSSet<NSString *> *)keyPathsForValuesAffectingValueForKey:(NSString *)key;
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key;
+- (nullable id)valueForKey:(NSString *)key;
+- (void)setValue:(nullable id)value forKey:(NSString *)key;
+- (nullable id)valueForKeyPath:(NSString *)keyPath;
+- (void)setValue:(nullable id)value forKeyPath:(NSString *)keyPath;
+@end
+FOUNDATION_EXPORT Class _Nullable NSClassFromString(NSString *aClassName);
+FOUNDATION_EXPORT NSString *NSStringFromClass(Class aClass);
+
+typedef NSComparisonResult (^NSComparator)(id obj1, id obj2) NS_SWIFT_NAME(Comparator);
+@interface NSSortDescriptor : NSObject <NSSecureCoding, NSCopying>
+- (instancetype)initWithKey:(nullable NSString *)key ascending:(BOOL)ascending;
+- (instancetype)initWithKey:(nullable NSString *)key ascending:(BOOL)ascending comparator:(NSComparator)cmptr;
+@property (nullable, readonly, copy) NSString *key;
+@property (readonly) BOOL ascending;
+@end
+
+/* ---------------------------------------------------------------- files, scanners, undo, progress */
+
+NS_SWIFT_NAME(Scanner)
+@interface NSScanner : NSObject <NSCopying>
+@property (readonly, copy) NSString *string;
+@property NSUInteger scanLocation;
+@property (nullable, copy) NSCharacterSet *charactersToBeSkipped;
+@property BOOL caseSensitive;
+@property (nullable, retain) id locale;
+- (instancetype)initWithString:(NSString *)string NS_DESIGNATED_INITIALIZER;
+- (BOOL)scanInt:(nullable int *)result NS_SWIFT_NAME(scanInt32(_:));
+- (BOOL)scanInteger:(nullable NSInteger *)result NS_SWIFT_NAME(scanInt(_:));
+- (BOOL)scanLongLong:(nullable long long *)result NS_SWIFT_NAME(scanInt64(_:));
+- (BOOL)scanUnsignedLongLong:(nullable unsigned long long *)result NS_SWIFT_NAME(scanUnsignedLongLong(_:));
+- (BOOL)scanFloat:(nullable float *)result;
+- (BOOL)scanDouble:(nullable double *)result;
+- (BOOL)scanDecimal:(nullable NSDecimal *)dcm;
+- (BOOL)scanHexInt:(nullable unsigned *)result NS_SWIFT_NAME(scanHexInt32(_:));
+- (BOOL)scanHexLongLong:(nullable unsigned long long *)result NS_SWIFT_NAME(scanHexInt64(_:));
+- (BOOL)scanHexFloat:(nullable float *)result;
+- (BOOL)scanHexDouble:(nullable double *)result;
+- (BOOL)scanString:(NSString *)string intoString:(NSString * _Nullable * _Nullable)result;
+- (BOOL)scanCharactersFromSet:(NSCharacterSet *)set intoString:(NSString * _Nullable * _Nullable)result;
+- (BOOL)scanUpToString:(NSString *)string intoString:(NSString * _Nullable * _Nullable)result;
+- (BOOL)scanUpToCharactersFromSet:(NSCharacterSet *)set intoString:(NSString * _Nullable * _Nullable)result;
+@property (getter=isAtEnd, readonly) BOOL atEnd;
+@end
+
+typedef NS_OPTIONS(NSUInteger, NSFileManagerItemReplacementOptions) {
+    NSFileManagerItemReplacementUsingNewMetadataOnly NS_SWIFT_NAME(usingNewMetadataOnly) = 1UL << 0,
+    NSFileManagerItemReplacementWithoutDeletingBackupItem NS_SWIFT_NAME(withoutDeletingBackupItem) = 1UL << 1
+} NS_SWIFT_NAME(FileManager.ItemReplacementOptions);
+typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
+    NSDirectoryEnumerationSkipsSubdirectoryDescendants NS_SWIFT_NAME(skipsSubdirectoryDescendants) = 1UL << 0,
+    NSDirectoryEnumerationSkipsPackageDescendants NS_SWIFT_NAME(skipsPackageDescendants) = 1UL << 1,
+    NSDirectoryEnumerationSkipsHiddenFiles NS_SWIFT_NAME(skipsHiddenFiles) = 1UL << 2
+} NS_SWIFT_NAME(FileManager.DirectoryEnumerationOptions);
+NS_SWIFT_NAME(FileManager.DirectoryEnumerator)
+@interface NSDirectoryEnumerator<ObjectType> : NSEnumerator<ObjectType>
+@property (readonly) NSUInteger level;
+- (void)skipDescendents;
+- (void)skipDescendants;
+@end
+typedef struct CF_BRIDGED_TYPE(NSError) __CFError *CFErrorRef;
+
+NS_SWIFT_NAME(FileManager)
+@interface NSFileManager : NSObject
+@property (class, readonly, strong) NSFileManager *defaultManager;
+@property (readonly, copy) NSURL *temporaryDirectory;
+@property (readonly, copy) NSURL *homeDirectoryForCurrentUser;
+@property (readonly, copy) NSString *currentDirectoryPath;
+- (BOOL)fileExistsAtPath:(NSString *)path;
+- (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(nullable BOOL *)isDirectory;
+- (BOOL)createDirectoryAtPath:(NSString *)path withIntermediateDirectories:(BOOL)createIntermediates attributes:(nullable NSDictionary<NSString *, id> *)attributes error:(NSError **)error;
+- (nullable NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error;
+- (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error;
+- (BOOL)removeItemAtURL:(NSURL *)URL error:(NSError **)error;
+- (BOOL)moveItemAtURL:(NSURL *)srcURL toURL:(NSURL *)dstURL error:(NSError **)error;
+- (BOOL)createDirectoryAtURL:(NSURL *)url withIntermediateDirectories:(BOOL)createIntermediates attributes:(nullable NSDictionary<NSString *, id> *)attributes error:(NSError **)error;
+- (nullable NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
+- (BOOL)replaceItemAtURL:(NSURL *)originalItemURL withItemAtURL:(NSURL *)newItemURL backupItemName:(nullable NSString *)backupItemName options:(NSFileManagerItemReplacementOptions)options resultingItemURL:(NSURL * _Nullable * _Nullable)resultingURL error:(NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable NSDirectoryEnumerator<NSURL *> *)enumeratorAtURL:(NSURL *)url includingPropertiesForKeys:(nullable NSArray<NSURLResourceKey> *)keys options:(NSDirectoryEnumerationOptions)mask errorHandler:(nullable BOOL (^)(NSURL *url, NSError *error))handler NS_REFINED_FOR_SWIFT;
+@end
+
+NS_SWIFT_NAME(UndoManager)
+@interface NSUndoManager : NSObject
+- (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))undoHandler NS_REFINED_FOR_SWIFT;
+- (void)undo;
+- (void)redo;
+@property (readonly) BOOL canUndo;
+@property (readonly) BOOL canRedo;
+@end
+
+typedef NSString *NSProgressKind NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(ProgressKind);
+typedef NSString *NSProgressUserInfoKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(ProgressUserInfoKey);
+typedef NSString *NSProgressFileOperationKind NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(Progress.FileOperationKind);
+FOUNDATION_EXPORT NSProgressKind const NSProgressKindFile;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressEstimatedTimeRemainingKey;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressThroughputKey;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressFileOperationKindKey;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressFileURLKey;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressFileTotalCountKey;
+FOUNDATION_EXPORT NSProgressUserInfoKey const NSProgressFileCompletedCountKey;
+NS_SWIFT_NAME(Progress)
+@interface NSProgress : NSObject
++ (nullable NSProgress *)currentProgress;
++ (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
+- (void)becomeCurrentWithPendingUnitCount:(int64_t)unitCount;
+- (void)resignCurrent;
+@property int64_t totalUnitCount;
+@property int64_t completedUnitCount;
+@property (readonly) double fractionCompleted;
+@property (nullable, copy) NSProgressKind kind;
+@property (nullable, copy) NSNumber *estimatedTimeRemaining NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSNumber *throughput NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSProgressFileOperationKind fileOperationKind;
+@property (nullable, copy) NSURL *fileURL;
+@property (nullable, copy) NSNumber *fileTotalCount NS_REFINED_FOR_SWIFT;
+@property (nullable, copy) NSNumber *fileCompletedCount NS_REFINED_FOR_SWIFT;
+- (void)setUserInfoObject:(nullable id)objectOrNil forKey:(NSProgressUserInfoKey)key;
+@property (readonly, copy) NSDictionary<NSProgressUserInfoKey, id> *userInfo;
+@end
+
+/* ---------------------------------------------------------------- people, measurements, transforms */
+
+__attribute__((swift_bridge("Foundation.PersonNameComponents")))
+@interface NSPersonNameComponents : NSObject <NSCopying, NSSecureCoding>
+@property (copy, nullable) NSString *namePrefix;
+@property (copy, nullable) NSString *givenName;
+@property (copy, nullable) NSString *middleName;
+@property (copy, nullable) NSString *familyName;
+@property (copy, nullable) NSString *nameSuffix;
+@property (copy, nullable) NSString *nickname;
+@property (copy, nullable) NSPersonNameComponents *phoneticRepresentation;
+@end
+
+typedef CGPoint NSPoint;
+typedef CGSize NSSize;
+typedef CGRect NSRect;
+typedef struct { CGFloat m11, m12, m21, m22; CGFloat tX, tY; } NSAffineTransformStruct;
+__attribute__((swift_bridge("Foundation.AffineTransform")))
+@interface NSAffineTransform : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)initWithTransform:(NSAffineTransform *)transform;
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+@property NSAffineTransformStruct transformStruct;
+- (void)translateXBy:(CGFloat)deltaX yBy:(CGFloat)deltaY;
+- (void)rotateByDegrees:(CGFloat)angle;
+- (void)rotateByRadians:(CGFloat)angle;
+- (void)scaleBy:(CGFloat)scale;
+- (void)scaleXBy:(CGFloat)scaleX yBy:(CGFloat)scaleY;
+- (void)invert;
+- (void)appendTransform:(NSAffineTransform *)transform;
+- (void)prependTransform:(NSAffineTransform *)transform;
+- (NSPoint)transformPoint:(NSPoint)aPoint;
+- (NSSize)transformSize:(NSSize)aSize;
 @end
 
 NS_ASSUME_NONNULL_END

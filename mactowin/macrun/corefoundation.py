@@ -16,8 +16,8 @@ import uuid as pyuuid
 from typing import Optional
 
 from . import encodings as _encodings
-from .foundation import (NOTIFICATION_HOOKS, bool_number, from_python, new_array, new_number, new_string,
-                         ns_format, py_str, py_value)
+from .foundation import (NOTIFICATION_HOOKS, bool_number, fill_error, from_python, new_array, new_number,
+                         new_string, ns_format, py_str, py_value)
 from .libsystem import libc
 from .objc import Runtime, call_block, data_provider, host_class
 
@@ -2295,7 +2295,7 @@ def _ports_noop(L):
 def _error_create(L):
     R = _R(L)
     err = R.alloc(R.host("NSError"))
-    R.state[err] = (L.arg(1), _signed(L.arg(2)), L.arg(3))
+    fill_error(R, err, L.arg(1), _signed(L.arg(2)), L.arg(3))
     L.ret(err)
 
 

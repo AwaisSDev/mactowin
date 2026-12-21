@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 from typing import Optional
 
-from .foundation import from_python, new_string, py_str
+from .foundation import fill_error, from_python, new_string, py_str
 from .foundation_collections import _cls_new, _new
 from .foundation_extras import data_bytes, new_data, new_url, url_text
 from .objc import Runtime, call_block, host_class
@@ -285,7 +285,7 @@ def _response_status_text(R, cls, sel):
 def _url_error(R: Runtime, code: int, message: str, url: str) -> int:
     err = R.alloc(R.host("NSError"))
     info = from_python(R, {"NSLocalizedDescription": message, "NSErrorFailingURLStringKey": url})
-    R.state[err] = (new_string(R, NSURLErrorDomain), code, info)
+    fill_error(R, err, new_string(R, NSURLErrorDomain), code, info)
     return err
 
 

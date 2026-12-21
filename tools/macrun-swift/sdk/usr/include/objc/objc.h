@@ -35,3 +35,16 @@ id objc_autorelease(id obj);
 void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *pool);
 void objc_enumerationMutation(id obj);
+typedef enum : uintptr_t {
+    OBJC_ASSOCIATION_ASSIGN = 0, OBJC_ASSOCIATION_RETAIN_NONATOMIC = 1, OBJC_ASSOCIATION_COPY_NONATOMIC = 3,
+    OBJC_ASSOCIATION_RETAIN = 01401, OBJC_ASSOCIATION_COPY = 01403
+} __attribute__((enum_extensibility(open))) objc_AssociationPolicy;
+void objc_setAssociatedObject(id _Nonnull object, const void * _Nonnull key, id _Nullable value, objc_AssociationPolicy policy);
+id _Nullable objc_getAssociatedObject(id _Nonnull object, const void * _Nonnull key);
+typedef struct objc_method *Method;
+Method _Nullable class_getInstanceMethod(Class _Nullable cls, SEL _Nonnull name);
+Method _Nullable class_getClassMethod(Class _Nullable cls, SEL _Nonnull name);
+BOOL class_addMethod(Class _Nullable cls, SEL _Nonnull name, IMP _Nonnull imp, const char * _Nullable types);
+IMP _Nonnull method_getImplementation(Method _Nonnull m);
+const char * _Nullable method_getTypeEncoding(Method _Nonnull m);
+void method_exchangeImplementations(Method _Nonnull m1, Method _Nonnull m2);

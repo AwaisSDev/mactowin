@@ -98,7 +98,13 @@ public struct Locale : Hashable, Equatable, ReferenceConvertible {
         return _wrapped.displayName(forKey: .variantCode, value: variantCode)
     }
     
-    // mactowin: localizedString(for: Calendar.Identifier) is left out until Calendar is ported.
+    /// Returns a localized string for a specified `Calendar.Identifier`.
+    ///
+    /// For example, in the "en" locale, the result for `.buddhist` is `"Buddhist Calendar"`.
+    public func localizedString(for calendarIdentifier: Calendar.Identifier) -> String? {
+        // mactowin: NSLocale answers this (CFLocaleCopyDisplayNameForPropertyValue upstream).
+        return _wrapped.displayName(forKey: .calendar, value: Calendar._toNSCalendarIdentifier(calendarIdentifier).rawValue)
+    }
 
     /// Returns a localized string for a specified ISO 4217 currency code.
     ///
@@ -135,7 +141,58 @@ public struct Locale : Hashable, Equatable, ReferenceConvertible {
         return _wrapped.object(forKey: .languageCode) as? String
     }
 
-    // mactowin: `calendar` is left out until Calendar is ported.
+    /// Returns the region code of the locale, or nil if it has none.
+    ///
+    /// For example, for the locale "zh-Hant-HK", returns "HK".
+    public var regionCode: String? {
+        // n.b. this is called countryCode in ObjC
+        if let result = _wrapped.object(forKey: .countryCode) as? String {
+            if result.isEmpty {
+                return nil
+            } else {
+                return result
+            }
+        } else {
+            return nil
+        }
+    }
+    
+    /// Returns the script code of the locale, or nil if has none.
+    ///
+    /// For example, for the locale "zh-Hant-HK", returns "Hant".
+    public var scriptCode: String? {
+        return _wrapped.object(forKey: .scriptCode) as? String
+    }
+    
+    /// Returns the variant code for the locale, or nil if it has none.
+    ///
+    /// For example, for the locale "en_POSIX", returns "POSIX".
+    public var variantCode: String? {
+        if let result = _wrapped.object(forKey: .variantCode) as? String {
+            if result.isEmpty {
+                return nil
+            } else {
+                return result
+            }
+        } else {
+            return nil
+        }
+    }
+    
+    /// Returns the exemplar character set for the locale, or nil if has none.
+    public var exemplarCharacterSet: CharacterSet? {
+        return _wrapped.object(forKey: .exemplarCharacterSet) as? CharacterSet
+    }
+    
+    /// Returns the calendar for the locale, or the Gregorian calendar as a fallback.
+    public var calendar: Calendar {
+        // NSLocale should not return nil here
+        if let result = _wrapped.object(forKey: .calendar) as? Calendar {
+            return result
+        } else {
+            return Calendar(identifier: .gregorian)
+        }
+    }
     
     /// Returns the collation identifier for the locale, or nil if it has none.
     ///

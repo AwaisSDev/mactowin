@@ -429,6 +429,32 @@ def test_swift_foundation_values():
     ]
 
 
+def test_swift_foundation_types():
+    """The rest of Foundation's Swift value types: UUID, IndexSet, IndexPath, Calendar, TimeZone, URLComponents,
+    URLRequest, URLResourceValues, property lists, bridged errors, key-path observing, archives, Scanner."""
+    r = run_mac(SWIFT / "Types")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'uuid: E621E1F8-C36C-495A-93FC-0C247A3E6E5F 230 true true true 1',
+        'indexset: [2, 4, 5, 9] 2-3,4-6,9-10 true [2, 4, 5, 6, 9] [4, 5] 9 4 [2, 4]',
+        'indexpath: [1, 2, 3] [1, 2] 4 true 3',
+        'calendar: 1709969400 3/10 3:30 weekday 1 week 11 | 9 months 15 days | 1..<30 false 7 1710046800.0',
+        'matching: month: 9 day: 13 isLeapMonth: false  | 3 4 | 604800 true',
+        'timezone: Europe/Paris 7200 true 3600 true 1729990800',
+        'components: q=1;r=x&y /a b example.com example.com https://example.com/a%20b?a=b%20c&z#top top',
+        'request: POST PUT 12.0 2 text/plain https://example.com/api true false',
+        'files: 5 false a.txt true 1000000000 ["a.txt@1", "sub@1", "deep@2"] fileReadNoSuchFile true false',
+        'errors: true 260 -1001 true NSURLErrorDomain false',
+        'plist: true true true bplist00',
+        'observing: ["1 1", "old->new", "2 2", "3 3"]',
+        'archive: ["k": [1, 2]] 1',
+        'scanner: width:12.5,31 left true',
+        'affine: 10.0 22.0 1.0 22.0 true',
+        'names: Ada Lovelace true false Ada',
+        'interval: 50.0 true true 100.0',
+    ]
+
+
 def test_swift_dispatch_queues():
     """Dispatch from Swift: closures' captured values, groups, barriers, sync's place in the queue, work
     items (waited for, cancelled, followed by others), suspension, delays, and captures released."""

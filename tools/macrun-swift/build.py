@@ -55,7 +55,11 @@ OVERLAYS = [
                     "overlays/Foundation/Collections.swift",
                     "overlays/Foundation/ErrorAPI.swift", "overlays/Foundation/Decimal.swift",
                     "overlays/Foundation/LocalizedString.swift",
-                    "overlays/Foundation/DispatchDataProtocol.swift"],
+                    "overlays/Foundation/DispatchDataProtocol.swift",
+                    *[f"overlays/Foundation/{f}.swift" for f in (
+                        "Boxing", "Errors", "UUID", "IndexSet", "IndexPath", "URLResourceValues", "URLRequest",
+                        "URLComponents", "DateComponents", "Calendar", "TimeZone", "PersonNameComponents",
+                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files")]],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
 ]
@@ -67,7 +71,7 @@ LIBRARIES = {
                                                  "terminal", "events", "swift", "dispatch"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "attributed:NS"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
     "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG", "coregraphics_image:CG"}),

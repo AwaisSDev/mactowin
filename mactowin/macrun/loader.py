@@ -78,8 +78,8 @@ class MachOImage:
 
 
 def _cstr(b: bytes, off: int = 0) -> str:
-    end = b.index(b"\0", off) if b"\0" in b[off:] else len(b)
-    return b[off:end].decode("utf-8", "replace")
+    end = b.find(b"\0", off)
+    return b[off:end if end >= 0 else len(b)].decode("utf-8", "replace")
 
 
 def _uleb(data: bytes, p: int) -> Tuple[int, int]:

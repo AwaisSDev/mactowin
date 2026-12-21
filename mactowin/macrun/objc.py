@@ -317,6 +317,39 @@ class ObjCError(MacToWinError):
     pass
 
 
+# ARC's entry points as arm64 code, so that a program's countless calls stay inside the emulator (source:
+# tools/macrun-arc/arc.s). Objective-C objects are never freed here, so they are not counted; objects of
+# classes that use Swift's own reference counts (a flag in the class) go to swift_retain/swift_release,
+# whose addresses the first two words hold once libswiftCore is loaded.
+_ARC_CODE = bytes.fromhex(
+    "000000000000000000000000000000008001f8b7600100b4100040f910ae7d92100100b4111240f9d1000836112a40b9"
+    "9100083671feff58510000b420021fd6c0035fd68001f8b7600100b4100040f910ae7d92100100b4111240f9d1000836"
+    "112a40b99100083611fdff58510000b420021fd6c0035fd6fd7bbea9f35301a9f30300aaf40301aae00301aae1ffff97"
+    "600240f9740200f9f35341a9fd7bc2a8e9ffff17000040f9daffff17c0035fd6200080d2c0035fd6")
+_ARC_ENTRIES = {
+    0x10: ("objc_retain", "objc_retainAutorelease", "objc_retainAutoreleasedReturnValue",
+           "objc_retainAutoreleaseReturnValue", "objc_claimAutoreleasedReturnValue", "objc_retain_autorelease"),
+    0x44: ("objc_release",), 0x78: ("objc_storeStrong",), 0xa4: ("objc_loadWeakRetained",),
+    0xac: ("objc_autorelease", "objc_autoreleaseReturnValue", "objc_unsafeClaimAutoreleasedReturnValue",
+           "objc_autoreleasePoolPop", "objc_opt_self", "_objc_rootAutorelease"),
+    0xb0: ("objc_autoreleasePoolPush",)}
+USES_SWIFT_REFCOUNT = 2                              # in a Swift class's flags
+
+
+def _arc_code(m) -> Dict[str, int]:
+    """Puts the code into the program's memory; returns symbol -> address."""
+    base = m.alloc_data(len(_ARC_CODE), 16)
+    m.write(base, _ARC_CODE)
+    out = {"_" + name: base + at for at, names in _ARC_ENTRIES.items() for name in names}
+    for at, name in ((0x10, "_objc_retain_x"), (0x44, "_objc_release_x")):
+        for n in range(29):                          # (the argument is in register n: mov x0, xn; b ...)
+            here = m.alloc_data(8, 8)
+            m.write(here, struct.pack("<II", 0xAA0003E0 | n << 16, 0x14000000 | ((base + at - here - 4) >> 2) & 0x3FFFFFF))
+            out[name + str(n)] = here
+    out[""] = base
+    return out
+
+
 class Runtime:
     CLASS_SIZE = 40      # class_t: isa, superclass, cache, vtable, data
     RO_SIZE = 72         # class_ro_t
@@ -335,6 +368,47 @@ class Runtime:
         self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
         self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
         self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
+        self.arc = _arc_code(m)
+        self.swift_retain = 0             # set once libswiftCore is loaded
+        self.held: set = set()            # Swift objects kept alive because mactowin has a reference
+        self.swift_counted: Dict[int, bool] = {}               # class address -> does it use Swift's counts
+
+    # ------------------------------------------------------------------ Swift's reference counts
+    def link_swift(self, exported: Dict[str, int]) -> None:
+        if not self.swift_retain and "_swift_retain" in exported:
+            self.swift_retain = exported["_swift_retain"]
+            self.m.write(self.arc[""], struct.pack("<QQ", self.swift_retain, exported["_swift_release"]))
+
+    def hold(self, obj: int) -> None:
+        """Keep a Swift object that mactowin's own code now refers to (in a container, as a target...):
+        those references are not counted, so the object gets one that is never given back."""
+        if obj < 0x10000 or obj & 7 or obj >> 47 or obj in self.held or dict.__contains__(self.state, obj):
+            return
+        try:
+            isa = self.m.u64(obj) & 0x00007FFFFFFFFFF8
+            counted = self.swift_counted.get(isa)
+            if counted is None:
+                if isa not in self.by_addr and not (isa and self._is_swift_class(isa)):
+                    return
+                counted = self.swift_counted[isa] = self._is_swift_class(isa)
+        except Exception:  # noqa: BLE001 - not an object: a number, a pointer to something else
+            return
+        if counted:
+            self.held.add(obj)
+            self.m.call(self.swift_retain, obj)
+
+    def _is_swift_class(self, cls: int) -> bool:
+        return bool(self.m.u64(cls + 32) & 2) and bool(self.m.u64(cls + 40) & USES_SWIFT_REFCOUNT)
+
+    def _hold_arguments(self, sel: str) -> None:
+        """Before a method implemented here: it may keep any object it is given."""
+        for i in range(min(sel.count(":"), 6)):
+            self.hold(self.m.x(2 + i))
+        if sel.endswith(("bjects:count:", "bjects:forKeys:count:")):
+            count = self.m.x(2 + sel.count(":") - 1)
+            for i in range(sel.count(":") - 1):
+                for n in range(count):
+                    self.hold(self.m.u64(self.m.x(2 + i) + 8 * n))
 
     # ------------------------------------------------------------------ registers
     def x(self, i: int) -> int:
@@ -790,6 +864,8 @@ class Runtime:
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
         else:
+            if self.swift_retain and ":" in sel:
+                self._hold_arguments(sel)
             try:
                 target(self, obj, sel)
             except Exception as e:       # a bad pointer read here, not by the program: say in which method
@@ -1027,6 +1103,8 @@ def _objc_storeStrong(L):
 
 @libc("objc_storeWeak", "objc_initWeak", "objc_storeWeakOrNil", "objc_initWeakOrNil")
 def _objc_storeWeak(L):
+    if _R(L).swift_retain:
+        _R(L).hold(L.arg(1))             # (weak references are not cleared here, so the object has to stay)
     L.m.put_u64(L.arg(0), L.arg(1))
     L.ret(L.arg(1))
 
@@ -1061,6 +1139,8 @@ def _set_property(L, obj: int, offset: int, value: int, copy: bool) -> None:
     R = _R(L)
     if copy and value:
         value = R.send(value, "copy")
+    if R.swift_retain:
+        R.hold(value)
     L.m.put_u64(obj + offset, value)
 
 
@@ -1097,6 +1177,8 @@ def _objc_enumerationMutation(L):
 
 @libc("objc_setAssociatedObject")
 def _objc_setAssociatedObject(L):
+    if _R(L).swift_retain:
+        _R(L).hold(L.arg(2))
     _R(L).assoc[(L.arg(0), L.arg(1))] = L.arg(2)
 
 
@@ -1182,6 +1264,8 @@ def _block_object_assign(L):
             value = L.m.call(L.m.stub_for("__Block_copy"), value)
         elif flags & BLOCK_FIELD_IS_BYREF:
             value = _byref_copy(L, value)
+        elif _R(L).swift_retain:
+            _R(L).hold(value)
     L.m.put_u64(dest, value)
 
 
