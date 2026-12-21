@@ -9,6 +9,7 @@ import re
 import random
 import shutil
 import struct
+import sys
 import subprocess
 import time
 
@@ -460,6 +461,50 @@ def _readv(L):
         if len(data) < n:
             break
     L.ret(total)
+
+
+def _file_lock(fd: int, offset: int, size: int, kind: int) -> None:
+    """Lock bytes of an open file for that opening of it only (Windows's locks; Linux's open file description
+    locks), without waiting. kind: 0 unlock, 1 shared, 2 exclusive. Raises OSError if somebody has them."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes as W
+
+        class Overlapped(ctypes.Structure):
+            _fields_ = [("Internal", ctypes.c_void_p), ("InternalHigh", ctypes.c_void_p), ("Offset", W.DWORD),
+                        ("OffsetHigh", W.DWORD), ("hEvent", W.HANDLE)]
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        at = Overlapped(None, None, offset & 0xFFFFFFFF, offset >> 32, None)
+        handle = W.HANDLE(msvcrt.get_osfhandle(fd))
+        if kind:             # LOCKFILE_FAIL_IMMEDIATELY | LOCKFILE_EXCLUSIVE_LOCK
+            done = k.LockFileEx(handle, W.DWORD(1 | (2 if kind == 2 else 0)), W.DWORD(0), W.DWORD(size), W.DWORD(0),
+                                ctypes.byref(at))
+        else:
+            done = k.UnlockFileEx(handle, W.DWORD(0), W.DWORD(size), W.DWORD(0), ctypes.byref(at))
+        if not done:
+            raise OSError(11, "locked")
+        return
+    import fcntl
+
+    if not sys.platform.startswith("linux"):
+        return               # (a Mac: whole-process locks would only get in the way)
+    how = (fcntl.F_UNLCK, fcntl.F_RDLCK, fcntl.F_WRLCK)[kind]
+    fcntl.fcntl(fd, 37, struct.pack("hhqqi4x", how, 0, offset, size, 0))         # F_OFD_SETLK
+
+
+@libc("mactowin_lock_bytes")
+def _lock_bytes(L):
+    """For the bundled SQLite (tools/macrun-syslibs/sqlite_vfs.c)."""
+    f = _fd(L)
+    if f is None:
+        return L.ret(-1)
+    try:
+        _file_lock(f.fh.fileno(), L.arg(1), L.arg(2), L.iarg(3))
+    except OSError:
+        return L.ret(-1)
+    L.ret(0)
 
 
 @libc("fsync", "fdatasync", "fcntl_nocancel", "flock")

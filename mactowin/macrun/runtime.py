@@ -40,7 +40,12 @@ LIBC_PATH = Path(__file__).resolve().parent / "libc.dylib"
 LIBUNWIND_PATH = LIBC_PATH.parent / "libunwind.dylib"
 LIBCXX_PATH = LIBC_PATH.parent / "libc++.1.dylib"
 # Apple system libraries mactowin ships its own build of
-BUNDLED = {"/usr/lib/libc++.1.dylib": LIBCXX_PATH, "/usr/lib/libc++abi.dylib": LIBCXX_PATH}
+BUNDLED = {"/usr/lib/libc++.1.dylib": LIBCXX_PATH, "/usr/lib/libc++abi.dylib": LIBCXX_PATH,
+           "/usr/lib/libsqlite3.dylib": LIBC_PATH.parent / "libsqlite3.dylib",
+           "/usr/lib/libsqlite3.0.dylib": LIBC_PATH.parent / "libsqlite3.dylib",
+           "/usr/lib/libz.1.dylib": LIBC_PATH.parent / "libz.1.dylib",
+           "/usr/lib/libz.dylib": LIBC_PATH.parent / "libz.1.dylib",
+           "/usr/lib/libbz2.1.0.dylib": LIBC_PATH.parent / "libbz2.1.0.dylib"}
 MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
 MMAP_END = 0x80_0000_0000
 

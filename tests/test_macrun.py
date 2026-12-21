@@ -593,6 +593,47 @@ def test_foundation_breadth(tmp_path):
 
 
 @needs_unicorn
+def test_bundled_sqlite_zlib_bzip2(tmp_path):
+    """The libraries of /usr/lib that programs share, and that other programs can use the files they write."""
+    import bz2
+    import gzip
+    import sqlite3
+
+    db = tmp_path / "x.db"
+    r = run_mac(DATA / "libstest", str(db), str(tmp_path))
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "open 0 version 3: 1",
+        "sum c=500 s=31187.5 m=1000",
+        "rollback c=500",
+        "fts body=the quick fox",
+        "json j=2 q=1.414 d=2025-03-01",
+        "bad: error 1 no such table: nowhere",
+        "other: error 5 database is locked",
+        "wal journal_mode=wal",
+        "wal reader c=500",
+        "wal reader c=501",
+        "threads n=30",
+        "close 0 journal_mode=delete",
+        "check integrity_check=ok",
+        "close 0",
+        "zlib 0 smaller 1 back 0 1, crc cbf43926",
+        "gzip 200000 0 200000 1",
+        "bzip2 0 smaller 1 back 0 1",
+    ]
+    data = gzip.open(tmp_path / "x.gz").read()
+    assert len(data) == 200000 and data == bz2.open(tmp_path / "x.bz2").read()
+    mine = sqlite3.connect(db, isolation_level=None)
+    assert mine.execute("SELECT count(*), sum(v) FROM t").fetchall() == [(501, 31187.5)]
+    mine.execute("BEGIN IMMEDIATE")                      # this process writes: the program must not
+    again = run_mac(DATA / "libstest", str(db), str(tmp_path), "write").stdout.decode().splitlines()
+    assert again == ["open 0", "write: error 5 database is locked"]
+    mine.execute("COMMIT")
+    assert run_mac(DATA / "libstest", str(db), str(tmp_path), "write").stdout.decode().splitlines() == ["open 0"]
+    assert mine.execute("SELECT n FROM counter").fetchall() == [(1000,)]
+
+
+@needs_unicorn
 def test_objc_exceptions():
     """@throw/@catch/@finally/@synchronized, NSExceptions of Foundation's, exceptions crossing Foundation's frames,
     C++ destructors and exceptions among them, and what an uncaught one does."""

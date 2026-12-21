@@ -851,15 +851,15 @@ def _open(L):
         return L.ret(fd)
     mode = "rb"
     if acc == O_WRONLY:
-        mode = "ab" if flags & O_APPEND else "wb" if (flags & O_TRUNC or flags & O_CREAT) else "r+b"
+        mode = "ab" if flags & O_APPEND else "wb" if flags & O_TRUNC else "r+b"
     elif acc == O_RDWR:
         mode = "a+b" if flags & O_APPEND else ("w+b" if flags & O_TRUNC else "r+b")
     try:
         if flags & O_EXCL and os.path.exists(path):
             raise FileExistsError(17, "exists")
-        if acc != 0 and flags & O_CREAT and not os.path.exists(path) and mode == "r+b":
+        if mode == "r+b" and flags & O_CREAT and not os.path.exists(path):
             mode = "w+b"
-        fh = open(path, mode)
+        fh = open(path, mode, buffering=0)      # what one descriptor writes, another one reads at once
     except OSError as e:
         L.errno_from(e)
         return L.ret(-1)
