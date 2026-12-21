@@ -113,6 +113,10 @@ class Backend:
                     self.update_view(w, appkit.view(self.R, w.content), layout=True)
         self.after(0.0, run)
 
+    def font_families(self) -> List[str]:
+        """The font families this machine has."""
+        return []
+
     def measure_text(self, text: str, font) -> Optional[Tuple[float, float]]:
         """(width, height) of text in this backend's font for (size, bold); None: estimate."""
         return None
@@ -123,7 +127,7 @@ class Backend:
         width = self._widths.get(key)
         if width is None:
             size = self.measure_text(text, font) if text else (0.0, 0.0)
-            width = size[0] if size is not None else len(text) * font[0] * 0.56
+            width = size[0] if size is not None else len(text) * font[0] * (0.602 if getattr(font[1], "mono", False) else 0.56)
             if len(self._widths) > 20000:
                 self._widths.clear()
             self._widths[key] = width

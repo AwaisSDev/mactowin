@@ -17,6 +17,7 @@ from typing import List, Optional, Tuple
 
 from . import appkit
 from .appkit import ViewState, app_state, gui, rect_args, view
+from .fonts import font as _font_state, font_face, font_size as _font_size, is_monospaced
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _cls_new, _new
 from .libsystem import libc
@@ -1380,60 +1381,6 @@ def _app_no(R, obj, sel):
     R.ret(0)
 
 
-@_cls_new("NSFont", "smallSystemFontSize")
-def _font_small(R, cls, sel):
-    R.ret_d(11.0)
-
-
-@_cls_new("NSFont", "labelFontSize")
-def _font_label_size(R, cls, sel):
-    R.ret_d(10.0)
-
-
-@_cls_new("NSFont", "menuFontOfSize:", "menuBarFontOfSize:", "toolTipsFontOfSize:", "titleBarFontOfSize:",
-          "paletteFontOfSize:")
-def _font_ui(R, cls, sel):
-    R.ret(appkit._font(R, R.d(0) or 13.0, sel.startswith("titleBar")))
-
-
-@_new("NSFont", "fontName", "familyName", "displayName")
-def _font_name(R, obj, sel):
-    st = R.state.get(obj)
-    bold = isinstance(st, tuple) and len(st) > 1 and st[1]
-    name = {"fontName": ".AppleSystemUIFont" + ("Bold" if bold else ""), "familyName": ".AppleSystemUIFont",
-            "displayName": "System Font" + (" Bold" if bold else "")}[sel]
-    R.ret(new_string(R, name))
-
-
-def _font_size_of(R: Runtime, obj: int) -> float:
-    st = R.state.get(obj)
-    return float(st[0]) if isinstance(st, tuple) and st else 13.0
-
-
-@_new("NSFont", "ascender", "descender", "capHeight", "xHeight", "leading", "underlinePosition",
-      "underlineThickness")
-def _font_metric(R, obj, sel):
-    s = _font_size_of(R, obj)
-    R.ret_d({"ascender": 0.95, "descender": -0.24, "capHeight": 0.70, "xHeight": 0.52, "leading": 0.0,
-             "underlinePosition": -0.12, "underlineThickness": 0.05}[sel] * s)
-
-
-@_new("NSFont", "boundingRectForFont")
-def _font_bounds(R, obj, sel):
-    s = _font_size_of(R, obj)
-    R.ret_d(-0.3 * s, -0.3 * s, 1.6 * s, 1.3 * s)
-
-
-@_new("NSFont", "fontDescriptor", "screenFont", "printerFont")
-def _font_self(R, obj, sel):
-    R.ret(obj)
-
-
-@_new("NSFont", "isFixedPitch")
-def _font_fixed(R, obj, sel):
-    R.ret(0)
-
-
 def _workspace_center(R: Runtime) -> int:
     nc = R.data_cells.get("workspace_nc")
     if nc is None:
@@ -2582,70 +2529,15 @@ def _color_named(R, cls, sel):
     R.ret(0)
 
 
-# ======================================================================= fonts: names and glyph metrics
-# A font object's state is (size, bold); its family is kept beside it, so metrics can tell a
-# monospaced font (Menlo, Monaco, Courier, SF Mono...) from a proportional one.
-
-_MONO_HINTS = ("mono", "menlo", "monaco", "courier", "consol", "fixed")
-
-
-def font_name(R: Runtime, font: int) -> str:
-    return R.state.get(("font-name", font), "")
-
-
-def _font_size(R: Runtime, font: int) -> float:
-    st = R.state.get(font)
-    return float(st[0]) if isinstance(st, tuple) and st else 12.0
-
-
-def is_monospaced(R: Runtime, font: int) -> bool:
-    name = font_name(R, font).lower()
-    return any(h in name for h in _MONO_HINTS)
-
-
-def _named_font(R: Runtime, name: str, size: float) -> int:
-    obj = appkit._font(R, size or 12.0, "bold" in name.lower())
-    R.state[("font-name", obj)] = name
-    return obj
-
-
-@classmethod_("NSFont", "fontWithName:size:")
-def _font_with_name(R, cls, sel):
-    name = py_str(R, R.x(2)) if R.x(2) else ""
-    R.ret(_named_font(R, name, R.d(0)))
-
-
-@classmethod_("NSFont", "monospacedSystemFontOfSize:weight:", "userFixedPitchFontOfSize:")
-def _font_mono(R, cls, sel):
-    R.ret(_named_font(R, "SFMono-Regular" if sel.startswith("monospaced") else "Menlo-Regular", R.d(0)))
-
+# ======================================================================= glyph metrics
 
 def glyph_advance(R: Runtime, font: int, ch: str) -> float:
-    size = _font_size(R, font)
-    if is_monospaced(R, font):
-        return round(size * 0.6021, 4)            # Menlo/Monaco/SF Mono: 1233 of 2048 units
     from .coregraphics import _measure
 
-    return _measure(R, ch, R.state.get(font) if isinstance(R.state.get(font), tuple) else (size, False))
-
-
-@method("NSFont", "fontName", "familyName", "displayName")
-def _font_names(R, obj, sel):
-    name = font_name(R, obj)
-    if not name:
-        st = R.state.get(obj)
-        bold = isinstance(st, tuple) and len(st) > 1 and st[1]
-        name = ".AppleSystemUIFont" + ("Bold" if bold and sel == "fontName" else "")
-    if sel == "familyName":
-        name = name.split("-")[0]
-    elif sel == "displayName":
-        name = name.replace("-", " ")
-    R.ret(new_string(R, name))
-
-
-@method("NSFont", "isFixedPitch")
-def _font_fixed_pitch(R, obj, sel):
-    R.ret(1 if is_monospaced(R, obj) else 0)
+    f = _font_state(R, font)
+    if is_monospaced(R, font):                    # what the screen shows: columns of text line up with it
+        return _measure(R, "0" * 40, f) / 40
+    return _measure(R, ch, f)
 
 
 @_new("NSFont", "advancementForGlyph:", "advancementForCGGlyph:")
@@ -2673,15 +2565,6 @@ def _font_glyph_named(R, obj, sel):
 @_new("NSFont", "numberOfGlyphs")
 def _font_glyph_count(R, obj, sel):
     R.ret(65535)
-
-
-@_new("NSFont", "fontWithSize:")
-def _font_with_size(R, obj, sel):
-    new = appkit._font(R, R.d(0), bool(R.state.get(obj, (0, False))[1]) if isinstance(R.state.get(obj), tuple)
-                       else False)
-    if font_name(R, obj):
-        R.state[("font-name", new)] = font_name(R, obj)
-    R.ret(new)
 
 
 @_new("NSLayoutManager", "defaultLineHeightForFont:")
@@ -2845,17 +2728,16 @@ def _ct_underline(L):
 @libc("CTFontGetSymbolicTraits")
 def _ct_traits(L):
     R = L.m.objc
-    st = R.state.get(L.arg(0))
-    bold = isinstance(st, tuple) and len(st) > 1 and st[1]
-    L.ret((2 if bold else 0) | (1 << 10 if is_monospaced(R, L.arg(0)) else 0))
+    f = font_face(R, L.arg(0))
+    L.ret((2 if f.bold else 0) | (1 if f.italic else 0) | (1 << 10 if f.mono else 0))
 
 
 @libc("CTFontCopyFullName", "CTFontCopyFamilyName", "CTFontCopyPostScriptName", "CTFontCopyDisplayName")
 def _ct_names(L):
     R = L.m.objc
-    name = font_name(R, L.arg(0)) or ".AppleSystemUIFont"
-    if L.stub_kind == "CTFontCopyFamilyName":
-        name = name.split("-")[0]
+    f = font_face(R, L.arg(0))
+    name = {"CTFontCopyFamilyName": f.family, "CTFontCopyPostScriptName": f.name}.get(
+        L.stub_kind, f.family + ("" if f.style == "Regular" else " " + f.style))
     L.ret(new_string(R, name))
 
 
@@ -2880,16 +2762,16 @@ def _ct_draw_glyphs(L):
         return
     glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n))
     pts = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(n)]
-    size = _font_size(R, L.arg(0))
+    size, face = _font_state(R, L.arg(0))
     if c is None:
         p = appkit.painter(R)
         if p is None:
             return
         for g, (x, y) in zip(glyphs, pts):
             dx, dy = appkit.to_device(R, x, y + size * 0.93)
-            p.text(dx, dy, chr(g), size, False, appkit.app_state(R).fill)
+            p.text(dx, dy, chr(g), size, face, appkit.app_state(R).fill)
         return
-    font = (size, False)
+    font = (size, face)
     for g, (x, y) in zip(glyphs, pts):
         if g and g != 32:
             _draw_runs(R, c, [(chr(g), font, None)], x, y)
@@ -3716,148 +3598,6 @@ def _uc_seconds_to_absolute(L):
     if L.arg(1):
         L.m.write(L.arg(1), struct.pack("<d", secs - 3061152000.0))
     L.ret(0)
-
-
-# ======================================================================= NSFontManager
-
-_FAMILIES = ["Helvetica", "Helvetica Neue", "Menlo", "Monaco", "Courier", "Courier New", "Times", "Times New Roman",
-             "Arial", "Avenir", "Georgia", "Gill Sans", "Lucida Grande", "Optima", "Palatino", "SF Mono",
-             "SF Pro", "Verdana", "Andale Mono", "Futura"]
-NS_BOLD, NS_ITALIC, NS_FIXED_PITCH = 0x2, 0x1, 0x400
-
-
-@_cls_new("NSFontManager", "sharedFontManager")
-def _font_manager(R, cls, sel):
-    if "font-manager" not in R.data_cells:
-        R.data_cells["font-manager"] = R.alloc(R.by_addr[cls])
-    R.ret(R.data_cells["font-manager"])
-
-
-@_new("NSFontManager", "availableFontFamilies")
-def _fm_families(R, obj, sel):
-    R.ret(new_array(R, [new_string(R, f) for f in _FAMILIES]))
-
-
-@_new("NSFontManager", "availableFonts")
-def _fm_fonts(R, obj, sel):
-    names = []
-    for f in _FAMILIES:
-        base = f.replace(" ", "")
-        names += [base, base + "-Bold"]
-    R.ret(new_array(R, [new_string(R, n) for n in names]))
-
-
-@_new("NSFontManager", "availableMembersOfFontFamily:")
-def _fm_members(R, obj, sel):
-    fam = py_str(R, R.x(2)) if R.x(2) else ""
-    base = fam.replace(" ", "")
-    members = []
-    for style, weight, traits in (("Regular", 5, 0), ("Bold", 9, NS_BOLD)):
-        members.append(new_array(R, [new_string(R, base if style == "Regular" else f"{base}-{style}"),
-                                     new_string(R, style), _number(R, weight), _number(R, traits)]))
-    R.ret(new_array(R, members) if fam in _FAMILIES else 0)
-
-
-def _number(R: Runtime, v: int) -> int:
-    from .foundation import new_number
-    return new_number(R, v, "q")
-
-
-def _font_with(R: Runtime, name: str, size: float, bold: bool) -> int:
-    f = appkit._font(R, size, bold)
-    R.state[("font-name", f)] = name
-    return f
-
-
-@_new("NSFontManager", "fontWithFamily:traits:weight:size:")
-def _fm_font_with_family(R, obj, sel):
-    fam = py_str(R, R.x(2)) if R.x(2) else "Helvetica"
-    bold = bool(R.x(3) & NS_BOLD) or (R.x(4) & 0xFFFFFFFF) >= 9
-    name = fam.replace(" ", "") + ("-Bold" if bold else "")
-    R.ret(_font_with(R, name, R.d(0), bold))
-
-
-@_new("NSFontManager", "convertFont:toHaveTrait:", "convertFont:toNotHaveTrait:")
-def _fm_convert_trait(R, obj, sel):
-    font = R.x(2)
-    if not font:
-        return R.ret(0)
-    size = _font_size(R, font)
-    bold = bool(R.state.get(font, (0, False))[1]) if isinstance(R.state.get(font), tuple) else False
-    if R.x(3) & NS_BOLD:
-        bold = "NotHave" not in sel
-    R.ret(_font_with(R, font_name(R, font) or "Helvetica", size, bold))
-
-
-@_new("NSFontManager", "convertFont:toSize:")
-def _fm_convert_size(R, obj, sel):
-    font = R.x(2)
-    st = R.state.get(font)
-    bold = bool(st[1]) if isinstance(st, tuple) and len(st) > 1 else False
-    R.ret(_font_with(R, font_name(R, font) or "Helvetica", R.d(0), bold) if font else 0)
-
-
-@_new("NSFontManager", "convertFont:toFamily:", "convertFont:toFace:")
-def _fm_convert_family(R, obj, sel):
-    font = R.x(2)
-    st = R.state.get(font)
-    bold = bool(st[1]) if isinstance(st, tuple) and len(st) > 1 else False
-    name = py_str(R, R.x(3)) if R.x(3) else "Helvetica"
-    R.ret(_font_with(R, name, _font_size(R, font) if font else 13.0, bold))
-
-
-@_new("NSFontManager", "traitsOfFont:")
-def _fm_traits(R, obj, sel):
-    font = R.x(2)
-    st = R.state.get(font)
-    traits = NS_BOLD if isinstance(st, tuple) and len(st) > 1 and st[1] else 0
-    if font and is_monospaced(R, font):
-        traits |= NS_FIXED_PITCH
-    R.ret(traits)
-
-
-@_new("NSFontManager", "weightOfFont:")
-def _fm_weight(R, obj, sel):
-    st = R.state.get(R.x(2))
-    R.ret(9 if isinstance(st, tuple) and len(st) > 1 and st[1] else 5)
-
-
-@_new("NSFontManager", "fontNamed:hasTraits:")
-def _fm_named_has_traits(R, obj, sel):
-    name = (py_str(R, R.x(2)) if R.x(2) else "").lower()
-    want = R.x(3)
-    has = (NS_BOLD if "bold" in name else 0) | (NS_FIXED_PITCH if any(h in name for h in _MONO_HINTS) else 0)
-    R.ret(1 if (want & has) == want else 0)
-
-
-@_new("NSFontManager", "setDelegate:", "setTarget:", "setAction:", "setSelectedFont:isMultiple:",
-      "orderFrontFontPanel:", "setEnabled:", "addFontTrait:", "removeFontTrait:", "modifyFont:")
-def _fm_noop(R, obj, sel):
-    pass
-
-
-@_new("NSFontManager", "selectedFont")
-def _fm_selected(R, obj, sel):
-    R.ret(0)
-
-
-@_new("NSFontManager", "localizedNameForFamily:face:")
-def _fm_localized_family(R, obj, sel):
-    R.ret(R.x(2))
-
-
-@_new("NSFontManager", "availableFontNamesWithTraits:")
-def _fm_names_with_traits(R, obj, sel):
-    want = R.x(2)
-    names = []
-    for f in _FAMILIES:
-        base = f.replace(" ", "")
-        mono = any(h in base.lower() for h in _MONO_HINTS)
-        for name, bold in ((base, False), (base + "-Bold", True)):
-            has = (NS_BOLD if bold else 0) | (NS_FIXED_PITCH if mono else 0)
-            if (want & has) == want:
-                names.append(name)
-    R.ret(new_array(R, [new_string(R, n) for n in names]))
 
 
 @_new("NSFont", "coveredCharacterSet")

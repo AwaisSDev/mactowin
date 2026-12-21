@@ -209,6 +209,13 @@ KNOWN_STRING_CONSTANTS = {
     "_NSPasteboardTypeMultipleTextSelection": "com.apple.cocoa.pasteboard.multiple-text-selection",
     "_NSStringPboardType": "NSStringPboardType", "_NSFilenamesPboardType": "NSFilenamesPboardType",
     "_NSURLPboardType": "Apple URL pasteboard type", "_NSTIFFPboardType": "NeXT TIFF v4.0 pasteboard type",
+    "_NSFontNameAttribute": "NSFontNameAttribute", "_NSFontFamilyAttribute": "NSFontFamilyAttribute",
+    "_NSFontSizeAttribute": "NSFontSizeAttribute", "_NSFontFaceAttribute": "NSFontFaceAttribute",
+    "_NSFontVisibleNameAttribute": "NSFontVisibleNameAttribute", "_NSFontTraitsAttribute": "NSCTFontTraitsAttribute",
+    "_NSFontSymbolicTrait": "NSCTFontSymbolicTrait", "_NSFontWeightTrait": "NSCTFontWeightTrait",
+    "_NSFontCharacterSetAttribute": "NSCTFontCharacterSetAttribute", "_NSFontCascadeListAttribute":
+    "NSCTFontCascadeListAttribute", "_NSFontFeatureSettingsAttribute": "NSCTFontFeatureSettingsAttribute",
+    "_NSFontFixedAdvanceAttribute": "NSCTFontFixedAdvanceAttribute", "_NSFontMatrixAttribute": "NSCTFontMatrixAttribute",
     "_NSFontAttributeName": "NSFont", "_NSForegroundColorAttributeName": "NSColor",
     "_NSBackgroundColorAttributeName": "NSBackgroundColor", "_NSParagraphStyleAttributeName": "NSParagraphStyle",
     "_NSKernAttributeName": "NSKern", "_NSUnderlineStyleAttributeName": "NSUnderline",

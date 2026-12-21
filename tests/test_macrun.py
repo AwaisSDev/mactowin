@@ -700,6 +700,19 @@ def test_gui_mouse_and_keys():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_fonts():
+    """Font families and styles by name, converted by the font manager; nil for one that does not exist."""
+    assert gui_test("fonts", "wait:50") == [
+        "Menlo-Regular / Menlo / Menlo 13 fixed 1 traits 1024",
+        "Menlo-BoldItalic / Menlo / Menlo Bold Italic 13 fixed 1 traits 1027",
+        "TimesNewRomanPSMT / Times New Roman / Times New Roman 18 fixed 0 traits 0",
+        "Helvetica-Oblique / Helvetica / Helvetica Oblique 15 fixed 0 traits 1",
+        ".AppleSystemUIFont / .AppleSystemUIFont / System Font 13 fixed 0 traits 0",
+        ".AppleSystemUIFontItalic / .AppleSystemUIFont / System Font Italic 13 fixed 0 traits 1",
+        "Monaco / Monaco / Monaco 16 fixed 1 traits 1024", " /  /  0 fixed 0 traits 0", "families 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_scroll_views():
     """Scrolling by program, wheel and scroller; clicks land where the scrolled document says."""
     out = gui_test("scroll", "clickat:50,100;wheel:100,150,-3;clickat:50,100;drag:312,110,312,150")

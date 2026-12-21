@@ -5,6 +5,7 @@ Time is virtual: timers fire in order without waiting, so runs are fast and dete
 
 from __future__ import annotations
 
+import functools
 import heapq
 import itertools
 import os
@@ -23,12 +24,27 @@ def _rgba(c) -> tuple:
     return (int(r * 255 + .5), int(g * 255 + .5), int(b * 255 + .5), int(a * 255 + .5))
 
 
-def _font(size: float, bold: bool = False):
+@functools.lru_cache(maxsize=256)
+def _font(size: float, bold=False):
+    """The font for a size and a face (see fonts.py)."""
     from PIL import ImageFont
 
-    for name in (("DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"), ("arialbd.ttf" if bold else "arial.ttf")):
+    italic = getattr(bold, "italic", False)
+    if getattr(bold, "mono", False):                 # as wide as Menlo: 0.602 of the size
+        names = ["DejaVuSansMono" + {(0, 0): "", (1, 0): "-Bold", (0, 1): "-Oblique", (1, 1): "-BoldOblique"}[
+            int(bool(bold)), int(italic)] + ".ttf", "DejaVuSansMono.ttf", "cour.ttf"]
+    elif getattr(bold, "serif", False):
+        size *= 1.1
+        names = ["DejaVuSerif-Bold.ttf" if bold else "DejaVuSerif.ttf", "timesbd.ttf" if bold else "times.ttf"]
+    else:
+        size *= 1.1
+        names = ["DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf", "arialbd.ttf" if bold else "arial.ttf"]
+        if italic:
+            names = ["DejaVuSans-BoldOblique.ttf" if bold else "DejaVuSans-Oblique.ttf",
+                     "FreeSansBoldOblique.ttf" if bold else "FreeSansOblique.ttf"] + names
+    for name in names:
         try:
-            return ImageFont.truetype(name, int(size))
+            return ImageFont.truetype(name, max(1, int(size)))
         except OSError:
             continue
     try:
@@ -102,7 +118,7 @@ class PilPainter:
             self.d.line(pts, fill=_rgba(color), width=max(1, int(width)))
 
     def text(self, x, y, s, size, bold, color):
-        self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size * 1.1, bold))
+        self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size, bold))
 
     def image(self, r, width, height, rgba, alpha=1.0):
         """Draw RGBA pixels (straight alpha, top row first) scaled into rect r."""
@@ -136,7 +152,7 @@ class ImageBackend(Backend):
         from PIL import Image, ImageDraw
 
         d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-        l, t, r, b = d.multiline_textbbox((0, 0), text or " ", font=_font(font[0] * 1.1, font[1]))
+        l, t, r, b = d.multiline_textbbox((0, 0), text or " ", font=_font(font[0], font[1]))
         lines = (text or " ").count("\n") + 1
         return float(r), max(float(b), lines * font[0] * 1.25)
 
@@ -215,7 +231,7 @@ class ImageBackend(Backend):
         d.rectangle([0, 0, width, TITLE_BAR - 1], fill=(225, 225, 225, 255))
         for i, col in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
             d.ellipse([10 + 20 * i, 8, 22 + 20 * i, 20], fill=col + (255,))
-        title_font = _font(13, True)
+        title_font = _font(12, True)
         tw = d.textlength(w.title, font=title_font)
         d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
         if w.background:

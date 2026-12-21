@@ -83,6 +83,20 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 @property (copy) NSString *keyEquivalent;
 @property NSInteger state;
 @end
+@interface NSFont (More)
++ (NSFont *)fontWithName:(NSString *)n size:(CGFloat)s;
++ (NSFont *)userFixedPitchFontOfSize:(CGFloat)s;
+@property (readonly) NSString *fontName, *familyName, *displayName;
+@property (readonly) CGFloat pointSize;
+@property (readonly, getter=isFixedPitch) BOOL fixedPitch;
+@end
+@interface NSFontManager : NSObject
++ (NSFontManager *)sharedFontManager;
+- (NSFont *)convertFont:(NSFont *)f toHaveTrait:(NSUInteger)t;
+- (NSFont *)convertFont:(NSFont *)f toSize:(CGFloat)s;
+- (NSUInteger)traitsOfFont:(NSFont *)f;
+- (NSArray *)availableFontFamilies;
+@end
 @interface NSText : NSView
 @property (copy) NSString *string;
 @property NSRange selectedRange;

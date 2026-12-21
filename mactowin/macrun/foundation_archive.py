@@ -148,10 +148,10 @@ def encode_object(R: Runtime, enc: Encoder, obj: int) -> UID:
             d["NSRGB"] = (" ".join(f"{c:g}" for c in rgba[:3]) + (f" {rgba[3]:g}" if rgba[3] != 1 else "")).encode() \
                 + b"\0"
     elif name == "NSFont":
-        from .appkit_extras import font_name
+        from .fonts import font_name
 
         st = R.state.get(obj)
-        d["NSName"] = encode_object(R, enc, new_string(R, font_name(R, obj) or ".AppleSystemUIFont"))
+        d["NSName"] = encode_object(R, enc, new_string(R, font_name(R, obj)))
         d["NSSize"] = float(st[0]) if isinstance(st, tuple) else 12.0
         d["NSfFlags"] = 16
     else:
@@ -477,10 +477,10 @@ def _decode_dict(R: Runtime, coder: int, dec: Decoder, idx: int, d: dict) -> int
         dec.memo[idx] = obj
         return obj
     if name == "NSFont":
-        from .appkit_extras import _named_font
+        from .fonts import named_font
 
         n = decode_ref(R, coder, dec, _ref(d.get("NSName")) or 0)
-        obj = _named_font(R, py_str(R, n) if n else "", float(d.get("NSSize", 12.0)))
+        obj = named_font(R, py_str(R, n) if n else "", float(d.get("NSSize", 12.0)))
         dec.memo[idx] = obj
         return obj
     # the program's own class (or a framework class it knows how to decode itself)

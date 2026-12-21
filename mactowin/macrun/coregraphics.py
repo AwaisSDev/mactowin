@@ -1274,33 +1274,34 @@ def _color_of(R: Runtime, attrs: int, default):
     return default
 
 
-def _font_obj(R: Runtime, size: float, bold: bool) -> int:
-    obj = R.alloc(R.host("NSFont"))
-    R.state[obj] = (size or 12.0, bold)
-    return obj
-
-
 @libc("CTFontCreateWithName", "CTFontCreateWithNameAndOptions")
 def _ct_font(L):
     R = _R(L)
-    name = py_str(R, L.arg(0)) if L.arg(0) else ""
-    L.ret(_font_obj(R, R.d(0), "bold" in name.lower()))
+    from .fonts import named_font
+
+    L.ret(named_font(R, py_str(R, L.arg(0)) if L.arg(0) else "", R.d(0) or 12.0))
 
 
 @libc("CTFontCreateUIFontForLanguage")
 def _ct_ui_font(L):
     R = _R(L)
     kind = L.arg(0) & 0xFFFFFFFF
-    L.ret(_font_obj(R, R.d(0) or 13.0, kind in (3, 9, 101)))   # (emphasized/bold UI font types)
+    from .fonts import Face, make_font
+
+    # 1 is the user's fixed pitch font; the others are the system font, emphasized ones bold
+    L.ret(make_font(R, R.d(0) or 13.0, Face("Menlo") if kind == 1 else kind in (3, 9, 101)))
 
 
 @libc("CTFontCreateCopyWithAttributes", "CTFontCreateCopyWithSymbolicTraits")
 def _ct_font_copy(L):
     R = _R(L)
-    size, bold = R.state.get(L.arg(0), (12.0, False))
-    if L.stub_kind == "CTFontCreateCopyWithSymbolicTraits":
-        bold = bool(L.arg(2) & 2) or bold        # kCTFontBoldTrait
-    L.ret(_font_obj(R, R.d(0) or size, bold))
+    from .fonts import Face, font, font_face, make_font
+
+    size, face = font(R, L.arg(0))
+    if L.stub_kind == "CTFontCreateCopyWithSymbolicTraits":    # (font, size, matrix, value, mask)
+        f, value, mask = font_face(R, L.arg(0)), L.arg(2), L.arg(3)
+        face = Face(f.family, bool(value & 2) if mask & 2 else f.bold, bool(value & 1) if mask & 1 else f.italic)
+    L.ret(make_font(R, R.d(0) or size, face))
 
 
 @libc("CTFontGetSize")

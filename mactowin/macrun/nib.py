@@ -601,7 +601,9 @@ def _cell_init_coder(R, obj, sel):
 def _font_init_coder(R, obj, sel):
     st = _arch(R, R.x(2))
     name = st.loader.text(st.arch.get("NSName"))
-    R.state[obj] = (float(st.arch.get("NSSize") or 13.0), "bold" in name.lower())
+    from .fonts import compact, parse_name
+
+    R.state[obj] = (float(st.arch.get("NSSize") or 13.0), compact(parse_name(name)))
     R.ret(obj)
 
 

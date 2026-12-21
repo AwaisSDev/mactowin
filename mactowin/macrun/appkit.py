@@ -1282,38 +1282,6 @@ def _font(R: Runtime, size: float, bold: bool) -> int:
     return obj
 
 
-@classmethod_("NSFont", "systemFontOfSize:", "userFontOfSize:", "messageFontOfSize:", "labelFontOfSize:",
-              "controlContentFontOfSize:")
-def _font_system(R, cls, sel):
-    R.ret(_font(R, R.d(0), False))
-
-
-@classmethod_("NSFont", "boldSystemFontOfSize:")
-def _font_bold(R, cls, sel):
-    R.ret(_font(R, R.d(0), True))
-
-
-@classmethod_("NSFont", "systemFontOfSize:weight:", "monospacedSystemFontOfSize:weight:",
-              "monospacedDigitSystemFontOfSize:weight:")
-def _font_weight(R, cls, sel):
-    R.ret(_font(R, R.d(0), R.d(1) >= 0.3))
-
-
-@classmethod_("NSFont", "fontWithName:size:")
-def _font_named(R, cls, sel):
-    R.ret(_font(R, R.d(0), "bold" in py_str(R, R.x(2)).lower()))
-
-
-@classmethod_("NSFont", "systemFontSize")
-def _font_system_size(R, cls, sel):
-    R.ret_d(13.0)
-
-
-@method("NSFont", "pointSize")
-def _font_size(R, obj, sel):
-    R.ret_d(R.state.get(obj, (13.0, False))[0])
-
-
 # ---------------------------------------------------------------- the painter (drawRect:)
 
 def painter(R: Runtime):

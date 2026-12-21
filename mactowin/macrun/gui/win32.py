@@ -112,6 +112,7 @@ _sig(gdi32.SetBkColor, W.COLORREF, W.HDC, W.COLORREF)
 _sig(gdi32.TextOutW, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, W.LPCWSTR, ctypes.c_int)
 _sig(gdi32.CreateFontW, W.HFONT, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.DWORD,
      W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.LPCWSTR)
+_sig(gdi32.EnumFontFamiliesW, ctypes.c_int, W.HDC, W.LPCWSTR, ctypes.c_void_p, W.LPARAM)
 _sig(gdi32.CreateCompatibleDC, W.HDC, W.HDC)
 _sig(gdi32.CreateCompatibleBitmap, W.HBITMAP, W.HDC, ctypes.c_int, ctypes.c_int)
 _sig(gdi32.BitBlt, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC, ctypes.c_int,
@@ -287,12 +288,28 @@ class GdiPainter:
 _FONTS: Dict[tuple, int] = {}
 
 
-def _font(size: float, bold: bool):
+# the Windows fonts closest to the Mac's, and their size relative to it
+_FACES = {"Menlo": ("Consolas", 1.095), "Monaco": ("Consolas", 1.095), "SF Mono": ("Consolas", 1.095),
+          "Andale Mono": ("Consolas", 1.095), "Courier": ("Courier New", 1.0), "Helvetica": ("Arial", 1.0),
+          "Helvetica Neue": ("Arial", 1.0), "Times": ("Times New Roman", 1.0), "Palatino": ("Palatino Linotype", 1.0),
+          "Lucida Grande": ("Lucida Sans Unicode", 1.0), "Gill Sans": ("Gill Sans MT", 1.0),
+          "Avenir": ("Segoe UI", 1.0), "Avenir Next": ("Segoe UI", 1.0), "Futura": ("Segoe UI", 1.0),
+          "Optima": ("Segoe UI", 1.0), "SF Pro": ("Segoe UI", 1.0)}
+
+
+def _font(size: float, bold):
+    """The GDI font for a size and a face (see fonts.py)."""
     key = (round(size, 1), bold)
     f = _FONTS.get(key)
     if f is None:
-        px = int(round(size * 96 / 72 * 0.92))
-        f = gdi32.CreateFontW(-px, 0, 0, 0, 700 if bold else 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+        family = getattr(bold, "family", "")
+        name, scale = _FACES.get(family, (family, 1.0)) if family and family[0] != "." else ("Segoe UI", 96 / 72 * 0.92)
+        mono, serif = getattr(bold, "mono", False), getattr(bold, "serif", False)
+        if not mono and scale == 1.0:
+            scale = 1.1                          # as much larger as the system font is drawn
+        kind = 0x31 if mono else 0x12 if serif else 0            # what to look for when the font is missing
+        f = gdi32.CreateFontW(-int(round(size * scale)), 0, 0, 0, 700 if bold else 400,
+                              int(getattr(bold, "italic", False)), 0, 0, 1, 0, 0, 5, kind, name)
         _FONTS[key] = f
     return f
 
@@ -927,6 +944,22 @@ class Win32Backend(Backend):
             user32.SendMessageW(v.native, BM_CLICK, 0, 0)   # the real control clicks itself
         else:
             super().click(v)
+
+    def font_families(self) -> List[str]:
+        found = set()
+
+        @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, W.DWORD, W.LPARAM)
+        def each(logfont, _metrics, _kind, _param):
+            name = ctypes.wstring_at(logfont + 28, 32).split("\0")[0]          # LOGFONTW.lfFaceName
+            if name and name[0] != "@":
+                found.add(name)
+            return 1
+        hdc = user32.GetDC(None)
+        try:
+            gdi32.EnumFontFamiliesW(hdc, None, each, 0)
+        finally:
+            user32.ReleaseDC(None, hdc)
+        return sorted(found)
 
     def measure_text(self, text, font):
         hdc = user32.GetDC(None)

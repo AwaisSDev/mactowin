@@ -319,6 +319,28 @@ static Node *node(NSString *name, NSArray *children) {
 }
 @end
 
+// ---------------------------------------------------------------- fonts: names, styles, families that are not there
+@interface Fonts : NSObject <NSApplicationDelegate> @end
+@implementation Fonts
+- (void)start {
+    NSFontManager *m = [NSFontManager sharedFontManager];
+    NSFont *f[] = {[NSFont fontWithName:@"Menlo" size:13], [NSFont fontWithName:@"Menlo-BoldItalic" size:13],
+                   [NSFont fontWithName:@"Times New Roman" size:18], [NSFont fontWithName:@"Helvetica-Oblique" size:15],
+                   [NSFont systemFontOfSize:13], [m convertFont:[NSFont systemFontOfSize:13] toHaveTrait:1],
+                   [m convertFont:[NSFont fontWithName:@"Monaco" size:10] toSize:16], [NSFont fontWithName:@"No Such" size:9]};
+    for (int i = 0; i < 8; i++) {
+        say(@"%@ / %@ / %@ %g fixed %d traits %lu", f[i].fontName, f[i].familyName, f[i].displayName, f[i].pointSize,
+            f[i].fixedPitch, [m traitsOfFont:f[i]]);
+        if (!f[i]) continue;
+        NSTextField *l = [NSTextField labelWithString:[NSString stringWithFormat:@"%@ iiiWWW", f[i].displayName]];
+        l.font = f[i];
+        l.frame = NSMakeRect(20, 250 - i * 30, 360, 26);
+        [root addSubview:l];
+    }
+    say(@"families %d", [[m availableFontFamilies] count] > 15);
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end
