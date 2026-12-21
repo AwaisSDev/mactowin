@@ -1204,7 +1204,8 @@ def _sysctl_value(name: str):
     strs = {"kern.ostype": b"Darwin", "kern.osrelease": b"24.0.0", "kern.osproductversion": b"15.0",
             "kern.version": b"Darwin Kernel Version 24.0.0", "hw.machine": b"arm64", "hw.model": b"Mac14,2",
             "machdep.cpu.brand_string": b"Apple M2 (emulated by mactowin)", "kern.hostname":
-            platform.node().encode() or b"localhost", "kern.osversion": b"24A335"}
+            platform.node().encode() or b"localhost", "kern.osversion": b"24A335",
+            "user.cs_path": b"/usr/bin:/bin:/usr/sbin:/sbin"}
     if name in strs:
         return strs[name] + b"\0", None
     if name.startswith("hw.optional."):
@@ -1238,7 +1239,8 @@ def _sysctlbyname(L):
 
 _MIB = {(6, 3): "hw.ncpu", (6, 25): "hw.activecpu", (6, 24): "hw.memsize", (6, 7): "hw.pagesize",
         (6, 1): "hw.machine", (6, 2): "hw.model", (1, 1): "kern.ostype", (1, 2): "kern.osrelease",
-        (1, 4): "kern.version", (1, 8): "kern.argmax", (1, 10): "kern.hostname", (1, 3): "kern.osrevision"}
+        (1, 4): "kern.version", (1, 8): "kern.argmax", (1, 10): "kern.hostname", (1, 3): "kern.osrevision",
+        (8, 1): "user.cs_path"}
 
 
 @libc("sysctl")

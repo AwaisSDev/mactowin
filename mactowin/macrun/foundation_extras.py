@@ -22,6 +22,7 @@ from .foundation import (_dict, bundle_dir, fast_enumerate, fill_error, from_pyt
                          new_enumerator, new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
+from ..util import MacToWinError
 
 for _n in ("NSURL", "NSCharacterSet", "NSMapTable", "NSHashTable",
            "NSAssertionHandler", "NSFileManager", "NSDirectoryEnumerator"):
@@ -119,8 +120,8 @@ def _image_bundle_root(R: Runtime, addr: int) -> Optional[str]:
         if img.base + slide <= addr < img.vm_end + slide:
             p = os.path.abspath(str(img.path))
             parts = p.split(os.sep)
-            for i in range(len(parts) - 1, 0, -1):
-                if parts[i].endswith(".framework") or parts[i].endswith(".bundle"):
+            for i in range(len(parts) - 2, 0, -1):
+                if parts[i].endswith((".framework", ".bundle")) or parts[i + 1] == "Contents":
                     return os.sep.join(parts[: i + 1])
             return None
     return None
@@ -353,20 +354,119 @@ def _bundle_dev_loc(R, obj, sel):
     R.ret(new_string(R, _bundle_info(R, obj).get("CFBundleDevelopmentRegion", "en")))
 
 
-@method("NSBundle", "load", "isLoaded", "loadAndReturnError:", "preflightAndReturnError:")
+def _bundle_executable(R: Runtime, obj: int) -> Optional[str]:
+    """The host path of a bundle's program file."""
+    root = bundle_root(R, obj)
+    name = _bundle_info(R, obj).get("CFBundleExecutable") or os.path.splitext(os.path.basename(root))[0]
+    for d in (os.path.join(root, "Contents", "MacOS"), root, os.path.join(root, "Versions", "Current")):
+        p = os.path.join(d, name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _is_loaded(R: Runtime, path: str) -> bool:
+    real = os.path.realpath(path)
+    return any(os.path.realpath(img.path) == real for img in R.m.images)
+
+
+def load_bundle(R: Runtime, obj: int) -> str:
+    """Load a plug-in's code; returns what went wrong, or an empty string."""
+    if not R.state.get(("bundle-dir", obj)):
+        return ""                                            # the program itself
+    path = _bundle_executable(R, obj)
+    if path is None:
+        return "" if bundle_root(R, obj).startswith("/System/") else "The bundle's executable couldn't be located."
+    if _is_loaded(R, path):
+        return ""
+    before = set(R.by_name)
+    try:
+        if R.m.dlopen(_guest(path)) is None:
+            return "The bundle's executable couldn't be loaded."
+    except MacToWinError as e:
+        return str(e)
+    names = new_array(R, [new_string(R, n) for n, c in list(R.by_name.items()) if n not in before and c.guest])
+    center = R.send(R.host("NSNotificationCenter").addr, "defaultCenter")
+    info = R.send(R.host("NSDictionary").addr, "dictionaryWithObject:forKey:", names, new_string(R, "NSLoadedClasses"))
+    R.send(center, "postNotificationName:object:userInfo:", new_string(R, "NSBundleDidLoadNotification"), obj, info)
+    return ""
+
+
+@method("NSBundle", "load", "loadAndReturnError:")
 def _bundle_load(R, obj, sel):
+    wrong = load_bundle(R, obj)
+    if wrong and sel == "loadAndReturnError:":
+        _set_error(R, R.x(2), wrong, 3587)                   # NSExecutableLoadError
+    elif wrong:
+        sys.stderr.write(f"[bundle] cannot load {bundle_root(R, obj)}: {wrong}\n")
+    R.ret(0 if wrong else 1)
+
+
+@method("NSBundle", "isLoaded")
+def _bundle_is_loaded(R, obj, sel):
+    path = _bundle_executable(R, obj) if R.state.get(("bundle-dir", obj)) else None
+    R.ret(1 if path is None or _is_loaded(R, path) else 0)
+
+
+ARM64 = 0x0100000C
+
+
+def _architectures(path: str) -> List[int]:
+    """The CPU types a Mach-O file has code for."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    if head[:4] == b"\xca\xfe\xba\xbe":
+        n = min(struct.unpack(">I", head[4:8])[0], 32)
+        return [struct.unpack(">I", head[8 + 20 * i:12 + 20 * i])[0] for i in range(n)]
+    return [struct.unpack("<I", head[4:8])[0]] if head[:4] == b"\xcf\xfa\xed\xfe" else []
+
+
+@method("NSBundle", "executableArchitectures")
+def _bundle_architectures(R, obj, sel):
+    path = _bundle_executable(R, obj) or str(R.m.exe_path)
+    R.ret(new_array(R, [new_number(R, c) for c in _architectures(path)]))
+
+
+@method("NSBundle", "preflightAndReturnError:")
+def _bundle_preflight(R, obj, sel):
+    path = _bundle_executable(R, obj)
+    if path is None or ARM64 not in _architectures(path):
+        _set_error(R, R.x(2), "The bundle does not contain a version for the current architecture.", 3585)
+        return R.ret(0)
     R.ret(1)
+
+
+@method("NSBundle", "unload")
+def _bundle_unload(R, obj, sel):
+    R.ret(0)                                                 # Objective-C code stays, as on macOS
 
 
 @method("NSBundle", "principalClass")
 def _bundle_principal(R, obj, sel):
+    load_bundle(R, obj)
     name = _bundle_info(R, obj).get("NSPrincipalClass")
     c = R.by_name.get(name) if name else None
+    if c is None:                                            # without one: the first class of its executable
+        path = _bundle_executable(R, obj)
+        c = _first_class(R, path) if path else None
     R.ret(c.addr if c else 0)
+
+
+def _first_class(R: Runtime, path: str):
+    real = os.path.realpath(path)
+    for img in R.m.images:
+        if os.path.realpath(img.path) == real and R.m.exe_path and str(img.path) != str(R.m.exe_path):
+            slide = R.m.slides[id(img)]
+            for seg in img.segments:
+                for sect, addr, size, _off in seg.sections:
+                    if sect == "__objc_classlist" and size >= 8:
+                        return R.by_addr.get(R.m.u64(addr + slide))
+    return None
 
 
 @method("NSBundle", "classNamed:")
 def _bundle_class_named(R, obj, sel):
+    load_bundle(R, obj)
     c = R.by_name.get(py_str(R, R.x(2)))
     R.ret(c.addr if c else 0)
 

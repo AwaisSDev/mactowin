@@ -145,6 +145,29 @@ def _getsectiondata(L):
     L.ret(found[0] if found else 0)
 
 
+@libc("getsectbynamefromheader_64", "getsegbyname", "getsectbyname")
+def _getsect(L):
+    """The section (or segment) command itself, in the mapped header; its addresses are the unslid ones."""
+    m, by_header = L.m, L.stub_kind.startswith("getsectbynamefrom")
+    header = L.arg(0) if by_header else m.image_handle(m.images[0])
+    segment = L.s(1 if by_header else 0)
+    section = None if L.stub_kind == "getsegbyname" else L.s(2 if by_header else 1)
+    at = header + 32
+    for _ in range(struct.unpack("<I", m.read(header + 16, 4))[0]):
+        cmd, size = struct.unpack("<II", m.read(at, 8))
+        if cmd == 0x19:                                      # LC_SEGMENT_64
+            if section is None:
+                if m.read(at + 8, 16).rstrip(b"\0") == segment:
+                    return L.ret(at)
+            else:
+                for i in range(struct.unpack("<I", m.read(at + 64, 4))[0]):
+                    s = at + 72 + 80 * i
+                    if m.read(s, 16).rstrip(b"\0") == section and m.read(s + 16, 16).rstrip(b"\0") == segment:
+                        return L.ret(s)
+        at += size
+    L.ret(0)
+
+
 @libc("getsegmentdata")
 def _getsegmentdata(L):
     img = _image_at(L.m, L.arg(0))
@@ -194,8 +217,7 @@ def _default_get_image_name(L):
 @libc("_objc_realizeClassFromSwift", "objc_readClassPair")
 def _objc_realize_from_swift(L):
     cls = L.arg(0)
-    L.m.objc.forget(cls)          # the Swift runtime may have rewritten it since we last looked
-    L.m.objc.realize(cls)
+    L.m.objc.refresh(cls)         # the Swift runtime may have rewritten it since we last looked
     L.ret(cls)
 
 

@@ -663,6 +663,8 @@ def _view_set_size(R, obj, sel):
 
 @method("NSView", "addSubview:")
 def _view_add(R, obj, sel):
+    if not R.x(2):
+        return
     parent, child = view(R, obj), view(R, R.x(2))
     if child.superview:
         old = view(R, child.superview)

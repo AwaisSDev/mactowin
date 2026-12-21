@@ -50,6 +50,7 @@ class Queue:
         self.starting = 0                               # those that have not taken an item yet
         self.running = 0                                # items being run
         self.exclusive = False                          # ... by one that runs alone
+        self.granted: Optional[Item] = None             # a dispatch_sync told to go on that has not yet
         self.suspended = 0
         self.specific: Dict[int, int] = {}
         self.label_ptr = 0
@@ -73,8 +74,23 @@ class Queue:
         if item is None:
             return False
         item.waiter["ready"] = True
+        self.granted = item if self.exclusive else None
         R.m.sched.wake_all()
         return True
+
+    def take_turn(self, R: Runtime, me: dict) -> None:
+        """The queue is for a thread that is parked in a Python frame below the one that wants it now (me): it
+        could go on only after me, so me goes first."""
+        g, sched = self.granted, R.m.sched
+        if g is None or not g.waiter["ready"] or g.waiter["thread"] not in sched.parked:
+            return
+        mine = next((i for i in self.items if i.waiter is me), None)
+        if mine is not None:
+            self.items.remove(mine)
+            g.waiter["ready"], me["ready"] = False, True
+            g.waiter["thread"].blocked = True
+            self.items.appendleft(g)
+            self.granted = mine
 
 
 class Group:
@@ -404,12 +420,15 @@ def _run_inline(L, qobj: int, fn: int, ctx: int) -> None:
     if q is not None and not q.main and not _on_queue(R, qobj):
         w = t.wait if isinstance(t.wait, dict) and t.wait.get("kind") == "dispatch_sync" else None
         if w is None:
-            t.wait = w = {"kind": "dispatch_sync", "ready": False}
+            t.wait = w = {"kind": "dispatch_sync", "ready": False, "thread": t}
             q.items.append(Item(0, 0, barrier="barrier" in L.stub_kind, waiter=w))
             _pump(R, qobj, q)
         if not w["ready"]:
+            q.take_turn(R, w)
+        if not w["ready"]:
             return m.sched.block()                   # (retries this call when woken)
         t.wait = None
+        q.granted = None
         held = True
     stack = getattr(t, "dispatch_sync", None)
     if stack is None:

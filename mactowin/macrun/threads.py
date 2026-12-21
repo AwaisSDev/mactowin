@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 import time
 from typing import Dict, List, Optional
 
@@ -134,6 +135,23 @@ class Scheduler:
         uc.context_restore(t.ctx)
         return t.pc
 
+    def _deadlock(self) -> MacToWinError:
+        """Every thread waits for another one: say where each of them is."""
+        uc = self.m.uc
+        now = uc.context_save()
+        for t in self.threads:
+            if t.done:
+                continue
+            if t.ctx is not None and t is not self.current:
+                uc.context_restore(t.ctx)
+            else:
+                uc.context_restore(now)
+            what = t.wait.get("kind", "") if isinstance(t.wait, dict) else ""
+            sys.stderr.write(f"[macrun] thread {t.tid}{' (main)' if t is self.main else ''} waits{' in ' + what if what else ''}: "
+                             f"{' < '.join(self.m.backtrace(12))}\n")
+        uc.context_restore(now)
+        return MacToWinError("deadlock: every thread of the program is waiting")
+
     def _pick(self, after: GuestThread) -> GuestThread:
         n = len(self.threads)
         start = self.threads.index(after)
@@ -155,7 +173,7 @@ class Scheduler:
             raise GuestExit(0)
         timed = [t for t in self.threads if not t.done and t.blocked and t.deadline is not None]
         if not timed:
-            raise MacToWinError("deadlock: every thread of the program is waiting")
+            raise self._deadlock()
         t = min(timed, key=lambda c: c.deadline)
         time.sleep(max(0.0, t.deadline - time.time()))
         t.blocked = False
@@ -268,7 +286,7 @@ class Scheduler:
                         break
                     waits = [t.deadline for t in self._others(me) + [me] if t.blocked and t.deadline is not None]
                     if not waits:
-                        raise MacToWinError("deadlock: every thread of the program is waiting")
+                        raise self._deadlock()
                     time.sleep(max(0.0, min(waits) - time.time()))
                     continue
                 nxt = runnable[0]

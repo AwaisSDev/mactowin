@@ -420,7 +420,7 @@ def _cf_none(L):
 
 
 @libc("SCDynamicStoreCopyProxies", "SCDynamicStoreCreate", "SCDynamicStoreCopyValue",
-      "SCNetworkReachabilityCreateWithName", "CFNetworkCopySystemProxySettings")
+      "CFNetworkCopySystemProxySettings")
 def _sc_none(L):
     L.ret(0)   # no system proxy settings: programs fall back to their environment (http_proxy...)
 

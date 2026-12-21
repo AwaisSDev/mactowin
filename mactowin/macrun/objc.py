@@ -142,6 +142,25 @@ def message_fallback(fn):
 
 # framework NSString constants whose names don't say they are data, or whose values aren't their names
 KNOWN_STRING_CONSTANTS = {
+    "_kAXTrustedCheckOptionPrompt": "AXTrustedCheckOptionPrompt",
+    **{f"_kCAMediaTimingFunction{k}": v for k, v in {
+        "Linear": "linear", "EaseIn": "easeIn", "EaseOut": "easeOut", "EaseInEaseOut": "easeInEaseOut",
+        "Default": "default"}.items()},
+    **{f"_kCAFillMode{k}": k[0].lower() + k[1:] for k in ("Forwards", "Backwards", "Both", "Removed")},
+    "_kCFHTTPVersion1_0": "HTTP/1.0", "_kCFHTTPVersion1_1": "HTTP/1.1", "_kCFHTTPVersion2_0": "HTTP/2.0",
+    "_kCGImagePropertyPixelHeight": "PixelHeight", "_kCGImagePropertyPixelWidth": "PixelWidth",
+    "_kUTTagClassFilenameExtension": "public.filename-extension", "_kUTTagClassMIMEType": "public.mime-type",
+    "_kUTTagClassNSPboardType": "com.apple.nspboard-type", "_kUTTagClassOSType": "com.apple.ostype",
+    "_NSURLFileResourceTypeNamedPipe": "NSURLFileResourceTypeNamedPipe",
+    "_NSURLFileResourceTypeSocket": "NSURLFileResourceTypeSocket",
+    "_NSURLFileResourceTypeSymbolicLink": "NSURLFileResourceTypeSymbolicLink",
+    "_NSStreamNetworkServiceTypeVoIP": "kCFStreamNetworkServiceTypeVoIP",
+    "_NSStreamNetworkServiceTypeVideo": "kCFStreamNetworkServiceTypeVideo",
+    "_NSStreamNetworkServiceTypeVoice": "kCFStreamNetworkServiceTypeVoice",
+    "_NSStreamNetworkServiceTypeBackground": "kCFStreamNetworkServiceTypeBackground",
+    "_NSStreamNetworkServiceTypeCallSignaling": "kCFStreamNetworkServiceTypeCallSignaling",
+    "_NSUserActivityTypeBrowsingWeb": "NSUserActivityTypeBrowsingWeb",
+    "_NSAppleScriptErrorRange": "NSAppleScriptErrorRange", "_NSPasteboardTypeRuler": "com.apple.cocoa.pasteboard.ruler",
     **{f"_NSCalendarIdentifier{k}": v for k, v in {
         "Gregorian": "gregorian", "ISO8601": "iso8601", "Buddhist": "buddhist", "Chinese": "chinese",
         "Coptic": "coptic", "EthiopicAmeteMihret": "ethiopic", "EthiopicAmeteAlem": "ethiopic-amete-alem",
@@ -284,6 +303,9 @@ _FUNCTIONS_NAMED_LIKE_CONSTANTS = {
     "_NSGetFileType", "_NSGetFileTypes", "_NSCreateFilenamePboardType", "_kSecRandomDefault",
 }
 
+# frameworks that name their string constants k..., and nothing else
+_FRAMEWORK_CONSTANT = re.compile(r"^_k(Sec|UTT|CFStream(Property|SSL|Socket)|CFStringTransform|CFProxyType|CAMedia|CAFill|"
+                                 r"CGWindow[A-Z]|CGImageProperty|MDItem|MIDIProperty|TIS|AB|CFHTTP)")
 _STRING_CONSTANT = re.compile(
     r"^_(NS|kCF|kCG|kCT|kUT|kSec|kAX|kLS|kMD|kCA|kDA|kSM|kIO|kMI|kSC|kCV|kCM|kAuthorization|CA|AV|MTL|UT|WK|UN|"
     r"k[A-Z]{2,5}[a-z]|[A-Z]{2,4}(?=[A-Z][a-z]))"
@@ -368,6 +390,8 @@ class Runtime:
         self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
         self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
         self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
+        # metaclass address -> (class address, function): Swift classes whose layout is only known at run time
+        self.uninitialized: Dict[int, Tuple[int, int]] = {}
         self.arc = _arc_code(m)
         self.swift_retain = 0             # set once libswiftCore is loaded
         self.held: set = set()            # Swift objects kept alive because mactowin has a reference
@@ -382,13 +406,13 @@ class Runtime:
     def hold(self, obj: int) -> None:
         """Keep a Swift object that mactowin's own code now refers to (in a container, as a target...):
         those references are not counted, so the object gets one that is never given back."""
-        if obj < 0x10000 or obj & 7 or obj >> 47 or obj in self.held or dict.__contains__(self.state, obj):
-            return
+        if obj in self.held or obj not in self.m.libc.alloc_sizes or dict.__contains__(self.state, obj):
+            return                       # (a buffer on the stack is no object, whatever its first word holds)
         try:
             isa = self.m.u64(obj) & 0x00007FFFFFFFFFF8
             counted = self.swift_counted.get(isa)
             if counted is None:
-                if isa not in self.by_addr and not (isa and self._is_swift_class(isa)):
+                if isa not in self.by_addr:          # C data; Swift registers every class it makes
                     return
                 counted = self.swift_counted[isa] = self._is_swift_class(isa)
         except Exception:  # noqa: BLE001 - not an object: a number, a pointer to something else
@@ -531,7 +555,7 @@ class Runtime:
                 self.m.put_u64(cell, new_string(self, value))
                 self.data_cells[sym] = cell
             return self.data_cells[sym]
-        if sym in KNOWN_STRING_CONSTANTS or ((_STRING_CONSTANT.match(sym) or sym.startswith(("_kSec", "_kUTType")))
+        if sym in KNOWN_STRING_CONSTANTS or ((_STRING_CONSTANT.match(sym) or _FRAMEWORK_CONSTANT.match(sym))
                                              and sym not in _FUNCTIONS_NAMED_LIKE_CONSTANTS
                                              and self.m.libc.lookup(sym) is None):
             # an extern NSString *const of a framework (a notification name, a dictionary key...):
@@ -617,17 +641,34 @@ class Runtime:
         self._register(meta)
         self._read_ro(cls, ro)
         self._read_ro(meta, m_data & 0x00007FFFFFFFFFF8)
+        if struct.unpack("<I", m.read(ro, 4))[0] & 0x40:     # RO_HAS_SWIFT_INITIALIZER
+            self.uninitialized[isa] = (addr, m.u64(ro + 72))
         return cls
 
-    def forget(self, addr: int) -> None:
-        """Drop what is known about a guest class (its metadata is being rewritten)."""
-        c = self.by_addr.pop(addr, None)
-        if c is not None and c.guest:
-            if self.by_name.get(c.name) is c:
-                del self.by_name[c.name]
-            if c.meta is not None:
-                self.by_addr.pop(c.meta.addr, None)
-            self.cache.clear()
+    def initialize_swift(self, meta: Optional[ObjCClass]) -> None:
+        """Before a class is first used: let Swift complete it (its superclasses too)."""
+        k, todo = meta, []
+        while k is not None and k.is_meta:
+            if k.addr in self.uninitialized:
+                todo.append(self.uninitialized.pop(k.addr))
+            k = k.superclass
+        for addr, fn in reversed(todo):
+            if fn:
+                self.m.call(fn, addr, 0)
+
+    def refresh(self, addr: int) -> ObjCClass:
+        """Read a class again whose layout the Swift runtime has just worked out."""
+        c = self.by_addr.get(addr)
+        if c is None or not c.guest:
+            return self.realize(addr)
+        self.uninitialized.pop(self.m.u64(addr), None)
+        added = dict(c.methods)                              # by categories, which the class's own list lacks
+        sup = self.m.u64(addr + 8)
+        c.superclass = self._class_at(sup) if sup else None
+        self._read_ro(c, self.m.u64(addr + 32) & 0x00007FFFFFFFFFF8)
+        c.methods.update(added)
+        self.cache.clear()
+        return c
 
     def class_at(self, addr: int) -> ObjCClass:
         return self._class_at(addr)
@@ -743,6 +784,8 @@ class Runtime:
         key = (c.addr, sel)
         if key in self.cache:
             return self.cache[key]
+        if self.uninitialized and c.is_meta and c.guest:
+            self.initialize_swift(c)
         k: Optional[ObjCClass] = c
         found = None
         while k is not None:
@@ -776,6 +819,8 @@ class Runtime:
         return obj != 0 and self.lookup(self.class_of(obj), sel) is not None
 
     def alloc(self, c: ObjCClass, extra: int = 0) -> int:
+        if self.uninitialized and c.guest:
+            self.initialize_swift(c.meta)
         size = max(c.instance_size, 8) + extra
         p = self.m.libc.malloc_(size)
         self.m.write(p, bytes(size))
@@ -1353,7 +1398,7 @@ def _sel_registerName(L):
 
 @libc("sel_getName")
 def _sel_getName(L):
-    L.ret(_R(L).sel(_R(L).sel_name(L.arg(0))))
+    L.ret(_R(L).sel(_R(L).sel_name(L.arg(0)) if L.arg(0) else "<null selector>"))
 
 
 @libc("sel_isEqual")
@@ -1640,3 +1685,22 @@ def _ivar_name(L):
 @libc("ivar_getTypeEncoding")
 def _ivar_type(L):
     L.ret(L.m.u64(L.arg(0) + 16) if L.arg(0) else 0)
+
+
+# ======================================================================= blocks made by mactowin
+
+@libc("mactowin_block_invoke")
+def _host_block_invoke(L):
+    R = _R(L)
+    result = R.data_cells["host_blocks"][L.m.u64(L.arg(0) + 32)](L)
+    L.ret(int(result or 0))
+
+
+def host_block(R: Runtime, fn) -> int:
+    """A block to hand to the program that calls fn(L) in Python: its arguments are L.arg(1), L.arg(2)..."""
+    blocks = R.data_cells.setdefault("host_blocks", [])
+    blocks.append(fn)
+    b = R.m.alloc_data(48)
+    R.m.write(b, struct.pack("<QiiQQQ", R.host("__NSGlobalBlock").addr, 1 << 28, 0,
+                             R.m.stub_for("_mactowin_block_invoke"), b + 40, len(blocks) - 1))
+    return b

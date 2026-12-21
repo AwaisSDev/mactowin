@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as W
+import os
 import struct
 import sys
 import time
@@ -34,6 +35,23 @@ class WNDCLASSEXW(ctypes.Structure):
                 ("cbWndExtra", ctypes.c_int), ("hInstance", W.HINSTANCE), ("hIcon", W.HICON),
                 ("hCursor", W.HANDLE), ("hbrBackground", W.HBRUSH), ("lpszMenuName", W.LPCWSTR),
                 ("lpszClassName", W.LPCWSTR), ("hIconSm", W.HICON)]
+
+
+class OPENFILENAMEW(ctypes.Structure):
+    _fields_ = [("lStructSize", W.DWORD), ("hwndOwner", W.HWND), ("hInstance", W.HINSTANCE),
+                ("lpstrFilter", ctypes.c_void_p), ("lpstrCustomFilter", ctypes.c_void_p), ("nMaxCustFilter", W.DWORD),
+                ("nFilterIndex", W.DWORD), ("lpstrFile", ctypes.c_void_p), ("nMaxFile", W.DWORD),
+                ("lpstrFileTitle", ctypes.c_void_p), ("nMaxFileTitle", W.DWORD), ("lpstrInitialDir", W.LPCWSTR),
+                ("lpstrTitle", W.LPCWSTR), ("Flags", W.DWORD), ("nFileOffset", W.WORD), ("nFileExtension", W.WORD),
+                ("lpstrDefExt", W.LPCWSTR), ("lCustData", W.LPARAM), ("lpfnHook", ctypes.c_void_p),
+                ("lpTemplateName", W.LPCWSTR), ("pvReserved", ctypes.c_void_p), ("dwReserved", W.DWORD),
+                ("FlagsEx", W.DWORD)]
+
+
+class BROWSEINFOW(ctypes.Structure):
+    _fields_ = [("hwndOwner", W.HWND), ("pidlRoot", ctypes.c_void_p), ("pszDisplayName", ctypes.c_void_p),
+                ("lpszTitle", W.LPCWSTR), ("ulFlags", W.UINT), ("lpfn", ctypes.c_void_p), ("lParam", W.LPARAM),
+                ("iImage", ctypes.c_int)]
 
 
 class PAINTSTRUCT(ctypes.Structure):
@@ -675,6 +693,49 @@ class Win32Backend(Backend):
             return 0 if r == 1 else 1
         user32.MessageBoxW(owner, f"{message}\n\n{info}".strip(), "", 0)
         return 0
+
+    # ---------------------------------------------------------------- file dialogs
+    has_dialogs = True
+
+    def file_dialog(self, save, title, directory, name, extensions, folders, either, multiple) -> List[str]:
+        owner = next(iter(self.windows_by_hwnd), None)
+        if folders:
+            return self._folder_dialog(owner, title)
+        pattern = ";".join("*." + e for e in extensions or [])
+        filters = (f"{pattern}\0{pattern}\0" if pattern else "") + "*.*\0*.*\0\0"
+        buf = ctypes.create_unicode_buffer(name, 32768)
+        ofn = OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(ofn)
+        ofn.hwndOwner = owner
+        shown = ctypes.create_unicode_buffer(filters)
+        ofn.lpstrFilter = ctypes.addressof(shown)
+        ofn.lpstrFile, ofn.nMaxFile = ctypes.addressof(buf), len(buf)
+        ofn.lpstrInitialDir = os.path.normpath(directory) if directory else None
+        ofn.lpstrTitle = title or None
+        ofn.lpstrDefExt = extensions[0] if save and extensions else None
+        # explorer style, keep the working directory; ask before replacing, or only files that exist
+        ofn.Flags = 0x80000 | 0x8 | 0x4 | (0x2 | 0x800 if save else 0x1000 | (0x200 if multiple else 0))
+        comdlg32 = ctypes.WinDLL("comdlg32")
+        if not (comdlg32.GetSaveFileNameW if save else comdlg32.GetOpenFileNameW)(ctypes.byref(ofn)):
+            return self._folder_dialog(owner, title) if either and not comdlg32.CommDlgExtendedError() else []
+        parts = buf[:].split("\0\0", 1)[0].split("\0")
+        return parts[:1] if len(parts) == 1 or not parts[1] else [os.path.join(parts[0], p) for p in parts[1:] if p]
+
+    def _folder_dialog(self, owner, title) -> List[str]:
+        shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+        shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
+        shell32.SHGetPathFromIDListW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+        ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+        ole32.OleInitialize(None)
+        info = BROWSEINFOW()
+        info.hwndOwner, info.lpszTitle, info.ulFlags = owner, title or None, 0x1 | 0x40
+        item = shell32.SHBrowseForFolderW(ctypes.byref(info))
+        if not item:
+            return []
+        path = ctypes.create_unicode_buffer(1024)
+        found = shell32.SHGetPathFromIDListW(item, path)
+        ole32.CoTaskMemFree(item)
+        return [path.value] if found and path.value else []
 
     # ---------------------------------------------------------------- window procedure
     def _wndproc(self, hwnd, msg, wparam, lparam):

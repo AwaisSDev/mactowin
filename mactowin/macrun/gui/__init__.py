@@ -32,6 +32,7 @@ class Backend:
         self.script_started = False
         self.error: Optional[BaseException] = None
         self._widths = {}
+        self.answers: List[List[str]] = []    # what the script chooses in the next file dialogs
         self.status_items: List[int] = []     # NSStatusItems in the menu bar (the notification area)
 
     # ---------------------------------------------------------------- model changes (no-ops by default)
@@ -165,6 +166,26 @@ class Backend:
         sys.stderr.write(f"[alert] {message}\n{info}\n")
         return 0
 
+    def notify(self, title: str, text: str) -> None:
+        """A notification banner."""
+        sys.stderr.write(f"[notification] {title}: {text}\n")
+
+    def choose_files(self, **wanted) -> List[str]:
+        """An open or save dialog's answer: host paths, none when it was cancelled. A script gives the
+        answers beforehand (answer:<path>|<path>)."""
+        kind = "save" if wanted["save"] else "open"
+        if self.script or not self.has_dialogs:
+            paths = self.answers.pop(0) if self.answers else []
+            types = ",".join((wanted["extensions"] or ["*"])[:6])
+            sys.stderr.write(f"[{kind} panel] {wanted['name']} ({types}) -> {'|'.join(paths) or 'cancelled'}\n")
+            return paths
+        return self.file_dialog(**wanted)
+
+    has_dialogs = False
+
+    def file_dialog(self, **wanted) -> List[str]:
+        return []
+
     # ---------------------------------------------------------------- loop
     def after(self, seconds: float, fn: Callable[[], None]):
         raise NotImplementedError
@@ -247,6 +268,8 @@ class Backend:
             w = self.front_window()
             if w is not None and appkit.window_should_close(R, w.obj):
                 appkit.close_window(R, w.obj)
+        elif cmd == "answer":       # what the next open or save panel answers; nothing: cancelled
+            self.answers.append([p for p in arg.split("|") if p])
         elif cmd == "quit":
             appkit.terminate(R)
         elif cmd == "dump":

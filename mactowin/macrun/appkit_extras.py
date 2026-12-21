@@ -30,7 +30,7 @@ _CLASSES = [
     ("NSArrayController", "NSObjectController"), ("NSDocumentController", "NSObject"), ("NSDocument", "NSObject"),
     ("NSSound", "NSObject"), ("NSCursor", "NSObject"), ("NSAppearance", "NSObject"), ("NSHelpManager", "NSObject"),
     ("NSTrackingArea", "NSObject"), ("NSAnimationContext", "NSObject"), ("NSHapticFeedbackManager", "NSObject"),
-    ("NSFontManager", "NSObject"), ("NSColorPanel", "NSPanel"), ("NSOpenPanel", "NSPanel"), ("NSSavePanel", "NSPanel"),
+    ("NSFontManager", "NSObject"), ("NSColorPanel", "NSPanel"), ("NSSavePanel", "NSPanel"), ("NSOpenPanel", "NSSavePanel"),
     ("NSToolbar", "NSObject"), ("NSToolbarItem", "NSObject"), ("NSPopover", "NSResponder"),
     ("NSVisualEffectView", "NSView"), ("NSScrollView", "NSView"), ("NSClipView", "NSView"), ("NSScroller", "NSControl"),
     ("NSTableView", "NSControl"), ("NSOutlineView", "NSTableView"), ("NSTableColumn", "NSObject"),
@@ -1493,11 +1493,14 @@ def _ws_misc(R, obj, sel):
 
 @_new("NSWorkspace", "typeOfFile:error:")
 def _ws_type(R, obj, sel):
+    from . import uniform_types
+
     p = py_str(R, R.x(2)) if R.x(2) else ""
-    ext = os.path.splitext(p)[1].lstrip(".").lower()
-    uti = {"txt": "public.plain-text", "png": "public.png", "jpg": "public.jpeg", "jpeg": "public.jpeg",
-           "pdf": "com.adobe.pdf", "html": "public.html", "app": "com.apple.application-bundle",
-           "torrent": "org.bittorrent.torrent"}.get(ext, "public.data" if ext else "public.folder")
+    ext = os.path.splitext(p)[1]
+    if ext:
+        uti = uniform_types.for_extension(R, ext)
+    else:
+        uti = "public.folder" if os.path.isdir(R.m.map_path(p)) else "public.data"
     R.ret(new_string(R, uti))
 
 
@@ -2136,11 +2139,34 @@ def _nsun_center(R, cls, sel):
     R.ret(R.data_cells.get("nsun_center") or R.data_cells.setdefault("nsun_center", R.alloc(R.by_addr[cls])))
 
 
-@_new("NSUserNotificationCenter", "deliverNotification:", "scheduleNotification:", "removeAllDeliveredNotifications",
-      "setDelegate:", "removeDeliveredNotification:")
+@_new("NSUserNotificationCenter", "deliverNotification:", "scheduleNotification:")
+def _nsun_deliver(R, obj, sel):
+    from .dispatch import later
+
+    note = R.x(2)
+    text = [py_str(R, t) for t in (bag_value(R, note, k) for k in ("title", "subtitle", "informativeText")) if t]
+    delegate = R.state.get(("nsun-delegate",), 0)
+
+    def show():
+        if delegate and R.responds(delegate, "userNotificationCenter:didDeliverNotification:"):
+            R.send(delegate, "userNotificationCenter:didDeliverNotification:", obj, note)
+        if not delegate or not R.responds(delegate, "userNotificationCenter:shouldPresentNotification:") or \
+                R.send(delegate, "userNotificationCenter:shouldPresentNotification:", obj, note) & 0xFF:
+            gui(R).notify(text[0] if text else "", "\n".join(text[1:]))
+    later(R, 0.0, show)
+
+
+@_new("NSUserNotificationCenter", "removeAllDeliveredNotifications", "removeDeliveredNotification:",
+      "removeScheduledNotification:", "setScheduledNotifications:")
 def _nsun_noop(R, obj, sel):
-    if sel == "deliverNotification:":
-        sys.stderr.write("[notification] delivered\n")
+    pass
+
+
+@_new("NSUserNotificationCenter", "delegate", "setDelegate:")
+def _nsun_delegate(R, obj, sel):
+    if sel == "delegate":
+        return R.ret(R.state.get(("nsun-delegate",), 0))
+    R.state[("nsun-delegate",)] = R.x(2)
 
 
 @_new("NSUserNotificationCenter", "deliveredNotifications", "scheduledNotifications")
@@ -3488,49 +3514,6 @@ def _ct_character_set(L):
 @libc("CTFontCreateForString", "CTFontCreateForStringWithLanguage")
 def _ct_font_for_string(L):
     L.ret(L.arg(0))               # the font itself covers the string (see CTFontCopyCharacterSet)
-
-
-# ======================================================================= UTType (CoreServices, deprecated C API)
-
-def _ut_conforms(a: str, b: str) -> bool:
-    if a == b:
-        return True
-    parents = {"public.plain-text": "public.text", "public.utf8-plain-text": "public.plain-text",
-               "public.utf16-plain-text": "public.plain-text", "public.rtf": "public.text",
-               "public.html": "public.text", "public.xml": "public.text", "public.source-code": "public.plain-text",
-               "public.json": "public.text", "public.text": "public.data", "public.image": "public.data",
-               "public.png": "public.image", "public.jpeg": "public.image", "public.tiff": "public.image",
-               "com.compuserve.gif": "public.image", "com.adobe.pdf": "public.data", "public.data": "public.item",
-               "public.folder": "public.directory", "public.directory": "public.item",
-               "com.apple.package": "public.directory", "com.apple.application-bundle": "com.apple.package",
-               "public.movie": "public.audiovisual-content", "public.audio": "public.audiovisual-content",
-               "public.audiovisual-content": "public.data", "public.archive": "public.data",
-               "public.zip-archive": "public.archive", "public.executable": "public.item",
-               "public.unix-executable": "public.executable", "public.url": "public.data",
-               "public.file-url": "public.url"}
-    seen = set()
-    while a in parents and a not in seen:
-        seen.add(a)
-        a = parents[a]
-        if a == b:
-            return True
-    return False
-
-
-@libc("UTTypeConformsTo")
-def _ut_conforms_to(L):
-    R = L.m.objc
-    a = py_str(R, L.arg(0)) if L.arg(0) else ""
-    b = py_str(R, L.arg(1)) if L.arg(1) else ""
-    L.ret(1 if _ut_conforms(a, b) else 0)
-
-
-@libc("UTTypeEqual")
-def _ut_equal(L):
-    R = L.m.objc
-    a = py_str(R, L.arg(0)) if L.arg(0) else ""
-    b = py_str(R, L.arg(1)) if L.arg(1) else ""
-    L.ret(1 if a == b else 0)
 
 
 @libc("UCConvertSecondsToCFAbsoluteTime")

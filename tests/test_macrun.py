@@ -780,6 +780,28 @@ def test_corefoundation():
     ]
 
 
+def test_system_services(tmp_path):
+    """Uniform types, file-system events, processor and loader information, plug-in bundles, and threads that want
+    the same queue from inside Foundation's calls."""
+    here = DATA / "foundation"
+    r = run_mac(here / "systemtest", str(tmp_path), str(here / "plug.bundle"))
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "png: public.png image 1 text 0 dynamic 0 ext png",
+        "MD: net.daringfireball.markdown image 0 text 1 dynamic 0 ext md",
+        "swift: public.swift-source image 0 text 1 dynamic 0 ext swift",
+        "nobody: - image 0 text 0 dynamic 1 ext nobody",
+        "image/jpeg 1",
+        "arm64 100000c x86_64",
+        "dyld 0 images 1 magic feedfacf",
+        "<null selector>",
+        "event: new.txt 10100",
+        "loaded 0",
+        "hello from PlugMain, loaded 1, its bundle 1",
+        "sorted 1",
+    ]
+
+
 # ---------------------------------------------------------------------------- GUI behaviour
 
 def gui_test(name: str, script: str, shot=None) -> list:
@@ -885,3 +907,23 @@ def test_gui_outline_view():
     assert out == ["expanded fruit rows 5", "rows 5 level 1", "selected 0 fruit", "selected 1 apple",
                    "selected 2 berry", "expanded berry rows 7", "selected 3 blue", "selected -1 -",
                    "collapsed berry rows 5", "collapsed fruit rows 3", "selected 0 fruit"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_file_panels(tmp_path):
+    """NSOpenPanel and NSSavePanel: cancelled, several files, the extension added, and as a sheet."""
+    a, b, notes = tmp_path / "a.txt", tmp_path / "b.png", tmp_path / "notes"
+    out = gui_test("panels", f"click:Open;answer:{a}|{b};click:Open;answer:{notes};click:Save;"
+                             f"answer:{tmp_path};click:Sheet;wait:200")
+    out = [s for s in out if not s.startswith("[")]
+    assert out == ["defaults 0 0", "open 0: ", "defaults 0 0", f"open 1: {a} {b} ", f"save 1: {notes}.md notes.md",
+                   "sheet begun", f"sheet 1: {tmp_path}"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_web_view():
+    """A WKWebView: HTML text, its delegate, a link, back, and the error JavaScript answers with."""
+    out = gui_test("web", "wait:300;clickat:27,83;wait:300;click:Back;wait:300")
+    assert out == ["decide https://exam type -1", "finished One back 0", "script  WKErrorDomain 4",
+                   "decide data:text/ht type 0", "finished Two back 1",
+                   "decide https://exam type 2", "finished One back 0", "script  WKErrorDomain 4"]

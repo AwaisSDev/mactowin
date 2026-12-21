@@ -1816,8 +1816,12 @@ def _ns_selector_from_string(L):
 @libc("NSClassFromString")
 def _ns_class_from_string(L):
     R = L.m.objc
-    name = py_str(R, L.arg(0))
+    name = py_str(R, L.arg(0)) if L.arg(0) else ""
     c = R.by_name.get(name)
+    from .objc import _HOST_CLASSES
+
+    if c is None and name in _HOST_CLASSES and not _HOST_CLASSES[name].get("missing") and not name.startswith("_"):
+        c = R.host(name)
     L.ret(c.addr if c else 0)
 
 

@@ -455,6 +455,120 @@ static NSData *bytes(const char *s) { return [[NSString stringWithUTF8String:s] 
 - (void)about:(id)sender { }
 @end
 
+// ---------------------------------------------------------------- open and save panels
+extern SEL NSSelectorFromString(NSString *);
+extern Class NSClassFromString(NSString *);
+@interface NSURL : NSObject
++ (NSURL *)URLWithString:(NSString *)s;
+@property (readonly) NSString *path, *absoluteString;
+@end
+@interface NSURLRequest : NSObject
+@property (readonly) NSURL *URL;
+@end
+@interface NSError : NSObject
+@property (readonly) NSString *domain;
+@property (readonly) NSInteger code;
+@end
+@interface NSString (Panels)
+- (NSString *)stringByAppendingFormat:(NSString *)f, ...;
+- (NSString *)substringToIndex:(NSUInteger)i;
+@end
+@interface NSSavePanel : NSWindow
++ (NSSavePanel *)savePanel;
+@property (copy) NSArray *allowedFileTypes;
+@property (copy) NSString *nameFieldStringValue;
+@property (readonly) NSURL *URL;
+- (NSInteger)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^)(NSInteger code))h;
+@end
+@interface NSOpenPanel : NSSavePanel
++ (NSOpenPanel *)openPanel;
+@property BOOL allowsMultipleSelection, canChooseDirectories;
+@property (readonly) NSArray *URLs;
+@end
+
+static NSString *joined(NSArray *list) {
+    NSString *s = @"";
+    for (NSString *x in list) s = [s stringByAppendingFormat:@"%@ ", x];
+    return s;
+}
+
+@interface Panels : NSObject @end
+@implementation Panels
+- (void)start {
+    NSArray *titles = @[@"Open", @"Save", @"Sheet"];
+    for (int i = 0; i < 3; i++) {
+        NSButton *b = [NSButton buttonWithTitle:titles[i] target:self action:NSSelectorFromString([titles[i] stringByAppendingString:@":"])];
+        b.frame = NSMakeRect(20 + 110 * i, 20, 100, 30);
+        [root addSubview:b];
+    }
+}
+- (void)Open:(id)sender {
+    NSOpenPanel *p = [NSOpenPanel openPanel];
+    say(@"defaults %d %d", p.allowsMultipleSelection, p.canChooseDirectories);
+    p.allowsMultipleSelection = YES;
+    p.allowedFileTypes = @[@"txt", @"public.png"];
+    NSInteger code = [p runModal];
+    say(@"open %d: %@", (int)code, joined([p.URLs valueForKey:@"path"]));
+}
+- (void)Save:(id)sender {
+    NSSavePanel *p = [NSSavePanel savePanel];
+    p.nameFieldStringValue = @"notes";
+    p.allowedFileTypes = @[@"md"];
+    NSInteger code = [p runModal];
+    say(@"save %d: %@ %@", (int)code, p.URL.path, p.nameFieldStringValue);
+}
+- (void)Sheet:(id)sender {
+    NSOpenPanel *p = [NSOpenPanel openPanel];
+    p.canChooseDirectories = YES;
+    [p beginSheetModalForWindow:win completionHandler:^(NSInteger code) { say(@"sheet %d: %@", (int)code, p.URL.path); }];
+    say(@"sheet begun");
+}
+@end
+
+// ---------------------------------------------------------------- web views
+@interface WKNavigationAction : NSObject
+@property (readonly) NSURLRequest *request;
+@property (readonly) NSInteger navigationType;
+@end
+@interface WKWebView : NSView
+- (instancetype)initWithFrame:(NSRect)r configuration:(id)c;
+- (id)loadHTMLString:(NSString *)html baseURL:(NSURL *)url;
+- (void)evaluateJavaScript:(NSString *)s completionHandler:(void (^)(id result, NSError *error))h;
+@property (weak) id navigationDelegate;
+@property (readonly) NSString *title;
+@property (readonly) NSURL *URL;
+@property (readonly) BOOL canGoBack;
+- (id)goBack;
+@end
+
+@interface Web : NSObject @property (strong) WKWebView *web; @end
+@implementation Web
+- (void)start {
+    self.web = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:root.bounds configuration:nil];
+    self.web.navigationDelegate = self;
+    [root addSubview:self.web];
+    [self.web loadHTMLString:@"<title>One</title><h1>First page</h1><p>Some <b>bold</b> text.</p>"
+                              "<p><a href='data:text/html,%3Ctitle%3ETwo%3C/title%3E%3Cp%3ESecond%3C/p%3E'>next</a>"
+                     baseURL:[NSURL URLWithString:@"https://example.com/a/index.html"]];
+    NSButton *b = [NSButton buttonWithTitle:@"Back" target:self action:@selector(back:)];
+    b.frame = NSMakeRect(290, 10, 100, 30);
+    [root addSubview:b];
+}
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a
+    decisionHandler:(void (^)(NSInteger))decide {
+    say(@"decide %@ type %d", [a.request.URL.absoluteString substringToIndex:12], (int)a.navigationType);
+    decide(1);
+}
+- (void)webView:(WKWebView *)w didFinishNavigation:(id)n {
+    say(@"finished %@ back %d", w.title, w.canGoBack);
+    if (!w.canGoBack) [w evaluateJavaScript:@"1+1" completionHandler:^(id result, NSError *e) {
+        say(@"script %@ %@ %d", result, e.domain, (int)e.code);
+    }];
+}
+- (void)back:(id)sender { [self.web goBack]; }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

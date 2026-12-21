@@ -1746,7 +1746,7 @@ def _objc_pool(L):
 
 # ======================================================================= more POSIX / Darwin
 
-@libc("__chkstk_darwin", "___chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize", "_os_log_impl", "os_log_create")
+@libc("__chkstk_darwin", "___chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize", "_os_log_impl")
 def _noop(L):
     pass
 
@@ -2259,7 +2259,7 @@ def _sscanf(L):
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "metal", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_fonts", "coregraphics_image", "appkit_controls", "appkit_drawing", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "eventkit", "iokit", "appkit_events", "appkit_windows", "appkit_scroll", "appkit_cells", "appkit_table", "appkit_fields", "appkit_textkit", "appkit_text", "appkit_textview", "richtext", "appkit_document", "commoncrypto", "swift"):
+                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_fonts", "coregraphics_image", "appkit_controls", "appkit_drawing", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "system_more", "eventkit", "iokit", "appkit_events", "appkit_windows", "appkit_scroll", "appkit_cells", "appkit_table", "appkit_fields", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "webkit", "appkit_document", "commoncrypto", "swift"):
     importlib.import_module("." + _module, __package__)
 
 

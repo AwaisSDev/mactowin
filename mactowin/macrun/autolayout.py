@@ -103,7 +103,12 @@ def _visual_format(R, cls, sel):
     for k, (_kk, v) in (R.state.get(R.x(4)) or {}).items():
         num = R.state.get(v)
         metrics[str(k[1])] = float(num[0]) if isinstance(num, tuple) else 0.0
-    R.ret(new_array(R, [new_constraint(R, c) for c in parse_visual_format(fmt, views, metrics, R)]))
+    found = parse_visual_format(fmt, views, metrics, R)
+    named = [views[n] for n in re.findall(r"\[(\w+)", fmt) if n in views]
+    for attr in range(LEFT, FIRST_BASELINE + 1):             # NSLayoutFormatAlignAll...: 1 << the attribute
+        if R.x(3) >> attr & 1 and attr not in (WIDTH, HEIGHT):
+            found += [Constraint(a, attr, 0, b, attr, 1.0, 0.0) for a, b in zip(named, named[1:])]
+    R.ret(new_array(R, [new_constraint(R, c) for c in found]))
 
 
 @method("NSLayoutConstraint", "setActive:")
@@ -765,6 +770,7 @@ def _stack_constraints(R: Runtime, kiwi, solver, var, sv) -> None:
 
 # ======================================================================= visual format language
 
+_VFL_GAP = re.compile(r"-(?:\(([^)]*)\)|([\w.@]+))-")          # -8-, -(>=8,<=20@500)-, -(-1)-
 _VFL_VIEW = re.compile(r"\[(\w+)(?:\(([^)]*)\))?\]")
 
 
@@ -799,22 +805,19 @@ def parse_visual_format(fmt: str, views: Dict[str, int], metrics: Dict[str, floa
         ch = body[pos]
         if ch == "|":
             if prev is not None and prev != "|":
-                gap = pending_gap if pending_gap is not None else (0, 0.0, REQUIRED)
-                out.append(Constraint(superview or 0, trail, gap[0], prev, trail, 1.0, gap[1], gap[2]))
-                out[-1]._superview_edge = True
+                for gap in pending_gap or [(0, 0.0, REQUIRED)]:
+                    out.append(Constraint(superview or 0, trail, gap[0], prev, trail, 1.0, gap[1], gap[2]))
+                    out[-1]._superview_edge = True
             prev, pending_gap = "|", None
             pos += 1
         elif ch == "-":
-            end = body.find("-", pos + 1)
-            nxt_bracket = body.find("[", pos + 1)
-            nxt_bar = body.find("|", pos + 1)
-            stop = min([p for p in (nxt_bracket, nxt_bar) if p != -1] or [len(body)])
-            if end != -1 and end < stop:
-                inner = body[pos + 1:end].strip("()")
-                pending_gap = _vfl_number(inner, metrics) if inner else (0, 8.0, REQUIRED)
-                pos = end + 1
+            m = _VFL_GAP.match(body, pos)
+            if m:
+                pending_gap = [_vfl_number(part, metrics) for part in (m.group(1) or m.group(2)).split(",")]
+                pos = m.end()
             else:
-                pending_gap = (0, 8.0 if prev != "|" else 20.0, REQUIRED)
+                edge = prev == "|" or body[pos + 1:pos + 2] == "|"
+                pending_gap = [(0, 20.0 if edge else 8.0, REQUIRED)]
                 pos += 1
         elif ch == "[":
             m = _VFL_VIEW.match(body, pos)
@@ -827,17 +830,18 @@ def parse_visual_format(fmt: str, views: Dict[str, int], metrics: Dict[str, floa
                 superview = view(R, v).superview
             if m.group(2):
                 for part in m.group(2).split(","):
-                    rel, const, pri = _vfl_number(part, metrics)
-                    if part.strip().lstrip("<>=").split("@")[0] in views:
-                        other = views[part.strip().lstrip("<>=").split("@")[0]]
-                        out.append(Constraint(v, size_attr, rel, other, size_attr, 1.0, 0.0, pri))
+                    name, at, priority = part.strip().lstrip("<>=").partition("@")
+                    if name.strip() in views and name.strip() not in metrics:       # as wide as another view
+                        rel, _zero, pri = _vfl_number(re.match(r"\s*[<>=]*", part).group() + "0" + at + priority, metrics)
+                        out.append(Constraint(v, size_attr, rel, views[name.strip()], size_attr, 1.0, 0.0, pri))
                     else:
+                        rel, const, pri = _vfl_number(part, metrics)
                         out.append(Constraint(v, size_attr, rel, 0, 0, 1.0, const, pri))
-            gap = pending_gap if pending_gap is not None else (0, 0.0, REQUIRED)
-            if prev == "|":
-                out.append(Constraint(v, lead, gap[0], superview or 0, lead, 1.0, gap[1], gap[2]))
-            elif prev is not None:
-                out.append(Constraint(v, lead, gap[0], prev, trail, 1.0, gap[1], gap[2]))
+            for gap in pending_gap or [(0, 0.0, REQUIRED)]:
+                if prev == "|":
+                    out.append(Constraint(v, lead, gap[0], superview or 0, lead, 1.0, gap[1], gap[2]))
+                elif prev is not None:
+                    out.append(Constraint(v, lead, gap[0], prev, trail, 1.0, gap[1], gap[2]))
             prev, pending_gap = v, None
             pos = m.end()
         else:
