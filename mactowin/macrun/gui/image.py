@@ -13,6 +13,7 @@ import sys
 import time
 from typing import Callable, Optional
 
+from ..exceptions import guarded
 from . import Backend
 
 TITLE_BAR = 28
@@ -175,7 +176,7 @@ class ImageBackend(Backend):
                 when, _n, fn, live = heapq.heappop(self.queue)
                 self.now = max(self.now, when)
                 if live:
-                    fn()
+                    guarded(self.R, fn)
             self.now = max(self.now, deadline)
             self.running = was_running
             return
@@ -191,7 +192,7 @@ class ImageBackend(Backend):
             when, _n, fn, live = heapq.heappop(self.queue)
             self.now = max(self.now, when)
             if live:
-                fn()
+                guarded(self.R, fn)
         self.running = False
 
     def run_until(self, ready, until: Optional[float]) -> None:
@@ -206,7 +207,7 @@ class ImageBackend(Backend):
             _w, _n, fn, live = heapq.heappop(self.queue)
             self.now = max(self.now, when)
             if live:
-                fn()
+                guarded(self.R, fn)
         if deadline is not None and not ready():
             self.now = max(self.now, deadline)
         self.running = was_running

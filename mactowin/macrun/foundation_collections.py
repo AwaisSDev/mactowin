@@ -117,9 +117,9 @@ def _sorted(items: List[int], cmp: Callable[[int, int], int], descending: bool =
 
 
 def _raise(R: Runtime, name: str, reason: str) -> None:
-    exc = R.send(R.host("NSException").addr, "exceptionWithName:reason:userInfo:", new_string(R, name),
-                 new_string(R, reason), 0)
-    R.send(exc, "raise")
+    from .exceptions import throw
+
+    throw(R, name, reason)
 
 
 def _check_index(R: Runtime, i: int, n: int, what: str) -> bool:

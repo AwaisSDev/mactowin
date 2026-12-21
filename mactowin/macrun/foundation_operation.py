@@ -307,13 +307,13 @@ def _opq_underlying(R, obj, sel):
 
 
 def _add(R: Runtime, qobj: int, op: int) -> None:
-    from .objc import ObjCError
+    from .exceptions import throw
 
     st = _op(R, op)
     if st.queue or st.finished or st.executing:
-        raise ObjCError("NSInvalidArgumentException: *** -[NSOperationQueue addOperation:]: operation is "
-                        + ("finished" if st.finished else "executing" if st.executing else "already enqueued on a queue")
-                        + " and cannot be enqueued")
+        throw(R, "NSInvalidArgumentException", "*** -[NSOperationQueue addOperation:]: operation is "
+              + ("finished" if st.finished else "executing" if st.executing else "already enqueued on a queue")
+              + " and cannot be enqueued")
     st.queue = qobj
     _opq(R, qobj).ops.append(op)
     R.data_cells.setdefault("op_queues", {})[qobj] = True
@@ -410,13 +410,13 @@ def _op_init(R, obj, sel):
 @method("NSOperation", "start")
 def _op_start(R, obj, sel):
     """-start called by the program (a queue runs operations through RUN instead)."""
-    from .objc import ObjCError
+    from .exceptions import throw
 
     st = _op(R, obj)
     if st.finished or st.executing:
         return
     if not _yes(R, obj, "isReady"):
-        raise ObjCError("NSInvalidArgumentException: *** -[NSOperation start]: receiver is not yet ready to execute")
+        throw(R, "NSInvalidArgumentException", "*** -[NSOperation start]: receiver is not yet ready to execute")
     if not _yes(R, obj, "isCancelled"):
         _set(R, obj, "isExecuting", "executing", True)
         R.send(obj, "main")

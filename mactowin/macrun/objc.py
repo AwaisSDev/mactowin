@@ -1167,12 +1167,24 @@ def _objc_copyStruct(L):
 
 @libc("objc_sync_enter", "objc_sync_exit")
 def _objc_sync(L):
+    """@synchronized: a recursive lock for each object."""
+    from .threads import _lock, _unlock
+
+    key = L.arg(0) + 1 if L.arg(0) else 0                    # (no pthread mutex has an odd address)
+    if key and L.stub_kind == "objc_sync_enter" and not _lock(L, key, False):
+        return                                               # another thread has it: this call runs again
+    if key and L.stub_kind == "objc_sync_exit":
+        _unlock(L, key)
     L.ret(0)
 
 
 @libc("objc_enumerationMutation")
 def _objc_enumerationMutation(L):
-    raise ObjCError("a collection was mutated while being enumerated")
+    from .exceptions import throw
+
+    R = _R(L)
+    throw(R, "NSGenericException", f"*** Collection <{R.class_of(L.arg(0)).name}: {L.arg(0):#x}> was mutated "
+                                   "while being enumerated.")
 
 
 @libc("objc_setAssociatedObject")
@@ -1399,25 +1411,6 @@ def _class_createInstance(L):
     R = _R(L)
     c = R.by_addr.get(L.arg(0))
     L.ret(R.alloc(c, L.arg(1)) if c else 0)
-
-
-@libc("objc_exception_throw", "objc_exception_rethrow")
-def _objc_exception_throw(L):
-    from .runtime import GuestExit
-
-    R = _R(L)
-    exc = L.arg(0)
-    reason = ""
-    try:
-        if exc and R.responds(exc, "reason"):
-            from .foundation import py_str
-
-            reason = py_str(R, R.send(exc, "reason"))
-    except Exception:  # noqa: BLE001
-        pass
-    L.flush_all()
-    L.err.write(f"*** Terminating app due to uncaught exception: {reason}\n".encode())
-    raise GuestExit(134)
 
 
 @libc("objc_begin_catch", "objc_end_catch", "objc_terminate")

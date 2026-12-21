@@ -435,6 +435,26 @@ static NSData *bytes(const char *s) { return [[NSString stringWithUTF8String:s] 
 - (void)about:(id)sender { }
 @end
 
+// ---------------------------------------------------------------- an exception nobody catches in an action
+@interface Raise : NSObject
+@property int clicks;
+@end
+@implementation Raise
+- (void)start {
+    NSButton *b = [NSButton buttonWithTitle:@"Raise" target:self action:@selector(go:)];
+    b.frame = NSMakeRect(20, 20, 100, 30);
+    [root addSubview:b];
+}
+- (void)go:(id)sender {
+    self.clicks++;
+    say(@"click %d", self.clicks);
+    @try { if (self.clicks != 2) [@[@"a"] objectAtIndex:3]; }
+    @finally { say(@"finally"); }
+    say(@"no exception");
+}
+- (void)about:(id)sender { }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

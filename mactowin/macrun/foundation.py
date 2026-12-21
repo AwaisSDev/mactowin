@@ -907,9 +907,10 @@ def _array_at(R, obj, sel):
     items = R.state.get(obj, [])
     i = R.x(2)
     if i >= len(items):
-        from .objc import ObjCError
+        from .exceptions import throw
 
-        raise ObjCError(f"-[NSArray {sel}]: index {i} beyond bounds [0 .. {len(items) - 1}]")
+        throw(R, "NSRangeException", f"*** -[__NSArrayM {sel}]: index {i} beyond bounds "
+              + (f"[0 .. {len(items) - 1}]" if items else "for empty array"))
     R.ret(items[i])
 
 
@@ -980,7 +981,8 @@ def _array_fast_enum(R, obj, sel):
 
 
 def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int) -> None:
-    """NSFastEnumeration (for ... in): hand out items in batches through the caller's buffer."""
+    """NSFastEnumeration (for ... in): hand out items in batches through the caller's buffer. The loop checks
+    *mutationsPtr before each item and complains if it changed; here it does when the collection's size has."""
     m = R.m
     start = m.u64(state)   # state->state: how many were handed out
     batch = items[start:start + max(cap, 1)]
@@ -988,10 +990,14 @@ def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int)
         return R.ret(0)
     for i, o in enumerate(batch):
         m.put_u64(buf + 8 * i, o)
-    mutations = R.data_cells.get("mutations") or R.data_cells.setdefault("mutations", m.alloc_data(8))
     m.put_u64(state, start + len(batch))
     m.put_u64(state + 8, buf)          # itemsPtr
-    m.put_u64(state + 16, mutations)   # mutationsPtr
+    m.put_u64(state + 16, state + 32)  # mutationsPtr: into the state's own spare words
+    if start == 0:
+        m.put_u64(state + 24, len(items))
+        m.put_u64(state + 32, 0)
+    elif m.u64(state + 24) != len(items):
+        m.put_u64(state + 32, 1)
     R.ret(len(batch))
 
 
@@ -1656,38 +1662,6 @@ def _pool_drain(R, obj, sel):
 
 
 # ======================================================================= exceptions and errors
-
-@classmethod_("NSException", "exceptionWithName:reason:userInfo:")
-def _exc_make(R, cls, sel):
-    obj = R.alloc(R.by_addr[cls])
-    R.state[obj] = (R.x(2), R.x(3))
-    R.ret(obj)
-
-
-@classmethod_("NSException", "raise:format:")
-def _exc_raise(R, cls, sel):
-    from .objc import ObjCError
-
-    raise ObjCError(f"{py_str(R, R.x(2))}: {ns_format(R, py_str(R, R.x(3)), R.m.sp)}")
-
-
-@method("NSException", "reason")
-def _exc_reason(R, obj, sel):
-    R.ret(R.state.get(obj, (0, 0))[1])
-
-
-@method("NSException", "name")
-def _exc_name(R, obj, sel):
-    R.ret(R.state.get(obj, (0, 0))[0])
-
-
-@method("NSException", "raise")
-def _exc_raise_obj(R, obj, sel):
-    from .objc import ObjCError
-
-    name, reason = R.state.get(obj, (0, 0))
-    raise ObjCError(f"{py_str(R, name)}: {py_str(R, reason)}")
-
 
 host_class("NSError", "NSObject", size=32)       # reserved, code, domain, userInfo
 

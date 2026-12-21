@@ -593,6 +593,36 @@ def test_foundation_breadth(tmp_path):
 
 
 @needs_unicorn
+def test_objc_exceptions():
+    """@throw/@catch/@finally/@synchronized, NSExceptions of Foundation's, exceptions crossing Foundation's frames,
+    C++ destructors and exceptions among them, and what an uncaught one does."""
+    r = run_mac(DATA / "foundation" / "exceptiontest")
+    assert r.returncode == 0, r.stderr.decode()
+    lines = r.stdout.decode().splitlines()
+    assert [s for s in lines if not s.startswith("  ")] == [
+        "0: NSException Zero: kind 0 v",
+        "1: CustomError 42 kind 1",
+        "2: id Plain",
+        "3: something else",
+        "4: NSException Raised: 4 of five -",
+        "5: NSException NSRangeException: *** -[__NSArrayM objectAtIndex:]: index 7 beyond bounds [0 .. 1] -",
+        "across: 4 of five, d=1.25, first=3",
+        "inner Zero", "outer Zero",
+        "C++ caught from a comparator",
+        "catch (...)",
+        "nested: 4 of five",
+        "sum 19900",
+        "lock released",
+        "NSGenericException",
+    ]
+    assert lines[:3] == ["  ~Guard thrower", "  finally", "0: NSException Zero: kind 0 v"]
+    assert [s for s in lines if "unwinding" in s] == [f"  unwinding {i}" for i in range(4)]
+    r = run_mac(DATA / "foundation" / "exceptiontest", "0")
+    assert r.returncode == 134 and r.stdout.decode().endswith("handler: Zero\n")
+    assert "uncaught exception 'Zero', reason: 'kind 0'" in r.stderr.decode()
+
+
+@needs_unicorn
 def test_objcxx_ivars_and_searching():
     """Objective-C++ objects with C++ ivars (constructed by +alloc, superclass first) and NSString searches."""
     r = run_mac(DATA / "foundation" / "objcxxtest")

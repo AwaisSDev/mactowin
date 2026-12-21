@@ -539,7 +539,12 @@ def _dyld_find_unwind_sections(L):
             eh, ui = secs.get("__eh_frame", (0, 0)), secs.get("__unwind_info", (0, 0))
             m.write(info, struct.pack("<QQQQQ", img.base + slide, eh[0], eh[1], ui[0], ui[1]))
             return L.ret(1)
-    L.ret(0)
+    from .exceptions import unwind_section
+
+    found = unwind_section(m, addr)
+    if found:
+        m.write(info, found)
+    L.ret(1 if found else 0)
 
 
 @libc("__assert_fail")

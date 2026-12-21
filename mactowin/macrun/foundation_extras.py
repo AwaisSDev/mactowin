@@ -2225,8 +2225,8 @@ def _assert_handler(R, cls, sel):
 @method("NSAssertionHandler", "handleFailureInMethod:object:file:lineNumber:description:",
         "handleFailureInFunction:file:lineNumber:description:")
 def _assert_fail(R, obj, sel):
+    from .exceptions import throw
     from .foundation import ns_format
-    from .objc import ObjCError
 
     desc_reg = 6 if sel.startswith("handleFailureInMethod") else 5
     fmt = py_str(R, R.x(desc_reg)) if R.x(desc_reg) else "assertion failed"
@@ -2234,7 +2234,7 @@ def _assert_fail(R, obj, sel):
         text = ns_format(R, fmt, R.m.sp)
     except Exception:  # noqa: BLE001
         text = fmt
-    raise ObjCError(f"NSInternalInconsistencyException: {text}")
+    throw(R, "NSInternalInconsistencyException", text)
 
 
 __all__ = ["bundle_object", "new_url", "url_text", "url_path", "new_data", "data_bytes", "new_charset",

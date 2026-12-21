@@ -18,6 +18,7 @@ import time
 import zlib
 from typing import Callable, Dict, List, Optional
 
+from ..exceptions import guarded
 from . import Backend
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -678,7 +679,9 @@ class Win32Backend(Backend):
     # ---------------------------------------------------------------- window procedure
     def _wndproc(self, hwnd, msg, wparam, lparam):
         try:
-            return self._handle(hwnd, msg, wparam, lparam)
+            answer = []
+            guarded(self.R, lambda: answer.append(self._handle(hwnd, msg, wparam, lparam)))
+            return answer[0] if answer else 0
         except BaseException as e:   # noqa: BLE001 - never unwind through Windows
             if self.error is None:
                 self.error = e
@@ -922,7 +925,7 @@ class Win32Backend(Backend):
                     user32.KillTimer(None, msg.wParam)
                     if fn is not None:
                         try:
-                            fn()
+                            guarded(self.R, fn)
                         except BaseException as e:   # noqa: BLE001
                             self.error = e
                             break

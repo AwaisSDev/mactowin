@@ -51,6 +51,16 @@ class GuestExit(Exception):
         self.code = code
 
 
+class Thrown(BaseException):
+    """An exception of the program's, on its way through Python (see exceptions.py). Not an Exception:
+    "except Exception" is for mactowin's own trouble. obj is the Objective-C object, or 0; unwind the
+    _Unwind_Exception, if there is one yet."""
+
+    def __init__(self, obj: int, unwind: int = 0):
+        super().__init__(obj)
+        self.obj, self.unwind = obj, unwind
+
+
 def _align(v: int, a: int) -> int:
     return (v + a - 1) & ~(a - 1)
 
@@ -88,6 +98,8 @@ class Machine:
         self.exit_code: Optional[int] = None
         self.call_depth = 0
         self.nested_calls = 0
+        self.boundary_fp = 0                      # x29 where Python's innermost call() began
+        self.unwound: Optional[Thrown] = None     # the unwinder reached that call()
         self.resume_pc: Optional[int] = None
         self.current_stub = 0
         self.slice_armed = False   # some active emu_start can stop at the end of a time slice
@@ -273,6 +285,21 @@ class Machine:
             fn()
         except GuestExit as e:
             self.exit_code = e.code
+            uc.emu_stop()
+            return
+        except Thrown as t:                  # throw it in the program, at the call of this host function
+            from . import exceptions
+
+            self.redirect_pc = None
+            if self.objc.data_cells.get("unwind_tables"):
+                self.resume_pc = exceptions.throw_in_program(self, t)
+            elif self.call_depth:
+                raise                        # no part of the program could catch it
+            else:
+                try:
+                    exceptions.uncaught(self, t.obj)
+                except GuestExit as e:
+                    self.exit_code = e.code
             uc.emu_stop()
             return
         if self.resume_pc is not None:
@@ -506,18 +533,27 @@ class Machine:
             queue += [(d, Path(path).parent) for d in img.dylibs]
         return new
 
-    def _link(self, images: List[MachOImage]) -> None:
+    def _link(self, images: List[MachOImage]) -> List[MachOImage]:
+        """Bind the images; returns them, with the C++ runtime if one of them is the first to need it."""
+        from . import exceptions
+
+        if exceptions.needs_unwinder(images) and not exceptions.has_unwinder(self) and LIBCXX_PATH.is_file():
+            more = self._load_dependencies([("/usr/lib/libc++.1.dylib", self.exe_path.parent)])
+            images = list(images) + [i for i in more if i not in images]
         for img in images:
             self._fixup(img)
         for img in images:
             self._setup_tlv(self.images.index(img), img)
         self.objc.link_swift(self.exported)
+        return images
 
     def image_handle(self, img: MachOImage) -> int:
         return img.base + self.slides[id(img)]   # the address of its Mach-O header, as dyld uses
 
     def dlopen(self, path: str) -> Optional[int]:
         """Load a library (and what it needs) while the program runs; returns its handle."""
+        from . import exceptions
+
         host = Path(self.map_path(path))
         if not host.is_file():
             found = self._find_dylib(path)
@@ -531,7 +567,8 @@ class Machine:
         self.loaded.add(resolved)
         root = self._load_at_next_base(host)
         new = [root] + self._load_dependencies([(d, host.parent) for d in root.dylibs], strict=False)
-        self._link(new)
+        new = self._link(new)
+        exceptions.install(self)
         self.objc.load_images(new)
         self.libc.run_initializers(list(reversed(new)))
         return self.image_handle(root)
@@ -578,6 +615,10 @@ class Machine:
             return self.exported[sym]
         if "$" in sym and sym.split("$", 1)[0] in self.exported:
             return self.exported[sym.split("$", 1)[0]]   # e.g. _initscr$NCURSES60 -> _initscr
+        from .exceptions import ALIASES
+
+        if ALIASES.get(sym) in self.exported:
+            return self.exported[ALIASES[sym]]
         data = self.libc.data_symbol(sym)
         if data is not None:
             return data
@@ -619,6 +660,9 @@ class Machine:
                     raise MacToWinError(self.trap_error)
                 if self.exit_code is not None:
                     return
+                if self.unwound is not None:
+                    thrown, self.unwound = self.unwound, None
+                    raise thrown
                 if self.resume_pc is not None:
                     pc = self.resume_pc
                     continue
@@ -648,10 +692,17 @@ class Machine:
         self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
         self.nested_calls += 1
         self.call_depth += 1
+        outer_fp, self.boundary_fp = self.boundary_fp, saved[A.UC_ARM64_REG_X29]
         try:
             self._run_until_return(addr)
+        except Thrown:
+            for r, v in saved.items():
+                self.uc.reg_write(r, v)
+            self.resume_pc, self.current_stub = saved_resume, saved_stub
+            raise
         finally:
             self.call_depth -= 1
+            self.boundary_fp = outer_fp
         result, self.second_result = self.x(0), self.x(1)
         for r, v in saved.items():
             self.uc.reg_write(r, v)
@@ -677,9 +728,12 @@ class Machine:
         self.libc.set_process_info(argv_addr, env_addr)
         self.uc.reg_write(UC_ARM64_REG_SP, STACK_TOP - 0x1000)
         entry = exe.base + self.slides[id(exe)] + exe.entry_offset
-        self.objc.load_images(self.images)   # Objective-C classes, categories and +load
-        self.libc.run_initializers()
+        from . import exceptions
+
+        exceptions.install(self)
         try:
+            self.objc.load_images(self.images)   # Objective-C classes, categories and +load
+            self.libc.run_initializers()
             self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
             for i, v in enumerate((len(self.argv), argv_addr, env_addr, apple_addr)):
                 self.set_x(i, v)
@@ -690,6 +744,11 @@ class Machine:
                     self.libc.do_exit_handlers()
                 except GuestExit as e:  # an atexit handler called exit()
                     self.exit_code = e.code
+        except Thrown as t:             # from a constructor or +load
+            try:
+                exceptions.end(self, t)
+            except GuestExit as e:
+                self.exit_code = e.code
         except UcError as e:
             pc = self.uc.reg_read(UC_ARM64_REG_PC)
             raise MacToWinError(f"CPU error {e} at pc={pc:#x} ({self.describe(pc)})") from None
