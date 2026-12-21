@@ -2006,15 +2006,59 @@ def _readdir(L):
     path, entries, pos = d
     if pos[0] >= len(entries):
         return L.ret(0)
-    name = entries[pos[0]]
     pos[0] += 1
+    buf = L.arg(0) + 8  # dirent storage lives inside the DIR handle
+    L.m.write(buf, _dirent(path, entries[pos[0] - 1], pos[0]))
+    L.ret(buf)
+
+
+def _dirent(path, name: str, number: int) -> bytes:
     full = os.path.join(path, name)
     kind = DT["link"] if os.path.islink(full) else DT["dir"] if os.path.isdir(full) else DT["file"]
     nb = name.encode()[:1023]
-    rec = struct.pack("<QQHHB", pos[0], pos[0], 21 + len(nb) + 1, len(nb), kind) + nb + b"\0"
-    buf = L.arg(0) + 8  # dirent storage lives inside the DIR handle
-    L.m.write(buf, rec)
-    L.ret(buf)
+    return struct.pack("<QQHHB", number, number, 21 + len(nb) + 1, len(nb), kind) + nb + b"\0"
+
+
+@libc("scandir")
+def _scandir(L):
+    """An allocated array of allocated entries, chosen and sorted by the program's functions."""
+    import functools
+
+    path, out, select, compare = L.path(0), L.arg(1), L.arg(2), L.arg(3)
+    try:
+        names = [".", ".."] + sorted(os.listdir(path))
+    except OSError as e:
+        L.errno_from(e)
+        return L.ret(-1)
+    found = []
+    for i, name in enumerate(names):
+        rec = _dirent(path, name, i + 1)
+        p = L.malloc_(len(rec))
+        L.m.write(p, rec)
+        if select and not L.m.call(select, p) & 0xFFFFFFFF:
+            L.free_(p)
+        else:
+            found.append(p)
+    if compare:
+        cells = L.malloc_(16)
+
+        def order(x, y):
+            L.m.write(cells, struct.pack("<QQ", x, y))
+            r = L.m.call(compare, cells, cells + 8) & 0xFFFFFFFF
+            return r - (1 << 32) if r >> 31 else r
+
+        found.sort(key=functools.cmp_to_key(order))
+        L.free_(cells)
+    array = L.malloc_(8 * max(1, len(found)))
+    L.m.write(array, struct.pack(f"<{len(found)}Q", *found))
+    L.m.write(out, struct.pack("<Q", array))
+    L.ret(len(found))
+
+
+@libc("alphasort")
+def _alphasort(L):
+    a, b = (L.m.cstr(L.m.u64(L.arg(i)) + 21) for i in (0, 1))
+    L.ret((a > b) - (a < b))
 
 
 @libc("closedir")
@@ -2259,7 +2303,7 @@ def _sscanf(L):
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "metal", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_fonts", "coregraphics_image", "appkit_controls", "appkit_drawing", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "system_more", "eventkit", "iokit", "appkit_events", "appkit_windows", "appkit_scroll", "appkit_cells", "appkit_table", "appkit_fields", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "webkit", "appkit_document", "commoncrypto", "swift"):
+                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_fonts", "coregraphics_image", "appkit_controls", "appkit_drawing", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "system_more", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_cells", "appkit_table", "appkit_fields", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "webkit", "appkit_document", "commoncrypto", "swift"):
     importlib.import_module("." + _module, __package__)
 
 

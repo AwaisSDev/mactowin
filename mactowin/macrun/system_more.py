@@ -502,6 +502,30 @@ def _screen_updates(L):
     pass
 
 
+# ======================================================================= Carbon and accessibility leftovers
+
+GESTALT = {b"sysv": 0x10F0, b"sys1": 15, b"sys2": 0, b"sys3": 0, b"proc": 1, b"cput": 0x0100000C, b"ram ": 0x7FFFFFFF,
+           b"pgsz": 16384}
+
+
+@libc("Gestalt")
+def _gestalt(L):
+    value = GESTALT.get((L.arg(0) & 0xFFFFFFFF).to_bytes(4, "big"))
+    if L.arg(1):
+        L.m.write(L.arg(1), (value or 0).to_bytes(4, "little"))
+    L.ret(0 if value is not None else -5551)                # gestaltUndefSelectorErr
+
+
+@libc("UAZoomEnabled")
+def _zoom_enabled(L):
+    L.ret(0)
+
+
+@libc("UAZoomChangeFocus", "NSAccessibilityPostNotification", "NSAccessibilityPostNotificationWithUserInfo")
+def _for_assistive_apps(L):
+    L.ret(0)
+
+
 # ======================================================================= Contacts: a store the user keeps closed
 
 from .foundation_collections import _cls_new, _new  # noqa: E402

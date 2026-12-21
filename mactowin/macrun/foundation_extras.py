@@ -652,7 +652,7 @@ def _url_append(R, obj, sel):
 @method("NSURL", "URLByDeletingLastPathComponent")
 def _url_parent(R, obj, sel):
     p = url_path(R, obj).rstrip("/")
-    parent = p.rsplit("/", 1)[0] + "/" if "/" in p else "./"
+    parent = p.rsplit("/", 1)[0] + "/" if "/" in p else "./" if p or not url_path(R, obj) else "/../"
     R.ret(_with_path(R, obj, parent or "/"))
 
 

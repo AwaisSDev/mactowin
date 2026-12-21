@@ -1099,6 +1099,11 @@ def _menu_noop2(R, obj, sel):
             appkit.menu_activated(R, items[R.x(2)])
 
 
+@_new("NSMenu", "font")
+def _menu_font(R, obj, sel):
+    R.ret(R.send(R.host("NSFont").addr, "menuFontOfSize:", fargs=(0.0,)))
+
+
 @_new("NSMenu", "autoenablesItems")
 def _menu_autoenables(R, obj, sel):
     R.ret(1 if appkit._menu(R, obj).autoenables else 0)
@@ -1875,7 +1880,7 @@ def _view_tooltip(R, obj, sel):
     R.ret(new_string(R, t) if t else 0)
 
 
-@_new("NSView", "wantsLayer", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsLayout", "needsDisplay")
+@_new("NSView", "wantsLayer", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsDisplay")
 def _view_no(R, obj, sel):
     R.ret(0)
 
@@ -3202,6 +3207,12 @@ FRAME_HOOKS = []
 
 
 def frame_changed(R: Runtime, v: ViewState, old) -> None:
+    if v.frame[2:] != old[2:] and not v.needs_layout:
+        from .autolayout import _of_the_program, request_layout
+
+        if _of_the_program(R, v.obj, "layout") or ("controller-of", v.obj) in R.data_cells:
+            v.needs_layout = True
+            request_layout(R)
     for hook in FRAME_HOOKS:
         hook(R, v, old)
 

@@ -67,6 +67,8 @@ class ViewState:
         self.pressed: Optional[bool] = None  # a button being held down
         self.toggles = False                # a push button that stays in (NSButtonTypeToggle...)
         self.on_dark = False                # in a selected table row: text shows white
+        self.needs_constraints = True       # -updateConstraints is due before the next layout
+        self.needs_layout = True            # -layout is due
 
 
 class WindowState:
@@ -716,8 +718,7 @@ def _view_needs_display(R, obj, sel):
 
 
 @method("NSView", "viewDidMoveToWindow", "viewWillMoveToWindow:", "layout", "updateLayer",
-        "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:", "setNeedsLayout:",
-        "layoutSubtreeIfNeeded", "addTrackingArea:", "updateTrackingAreas")
+        "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:", "addTrackingArea:", "updateTrackingAreas")
 def _view_noop(R, obj, sel):
     R.ret(0)
 

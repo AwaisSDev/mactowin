@@ -280,14 +280,124 @@ def _constraints(R, obj, sel):
     R.ret(new_array(R, [c for c in _all(R) if _c(R, c).first == obj or _c(R, c).second == obj]))
 
 
-@method("NSView", "layoutSubtreeIfNeeded", "setNeedsLayout:", "setNeedsUpdateConstraints:", "updateConstraintsForSubtreeIfNeeded")
+@method("NSView", "layoutSubtreeIfNeeded")
 def _layout_now(R, obj, sel):
     from .appkit import view, window
 
-    request_layout(R)
     v = view(R, obj)
-    if sel == "layoutSubtreeIfNeeded" and v.window:
+    if v.window:
         layout_window(R, window(R, v.window))
+    else:
+        request_layout(R)
+
+
+@method("NSView", "setNeedsLayout:")
+def _needs_layout(R, obj, sel):
+    from .appkit import view
+
+    if R.x(2) & 0xFF:
+        view(R, obj).needs_layout = True
+        request_layout(R)
+
+
+@method("NSView", "needsLayout")
+def _get_needs_layout(R, obj, sel):
+    from .appkit import view
+
+    R.ret(1 if view(R, obj).needs_layout else 0)
+
+
+@method("NSView", "setNeedsUpdateConstraints:")
+def _needs_constraints(R, obj, sel):
+    from .appkit import view
+
+    view(R, obj).needs_constraints = bool(R.x(2) & 0xFF)
+    if R.x(2) & 0xFF:
+        request_layout(R)
+
+
+@method("NSView", "needsUpdateConstraints")
+def _get_needs_constraints(R, obj, sel):
+    from .appkit import view
+
+    R.ret(1 if view(R, obj).needs_constraints else 0)
+
+
+@method("NSView", "updateConstraints")
+def _update_constraints(R, obj, sel):
+    from .appkit import view
+
+    view(R, obj).needs_constraints = False
+
+
+@method("NSView", "updateConstraintsForSubtreeIfNeeded")
+def _update_subtree(R, obj, sel):
+    from .appkit import view
+
+    update_constraints(R, view(R, obj))
+
+
+@method("NSWindow", "updateConstraintsIfNeeded", "layoutIfNeeded")
+def _window_update(R, obj, sel):
+    from .appkit import view, window
+
+    w = window(R, obj)
+    if sel == "layoutIfNeeded":
+        layout_window(R, w)
+    elif w.content:
+        update_constraints(R, view(R, w.content))
+
+
+@classmethod_("NSView", "requiresConstraintBasedLayout")
+def _requires(R, cls, sel):
+    R.ret(0)
+
+
+@method("NSViewController", "updateViewConstraints")
+def _controller_constraints(R, obj, sel):
+    from .appkit import view
+
+    v = R.send(obj, "view")
+    if v:
+        view(R, v).needs_constraints = False
+
+
+def _of_the_program(R: Runtime, obj: int, sel: str) -> bool:
+    found = R.lookup(R.class_of(obj), sel)
+    return bool(found) and found[0] == "guest"
+
+
+def update_constraints(R: Runtime, v) -> None:
+    """The first pass of a layout: views that need it bring their constraints up to date, subviews first."""
+    from .appkit import view
+
+    for s in list(v.subviews):
+        update_constraints(R, view(R, s))
+    if v.needs_constraints:
+        v.needs_constraints = False
+        controller = R.data_cells.get(("controller-of", v.obj), 0)
+        if controller and _of_the_program(R, controller, "updateViewConstraints"):
+            R.send(controller, "updateViewConstraints")
+        elif _of_the_program(R, v.obj, "updateConstraints"):
+            R.send(v.obj, "updateConstraints")
+        v.needs_constraints = False
+
+
+def _layout_pass(R: Runtime, v) -> None:
+    """The last pass: -layout of the views that need it, superviews first, their controllers told."""
+    from .appkit import view
+
+    if v.needs_layout:
+        v.needs_layout = False
+        controller = R.data_cells.get(("controller-of", v.obj), 0)
+        if controller:
+            R.send(controller, "viewWillLayout")
+        if _of_the_program(R, v.obj, "layout"):
+            R.send(v.obj, "layout")
+        if controller:
+            R.send(controller, "viewDidLayout")
+    for s in list(v.subviews):
+        _layout_pass(R, view(R, s))
 
 
 @method("NSView", "fittingSize")
@@ -389,12 +499,36 @@ def _strength(kiwi, priority: float):
     return kiwi.strength.create(0.0, max(1.0, min(999.0, priority)), 0.0)
 
 
-def layout_window(R: Runtime, w, again: bool = False) -> bool:
-    """Solve the window's constraints and update view frames. False if there was nothing to do."""
-    from .appkit import ViewState, view, window_rect
+def layout_window(R: Runtime, w) -> bool:
+    """A layout pass of a window: constraints, frames, -layout. False if there was nothing to do."""
+    from .appkit import view
 
     if not w.content:
         return False
+    busy = R.data_cells.setdefault("in_layout", set())
+    if w.obj in busy:                                    # asked for by a -layout or -updateConstraints
+        return _solve(R, w)
+    busy.add(w.obj)
+    done = False
+    try:
+        for _ in range(3):                               # -layout may change constraints
+            root = view(R, w.content)
+            update_constraints(R, root)
+            R.data_cells["layout_dirty"] = False
+            done |= _solve(R, w)
+            R.data_cells["layout_dirty"] = False
+            _layout_pass(R, root)
+            if not R.data_cells["layout_dirty"]:
+                break
+    finally:
+        busy.discard(w.obj)
+    return done
+
+
+def _solve(R: Runtime, w, again: bool = False) -> bool:
+    """Solve the window's constraints and update view frames. False if there was nothing to do."""
+    from .appkit import ViewState, view, window_rect
+
     root = view(R, w.content)
     views: List[ViewState] = []
 
@@ -558,7 +692,7 @@ def layout_window(R: Runtime, w, again: bool = False) -> bool:
     before = {v.obj: v.frame for v in views} if changed and not again else {}
     _tell_resized_views(R, changed)
     if any(v.frame != before[v.obj] for v in views if v.obj in before):     # scroll views and tables moved things
-        layout_window(R, w, again=True)
+        _solve(R, w, again=True)
     return True
 
 
@@ -587,9 +721,7 @@ def _tell_resized_views(R: Runtime, changed) -> None:
                 resize_subviews(R, v.obj, old[2:])        # frame-based subviews follow their masks
             if old != frame:
                 frame_changed(R, v, old)
-            found = R.lookup(c, "layout")
-            if found and found[0] == "guest":
-                R.send(v.obj, "layout")
+            v.needs_layout = True
             if old[2:] != frame[2:] and \
                     R.state.get(("props", v.obj), {}).get("postsFrameChangedNotifications", (1, 0.0))[0]:
                 post_notification(R, "NSViewFrameDidChangeNotification", v.obj)

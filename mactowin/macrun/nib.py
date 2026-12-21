@@ -833,6 +833,8 @@ def _vc_view(R, obj, sel):
 @method("NSViewController", "setView:")
 def _vc_set_view(R, obj, sel):
     _vc(R, obj)["view"] = R.x(2)
+    if R.x(2):
+        R.data_cells[("controller-of", R.x(2))] = obj
 
 
 @method("NSViewController", "isViewLoaded")

@@ -550,19 +550,27 @@ _BINDINGS = {
 @method("NSResponder", "interpretKeyEvents:")
 def _resp_interpret(R, obj, sel):
     for ev in list(R.state.get(R.x(2)) or []):
-        e = _info(R, ev)
-        flags = e.get("flags", 0) & (SHIFT | CONTROL | OPTION | COMMAND)
-        plain = e.get("plain", e.get("chars", ""))
-        command = _BINDINGS.get((plain, flags)) or _BINDINGS.get((plain.lower(), flags & ~SHIFT)) \
-            if plain and (flags or not plain.isprintable() or "\uf700" <= plain <= "\uf8ff") else None
-        if command:
-            R.send(obj, "doCommandBySelector:", R.sel(command))
-        elif e.get("chars") and not flags & (COMMAND | CONTROL) and not "\uf700" <= e["chars"][0] <= "\uf8ff":
-            s = new_string(R, e["chars"])
-            if R.responds(obj, "insertText:replacementRange:"):
-                R.send(obj, "insertText:replacementRange:", s, 0x7FFFFFFFFFFFFFFF, 0)
-            elif R.responds(obj, "insertText:"):
-                R.send(obj, "insertText:", s)
+        interpret(R, obj, ev)
+
+
+def interpret(R: Runtime, obj: int, ev: int) -> bool:
+    """What a key press means to the text system: a command, or text. False if neither."""
+    e = _info(R, ev)
+    flags = e.get("flags", 0) & (SHIFT | CONTROL | OPTION | COMMAND)
+    plain = e.get("plain", e.get("chars", ""))
+    command = _BINDINGS.get((plain, flags)) or _BINDINGS.get((plain.lower(), flags & ~SHIFT)) \
+        if plain and (flags or not plain.isprintable() or "\uf700" <= plain <= "\uf8ff") else None
+    if command:
+        R.send(obj, "doCommandBySelector:", R.sel(command))
+        return True
+    if not e.get("chars") or flags & (COMMAND | CONTROL) or "\uf700" <= e["chars"][0] <= "\uf8ff":
+        return False
+    s = new_string(R, e["chars"])
+    if R.responds(obj, "insertText:replacementRange:"):
+        R.send(obj, "insertText:replacementRange:", s, 0x7FFFFFFFFFFFFFFF, 0)
+    elif R.responds(obj, "insertText:"):
+        R.send(obj, "insertText:", s)
+    return True
 
 
 # ======================================================================= key equivalents
@@ -828,7 +836,7 @@ def _ev_area(R, obj, sel):
     R.ret(_info(R, obj).get("area", 0))
 
 
-@method("NSEvent", "CGEvent", "eventRef", "context", "userData")
+@method("NSEvent", "eventRef", "context", "userData")
 def _ev_cg(R, obj, sel):
     R.ret(0)
 
@@ -858,7 +866,7 @@ def _ev_cls_noop(R, cls, sel):
     pass
 
 
-@_cls_new("NSEvent", "eventWithCGEvent:", "eventWithEventRef:")
+@_cls_new("NSEvent", "eventWithEventRef:")
 def _ev_from_cg(R, cls, sel):
     info = R.state.get(R.x(2))
     R.ret(new_event(R, info["type"], **{k: v for k, v in info.items() if k != "type"})

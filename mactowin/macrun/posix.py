@@ -660,6 +660,20 @@ def _mkstemp(L):
     L.ret(n)
 
 
+@libc("mktemp")
+def _mktemp(L):
+    """Only a name nobody uses yet."""
+    def free(path):
+        if os.path.lexists(path):
+            raise FileExistsError(EEXIST, "exists")
+    try:
+        L.m.write(L.arg(0), _fill_template(L, L.s(0), 0, free) + b"\0")
+    except OSError as e:
+        L.errno_from(e)
+        L.m.write(L.arg(0), b"\0")
+    L.ret(L.arg(0))
+
+
 @libc("mkdtemp")
 def _mkdtemp(L):
     try:

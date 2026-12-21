@@ -1341,3 +1341,122 @@ def _draw(R: Runtime, a: AttributedText, sel: str, options: int) -> None:
         return lay.draw(p, x, y - lay.paragraphs[0].lines[0].baseline)
     draw_text(R, p, a, appkit.device_rect(R, rect), options)
 
+
+
+# ======================================================================= text blocks, tables and lists
+
+def _bag_get(cls: str, sel: str, default: int = 0) -> None:
+    @method(cls, sel)
+    def get(R, obj, _sel):
+        R.ret(bag_value(R, obj, sel, default))
+
+
+def _bag_get_d(cls: str, sel: str, default: float = 0.0) -> None:
+    @method(cls, sel)
+    def get(R, obj, _sel):
+        R.ret_d(R.state.get(("props", obj), {}).get(sel, (0, default))[1])
+
+
+for _c, _s in (("NSTextTableBlock", "table"), ("NSTextTableBlock", "startingRow"), ("NSTextTableBlock", "rowSpan"),
+               ("NSTextTableBlock", "startingColumn"), ("NSTextTableBlock", "columnSpan"),
+               ("NSTextTable", "numberOfColumns"), ("NSTextTable", "layoutAlgorithm"),
+               ("NSTextTable", "collapsesBorders"), ("NSTextTable", "hidesEmptyCells"),
+               ("NSTextBlock", "contentWidthValueType"), ("NSTextBlock", "verticalAlignment"),
+               ("NSTextBlock", "backgroundColor"), ("NSTextList", "markerFormat"), ("NSTextList", "listOptions")):
+    _bag_get(_c, _s)
+_bag_get("NSTextList", "startingItemNumber", 1)
+_bag_get_d("NSTextBlock", "contentWidth")
+
+
+@method("NSTextTableBlock", "initWithTable:startingRow:rowSpan:startingColumn:columnSpan:")
+def _table_block_init(R, obj, sel):
+    for i, key in enumerate(("table", "startingRow", "rowSpan", "startingColumn", "columnSpan")):
+        _set_bag(R, obj, key, R.x(2 + i))
+    R.ret(obj)
+
+
+@method("NSTextBlock", "setContentWidth:type:")
+def _block_content_width(R, obj, sel):
+    _set_bag(R, obj, "contentWidth", 0, R.d(0))
+    _set_bag(R, obj, "contentWidthValueType", R.x(2))
+
+
+@method("NSTextBlock", "setValue:type:forDimension:")
+def _block_dimension(R, obj, sel):
+    _set_bag(R, obj, f"dimension {R.x(3)}", R.x(2), R.d(0))
+
+
+@method("NSTextBlock", "valueForDimension:", "valueTypeForDimension:")
+def _block_get_dimension(R, obj, sel):
+    x, d = R.state.get(("props", obj), {}).get(f"dimension {R.x(2)}", (0, 0.0))
+    if sel == "valueForDimension:":
+        R.ret_d(d)
+    else:
+        R.ret(x)
+
+
+@method("NSTextBlock", "setWidth:type:forLayer:", "setWidth:type:forLayer:edge:")
+def _block_width(R, obj, sel):
+    for edge in (range(4) if sel.count(":") == 3 else [R.x(4)]):
+        _set_bag(R, obj, f"width {signed(R.x(3))} {edge}", R.x(2), R.d(0))
+
+
+@method("NSTextBlock", "widthForLayer:edge:", "widthValueTypeForLayer:edge:")
+def _block_get_width(R, obj, sel):
+    x, d = R.state.get(("props", obj), {}).get(f"width {signed(R.x(2))} {R.x(3)}", (0, 0.0))
+    if sel == "widthForLayer:edge:":
+        R.ret_d(d)
+    else:
+        R.ret(x)
+
+
+@method("NSTextBlock", "setBorderColor:", "setBorderColor:forEdge:")
+def _block_border_color(R, obj, sel):
+    for edge in (range(4) if sel == "setBorderColor:" else [R.x(3)]):
+        _set_bag(R, obj, f"border {edge}", R.x(2))
+
+
+@method("NSTextBlock", "borderColorForEdge:")
+def _block_get_border_color(R, obj, sel):
+    R.ret(bag_value(R, obj, f"border {R.x(2)}"))
+
+
+@method("NSTextList", "initWithMarkerFormat:options:", "initWithMarkerFormat:options:startingItemNumber:")
+def _list_init(R, obj, sel):
+    _set_bag(R, obj, "markerFormat", R.x(2))
+    _set_bag(R, obj, "listOptions", R.x(3))
+    _set_bag(R, obj, "startingItemNumber", R.x(4) if "starting" in sel else 1)
+    R.ret(obj)
+
+
+def _roman(n: int) -> str:
+    out = ""
+    for value, mark in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"),
+                        (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+        while n >= value:
+            out, n = out + mark, n - value
+    return out
+
+
+def _alphabetic(n: int) -> str:
+    out = ""
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        out = chr(97 + r) + out
+    return out
+
+
+@method("NSTextList", "markerForItemNumber:")
+def _list_marker(R, obj, sel):
+    from .foundation import new_string
+
+    n, text = signed(R.x(2)), py_str(R, bag_value(R, obj, "markerFormat"))
+    for name, mark in (("box", "\u25ab"), ("check", "\u2713"), ("circle", "\u25e6"), ("diamond", "\u25c6"),
+                       ("disc", "\u2022"), ("hyphen", "\u2043"), ("square", "\u25aa"), ("decimal", str(n)),
+                       ("lower-roman", _roman(n)), ("upper-roman", _roman(n).upper()),
+                       ("lower-alpha", _alphabetic(n)), ("upper-alpha", _alphabetic(n).upper()),
+                       ("lower-latin", _alphabetic(n)), ("upper-latin", _alphabetic(n).upper()),
+                       ("octal", format(n, "o")), ("lower-hexadecimal", format(n, "x")),
+                       ("upper-hexadecimal", format(n, "X"))):
+        text = text.replace("{" + name + "}", mark)
+    R.ret(new_string(R, text))

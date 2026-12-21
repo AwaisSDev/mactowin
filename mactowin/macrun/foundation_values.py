@@ -53,7 +53,7 @@ _VOLUME_NO = {"SupportsZeroRuns", "SupportsCaseSensitiveNames", "SupportsRootDir
               "SupportsCompression", "SupportsFileCloning", "SupportsSwapRenaming", "SupportsExclusiveRenaming",
               "SupportsImmutableFiles", "SupportsAccessPermissions", "IsAutomounted", "IsEjectable", "IsRemovable",
               "IsReadOnly", "IsEncrypted"}
-_NO = {"IsVolume", "IsUserImmutable", "IsSystemImmutable", "IsUbiquitousItem", "IsMountTrigger", "IsAliasFile",
+_NO = {"IsUserImmutable", "IsSystemImmutable", "IsUbiquitousItem", "IsMountTrigger", "IsAliasFile",
        "HasHiddenExtension", "ApplicationIsScriptable", "IsExcludedFromBackup"}
 
 
@@ -87,6 +87,8 @@ def resource_value(R: Runtime, url: int, key: str) -> int:
 
     if short in _NO:
         return flag(False)
+    if short == "IsVolume":                          # the root, and a drive's on Windows
+        return flag(not url_path(R, url).strip("/") or os.name == "nt" and len(os.path.abspath(host)) <= 3)
     if short.startswith("Volume"):
         return _volume_value(R, host, short[len("Volume"):], flag)
     if short in ("Name", "LocalizedName"):
