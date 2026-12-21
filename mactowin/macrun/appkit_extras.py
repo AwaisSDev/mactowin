@@ -45,7 +45,7 @@ _CLASSES = [
     ("NSWindowTab", "NSObject"), ("NSDockTile", "NSObject"), ("NSPrintInfo", "NSObject"),
     ("NSSharingServicePicker", "NSObject"), ("NSTouchBar", "NSObject"), ("NSGestureRecognizer", "NSObject"),
     ("NSClickGestureRecognizer", "NSGestureRecognizer"), ("NSPanGestureRecognizer", "NSGestureRecognizer"),
-    ("NSTextContainer", "NSObject"), ("NSLayoutManager", "NSObject"), ("NSTextStorage", "NSObject"),
+    ("NSTextContainer", "NSObject"), ("NSLayoutManager", "NSObject"), ("NSTextStorage", "NSMutableAttributedString"),
     ("NSWorkspaceOpenConfiguration", "NSObject"), ("UNUserNotificationCenter", "NSObject"),
     ("UNNotificationAction", "NSObject"), ("UNNotificationCategory", "NSObject"),
     ("UNMutableNotificationContent", "NSObject"), ("UNNotificationRequest", "NSObject"),
@@ -2567,23 +2567,6 @@ def _font_glyph_count(R, obj, sel):
     R.ret(65535)
 
 
-@_new("NSLayoutManager", "defaultLineHeightForFont:")
-def _lm_line_height(R, obj, sel):
-    s = _font_size(R, R.x(2)) if R.x(2) else 12.0
-    R.ret_d(float(math.ceil(s * (1.1641 if is_monospaced(R, R.x(2)) else 1.193))))
-
-
-@_new("NSLayoutManager", "defaultBaselineOffsetForFont:")
-def _lm_baseline(R, obj, sel):
-    s = _font_size(R, R.x(2)) if R.x(2) else 12.0
-    R.ret_d(float(math.ceil(s * 0.928)))
-
-
-@_new("NSLayoutManager", "init")
-def _lm_init(R, obj, sel):
-    R.ret(obj)
-
-
 @_new("NSWindow", "registerForDraggedTypes:", "unregisterDraggedTypes", "setRestorable:", "setRestorationClass:",
       "setTabbingMode:", "setTabbingIdentifier:", "setCollectionBehavior:", "setAnimationBehavior:",
       "setFrameAutosaveName:", "setHidesOnDeactivate:", "setReleasedWhenClosed:", "setExcludedFromWindowsMenu:",
@@ -3364,48 +3347,9 @@ def _mi_set_modifier_mask(R, obj, sel):
     appkit._item(R, obj).modifiers = R.x(2)
 
 
-host_class("NSParagraphStyle", "NSObject") if "NSParagraphStyle" not in _HOST_CLASSES else None
-host_class("NSMutableParagraphStyle", "NSParagraphStyle") if "NSMutableParagraphStyle" not in _HOST_CLASSES else None
 host_class("NSDistributedNotificationCenter", "NSNotificationCenter") \
     if "NSDistributedNotificationCenter" not in _HOST_CLASSES else None
 host_class("NSInvocationOperation", "NSOperation") if "NSInvocationOperation" not in _HOST_CLASSES else None
-
-
-@_cls_new("NSParagraphStyle", "defaultParagraphStyle")
-def _para_default(R, cls, sel):
-    obj = R.data_cells.get("default_paragraph")
-    if obj is None:
-        obj = R.data_cells["default_paragraph"] = R.alloc(R.host("NSParagraphStyle"))
-    R.ret(obj)
-
-
-@_new("NSParagraphStyle", "copy", "copyWithZone:")
-def _para_copy(R, obj, sel):
-    R.ret(obj)
-
-
-@_new("NSParagraphStyle", "mutableCopy", "mutableCopyWithZone:")
-def _para_mutable(R, obj, sel):
-    new = R.alloc(R.host("NSMutableParagraphStyle"))
-    R.state[("props", new)] = dict(R.state.get(("props", obj), {}))
-    R.ret(new)
-
-
-@_new("NSParagraphStyle", "alignment", "lineBreakMode", "baseWritingDirection")
-def _para_ints(R, obj, sel):
-    R.ret(bag_value(R, obj, sel, 0))
-
-
-@_new("NSParagraphStyle", "lineSpacing", "paragraphSpacing", "headIndent", "tailIndent", "firstLineHeadIndent",
-      "minimumLineHeight", "maximumLineHeight", "lineHeightMultiple", "defaultTabInterval")
-def _para_floats(R, obj, sel):
-    v = R.state.get(("props", obj), {}).get(sel)
-    R.ret_d(v[1] if v else (28.0 if sel == "defaultTabInterval" else 0.0))
-
-
-@_new("NSParagraphStyle", "tabStops")
-def _para_tabs(R, obj, sel):
-    R.ret(new_array(R, []))
 
 
 @_cls_new("NSDistributedNotificationCenter", "defaultCenter", "notificationCenterForType:")

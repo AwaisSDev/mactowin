@@ -256,6 +256,12 @@ class GdiPainter:
         gdi32.SetTextColor(self.hdc, _rgb(color))
         gdi32.TextOutW(self.hdc, int(x), int(y), s, len(s))
 
+    def text_on(self, x, baseline, s, size, bold, color):
+        """Text standing on a baseline, whatever the font's ascent."""
+        before = gdi32.SetTextAlign(self.hdc, 24)                   # TA_BASELINE
+        self.text(x + 0.5, baseline + 0.5, s, size, bold, color)
+        gdi32.SetTextAlign(self.hdc, before)
+
     def image(self, r, width, height, rgba, alpha=1.0):
         """Draw RGBA pixels (straight alpha, top row first) scaled into rect r, blended (AlphaBlend)."""
         x, y, w, h = self._box(r)

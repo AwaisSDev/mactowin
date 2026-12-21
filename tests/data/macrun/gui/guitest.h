@@ -230,3 +230,89 @@ static inline void say(NSString *format, ...) {
     __builtin_va_end(a);
     fflush(stdout);
 }
+
+/* ---- text */
+@class NSData, NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager, NSAttributedString;
+@interface NSObject (TextCopying)
+- (id)copy;
+- (id)mutableCopy;
+@end
+@interface NSString (Text)
+- (BOOL)isEqualToString:(NSString *)s;
+- (NSData *)dataUsingEncoding:(NSUInteger)e;
+- (NSUInteger)length;
+@end
+@interface NSDictionary (Literal)
++ (instancetype)dictionaryWithObjects:(const id[])o forKeys:(const id[])k count:(NSUInteger)n;
+@end
+@interface NSUndoManager : NSObject
+- (void)undo;
+- (void)redo;
+@property (readonly) BOOL canUndo;
+@end
+@interface NSParagraphStyle : NSObject
++ (NSParagraphStyle *)defaultParagraphStyle;
+@end
+@interface NSMutableParagraphStyle : NSParagraphStyle
+@property NSInteger alignment;
+@property CGFloat headIndent;
+@property CGFloat firstLineHeadIndent;
+@property CGFloat paragraphSpacing;
+@end
+@interface NSAttributedString : NSObject
+- (instancetype)initWithString:(NSString *)s attributes:(NSDictionary *)a;
+- (instancetype)initWithRTF:(NSData *)d documentAttributes:(NSDictionary **)a;
+- (instancetype)initWithHTML:(NSData *)d documentAttributes:(NSDictionary **)a;
+- (NSData *)RTFFromRange:(NSRange)r documentAttributes:(NSDictionary *)a;
+- (NSString *)string;
+- (NSUInteger)length;
+- (NSSize)size;
+- (NSRect)boundingRectWithSize:(NSSize)s options:(NSUInteger)o;
+- (void)drawInRect:(NSRect)r;
+- (id)attribute:(NSString *)n atIndex:(NSUInteger)i effectiveRange:(NSRange *)r;
+@end
+@interface NSMutableAttributedString : NSAttributedString
+- (void)addAttribute:(NSString *)n value:(id)v range:(NSRange)r;
+- (void)appendAttributedString:(NSAttributedString *)s;
+- (void)replaceCharactersInRange:(NSRange)r withString:(NSString *)s;
+- (void)beginEditing;
+- (void)endEditing;
+@end
+@interface NSTextStorage : NSMutableAttributedString
+@property (weak) id delegate;
+@property (readonly) NSRange editedRange;
+@end
+@interface NSLayoutManager : NSObject
+- (NSRange)glyphRangeForTextContainer:(NSTextContainer *)c;
+- (NSRect)usedRectForTextContainer:(NSTextContainer *)c;
+- (NSRect)boundingRectForGlyphRange:(NSRange)r inTextContainer:(NSTextContainer *)c;
+- (NSUInteger)characterIndexForPoint:(NSPoint)p inTextContainer:(NSTextContainer *)c
+    fractionOfDistanceBetweenInsertionPoints:(CGFloat *)f;
+- (void)addTemporaryAttribute:(NSString *)n value:(id)v forCharacterRange:(NSRange)r;
+- (void)enumerateLineFragmentsForGlyphRange:(NSRange)r
+    usingBlock:(void (^)(NSRect rect, NSRect used, NSTextContainer *c, NSRange range, BOOL *stop))b;
+@end
+@interface NSTextContainer : NSObject
+@property CGFloat lineFragmentPadding;
+@property BOOL widthTracksTextView;
+@property NSSize containerSize;
+@end
+@interface NSTextView : NSText
+- (NSTextStorage *)textStorage;
+- (NSLayoutManager *)layoutManager;
+- (NSTextContainer *)textContainer;
+@property (weak) id delegate;
+@property BOOL allowsUndo;
+@property (getter=isRichText) BOOL richText;
+@property (getter=isVerticallyResizable) BOOL verticallyResizable;
+@property (getter=isHorizontallyResizable) BOOL horizontallyResizable;
+@property (getter=isEditable) BOOL editable;
+@property NSSize textContainerInset;
+@property NSSize maxSize;
+@property (copy) NSDictionary *typingAttributes;
+- (void)setFont:(NSFont *)f;
+- (NSUndoManager *)undoManager;
+- (void)insertText:(id)s replacementRange:(NSRange)r;
+@end
+extern NSString *const NSFontAttributeName, *const NSForegroundColorAttributeName, *const NSParagraphStyleAttributeName,
+    *const NSBackgroundColorAttributeName, *const NSUnderlineStyleAttributeName, *const NSLinkAttributeName;

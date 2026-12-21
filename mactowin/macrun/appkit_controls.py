@@ -695,52 +695,6 @@ def _control_send_action_on(R, obj, sel):
     R.ret(old)
 
 
-def attributed_size(R: Runtime, obj: int, width: float = 0.0):
-    """(width, height) of an attributed string drawn with its fonts, wrapped at width when it is > 0."""
-    from .coregraphics import _measure, _runs
-    lines, cur_w, cur_h, total_h, max_w = [], 0.0, 0.0, 0.0, 0.0
-    for text, font, _color in _runs(R, obj):
-        size = font[0] if font else 13.0
-        parts = text.split("\n")
-        for i, part in enumerate(parts):
-            if i:
-                total_h += cur_h or size * 1.25
-                max_w = max(max_w, cur_w)
-                cur_w, cur_h = 0.0, 0.0
-            w = _measure(R, part, font)
-            if width > 0 and cur_w + w > width and w > 0:
-                n = int((cur_w + w) // width)
-                total_h += (cur_h or size * 1.25) * n
-                cur_w = (cur_w + w) % width
-                max_w = width
-            else:
-                cur_w += w
-            cur_h = max(cur_h, size * 1.25)
-    lines.append(cur_w)
-    max_w = max(max_w, cur_w)
-    return max_w, total_h + cur_h
-
-
-@_new("NSAttributedString", "size")
-def _attr_size(R, obj, sel):
-    R.ret_d(*attributed_size(R, obj))
-
-
-@_new("NSAttributedString", "boundingRectWithSize:options:", "boundingRectWithSize:options:context:")
-def _attr_bounding(R, obj, sel):
-    wrap = bool(R.x(2) & 1)               # NSStringDrawingUsesLineFragmentOrigin: multi-line layout
-    w, h = attributed_size(R, obj, R.d(0) if wrap else 0.0)
-    R.ret_d(0.0, 0.0, w, h)
-
-
-@_new("NSString", "boundingRectWithSize:options:attributes:", "boundingRectWithSize:options:attributes:context:")
-def _str_bounding(R, obj, sel):
-    attr = R.send(R.alloc(R.host("NSAttributedString")), "initWithString:attributes:", obj, R.x(3))
-    wrap = bool(R.x(2) & 1)
-    w, h = attributed_size(R, attr, R.d(0) if wrap else 0.0)
-    R.ret_d(0.0, 0.0, w, h)
-
-
 # ======================================================================= windows on screen, color panel and lists
 
 host_class("NSColorList", "NSObject")

@@ -216,6 +216,14 @@ KNOWN_STRING_CONSTANTS = {
     "_NSFontCharacterSetAttribute": "NSCTFontCharacterSetAttribute", "_NSFontCascadeListAttribute":
     "NSCTFontCascadeListAttribute", "_NSFontFeatureSettingsAttribute": "NSCTFontFeatureSettingsAttribute",
     "_NSFontFixedAdvanceAttribute": "NSCTFontFixedAdvanceAttribute", "_NSFontMatrixAttribute": "NSCTFontMatrixAttribute",
+    "_NSPlainTextDocumentType": "NSPlainText", "_NSRTFTextDocumentType": "NSRTF",
+    "_NSRTFDTextDocumentType": "NSRTFD", "_NSHTMLTextDocumentType": "NSHTML",
+    "_NSDocumentTypeDocumentAttribute": "DocumentType", "_NSDocumentTypeDocumentOption": "DocumentType",
+    "_NSCharacterEncodingDocumentAttribute": "CharacterEncoding",
+    "_NSCharacterEncodingDocumentOption": "CharacterEncoding", "_NSBaseURLDocumentOption": "BaseURL",
+    "_NSDefaultAttributesDocumentAttribute": "DefaultAttributes",
+    "_NSDefaultAttributesDocumentOption": "DefaultAttributes",
+    "_NSTextEncodingNameDocumentOption": "TextEncodingName",
     "_NSFontAttributeName": "NSFont", "_NSForegroundColorAttributeName": "NSColor",
     "_NSBackgroundColorAttributeName": "NSBackgroundColor", "_NSParagraphStyleAttributeName": "NSParagraphStyle",
     "_NSKernAttributeName": "NSKern", "_NSUnderlineStyleAttributeName": "NSUnderline",
@@ -818,10 +826,11 @@ class Runtime:
                 m.set_d(i, v)
 
     def send(self, obj: int, sel: str, *args: int, fargs: Tuple[float, ...] = (), cls: Optional[ObjCClass] = None,
-             float_result: bool = False):
-        """Send a message from Python (host code calling into the program or other classes)."""
+             float_result: bool = False, full: bool = False):
+        """Send a message from Python (host code calling into the program or other classes). The result is x0, d0
+        with float_result, or (x0, x1, (d0, d1, d2, d3)) with full, for methods returning a range or a rectangle."""
         if obj == 0:
-            return 0.0 if float_result else 0
+            return (0, 0, (0.0,) * 4) if full else 0.0 if float_result else 0
         c = cls or self.class_of(obj)
         k = self.by_addr.get(obj) if c.is_meta else c
         if k is not None and k.guest and k.addr not in self.initialized:
@@ -845,12 +854,14 @@ class Runtime:
                         m.set_x(i, v)
                     for i, v in enumerate(saved[1]):
                         m.set_d(i, v)
-            self.unrecognized(obj, c, sel)
-            return 0.0 if float_result else 0          # (MACTOWIN_LENIENT only)
+            self.unrecognized(obj, c, sel)             # (goes on with MACTOWIN_LENIENT only)
+            return (0, 0, (0.0,) * 4) if full else 0.0 if float_result else 0
         kind, target = found
         m = self.m
         if kind == "guest":
             r = m.call_with_floats(target, (obj, self.sel(sel)) + tuple(args), fargs)
+            if full:
+                return m.x(0), m.x(1), tuple(m.d(i) for i in range(4))
             return m.d(0) if float_result else r
         saved = [m.x(i) for i in range(8)], [m.d(i) for i in range(8)]
         try:
@@ -861,7 +872,8 @@ class Runtime:
             for i, f in enumerate(fargs):
                 m.set_d(i, f)
             target(self, obj, sel)
-            result = m.d(0) if float_result else m.x(0)
+            result = (m.x(0), m.x(1), tuple(m.d(i) for i in range(4))) if full else \
+                m.d(0) if float_result else m.x(0)
         finally:
             for i, v in enumerate(saved[0]):
                 m.set_x(i, v)

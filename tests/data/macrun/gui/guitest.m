@@ -341,6 +341,100 @@ static Node *node(NSString *name, NSArray *children) {
 }
 @end
 
+// ---------------------------------------------------------------- a text view: typing, selecting, undo, its delegate
+@interface Editor : NSObject <NSApplicationDelegate> @property (strong) NSTextView *text; @property int changes; @end
+@implementation Editor
+- (void)start {
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 20, 360, 260)];
+    scroll.hasVerticalScroller = YES;
+    NSTextView *t = self.text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 345, 260)];
+    t.allowsUndo = YES;
+    t.delegate = self;
+    t.font = [NSFont fontWithName:@"Menlo" size:13];
+    t.string = @"The quick brown fox jumps over the lazy dog, and then it does so again.\nSecond line\nThird";
+    scroll.documentView = t;
+    [root addSubview:scroll];
+    [win makeFirstResponder:t];
+    t.selectedRange = NSMakeRange(0, 0);
+    say(@"font %@, length %lu, container %g", [t.textStorage attribute:NSFontAttributeName atIndex:3 effectiveRange:0] ?
+        @"kept" : @"lost", [t.textStorage length], t.textContainer.containerSize.width);
+    __block int lines = 0;
+    [t.layoutManager enumerateLineFragmentsForGlyphRange:NSMakeRange(0, [t.textStorage length])
+        usingBlock:^(NSRect r, NSRect used, NSTextContainer *c, NSRange range, BOOL *stop) {
+            say(@"line %d at %lu+%lu", lines++, range.location, range.length);
+        }];
+}
+- (BOOL)textView:(NSTextView *)t shouldChangeTextInRange:(NSRange)r replacementString:(NSString *)s {
+    return !s || strcmp([s UTF8String], "#");               /* no # allowed */
+}
+- (BOOL)textView:(NSTextView *)t doCommandBySelector:(SEL)s {
+    if (s != @selector(cancelOperation:)) return NO;
+    say(@"escape");
+    return YES;
+}
+- (void)textDidBeginEditing:(NSNotification *)n { say(@"begin"); }
+- (void)textDidChange:(NSNotification *)n { self.changes++; }
+- (void)textViewDidChangeSelection:(NSNotification *)n { }
+- (void)about:(id)s {                                       /* Command-I: how things stand */
+    NSRange r = self.text.selectedRange;
+    NSString *all = self.text.string;
+    say(@"%lu+%lu changes %d \"%@\"", r.location, r.length, self.changes, all);
+}
+- (void)undo:(id)s { [[self.text undoManager] undo]; }
+- (void)redo:(id)s { [[self.text undoManager] redo]; }
+@end
+
+// ---------------------------------------------------------------- styled text: layout, RTF, HTML, drawing
+@interface Styled : NSView @property (strong) NSAttributedString *text; @end
+@implementation Styled
+- (void)drawRect:(NSRect)r { [self.text drawInRect:NSMakeRect(0, 0, self.bounds.size.width, self.bounds.size.height)]; }
+@end
+static NSData *bytes(const char *s) { return [[NSString stringWithUTF8String:s] dataUsingEncoding:4]; }
+@interface Rich : NSObject <NSApplicationDelegate> @property (strong) NSTextView *text; @end
+@implementation Rich
+- (void)textStorage:(NSTextStorage *)s didProcessEditing:(NSUInteger)mask range:(NSRange)r changeInLength:(NSInteger)d {
+    say(@"edited %lu %lu+%lu by %ld", mask, r.location, r.length, d);
+}
+- (BOOL)textView:(NSTextView *)t clickedOnLink:(id)link atIndex:(NSUInteger)i {
+    say(@"link %@ at %lu", link, i);
+    return YES;
+}
+- (void)start {
+    NSTextView *t = self.text = [[NSTextView alloc] initWithFrame:NSMakeRect(20, 130, 360, 160)];
+    t.delegate = self;
+    [root addSubview:t];
+    NSTextStorage *s = t.textStorage;
+    s.delegate = self;
+    NSAttributedString *html = [[NSAttributedString alloc] initWithHTML:bytes(
+        "<h2>Title</h2><p>Some <b>bold</b>, <i>italic</i> and <span style='color:#c00000'>red</span> text with a "
+        "<a href='https://example.org/'>link</a>.</p><ul><li>First thing</li><li>Second <code>thing()</code></li></ul>")
+        documentAttributes:0];
+    [s appendAttributedString:html];
+    [s beginEditing];
+    [s addAttribute:NSBackgroundColorAttributeName value:[NSColor colorWithCalibratedRed:1 green:1 blue:0.4 alpha:1]
+              range:NSMakeRange(11, 4)];
+    [s replaceCharactersInRange:NSMakeRange(0, 5) withString:@"A title"];
+    [s endEditing];
+    say(@"%@", s.string);
+    NSData *rtf = [s RTFFromRange:NSMakeRange(0, [s length]) documentAttributes:0];
+    NSAttributedString *back = [[NSAttributedString alloc] initWithRTF:rtf documentAttributes:0];
+    say(@"rtf same text %d", [back.string isEqualToString:s.string]);
+
+    NSMutableParagraphStyle *right = [NSMutableParagraphStyle new];
+    right.alignment = 2;
+    Styled *v = [[Styled alloc] initWithFrame:NSMakeRect(20, 10, 360, 110)];
+    NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:@"Drawn in a view, wrapped over "
+        "several lines because it is long\nat the right\n" attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:20]}];
+    [a addAttribute:NSParagraphStyleAttributeName value:right range:NSMakeRange(63, 12)];
+    [a addAttribute:NSUnderlineStyleAttributeName value:[NSNumber numberWithInt:1] range:NSMakeRange(0, 5)];
+    v.text = a;
+    [root addSubview:v];
+    NSRect r = [a boundingRectWithSize:(NSSize){360, 1000} options:1];
+    say(@"one line %d, wrapped %d", a.size.height > 40 && a.size.height < 55, r.size.height > 65 && r.size.width <= 360);
+}
+- (void)about:(id)sender { }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end
@@ -363,6 +457,9 @@ int main(int argc, const char **argv) {
     [menu addItemWithTitle:@"About" action:@selector(about:) keyEquivalent:@"i"];
     [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [menu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [menu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [menu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
     top.submenu = menu;
     [bar addItem:top];
     app.mainMenu = bar;

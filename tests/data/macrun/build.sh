@@ -42,4 +42,5 @@ objc foundation/foundationtest.m foundation/foundationtest
 objc foundation/objcxxtest.mm foundation/objcxxtest
 objc foundation/operationtest.m foundation/operationtest
 objc foundation/objecttest.m foundation/objecttest
+objc foundation/attributedtest.m foundation/attributedtest
 build cftest.c cftest

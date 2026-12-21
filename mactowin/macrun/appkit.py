@@ -1535,34 +1535,6 @@ def _text_attrs(R: Runtime, attrs: int):
     return size, bold, color
 
 
-@method("NSString", "drawAtPoint:withAttributes:")
-def _str_draw_at(R, obj, sel):
-    p = painter(R)
-    if p is None:
-        return
-    size, bold, color = _text_attrs(R, R.x(2))
-    x, y = R.d(0), R.d(1)
-    v = app_state(R).paint_view
-    dx, dy = to_device(R, x, y + (0 if v and v.flipped else size * 1.25))
-    p.text(dx, dy, py_str(R, obj), size, bold, color)
-
-
-@method("NSString", "drawInRect:withAttributes:")
-def _str_draw_in(R, obj, sel):
-    p = painter(R)
-    if p is None:
-        return
-    size, bold, color = _text_attrs(R, R.x(2))
-    dx, dy, _w, _h = device_rect(R, rect_args(R))
-    p.text(dx, dy, py_str(R, obj), size, bold, color)
-
-
-@method("NSString", "sizeWithAttributes:")
-def _str_size(R, obj, sel):
-    size, _bold, _c = _text_attrs(R, R.x(2))
-    R.ret_d(len(py_str(R, obj)) * size * 0.55, size * 1.25)
-
-
 def _attr_key(name: str):
     def provider(R: Runtime) -> int:
         cell = R.m.alloc_data(8)

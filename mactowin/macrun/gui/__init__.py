@@ -106,8 +106,10 @@ class Backend:
         def run():
             from .. import appkit
             from ..appkit_table import fill_all
+            from ..appkit_textview import fit_all
 
             self._rows_pending = False
+            fit_all(self.R)
             for w in self.windows():
                 if w.visible and fill_all(self.R, w.obj) and w.native is not None:
                     self.update_view(w, appkit.view(self.R, w.content), layout=True)
@@ -140,10 +142,12 @@ class Backend:
         from .draw import draw_view
 
         from ..appkit_table import fill_all
+        from ..appkit_textview import fit_all
 
         if not w.content:
             return
         fill_all(self.R, w.obj)
+        fit_all(self.R)
         for v, rect, seen in appkit.shown_views(self.R, w.content):
             if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
                 continue

@@ -120,6 +120,10 @@ class PilPainter:
     def text(self, x, y, s, size, bold, color):
         self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size, bold))
 
+    def text_on(self, x, baseline, s, size, bold, color):
+        """Text standing on a baseline, whatever the font's ascent."""
+        self.d.text((self.ox + x, self.oy + baseline), s, fill=_rgba(color), font=_font(size, bold), anchor="ls")
+
     def image(self, r, width, height, rgba, alpha=1.0):
         """Draw RGBA pixels (straight alpha, top row first) scaled into rect r."""
         from PIL import Image
@@ -149,12 +153,8 @@ class ImageBackend(Backend):
         self.snapshot = os.environ.get("MACTOWIN_GUI_SNAPSHOT", "")
 
     def measure_text(self, text, font):
-        from PIL import Image, ImageDraw
-
-        d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-        l, t, r, b = d.multiline_textbbox((0, 0), text or " ", font=_font(font[0], font[1]))
-        lines = (text or " ").count("\n") + 1
-        return float(r), max(float(b), lines * font[0] * 1.25)
+        f, lines = _font(font[0], font[1]), (text or " ").split("\n")
+        return max(float(f.getlength(line)) for line in lines), len(lines) * font[0] * 1.25
 
     # ---------------------------------------------------------------- loop (virtual time)
     def after(self, seconds: float, fn: Callable[[], None]):

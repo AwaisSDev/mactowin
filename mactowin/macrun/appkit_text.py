@@ -15,9 +15,12 @@ APPKIT_MODULES.add("appkit_text")
 def editor(R: Runtime, obj: int) -> Optional[Editor]:
     """The Editor behind an NSText: the field being edited, or the text view's own text."""
     e = R.state.get(("text-editor", obj))
-    if e is not None and hasattr(e, "sync"):
+    if e is not None:
         e.sync()
-    return e
+        return e
+    from .appkit_textview import current
+
+    return current(R, obj)
 
 
 @method("NSText", *COMMANDS)
@@ -36,6 +39,12 @@ def _text_do_command(R, obj, sel):
         if not command(R, e, name) and R.responds(obj, name):
             R.send(obj, name, 0)
         return
+    d = R.state.get(("props", obj), {}).get("delegate", (0,))[0]
+    if d and R.responds(d, "textView:doCommandBySelector:") and \
+            R.send(d, "textView:doCommandBySelector:", obj, R.x(2)) & 0xFF:
+        return
+    if name in COMMANDS and e.field_editor and name in ("insertNewline:", "insertTab:"):
+        return
     R.send(obj, "doCommandBySelector:", R.x(2), cls=R.host("NSResponder"))
 
 
@@ -51,6 +60,12 @@ def _text_insert(R, obj, sel):
     e = editor(R, obj)
     if e is None or not R.x(2):
         return
+    from .appkit_fields import FieldEditor
+
+    if not isinstance(e, FieldEditor):
+        from .appkit_textview import insert_text
+
+        return insert_text(R, e, R.x(2), *((R.x(3), R.x(4)) if sel.endswith("Range:") else ()))
     text = py_str(R, R.send(R.x(2), "string") if R.is_kind(R.x(2), "NSAttributedString") else R.x(2))
     if sel.endswith("replacementRange:") and R.x(3) != 0x7FFFFFFFFFFFFFFF:
         a = char_index(e.text, R.x(3))
@@ -68,8 +83,15 @@ def _text_string(R, obj, sel):
 @method("NSText", "setString:")
 def _text_set_string(R, obj, sel):
     e = editor(R, obj)
-    if e is not None:
-        e.replace(0, len(e.text), py_str(R, R.x(2)) if R.x(2) else "")
+    from .appkit_fields import FieldEditor
+
+    text = py_str(R, R.x(2)) if R.x(2) else ""
+    if isinstance(e, FieldEditor):
+        e.replace(0, len(e.text), text)
+    else:
+        from .appkit_textview import set_string
+
+        set_string(R, e, text)
 
 
 @method("NSText", "selectedRange")
@@ -78,13 +100,6 @@ def _text_selected(R, obj, sel):
     a, b = (u16_index(e.text, e.start), u16_index(e.text, e.end)) if e is not None else (0, 0)
     R.ret(a)
     R.m.set_x(1, b - a)
-
-
-@method("NSText", "setSelectedRange:")
-def _text_select(R, obj, sel):
-    e = editor(R, obj)
-    if e is not None:
-        e.select(char_index(e.text, R.x(2)), char_index(e.text, R.x(2) + R.x(3)))
 
 
 def _pasteboard(R: Runtime) -> int:

@@ -607,6 +607,20 @@ def test_blocks_operations_and_predicates():
     ]
 
 
+def test_attributed_strings():
+    """Runs, UTF-16 ranges, editing through mutableString, and a subclass that keeps its text itself."""
+    r = run_mac(DATA / "foundation" / "attributedtest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        'add: 0+3{A} 3+4{A,B} 7+5{A} "Hello, world"', 'joined: 0+3{A} 3+6{A,B} 9+3{A} "Hello, world"',
+        'replaced: 0+3{A} 3+4{A,B} 7+3{A} "HeL, world"', 'removed: 0+5{} 5+1{B} 6+3{A,B} 9+3{A} "--HeL, world"',
+        'deleted: 0+3{} 3+1{B} 4+3{A,B} 7+3{A} "HeL, world"',
+        '1 mutable string: 0+3{} 3+1{B} 4+4{A,B} 8+4{A} "HeL, w00rld!"', 'attribute found 3+5', 'longest found 7+3',
+        'reverse A 4+8', 'reverse - 0+4', 'emoji: 0+3{} 3+1{A} "a\U0001F600b"', 'sub: 0+2{} 2+1{A} "\U0001F600b"',
+        'equal 1 0, still 4', 'own: 0+3{C} 3+1{B,C} 4+1{A,B,C} 5+3{A,B} 8+4{A} 12+3{} 15+1{A} '
+        '"HeL, w00rld!a\U0001F600b"', 'own: 2 replaced, 9 set', 'length 16, equal 1']
+
+
 def test_invocations_tasks_and_value_objects():
     """NSInvocation and forwarding (NSProxy, undo), swizzled framework methods, NSTask with pipes, file
     handles, streams, NSUUID, NSURLComponents, NSProgress, and value objects as dictionary keys."""
@@ -710,6 +724,31 @@ def test_gui_fonts():
         ".AppleSystemUIFont / .AppleSystemUIFont / System Font 13 fixed 0 traits 0",
         ".AppleSystemUIFontItalic / .AppleSystemUIFont / System Font Italic 13 fixed 0 traits 1",
         "Monaco / Monaco / Monaco 16 fixed 1 traits 1024", " /  /  0 fixed 0 traits 0", "families 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_text_view():
+    """Typing, undo and redo, what a delegate refuses, moving by words and lines, cut and paste, the mouse."""
+    out = gui_test("editor", "keys:Hi;key:cmd+i;key:cmd+z;key:cmd+i;key:cmd+shift+z;key:cmd+z;keys:#;key:escape;"
+                             "key:down;key:end;key:alt+shift+left;key:cmd+i;key:cmd+x;key:cmd+v;key:cmd+v;key:cmd+i;"
+                             "dblclickat:60,40;key:cmd+i;drag:30,30,120,50;key:cmd+i")
+    assert out[:6] == ["font kept, length 89, container 345", "line 0 at 0+40", "line 1 at 40+32", "line 2 at 72+12",
+                       "line 3 at 84+5", "begin"]
+    first = "The quick brown fox jumps over the lazy dog, and then it does so again."
+    more = first.replace("lazy", "lazy lazy")
+    assert out[6:] == [x for a, b in (("2+0 changes 2", "Hi" + first), ("0+0 changes 3", first), (0, "escape"),
+                                      ("35+5 changes 5", first), ("45+0 changes 8", more), ("44+1 changes 8", more),
+                                      ("1+51 changes 8", more))
+                       for x in ([f'{a} "{b}', "Second line", 'Third"'] if a else [b])]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_rich_text():
+    """Text from HTML in a text storage with a delegate, to RTF and back, a link, and measured and drawn strings."""
+    assert gui_test("rich", "wait:100;clickat:275,60") == [
+        "edited 3 0+83 by 83", "edited 3 0+17 by 2", "A title", "Some bold, italic and red text with a link.",
+        "\t•\tFirst thing", "\t•\tSecond thing()", "", "rtf same text 1", "one line 1, wrapped 1",
+        "link https://example.org/ at 46"]
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")

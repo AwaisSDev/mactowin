@@ -21,6 +21,7 @@ import struct
 from typing import List, Optional, Tuple
 
 from .appkit import app_state, painter, to_device
+from .attributed import _atext
 from .foundation import new_string, py_str
 from .libsystem import libc
 from .objc import Runtime, classmethod_, data_provider, host_class, method
@@ -29,11 +30,9 @@ Point = Tuple[float, float]
 Matrix = Tuple[float, float, float, float, float, float]   # a, b, c, d, tx, ty
 IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
-for _n in ("__CGContext", "__CGColor", "__CGColorSpace", "__CGPath", "__CTLine", "__CTFramesetter", "__CTFrame",
-           "NSAttributedString"):
+for _n in ("__CGContext", "__CGColor", "__CGColorSpace", "__CGPath", "__CTLine", "__CTFramesetter", "__CTFrame"):
     host_class(_n, "NSObject")
 host_class("__CGMutablePath", "__CGPath")
-host_class("NSMutableAttributedString", "NSAttributedString")
 
 
 def _R(L) -> Runtime:
@@ -1102,153 +1101,6 @@ def _rect_apply(L):
     pts = [apply(m, *p) for p in _rect_points(*_std(_rect(R)))]
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     R.ret_d(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-
-
-# ======================================================================= attributed strings
-
-class AttributedText:
-    """Text with attribute runs: [(start, end, NSDictionary of attributes or 0)]."""
-
-    def __init__(self, text: str = "", attrs: int = 0):
-        self.text = text
-        self.runs: List[Tuple[int, int, int]] = [(0, len(text), attrs)] if text else []
-
-    def pieces(self):
-        for start, end, attrs in self.runs:
-            if end > start:
-                yield self.text[start:end], attrs
-
-
-def _atext(R: Runtime, obj: int) -> AttributedText:
-    a = R.state.get(obj)
-    if not isinstance(a, AttributedText):
-        a = R.state[obj] = AttributedText()
-    return a
-
-
-def new_attributed(R: Runtime, text: str, attrs: int = 0, mutable: bool = False) -> int:
-    obj = R.alloc(R.host("NSMutableAttributedString" if mutable else "NSAttributedString"))
-    R.state[obj] = AttributedText(text, attrs)
-    return obj
-
-
-@method("NSAttributedString", "initWithString:", "initWithString:attributes:")
-def _as_init(R, obj, sel):
-    R.state[obj] = AttributedText(py_str(R, R.x(2)), R.x(3) if sel.endswith("attributes:") else 0)
-    R.ret(obj)
-
-
-@method("NSAttributedString", "initWithAttributedString:")
-def _as_init_copy(R, obj, sel):
-    src = _atext(R, R.x(2))
-    a = AttributedText(src.text)
-    a.runs = list(src.runs)
-    R.state[obj] = a
-    R.ret(obj)
-
-
-@method("NSAttributedString", "string")
-def _as_string(R, obj, sel):
-    R.ret(new_string(R, _atext(R, obj).text))
-
-
-@method("NSAttributedString", "length")
-def _as_length(R, obj, sel):
-    R.ret(len(_atext(R, obj).text.encode("utf-16-le")) // 2)
-
-
-@method("NSAttributedString", "attributesAtIndex:effectiveRange:")
-def _as_attrs_at(R, obj, sel):
-    a = _atext(R, obj)
-    for start, end, attrs in a.runs:
-        if start <= R.x(2) < end:
-            if R.x(3):
-                R.m.write(R.x(3), struct.pack("<QQ", start, end - start))
-            return R.ret(attrs or _empty_dict(R))
-    R.ret(_empty_dict(R))
-
-
-def _empty_dict(R: Runtime) -> int:
-    d = R.alloc(R.host("NSDictionary"))
-    R.state[d] = {}
-    return d
-
-
-@method("NSAttributedString", "copy", "copyWithZone:", "mutableCopy")
-def _as_copy(R, obj, sel):
-    src = _atext(R, obj)
-    new = new_attributed(R, src.text, 0, sel == "mutableCopy")
-    _atext(R, new).runs = list(src.runs)
-    R.ret(new)
-
-
-@method("NSMutableAttributedString", "addAttributes:range:", "setAttributes:range:", "addAttribute:value:range:")
-def _mas_set_attrs(R, obj, sel):
-    a = _atext(R, obj)
-    if sel == "addAttribute:value:range:":
-        attrs = R.alloc(R.host("NSMutableDictionary"))
-        from .foundation import py_value
-
-        R.state[attrs] = {py_value(R, R.x(2)): (R.x(2), R.x(3))}
-        loc, n = R.x(4), R.x(5)
-    else:
-        attrs, loc, n = R.x(2), R.x(3), R.x(4)
-    new_runs = []
-    for start, end, old in a.runs:
-        for s, e, val in ((start, min(end, loc), old), (max(start, loc), min(end, loc + n), None),
-                          (max(start, loc + n), end, old)):
-            if e > s:
-                if val is None:
-                    val = _merge(R, old, attrs) if sel != "setAttributes:range:" else attrs
-                new_runs.append((s, e, val))
-    a.runs = new_runs
-
-
-def _merge(R: Runtime, old: int, new: int) -> int:
-    d = R.alloc(R.host("NSMutableDictionary"))
-    merged = dict(R.state.get(old) or {}) if old else {}
-    merged.update(R.state.get(new) or {})
-    R.state[d] = merged
-    return d
-
-
-@method("NSMutableAttributedString", "appendAttributedString:")
-def _mas_append(R, obj, sel):
-    a, b = _atext(R, obj), _atext(R, R.x(2))
-    base = len(a.text)
-    a.text += b.text
-    a.runs += [(s + base, e + base, attrs) for s, e, attrs in b.runs]
-
-
-@method("NSMutableAttributedString", "replaceCharactersInRange:withString:")
-def _mas_replace(R, obj, sel):
-    a = _atext(R, obj)
-    loc, n, s = R.x(2), R.x(3), py_str(R, R.x(4))
-    attrs = next((r[2] for r in a.runs if r[0] <= loc < r[1]), a.runs[-1][2] if a.runs else 0)
-    a.text = a.text[:loc] + s + a.text[loc + n:]
-    a.runs = [(0, len(a.text), attrs)] if a.text else []
-
-
-@libc("CFAttributedStringCreate")
-def _cf_as_create(L):
-    R = _R(L)
-    L.ret(new_attributed(R, py_str(R, L.arg(1)), L.arg(2)))
-
-
-@libc("CFAttributedStringCreateMutable")
-def _cf_as_create_mutable(L):
-    L.ret(new_attributed(_R(L), "", 0, True))
-
-
-@libc("CFAttributedStringGetLength")
-def _cf_as_length(L):
-    L.ret(len(_atext(_R(L), L.arg(0)).text.encode("utf-16-le")) // 2)
-
-
-@libc("CFAttributedStringGetString")
-def _cf_as_string(L):
-    R = _R(L)
-    L.ret(new_string(R, _atext(R, L.arg(0)).text))
 
 
 # ======================================================================= CoreText

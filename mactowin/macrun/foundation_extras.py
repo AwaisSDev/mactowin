@@ -1620,6 +1620,12 @@ def _value_geometry(kind: str):
     return ctor, getter
 
 
+def new_range_value(R: Runtime, loc: int, n: int) -> int:
+    obj = R.alloc(R.host("NSValue"))
+    R.state[obj] = ("Range", (loc, n))
+    return obj
+
+
 for _kind in ("Rect", "Point", "Size", "Range", "EdgeInsets"):
     _ctor, _getter = _value_geometry(_kind)
     classmethod_("NSValue", f"valueWith{_kind}:")(_ctor)
