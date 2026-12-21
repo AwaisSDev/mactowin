@@ -42,6 +42,29 @@ class PilPainter:
 
     def __init__(self, draw, ox: float, oy: float):
         self.d, self.ox, self.oy = draw, ox, oy
+        self.saved = []
+
+    def push(self, x, y, clip=None):
+        """Move the origin to (x, y); draw only inside clip until pop()."""
+        before = box = None
+        img = getattr(self.d, "_image", None)
+        if clip is not None and img is not None:
+            cx, cy, cw, ch = clip
+            box = (max(0, int(round(self.ox + cx))), max(0, int(round(self.oy + cy))),
+                   min(img.width, int(round(self.ox + cx + cw))), min(img.height, int(round(self.oy + cy + ch))))
+            before = img.copy()          # what falls outside is put back by pop()
+        self.saved.append((self.ox, self.oy, before, box))
+        self.ox, self.oy = self.ox + x, self.oy + y
+
+    def pop(self):
+        self.ox, self.oy, before, box = self.saved.pop()
+        if before is None:
+            return
+        img = self.d._image
+        inside = img.crop(box) if box[2] > box[0] and box[3] > box[1] else None
+        img.paste(before, (0, 0))
+        if inside is not None:
+            img.paste(inside, box[:2])
 
     def _r(self, r):
         x, y, w, h = r
@@ -155,11 +178,25 @@ class ImageBackend(Backend):
                 fn()
         self.running = False
 
+    def run_until(self, ready, until: Optional[float]) -> None:
+        """Run (in virtual time) until ready() or a point in time; None: as long as anything can happen."""
+        deadline = None if until is None else self.now + max(0.0, min(until - time.time(), self.limit))
+        was_running, self.running = self.running, True
+        self.start_script()
+        while self.queue and not self.stop and not ready():
+            when = self.queue[0][0]
+            if when > (self.limit if deadline is None else deadline):
+                break
+            _w, _n, fn, live = heapq.heappop(self.queue)
+            self.now = max(self.now, when)
+            if live:
+                fn()
+        if deadline is not None and not ready():
+            self.now = max(self.now, deadline)
+        self.running = was_running
+
     def quit(self) -> None:
         self.stop = True
-
-    def type_text(self, v, text: str) -> None:
-        v.text = text
 
     # ---------------------------------------------------------------- rendering
     def render(self, w):
@@ -183,93 +220,8 @@ class ImageBackend(Backend):
         d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
         if w.background:
             d.rectangle([0, TITLE_BAR, width, height + TITLE_BAR], fill=_rgba(w.background))
-        if w.content:
-            for v in self.walk(w.content):
-                if v.hidden:
-                    continue
-                x, y, vw, vh = appkit.window_rect(R, v)
-                y += TITLE_BAR
-                self._draw_view(d, R, v, x, y, vw, vh)
+        self.compose(w, PilPainter(d, 0, TITLE_BAR))
         return img
-
-    def _draw_view(self, d, R, v, x, y, w, h) -> None:
-        from .. import appkit
-
-        size, bold = v.font
-        font = _font(size * 1.1, bold)
-        color = _rgba(v.text_color) if v.text_color else (30, 30, 30, 255)
-        if v.custom_draw:
-            appkit.paint_view(R, v, PilPainter(d, x, y))
-        elif v.kind == "button":
-            image = R.state.get(("image", v.obj), 0)
-            if not (image and not v.text):           # an image-only button is usually borderless
-                d.rounded_rectangle([x + 1, y + 3, x + w - 2, y + h - 4], radius=6, fill=(255, 255, 255, 255),
-                                    outline=(190, 190, 190, 255))
-            if image:
-                from .. import appkit_extras
-
-                iw, ih = appkit_extras._img(R, image).size
-                iw, ih = min(iw or 16, w - 4, 32), min(ih or 16, h - 4, 32)
-                ix = x + 4 if v.text else x + (w - iw) / 2
-                appkit_extras.draw_image(R, image, (ix - x, (h - ih) / 2, iw, ih), PilPainter(d, x, y))
-                if v.text:
-                    d.text((ix + iw + 4, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
-                return
-            l, t, r, b = d.multiline_textbbox((0, 0), v.text, font=font)
-            d.multiline_text((x + (w - (r - l)) / 2, y + (h - (b - t)) / 2 - t), v.text, fill=color, font=font,
-                             align="center")
-        elif v.kind == "checkbox":
-            d.rounded_rectangle([x, y + 2, x + 14, y + 16], radius=3, fill=(255, 255, 255, 255),
-                                outline=(150, 150, 150, 255))
-            if v.state:
-                d.line([(x + 3, y + 9), (x + 6, y + 13), (x + 12, y + 4)], fill=(0, 122, 255, 255), width=2)
-            d.multiline_text((x + 20, y + 1), v.text, fill=color, font=font)
-        elif v.kind == "field":
-            d.rectangle([x, y, x + w - 1, y + h - 1], fill=(255, 255, 255, 255), outline=(180, 180, 180, 255))
-            shown = v.text or v.placeholder
-            d.text((x + 4, y + (h - size * 1.3) / 2), shown, fill=color if v.text else (160, 160, 160, 255),
-                   font=font)
-        elif v.kind == "label":
-            d.multiline_text((x, y + max(0.0, (h - size * 1.3) / 2) if "\n" not in v.text else y), v.text,
-                             fill=color, font=font)
-        elif v.kind == "popup":
-            d.rounded_rectangle([x, y + 1, x + w - 1, y + h - 2], radius=5, fill=(255, 255, 255, 255),
-                                outline=(190, 190, 190, 255))
-            d.text((x + 8, y + (h - size * 1.3) / 2), v.text, fill=color, font=font)
-            d.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
-                      fill=(90, 90, 90, 255))
-        elif v.kind == "segmented":
-            from .. import appkit_controls
-
-            segs = appkit_controls.segment_titles(R, v.obj)
-            if segs:
-                fixed = sum(s[2] for s in segs)
-                free = [s for s in segs if not s[2]]
-                each = (w - fixed) / len(free) if free else 0
-                sx = x
-                d.rounded_rectangle([x, y + 1, x + w - 1, y + h - 2], radius=5, fill=(255, 255, 255, 255),
-                                    outline=(190, 190, 190, 255))
-                for i, (label, has_image, width, selected) in enumerate(segs):
-                    sw = width or each
-                    if selected:
-                        d.rectangle([sx + 1, y + 2, sx + sw - 2, y + h - 3], fill=(225, 225, 225, 255))
-                    if i:
-                        d.line([(sx, y + 4), (sx, y + h - 5)], fill=(200, 200, 200, 255))
-                    text = label or ("□" if has_image else "")
-                    if text:
-                        l, t, r, b = d.textbbox((0, 0), text, font=font)
-                        d.text((sx + (sw - (r - l)) / 2, y + (h - (b - t)) / 2 - t), text, fill=color, font=font)
-                    sx += sw
-        elif v.kind == "image":
-            from .. import appkit_extras
-
-            appkit_extras.draw_image_view(R, v, PilPainter(d, x, y))
-        elif v.kind == "slider":
-            d.line([(x, y + h / 2), (x + w, y + h / 2)], fill=(170, 170, 170, 255), width=4)
-            lo, hi = v.range
-            t = (v.value - lo) / (hi - lo) if hi > lo else 0
-            d.ellipse([x + t * (w - 16), y + h / 2 - 8, x + t * (w - 16) + 16, y + h / 2 + 8],
-                      fill=(255, 255, 255, 255), outline=(150, 150, 150, 255))
 
     def screenshot(self, w, path: str) -> None:
         img = self.render(w)

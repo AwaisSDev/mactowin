@@ -508,11 +508,40 @@ def _segmented_init_frame(R, obj, sel):
 
 
 def segment_titles(R: Runtime, obj: int):
-    """[(label, has image, width or 0)] for drawing."""
+    """[(label, image or None, width or 0, selected)] for gui/draw.py."""
+    from .gui.draw import _image
+
     segs = _segments(R, obj)
     n = R.state.get(("segment-count", obj), max([0] + [k + 1 for k in segs]))
-    return [(segs.get(i, {}).get("LabelText", ""), bool(segs.get(i, {}).get("Image")),
+    return [(segs.get(i, {}).get("LabelText", ""), _image(R, segs.get(i, {}).get("Image", 0)),
              segs.get(i, {}).get("Width", 0.0), bool(segs.get(i, {}).get("Selected"))) for i in range(n)]
+
+
+def segment_clicked(R: Runtime, v, x: float) -> None:
+    """A click at x in a segmented control: select that segment and send the action."""
+    from .appkit import perform_action
+
+    segs = segment_titles(R, v.obj)
+    free = [s for s in segs if not s[2]]
+    each = (v.frame[2] - sum(s[2] for s in segs)) / len(free) if free else 0.0
+    left = 0.0
+    for i, seg in enumerate(segs):
+        width = seg[2] or each
+        if left <= x < left + width:
+            mode = bag_value(R, v.obj, "trackingMode", 0)       # 0 select one, 1 select any, 2 momentary
+            all_segs = _segments(R, v.obj)
+            if all_segs.get(i, {}).get("Enabled", 1) == 0:
+                return
+            if mode == 0:
+                for j in range(len(segs)):
+                    all_segs.setdefault(j, {})["Selected"] = 1 if j == i else 0
+            elif mode == 1:
+                all_segs.setdefault(i, {})["Selected"] = 0 if seg[3] else 1
+            R.state[("segment-clicked", v.obj)] = i
+            if v.action:
+                perform_action(R, v.action, v.target, v.obj)
+            return
+        left += width
 
 
 # ======================================================================= NSToolbar
@@ -813,7 +842,9 @@ def _button_key_equivalent(R, obj, sel):
 
 @_new("NSButton", "keyEquivalentModifierMask")
 def _button_key_mask(R, obj, sel):
-    R.ret(bag_value(R, obj, "keyEquivalentModifierMask", 1 << 20))
+    k = R.state.get(("props", obj), {}).get("keyEquivalent")
+    plain = not k or not k[0] or py_str(R, k[0]) in ("\r", "\x1b")
+    R.ret(bag_value(R, obj, "keyEquivalentModifierMask", 0 if plain else 1 << 20))
 
 
 @_new("NSControl", "sendActionOn:")

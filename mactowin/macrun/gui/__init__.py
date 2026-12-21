@@ -31,6 +31,7 @@ class Backend:
                                   if s.strip()]
         self.script_started = False
         self.error: Optional[BaseException] = None
+        self._widths = {}
         self.status_items: List[int] = []     # NSStatusItems in the menu bar (the notification area)
 
     # ---------------------------------------------------------------- model changes (no-ops by default)
@@ -43,6 +44,20 @@ class Backend:
     def remove_view(self, w, v): pass
     def update_view(self, w, v, layout=False): pass
     def set_menu(self, menu): pass
+    def minimize_window(self, w): pass
+    def focus(self, w, v): pass
+    def select_text(self, v, anchor, head): pass
+
+    def text_selection(self, v) -> Optional[Tuple[int, int]]:
+        """What is selected in a native control being edited; None: nobody but us changes it."""
+        return None
+
+    def show_context_menu(self, menu, v=None) -> None:
+        """Pop a menu up at the pointer (or over view v). Without a screen: list it for the script."""
+        self.show_status_menu(0, menu)
+
+    def run_until(self, ready: Callable[[], bool], until: Optional[float]) -> None:
+        raise NotImplementedError
 
     def set_status_item(self, item) -> None:
         """A status item appeared or changed (its image, title, tooltip or visibility)."""
@@ -85,6 +100,36 @@ class Backend:
     def measure_text(self, text: str, font) -> Optional[Tuple[float, float]]:
         """(width, height) of text in this backend's font for (size, bold); None: estimate."""
         return None
+
+    def text_width(self, text: str, font) -> float:
+        """How wide one line of text is (measured once per text and font)."""
+        key = (text, font)
+        width = self._widths.get(key)
+        if width is None:
+            size = self.measure_text(text, font) if text else (0.0, 0.0)
+            width = size[0] if size is not None else len(text) * font[0] * 0.56
+            if len(self._widths) > 20000:
+                self._widths.clear()
+            self._widths[key] = width
+        return width
+
+    def compose(self, w, p, skip=lambda v: False, within=None) -> None:
+        """Draw a window's content with painter p (its origin at the content's top left corner): every
+        view that shows, back to front, except those skip() leaves to native controls."""
+        from .. import appkit
+        from .draw import draw_view
+
+        if not w.content:
+            return
+        for v, rect, seen in appkit.shown_views(self.R, w.content):
+            if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
+                continue
+            whole = all(abs(a - b) < 0.5 for a, b in zip(rect, seen))
+            p.push(rect[0], rect[1], None if whole and not v.custom_draw else seen)
+            try:
+                draw_view(self, self.R, v, p)
+            finally:
+                p.pop()
 
     def read_text(self, v) -> str:
         return v.text
@@ -129,7 +174,7 @@ class Backend:
         if cmd != "prerender":
             sys.stderr.write(f"[gui] {cmd} {arg}\n")
         if cmd == "click":
-            v = self.find(lambda v: v.kind in ("button", "checkbox") and v.text == arg)
+            v = self.find(lambda v: v.kind in ("button", "checkbox", "radio") and v.text == arg)
             if v is None:
                 raise RuntimeError(f"GUI script: no button titled {arg!r}")
             self.click(v)
@@ -143,6 +188,19 @@ class Backend:
             if v is None:
                 raise RuntimeError("GUI script: no editable text field")
             self.type_text(v, arg)
+        elif cmd in ("clickat", "dblclickat", "rightclickat", "drag", "wheel"):    # x,y in the front window
+            self.pointer(cmd, [float(n) for n in arg.split(",")])
+        elif cmd == "key":          # key:cmd+shift+s, key:return
+            from .. import appkit_events as ev
+
+            *mods, name = arg.split("+") if arg != "+" else [arg]
+            flags = sum({"cmd": ev.COMMAND, "shift": ev.SHIFT, "alt": ev.OPTION, "ctrl": ev.CONTROL}[m] for m in mods)
+            ev.key(R, self.front_window(), name, flags)
+        elif cmd == "keys":         # types text through key events
+            from .. import appkit_events as ev
+
+            for ch in arg:
+                ev.key(R, self.front_window(), ch, ev.SHIFT if ch.isupper() else 0)
         elif cmd == "menu":
             item = self.find_menu_item(arg)
             if item is None:
@@ -173,6 +231,29 @@ class Backend:
                 raise RuntimeError(f"GUI script: no status item {arg!r} ({len(items)} shown)")
             self.click_status_item(items[n])
 
+    def pointer(self, what: str, at: List[float]) -> None:
+        """Scripted mouse: clickat:x,y  dblclickat:x,y  rightclickat:x,y  drag:x0,y0,x1,y1  wheel:x,y,lines"""
+        from .. import appkit_events as ev
+
+        R, w = self.R, self.front_window()
+        if w is None:
+            raise RuntimeError(f"GUI script: no window for {what}")
+        if what == "wheel":
+            return ev.wheel(R, w, at[0], at[1], 0.0, at[2])
+        # what follows a press is queued first: the program may track the mouse itself until the release
+        x, y = at[:2]
+        button = 1 if what == "rightclickat" else 0
+        if what == "drag":
+            for i in range(1, 6):
+                self.after(0.01 * i, lambda t=i / 5: ev.mouse(R, w, "drag", x + (at[2] - x) * t, y + (at[3] - y) * t))
+            self.after(0.06, lambda: ev.mouse(R, w, "up", at[2], at[3]))
+        else:
+            self.after(0.01, lambda: ev.mouse(R, w, "up", x, y, button))
+        if what == "dblclickat":
+            self.after(0.02, lambda: ev.mouse(R, w, "down", x, y))
+            self.after(0.03, lambda: ev.mouse(R, w, "up", x, y))
+        ev.mouse(R, w, "down", x, y, button)
+
     def windows(self):
         from .. import appkit
 
@@ -184,6 +265,7 @@ class Backend:
         return ws[-1] if ws else None
 
     def walk(self, root: int):
+        """A view and everything in it, back to front (hidden ones too)."""
         from .. import appkit
 
         v = appkit.view(self.R, root)
@@ -192,10 +274,12 @@ class Backend:
             yield from self.walk(s)
 
     def find(self, pred):
+        from .. import appkit
+
         for w in reversed(self.windows()):
             if w.content:
                 for v in self.walk(w.content):
-                    if not v.hidden and pred(v):
+                    if pred(v) and not appkit.is_hidden(self.R, v):
                         return v
         return None
 
@@ -244,7 +328,9 @@ class Backend:
         appkit.activate_control(self.R, v)
 
     def type_text(self, v, text: str) -> None:
-        v.text = text
+        from .. import appkit_fields
+
+        appkit_fields.typed(self.R, v, text)
 
     def screenshot(self, w, path: str) -> None:
         raise NotImplementedError

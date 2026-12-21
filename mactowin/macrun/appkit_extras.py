@@ -618,7 +618,7 @@ def _image_view_with(R, cls, sel):
 
 
 @_new("NSImageView", "setImageScaling:", "setImageAlignment:", "setImageFrameStyle:", "setEditable:",
-      "setAnimates:", "setContentTintColor:")
+      "setAnimates:")
 def _image_view_noop(R, obj, sel):
     pass
 
@@ -626,6 +626,45 @@ def _image_view_noop(R, obj, sel):
 @_new("NSButton", "setImage:")
 def _button_set_image(R, obj, sel):
     R.state[("image", obj)] = R.x(2)
+    appkit._changed(R, view(R, obj))
+
+
+@_new("NSButton", "setAlternateImage:")
+def _button_set_alternate(R, obj, sel):
+    R.state[("alternate-image", obj)] = R.x(2)
+
+
+@_new("NSButton", "alternateImage")
+def _button_alternate(R, obj, sel):
+    R.ret(R.state.get(("alternate-image", obj), 0))
+
+
+@_new("NSButton", "setButtonType:")
+def _button_set_type(R, obj, sel):
+    # 0 momentaryLight, 1 pushOnPushOff, 2 toggle, 3 switch, 4 radio, 5 momentaryChange, 6 onOff, 7 momentaryPushIn
+    v = view(R, obj)
+    v.kind = {3: "checkbox", 4: "radio"}.get(R.x(2), "button")
+    v.toggles = R.x(2) in (1, 2, 6)
+    if R.x(2) in (3, 4):
+        R.state.setdefault(("props", obj), {})["bordered"] = (0, 0.0)
+    appkit._changed(R, v)
+
+
+@_new("NSButton", "setBordered:", "setBezelStyle:", "setImagePosition:", "setTransparent:")
+def _button_look(R, obj, sel):
+    R.state.setdefault(("props", obj), {})[sel[3].lower() + sel[4:-1]] = (R.x(2) & 0xFFFFFFFF, 0.0)
+    appkit._changed(R, view(R, obj))
+
+
+@_new("NSButton", "isBordered")
+def _button_bordered(R, obj, sel):
+    R.ret(bag_value(R, obj, "bordered", 1) & 0xFF)
+
+
+@_new("NSButton", "imagePosition")
+def _button_image_position(R, obj, sel):
+    default = (2 if view(R, obj).text else 1) if R.state.get(("image", obj)) else 0
+    R.ret(bag_value(R, obj, "imagePosition", default))
 
 
 @_new("NSButton", "image")
@@ -1061,18 +1100,20 @@ def _menu_noop2(R, obj, sel):
 
 @_new("NSMenu", "autoenablesItems")
 def _menu_autoenables(R, obj, sel):
-    R.ret(1)
+    R.ret(1 if appkit._menu(R, obj).autoenables else 0)
+
+
+@method("NSMenu", "setAutoenablesItems:")
+def _menu_set_autoenables(R, obj, sel):
+    appkit._menu(R, obj).autoenables = bool(R.x(2) & 0xFF)
 
 
 @_new("NSMenu", "supermenu")
 def _menu_supermenu(R, obj, sel):
-    R.ret(getattr(appkit._menu(R, obj), "supermenu", 0))
-
-
-@_new("NSMenu", "popUpMenuPositioningItem:atLocation:inView:")
-def _menu_pop_up(R, obj, sel):
-    gui(R).show_status_menu(0, obj)
-    R.ret(1)
+    for menu in R.data_cells.get("menus", []):
+        if any(appkit._item(R, i).submenu == obj for i in appkit._menu(R, menu).items):
+            return R.ret(menu)
+    R.ret(0)
 
 
 @_new("NSMenu", "highlightedItem")
@@ -1147,7 +1188,7 @@ def _mi_set_key(R, obj, sel):
 
 @_new("NSMenuItem", "menu")
 def _mi_menu(R, obj, sel):
-    R.ret(getattr(appkit._item(R, obj), "menu", 0))
+    R.ret(appkit.menu_of(R, obj))
 
 
 @_new("NSMenuItem", "setImage:")
@@ -1158,13 +1199,6 @@ def _mi_set_image(R, obj, sel):
 @_new("NSMenuItem", "image")
 def _mi_image(R, obj, sel):
     R.ret(getattr(appkit._item(R, obj), "image", 0))
-
-
-@_new("NSMenuItem", "setToolTip:", "setKeyEquivalentModifierMask:", "setIndentationLevel:", "setAlternate:",
-      "setView:", "setAttributedTitle:", "setOnStateImage:", "setOffStateImage:", "setMixedStateImage:",
-      "setAllowsKeyEquivalentWhenHidden:")
-def _mi_noop(R, obj, sel):
-    pass
 
 
 @_new("NSMenuItem", "init")
@@ -1280,11 +1314,6 @@ def _app_activation_policy(R, obj, sel):
     R.ret(R.state.get(("policy", obj), 0))
 
 
-@_new("NSApplication", "currentEvent")
-def _app_current_event(R, obj, sel):
-    R.ret(0)
-
-
 @_new("NSApplication", "applicationIconImage")
 def _app_icon_image(R, obj, sel):
     R.ret(named_image(R, "NSApplicationIcon"))
@@ -1326,18 +1355,7 @@ def _app_dock_tile(R, obj, sel):
     R.ret(tile)
 
 
-@_new("NSApplication", "beginModalSessionForWindow:")
-def _app_modal_session(R, obj, sel):
-    R.send(R.x(2), "makeKeyAndOrderFront:", 0)
-    R.ret(1)
-
-
-@_new("NSApplication", "runModalSession:")
-def _app_run_modal_session(R, obj, sel):
-    R.ret(0xFFFFFFFFFFFFFFFD)        # NSModalResponseContinue (-1002)
-
-
-@_new("NSApplication", "endModalSession:", "abortModal", "stopModal", "stopModalWithCode:", "setWindowsNeedUpdate:",
+@_new("NSApplication", "setWindowsNeedUpdate:",
       "updateWindows", "registerServicesMenuSendTypes:returnTypes:", "registerUserInterfaceItemSearchHandler:",
       "setAutomaticCustomizeTouchBarMenuItemEnabled:", "replyToApplicationShouldTerminate:",
       "replyToOpenOrPrint:", "disableRelaunchOnLogin", "enableRelaunchOnLogin", "cancelUserAttentionRequest:",
@@ -1347,22 +1365,7 @@ def _app_noop2(R, obj, sel):
     pass
 
 
-@_new("NSApplication", "nextEventMatchingMask:untilDate:inMode:dequeue:")
-def _app_next_event(R, obj, sel):
-    from .foundation_time import date_value
-    import time as _time
-
-    until = date_value(R, R.x(3)) if R.x(3) else _time.time()
-    gui(R).run(until=min(until, _time.time() + 0.05))
-    R.ret(0)
-
-
-@_new("NSApplication", "postEvent:atStart:", "sendEvent:", "discardEventsMatchingMask:beforeEvent:")
-def _app_events(R, obj, sel):
-    pass
-
-
-@_new("NSApplication", "modalWindow", "attachedSheet", "mainWindow")
+@_new("NSApplication", "attachedSheet")
 def _app_no_window(R, obj, sel):
     R.ret(0)
 
@@ -2749,7 +2752,8 @@ def _window_ints_more(R, obj, sel):
     if sel == "styleMask":
         return R.ret(getattr(st, "style", 15))
     if sel == "windowNumber":
-        return R.ret(obj & 0xFFFF)
+        numbers = R.data_cells.setdefault("window-numbers", {})
+        return R.ret(numbers.setdefault(obj, len(numbers) + 101))
     R.ret(0)
 
 
@@ -2916,8 +2920,9 @@ def to_window(R: Runtime, obj: int, x: float, y: float):
         return x, y
     v = view(R, obj)
     wx, wy_top, _w, h = appkit.window_rect(R, v)
-    top = wy_top + (y if v.flipped else h - y)
-    return wx + x, _win_height(R, v) - top
+    ox, oy = v.origin
+    top = wy_top + (y - oy if v.flipped else h - (y - oy))
+    return wx + x - ox, _win_height(R, v) - top
 
 
 def from_window(R: Runtime, obj: int, x: float, y: float):
@@ -2926,7 +2931,8 @@ def from_window(R: Runtime, obj: int, x: float, y: float):
     v = view(R, obj)
     wx, wy_top, _w, h = appkit.window_rect(R, v)
     top = (_win_height(R, v) - y) - wy_top
-    return x - wx, (top if v.flipped else h - top)
+    ox, oy = v.origin
+    return x - wx + ox, (top if v.flipped else h - top) + oy
 
 
 def _convert_point(R: Runtime, src: int, dst: int, x: float, y: float):
@@ -2994,8 +3000,7 @@ def _view_yes(R, obj, sel):
 
 @_new("NSView", "visibleRect")
 def _view_visible_rect(R, obj, sel):
-    v = view(R, obj)
-    R.ret_d(0.0, 0.0, v.frame[2], v.frame[3])
+    R.ret_d(*appkit.visible_rect(R, view(R, obj)))
 
 
 @_new("NSView", "enclosingScrollView")
@@ -3234,7 +3239,9 @@ def _font_set(R, obj, sel):
 
 @_new("NSWindow", "firstResponder")
 def _window_first(R, obj, sel):
-    R.ret(R.state.get(("first-responder", obj), obj))
+    from .appkit_fields import first_responder
+
+    R.ret(first_responder(R, obj) or obj)
 
 
 @libc("CGContextGetTextMatrix")
@@ -3246,17 +3253,31 @@ def _cg_text_matrix(L):
 
 @method("NSWindow", "makeFirstResponder:")
 def _window_make_first(R, obj, sel):
+    from .appkit_fields import end_editing, session
+
     old = R.state.get(("first-responder", obj), 0)
     new = R.x(2)
+    s = session(R, obj)
+    if s is not None and new == s.obj:
+        new = old                           # the field editor stands for its field
     if old == new:
         return R.ret(1)
     if old and old != obj and R.responds(old, "resignFirstResponder"):
         if not R.send(old, "resignFirstResponder") & 0xFF:
             return R.ret(0)
+    if not end_editing(R, obj):             # a field whose class handles resignFirstResponder itself
+        return R.ret(0)
     if new and new != obj and R.responds(new, "becomeFirstResponder"):
+        R.state[("first-responder", obj)] = new
         if not R.send(new, "becomeFirstResponder") & 0xFF:
+            R.state[("first-responder", obj)] = 0
             return R.ret(0)
     R.state[("first-responder", obj)] = new
+    w = appkit.window(R, obj)
+    gui(R).focus(w, view(R, new) if new and R.is_kind(new, "NSView") else None)
+    for changed in (old, new):
+        if changed and R.is_kind(changed, "NSView"):
+            appkit._changed(R, view(R, changed))
     R.ret(1)
 
 

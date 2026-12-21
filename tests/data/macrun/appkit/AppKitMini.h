@@ -16,7 +16,7 @@ typedef struct { NSPoint origin; NSSize size; } NSRect;
 static inline NSRect NSMakeRect(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { NSRect r = {{x, y}, {w, h}}; return r; }
 static inline NSPoint NSMakePoint(CGFloat x, CGFloat y) { NSPoint p = {x, y}; return p; }
 
-@class NSString, NSNotification, NSMenu, NSEvent;
+@class NSString, NSNotification, NSMenu, NSMenuItem, NSEvent, NSDictionary, NSText, NSView, NSWindow;
 
 __attribute__((objc_root_class))
 @interface NSObject {

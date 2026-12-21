@@ -324,7 +324,7 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
             return R.d(0), R.d(1)
     size = v.font[0]
     measured = None
-    if v.kind in ("button", "checkbox", "label", "field", "popup"):
+    if v.kind in ("button", "checkbox", "radio", "label", "field", "popup"):
         from .appkit import app_state, popup_titles
 
         backend = app_state(R).backend
@@ -341,7 +341,7 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         text_h = lines * size * 1.25
     if v.kind == "button":
         return max(text_w + 28, 60.0), max(32.0 if size >= 13 else 28.0, text_h + 14)
-    if v.kind == "checkbox":
+    if v.kind in ("checkbox", "radio"):
         return text_w + 22, max(18.0, text_h)
     if v.kind == "label":
         return text_w + 4, text_h + 2

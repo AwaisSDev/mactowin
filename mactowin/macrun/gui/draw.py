@@ -1,0 +1,310 @@
+"""What views look like: every view mactowin draws itself, through a painter both backends provide.
+
+A painter works in points with the origin at the top left of what is being drawn:
+    fill_rect stroke_rect oval round_rect polygon polyline text image
+    push(x, y, clip=None)   move the origin to (x, y), drawing only inside clip (a rect, old origin)
+    pop()                   undo the last push
+"""
+
+from __future__ import annotations
+
+from typing import List, Tuple
+
+TEXT = (0.12, 0.12, 0.12, 1.0)
+DIMMED = (0.62, 0.62, 0.62, 1.0)
+BORDER = (0.74, 0.74, 0.74, 1.0)
+WHITE = (1.0, 1.0, 1.0, 1.0)
+SELECTION = (0.70, 0.84, 1.0, 1.0)
+ACCENT = (0.0, 0.478, 1.0, 1.0)
+
+Font = Tuple[float, bool]
+
+
+def line_height(font: Font) -> float:
+    return font[0] * 1.3
+
+
+def wrap(b, text: str, font: Font, width: float) -> List[str]:
+    """text broken into lines no wider than width, at spaces when it can."""
+    out: List[str] = []
+    for para in text.split("\n"):
+        if width <= 0 or b.text_width(para, font) <= width:
+            out.append(para)
+            continue
+        line = ""
+        for word in para.replace("\t", "    ").split(" "):
+            trial = f"{line} {word}" if line else word
+            if b.text_width(trial, font) <= width:
+                line = trial
+                continue
+            if line:
+                out.append(line)
+            while word and b.text_width(word, font) > width:     # one word wider than the line
+                n = max(1, int(len(word) * width / max(b.text_width(word, font), 1.0)))
+                while n > 1 and b.text_width(word[:n], font) > width:
+                    n -= 1
+                out.append(word[:n])
+                word = word[n:]
+            line = word
+        out.append(line)
+    return out
+
+
+def truncated(b, text: str, font: Font, width: float) -> str:
+    """text, ending in an ellipsis when it is wider than width."""
+    if b.text_width(text, font) <= width:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if b.text_width(text[:mid] + "…", font) <= width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo].rstrip() + "…"
+
+
+def text_in(b, p, rect, text: str, font: Font, color=TEXT, align: int = 0, middle: bool = True,
+            ellipsis: bool = False, wraps: bool = False) -> None:
+    """Draw text in rect. align: 0 left, 1 center, 2 right."""
+    x, y, w, h = rect
+    lh = line_height(font)
+    lines = wrap(b, text, font, w) if wraps else text.split("\n")
+    if ellipsis:
+        lines = [truncated(b, line, font, w) for line in lines[:max(1, int(h / lh))]]
+    top = y + max(0.0, (h - lh * len(lines)) / 2) if middle else y
+    for i, line in enumerate(lines):
+        if not line:
+            continue
+        dx = 0.0
+        if align:
+            free = w - b.text_width(line, font)
+            dx = free / 2 if align == 1 else free
+        p.text(x + dx, top + i * lh, line, font[0], font[1], color)
+
+
+# ======================================================================= controls
+
+def button(b, p, rect, title: str, font: Font, color=TEXT, image=None, enabled=True, state=0,
+           bordered=True, position=2, align=1) -> None:
+    """A push button. image: (size, draw function taking a rect and a painter); position: NSCellImagePosition."""
+    x, y, w, h = rect
+    if position == 0:
+        image = None
+    elif image and position == 1:
+        title = ""
+    if bordered:
+        face = (0.85, 0.85, 0.85, 1.0) if state else WHITE
+        p.round_rect((x + 1, y + 3, w - 2, h - 6), 6, 6, face, True, 1)
+        p.round_rect((x + 1, y + 3, w - 2, h - 6), 6, 6, BORDER, False, 1)
+    ink = color if enabled else DIMMED
+    if image:
+        (iw, ih), draw = image
+        iw, ih = min(iw or 16, w - 4, 32), min(ih or 16, h - 4, 32)
+        tw, lh = (b.text_width(title, font), line_height(font)) if title else (0.0, 0.0)
+        ix, iy = x + (w - iw) / 2, y + (h - ih) / 2
+        if title and position in (4, 5):                 # the image below, above the title
+            iy = y + (h - ih - lh) / 2 + (lh if position == 4 else 0)
+            text_in(b, p, (x, iy - lh if position == 4 else iy + ih, w, lh), title, font, ink, align=1)
+        elif title and position != 6:                    # beside it: 3 right, else left
+            pad = max(4.0, (w - iw - 4 - tw) / 2) if align == 1 else 4.0
+            ix = x + (pad + tw + 4 if position == 3 else pad)
+            text_in(b, p, (x + pad if position == 3 else ix + iw + 4, y, tw, h), title, font, ink)
+        elif title:
+            text_in(b, p, rect, title, font, ink, align=1)
+        draw((ix, iy, iw, ih), p)
+        return
+    text_in(b, p, (x + 4, y, w - 8, h) if align != 1 else rect, title, font, ink, align=align)
+
+
+def checkbox(b, p, rect, title: str, font: Font, state: int, color=TEXT, enabled=True, radio=False) -> None:
+    x, y, w, h = rect
+    top = y + max(0.0, (h - 16) / 2)
+    box = (x, top + 1, 14, 14)
+    face = ACCENT if state and enabled else WHITE
+    if radio:
+        p.oval(box, face, True, 1)
+        p.oval(box, BORDER, False, 1)
+        if state:
+            p.oval((x + 4, top + 5, 6, 6), WHITE, True, 1)
+    else:
+        p.round_rect(box, 3, 3, face, True, 1)
+        p.round_rect(box, 3, 3, BORDER, False, 1)
+        if state == 1:
+            p.polyline([(x + 3, top + 8), (x + 6, top + 11), (x + 11, top + 4)], WHITE, 2, False)
+        elif state:
+            p.polyline([(x + 3, top + 8), (x + 11, top + 8)], WHITE, 2, False)
+    if title:
+        text_in(b, p, (x + 20, y, w - 20, h), title, font, color if enabled else DIMMED, middle="\n" not in title)
+
+
+def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align=0, background=WHITE,
+          bezeled=True, selection=None) -> None:
+    """selection: (start, end) of a field being edited, or None."""
+    x, y, w, h = rect
+    if background:
+        p.fill_rect(rect, background)
+    if bezeled:
+        p.stroke_rect(rect, BORDER, 1)
+    inner = (x + 4, y, max(0.0, w - 8), h)
+    if selection:
+        a, z = (b.text_width(text[:i], font) for i in selection)
+        lh = line_height(font)
+        inner = (x + 4 - max(0.0, z - (w - 9)), y, max(0.0, w - 8), h)      # the end being edited stays in view
+        p.fill_rect((inner[0] + a, y + (h - lh) / 2, max(1.0, z - a), lh), SELECTION if z > a else TEXT)
+    if text or placeholder:
+        text_in(b, p, inner, text or placeholder, font, color if text else DIMMED, align,
+                wraps=h > 2.2 * line_height(font), middle=h <= 2.2 * line_height(font))
+
+
+def popup(b, p, rect, title: str, font: Font, enabled=True, color=TEXT) -> None:
+    x, y, w, h = rect
+    p.round_rect((x, y + 1, w, h - 2), 5, 5, WHITE, True, 1)
+    p.round_rect((x, y + 1, w, h - 2), 5, 5, BORDER, False, 1)
+    text_in(b, p, (x + 8, y, max(0.0, w - 26), h), title, font, color if enabled else DIMMED, ellipsis=True)
+    p.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
+              (0.35, 0.35, 0.35, 1))
+
+
+def segments(b, p, rect, segs, font: Font, color=TEXT) -> None:
+    """segs: [(label, image or None, width or 0, selected)], image as in button()."""
+    x, y, w, h = rect
+    if not segs:
+        return
+    free = [s for s in segs if not s[2]]
+    each = (w - sum(s[2] for s in segs)) / len(free) if free else 0
+    p.round_rect((x, y + 1, w, h - 2), 5, 5, WHITE, True, 1)
+    p.round_rect((x, y + 1, w, h - 2), 5, 5, BORDER, False, 1)
+    sx = x
+    for i, (label, image, width, selected) in enumerate(segs):
+        sw = width or each
+        if selected:
+            p.fill_rect((sx + 1, y + 2, sw - 2, h - 4), (0.88, 0.88, 0.88, 1))
+        if i:
+            p.polyline([(sx, y + 4), (sx, y + h - 5)], (0.78, 0.78, 0.78, 1), 1, False)
+        if image:
+            (iw, ih), draw = image
+            iw, ih = min(iw or 14, sw - 4, 18), min(ih or 14, h - 6, 18)
+            lw = b.text_width(label, font) + 4 if label else 0.0
+            ix = sx + (sw - iw - lw) / 2
+            draw((ix, y + (h - ih) / 2, iw, ih), p)
+            if label:
+                text_in(b, p, (ix + iw + 4, y, lw, h), label, font, color)
+        elif label:
+            text_in(b, p, (sx, y, sw, h), label, font, color, align=1)
+        sx += sw
+
+
+def slider(b, p, rect, value: float, lo: float, hi: float, vertical=False) -> None:
+    x, y, w, h = rect
+    t = max(0.0, min(1.0, (value - lo) / (hi - lo))) if hi > lo else 0.0
+    if vertical:
+        p.fill_rect((x + w / 2 - 2, y, 4, h), (0.67, 0.67, 0.67, 1))
+        knob = (x + w / 2 - 8, y + (1 - t) * (h - 16), 16, 16)
+    else:
+        p.fill_rect((x, y + h / 2 - 2, w, 4), (0.67, 0.67, 0.67, 1))
+        knob = (x + t * (w - 16), y + h / 2 - 8, 16, 16)
+    p.oval(knob, WHITE, True, 1)
+    p.oval(knob, (0.6, 0.6, 0.6, 1), False, 1)
+
+
+def progress(b, p, rect, value: float, lo: float, hi: float, indeterminate=False, spinning=False) -> None:
+    x, y, w, h = rect
+    if spinning:
+        import math
+
+        r = min(w, h) / 2
+        cx, cy = x + w / 2, y + h / 2
+        for i in range(8):
+            a = math.pi * i / 4
+            p.polyline([(cx + r * .45 * math.cos(a), cy + r * .45 * math.sin(a)),
+                        (cx + r * .9 * math.cos(a), cy + r * .9 * math.sin(a))],
+                       (0.45, 0.45, 0.45, 0.25 + 0.09 * i), max(1.0, r / 6), False)
+        return
+    bar = min(6.0, h)
+    top = y + (h - bar) / 2
+    p.round_rect((x, top, w, bar), 3, 3, (0.83, 0.83, 0.83, 1), True, 1)
+    t = 0.3 if indeterminate else max(0.0, min(1.0, (value - lo) / (hi - lo))) if hi > lo else 0.0
+    if t > 0:
+        p.round_rect((x, top, max(bar, w * t), bar), 3, 3, ACCENT, True, 1)
+
+
+def scroller(b, p, rect, start: float, length: float) -> None:
+    """A scroll bar; the knob covers [start, start + length] of the track (fractions)."""
+    x, y, w, h = rect
+    p.fill_rect(rect, (0.965, 0.965, 0.965, 1))
+    if length >= 1.0:
+        return
+    if h >= w:
+        size = max(18.0, h * length)
+        knob = (x + w / 2 - 4, y + 2 + (h - 4 - size) * (start / (1 - length) if length < 1 else 0), 8, size)
+    else:
+        size = max(18.0, w * length)
+        knob = (x + 2 + (w - 4 - size) * (start / (1 - length) if length < 1 else 0), y + h / 2 - 4, size, 8)
+    p.round_rect(knob, 4, 4, (0.72, 0.72, 0.72, 1), True, 1)
+
+
+def stepper(b, p, rect) -> None:
+    x, y, w, h = rect
+    p.round_rect((x + 2, y + 1, max(8.0, w - 4), h - 2), 4, 4, WHITE, True, 1)
+    p.round_rect((x + 2, y + 1, max(8.0, w - 4), h - 2), 4, 4, BORDER, False, 1)
+    cx, q = x + w / 2, h / 4
+    dark = (0.35, 0.35, 0.35, 1)
+    p.polygon([(cx - 3, y + q + 2), (cx + 3, y + q + 2), (cx, y + q - 2)], dark)
+    p.polygon([(cx - 3, y + 3 * q - 2), (cx + 3, y + 3 * q - 2), (cx, y + 3 * q + 2)], dark)
+
+
+# ======================================================================= views
+
+def _image(R, image: int):
+    if not image:
+        return None
+    from .. import appkit_extras
+
+    return appkit_extras._img(R, image).size, lambda r, p: appkit_extras.draw_image(R, image, r, p)
+
+
+def draw_view(b, R, v, p) -> None:
+    """Draw one view (not its subviews) with the painter's origin at the view's top left corner."""
+    from .. import appkit, appkit_extras
+
+    w, h = v.frame[2], v.frame[3]
+    rect = (0.0, 0.0, w, h)
+    if v.custom_draw or v.kind in appkit.HOST_DRAW:
+        appkit.paint_view(R, v, p)
+        return
+    color = v.text_color or TEXT
+    if v.kind == "button":
+        def bag(key, default):
+            return appkit_extras.bag_value(R, v.obj, key, default)
+        if bag("transparent", 0) & 0xFF:
+            return
+        down = v.state if v.pressed is None else 1
+        image = down and R.state.get(("alternate-image", v.obj)) or R.state.get(("image", v.obj), 0)
+        button(b, p, rect, v.text, v.font, color, _image(R, image), v.enabled, down, bag("bordered", 1) & 0xFF,
+               bag("imagePosition", 2), v.alignment if v.alignment in (1, 2) else 1)
+    elif v.kind in ("checkbox", "radio"):
+        checkbox(b, p, rect, v.text, v.font, v.state, color, v.enabled, v.kind == "radio")
+    elif v.kind == "field":
+        text = "•" * len(v.text) if R.is_kind(v.obj, "NSSecureTextField") else v.text
+        from ..appkit_fields import field_session
+
+        s = field_session(R, v.obj)
+        field(b, p, rect, text, v.placeholder, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
+              v.background or WHITE, selection=(s.start, s.end) if s else None)
+    elif v.kind == "label":
+        if v.background:
+            p.fill_rect(rect, v.background)
+        many = "\n" in v.text or h > 2.2 * line_height(v.font)
+        text_in(b, p, rect, v.text, v.font, color, v.alignment if v.alignment in (1, 2) else 0,
+                middle=not many, wraps=many)
+    elif v.kind == "popup":
+        popup(b, p, rect, v.text, v.font, v.enabled, color)
+    elif v.kind == "segmented":
+        from .. import appkit_controls
+
+        segments(b, p, rect, appkit_controls.segment_titles(R, v.obj), v.font, color)
+    elif v.kind == "image":
+        appkit_extras.draw_image_view(R, v, p)
+    elif v.kind == "slider":
+        slider(b, p, rect, v.value, *v.range, vertical=h > w * 1.5)

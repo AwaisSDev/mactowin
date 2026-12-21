@@ -1,8 +1,11 @@
 """The Windows backend: AppKit windows become native Win32 windows.
 
-NSWindow -> a top-level window (caption buttons from the style mask), NSButton -> BUTTON,
-NSTextField -> STATIC or EDIT, custom NSViews -> child windows painted with GDI through the
-program's own -drawRect:, NSMenu -> the window's menu bar, NSTimer -> SetTimer, NSAlert -> MessageBox.
+NSWindow -> a top-level window (caption buttons from the style mask), push buttons and checkboxes ->
+BUTTON, editable NSTextField -> EDIT, NSPopUpButton -> COMBOBOX, NSMenu -> the window's menu bar,
+NSTimer -> SetTimer, NSAlert -> MessageBox. Everything else in a window (labels, images, tables, text
+views, the program's own views and their -drawRect:) is painted with GDI into the window itself, back to
+front, by the same code the offscreen backend uses (gui/draw.py); the mouse finds those views with
+-hitTest:, as on macOS.
 """
 
 from __future__ import annotations
@@ -115,6 +118,20 @@ _sig(gdi32.BitBlt, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctyp
      ctypes.c_int, W.DWORD)
 _sig(gdi32.DeleteDC, W.BOOL, W.HDC)
 _sig(gdi32.GetDIBits, ctypes.c_int, W.HDC, W.HBITMAP, W.UINT, W.UINT, W.LPVOID, ctypes.c_void_p, W.UINT)
+_sig(gdi32.SaveDC, ctypes.c_int, W.HDC)
+_sig(gdi32.RestoreDC, W.BOOL, W.HDC, ctypes.c_int)
+_sig(gdi32.IntersectClipRect, ctypes.c_int, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+_sig(gdi32.OffsetViewportOrgEx, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, W.LPVOID)
+_sig(gdi32.CreateRectRgn, W.HRGN, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+_sig(user32.SetWindowRgn, ctypes.c_int, W.HWND, W.HRGN, W.BOOL)
+_sig(user32.SetCapture, W.HWND, W.HWND)
+_sig(user32.ReleaseCapture, W.BOOL)
+_sig(user32.GetMenuItemCount, ctypes.c_int, W.HMENU)
+_sig(user32.DeleteMenu, W.BOOL, W.HMENU, W.UINT, W.UINT)
+_sig(user32.SetFocus, W.HWND, W.HWND)
+_sig(user32.GetFocus, W.HWND)
+_sig(user32.GetKeyState, ctypes.c_short, ctypes.c_int)
+_sig(user32.ScreenToClient, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
 _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
 _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
      W.DWORD)
@@ -131,22 +148,31 @@ _sig(msimg32.AlphaBlend, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int
 
 WM_DESTROY, WM_SIZE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND = 0x2, 0x5, 0xF, 0x10, 0x14
 WM_COMMAND, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x113, 0x201, 0x202, 0x200
-WM_CTLCOLORSTATIC, WM_SETFONT, WM_USER = 0x138, 0x30, 0x400
+WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x204, 0x205, 0x20A, 0x20E
+WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_MOVE, WM_ACTIVATE = 0x100, 0x101, 0x102, 0x104, 0x3, 0x6
+WM_CTLCOLORSTATIC, WM_SETFONT, WM_USER, WM_SETFOCUS = 0x138, 0x30, 0x400, 0x7
 WS_OVERLAPPED, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME = 0x0, 0xC00000, 0x80000, 0x40000
 WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_CHILD, WS_VISIBLE, WS_BORDER, WS_TABSTOP = (0x20000, 0x10000, 0x40000000,
                                                                               0x10000000, 0x800000, 0x10000)
-WS_CLIPCHILDREN = 0x2000000
+WS_CLIPCHILDREN, WS_POPUP = 0x2000000, 0x80000000
+EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL = 0x100, 0x300, 0xB0, 0xB1
 WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
-SS_LEFT, ES_AUTOHSCROLL = 0, 0x80
+SS_LEFT, ES_AUTOHSCROLL, ES_PASSWORD = 0, 0x80, 0x20
 CBS_DROPDOWNLIST, WS_VSCROLL, CBN_SELCHANGE = 3, 0x200000, 1
 CB_ADDSTRING, CB_RESETCONTENT, CB_GETCURSEL, CB_SETCURSEL = 0x143, 0x14B, 0x147, 0x14E
-MF_STRING, MF_POPUP, MF_SEPARATOR = 0, 0x10, 0x800
+MF_STRING, MF_POPUP, MF_SEPARATOR, MF_CHECKED, MF_GRAYED, MF_BYPOSITION = 0, 0x10, 0x800, 0x8, 0x1, 0x400
+WM_INITMENUPOPUP = 0x117
 CS_HREDRAW, CS_VREDRAW = 2, 1
 SRCCOPY, PW_RENDERFULLCONTENT = 0xCC0020, 2
 TRANSPARENT = 1
 NULL_BRUSH, NULL_PEN = 5, 8
 BG_RGB = (236, 236, 236)
+
+# virtual keys -> the names appkit_events.KEYS uses
+VK = {0x0D: "return", 0x09: "tab", 0x08: "delete", 0x1B: "escape", 0x2E: "forwarddelete", 0x24: "home", 0x23: "end",
+      0x21: "pageup", 0x22: "pagedown", 0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down",
+      **{0x70 + i: f"f{i + 1}" for i in range(12)}}
 
 
 def _rgb(c, over=BG_RGB) -> int:
@@ -160,6 +186,16 @@ class GdiPainter:
     def __init__(self, hdc):
         self.hdc = hdc
         self.objects = []
+
+    def push(self, x, y, clip=None):
+        """Move the origin to (x, y); draw only inside clip until pop()."""
+        gdi32.SaveDC(self.hdc)
+        if clip is not None:
+            gdi32.IntersectClipRect(self.hdc, *self._box(clip))
+        gdi32.OffsetViewportOrgEx(self.hdc, int(round(x)), int(round(y)), None)
+
+    def pop(self):
+        gdi32.RestoreDC(self.hdc, -1)
 
     def _brush(self, color):
         b = gdi32.CreateSolidBrush(_rgb(color))
@@ -270,7 +306,9 @@ class Win32Backend(Backend):
         self.windows_by_hwnd: Dict[int, object] = {}
         self.views_by_hwnd: Dict[int, object] = {}
         self.controls_by_id: Dict[int, object] = {}
-        self.menu_items: Dict[int, int] = {}
+        self.menu_items: Dict[int, int] = {}        # command id -> NSMenuItem
+        self.menu_ids: Dict[int, int] = {}          # and back
+        self.popups: Dict[int, int] = {}            # HMENU -> NSMenu
         self.timers: Dict[int, Callable[[], None]] = {}
         self.next_id = 100
         self.quitting = False
@@ -280,6 +318,9 @@ class Win32Backend(Backend):
             wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), style, self.proc, 0, 0, self.hinst, None, cursor,
                              self.bg_brush if name == "MacToWinWindow" else None, None, name, None)
             user32.RegisterClassExW(ctypes.byref(wc))
+        self.setting = False                        # filling a field in ourselves, not the user
+        self.surrogate = ""                         # the first half of a character outside the BMP
+        self.last_key = None
         self.screen_h = user32.GetSystemMetrics(1) or 900
         from .win32_tray import Tray
 
@@ -287,6 +328,8 @@ class Win32Backend(Backend):
 
     # ---------------------------------------------------------------- windows
     def _style(self, w) -> int:
+        if not w.style & 1:                          # borderless
+            return WS_POPUP | WS_CLIPCHILDREN
         s = WS_OVERLAPPED | WS_CAPTION | WS_CLIPCHILDREN
         if w.style & 2:
             s |= WS_SYSMENU
@@ -317,47 +360,98 @@ class Win32Backend(Backend):
         self.windows_by_hwnd[hwnd] = w
         if w.content:
             for v in self.walk(w.content):
-                if v.obj != w.content or v.custom_draw:   # a content view that draws itself needs a window too
-                    self._create_view(w, v)
+                self._create_view(w, v)
+
+    def is_native(self, v) -> bool:
+        """Whether Windows has a control for this view; mactowin draws the others."""
+        if v.custom_draw or v.kind not in ("button", "checkbox", "field", "popup"):
+            return False
+        if v.kind == "button":
+            from .. import appkit_extras
+
+            def bag(key, default):
+                return appkit_extras.bag_value(self.R, v.obj, key, default)
+            shows_image = self.R.state.get(("image", v.obj)) and bag("imagePosition", 2)
+            return not shows_image and not v.toggles and bag("bordered", 1) & 0xFF != 0 and \
+                not bag("transparent", 0) & 0xFF and "\n" not in v.text and v.frame[3] <= 40
+        return True
 
     def _create_view(self, w, v) -> None:
         from .. import appkit
 
-        if v.native is not None:
+        if v.native is not None or not self.is_native(v):
             return
-        x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, v))
-        style = WS_CHILD | (0 if v.hidden else WS_VISIBLE)
+        x, y, vw, vh = self._place(v)
+        style = WS_CHILD | WS_TABSTOP | (0 if appkit.is_hidden(self.R, v) else WS_VISIBLE)
         cid = self.next_id
         self.next_id += 1
-        if v.custom_draw:
-            hwnd = user32.CreateWindowExW(0, "MacToWinView", None, style, x, y, vw, vh, w.native, cid, self.hinst, None)
-            self.views_by_hwnd[hwnd] = v
-        elif v.kind == "button":
-            hwnd = user32.CreateWindowExW(0, "BUTTON", v.text, style | WS_TABSTOP | BS_PUSHBUTTON, x, y + 2, vw,
-                                          vh - 4, w.native, cid, self.hinst, None)
-        elif v.kind == "checkbox":
-            hwnd = user32.CreateWindowExW(0, "BUTTON", v.text, style | WS_TABSTOP | BS_AUTOCHECKBOX, x, y, vw, vh,
-                                          w.native, cid, self.hinst, None)
-            user32.SendMessageW(hwnd, BM_SETCHECK, 1 if v.state else 0, 0)
-        elif v.kind == "field":
-            hwnd = user32.CreateWindowExW(WS_EX_CLIENTEDGE, "EDIT", v.text, style | WS_TABSTOP | ES_AUTOHSCROLL,
-                                          x, y, vw, vh, w.native, cid, self.hinst, None)
-        elif v.kind == "label":
-            hwnd = user32.CreateWindowExW(0, "STATIC", v.text, style | SS_LEFT, x, y, vw, vh, w.native, cid,
-                                          self.hinst, None)
-        elif v.kind == "popup":   # NSPopUpButton: a drop-down list (the height includes the open list)
-            hwnd = user32.CreateWindowExW(0, "COMBOBOX", None, style | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
-                                          x, y + 1, vw, 240, w.native, cid, self.hinst, None)
-            v.native = hwnd
-            self._fill_popup(v)
-        else:
-            return   # plain containers have no window of their own
+        make = {"button": (0, "BUTTON", v.text, BS_PUSHBUTTON), "checkbox": (0, "BUTTON", v.text, BS_AUTOCHECKBOX),
+                "field": (WS_EX_CLIENTEDGE, "EDIT", v.text, ES_AUTOHSCROLL),
+                "popup": (0, "COMBOBOX", None, WS_VSCROLL | CBS_DROPDOWNLIST)}[v.kind]
+        if v.kind == "field" and self.R.is_kind(v.obj, "NSSecureTextField"):
+            style |= ES_PASSWORD
+        hwnd = user32.CreateWindowExW(make[0], make[1], make[2], style | make[3], x, y, vw, vh, w.native, cid,
+                                      self.hinst, None)
         v.native = hwnd
         self.controls_by_id[cid] = v
-        if v.kind != "view":
-            user32.SendMessageW(hwnd, WM_SETFONT, _font(*v.font), 1)
-            if not v.enabled:
-                user32.EnableWindow(hwnd, False)
+        self.views_by_hwnd[hwnd] = v
+        if v.kind == "checkbox":
+            user32.SendMessageW(hwnd, BM_SETCHECK, 1 if v.state else 0, 0)
+        elif v.kind == "popup":
+            self._fill_popup(v)
+        elif v.kind == "field":
+            from ..appkit_fields import field_session
+
+            s = field_session(self.R, v.obj)
+            if s is not None:                    # already being edited before the window showed
+                self.select_text(v, s.anchor, s.head)
+        user32.SendMessageW(hwnd, WM_SETFONT, _font(*v.font), 1)
+        if not v.enabled:
+            user32.EnableWindow(hwnd, False)
+        self._clip(v)
+
+    def _place(self, v):
+        """Where a control's window goes (client coordinates)."""
+        from .. import appkit
+
+        x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, v))
+        if v.kind == "button":
+            return x, y + 2, vw, vh - 4
+        if v.kind == "popup":
+            return x, y + 1, vw, 240                 # the height includes the open list
+        return x, y, vw, vh
+
+    def _clip(self, v) -> None:
+        """Hide the part of a control its scroll view cuts off (or all of it)."""
+        from .. import appkit
+
+        x, y, vw, vh = appkit.window_rect(self.R, v)
+        seen, cur = (x, y, vw, vh), v
+        while cur.superview:
+            cur = appkit.view(self.R, cur.superview)
+            if cur.clips:
+                seen = appkit.overlap(seen, appkit.window_rect(self.R, cur))
+        shown = not appkit.is_hidden(self.R, v) and seen[2] > 0 and seen[3] > 0
+        region = None
+        if shown and (abs(seen[2] - vw) > 0.5 or abs(seen[3] - vh) > 0.5):
+            px, py = self._place(v)[:2]
+            left, top = int(round(seen[0] - px)), int(round(seen[1] - py))
+            region = gdi32.CreateRectRgn(left, top, left + int(round(seen[2])), top + int(round(seen[3])))
+        user32.SetWindowRgn(v.native, region, True)     # Windows owns the region now
+        user32.ShowWindow(v.native, 5 if shown else 0)
+
+    def _invalidate(self, w, v=None) -> None:
+        """Paint the window again: v's part of it, or all."""
+        from .. import appkit
+
+        if w.native is None:
+            return
+        if v is None:
+            user32.InvalidateRect(w.native, None, False)
+            return
+        x, y, vw, vh = appkit.window_rect(self.R, v)
+        rc = W.RECT(int(x) - 2, int(y) - 2, int(x + vw) + 3, int(y + vh) + 3)
+        user32.InvalidateRect(w.native, ctypes.byref(rc), False)
 
     def show_window(self, w) -> None:
         if w.native is None:
@@ -383,22 +477,37 @@ class Win32Backend(Backend):
         x, y, ow, oh = self._outer(w, bool(self.menu_items))
         user32.MoveWindow(w.native, x, y, ow, oh, True)
 
+    def minimize_window(self, w) -> None:
+        if w.native is not None:
+            user32.ShowWindow(w.native, 6)   # SW_MINIMIZE
+
     def rebuild(self, w) -> None:
-        if w.native is not None and w.content:
-            for v in self.walk(w.content):
-                if v.native is None and (v.obj != w.content or v.custom_draw):
-                    self._create_view(w, v)
+        """The window has another content view."""
+        if w.native is None or not w.content:
+            return
+        keep = {v.obj for v in self.walk(w.content)}
+        for hwnd, v in list(self.views_by_hwnd.items()):
+            if v.window == w.obj and v.obj not in keep:
+                self._drop(v)
+        for v in self.walk(w.content):
+            self._create_view(w, v)
+        self._invalidate(w)
+
+    def _drop(self, v) -> None:
+        if v.native is not None:
+            self.views_by_hwnd.pop(v.native, None)
+            user32.DestroyWindow(v.native)
+            v.native = None
 
     def add_view(self, w, v) -> None:
         for sub in self.walk(v.obj):
             self._create_view(w, sub)
+        self._invalidate(w, v)
 
     def remove_view(self, w, v) -> None:
         for sub in self.walk(v.obj):
-            if sub.native is not None:
-                user32.DestroyWindow(sub.native)
-                self.views_by_hwnd.pop(sub.native, None)
-                sub.native = None
+            self._drop(sub)
+        self._invalidate(w)
 
     def _fill_popup(self, v) -> None:
         from .. import appkit
@@ -410,37 +519,35 @@ class Win32Backend(Backend):
         user32.SendMessageW(v.native, CB_SETCURSEL, v.selected if v.selected >= 0 else 0xFFFFFFFFFFFFFFFF, 0)
 
     def update_view(self, w, v, layout=False) -> None:
-        from .. import appkit
-
-        if layout:   # move every native control in the subtree (v itself, e.g. a content view, may have none)
+        if layout:   # v moved or changed size: so did every control in it
             for sub in self.walk(v.obj):
-                if sub.native is not None:
-                    x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, sub))
-                    if sub.kind == "button":
-                        y, vh = y + 2, vh - 4
-                    elif sub.kind == "popup":
-                        y, vh = y + 1, 240
-                    user32.MoveWindow(sub.native, x, y, vw, vh, True)
-                    user32.ShowWindow(sub.native, 0 if sub.hidden else 5)
-                    if sub.kind != "view":
-                        user32.SendMessageW(sub.native, WM_SETFONT, _font(*sub.font), 1)
+                if sub.native is None:
+                    self._create_view(w, sub)
+                elif not self.is_native(sub):
+                    self._drop(sub)
+                else:
+                    user32.MoveWindow(sub.native, *self._place(sub), True)
+                    self._clip(sub)
+                    user32.SendMessageW(sub.native, WM_SETFONT, _font(*sub.font), 1)
+            self._invalidate(w)
         if v.native is None:
-            if v.window and w.native is not None and not layout:
-                self.add_view(w, v)
-            return
-        if v.custom_draw:
-            user32.InvalidateRect(v.native, None, False)
-        elif v.kind == "popup":
+            if self.is_native(v):
+                self._create_view(w, v)
+            return self._invalidate(w, v)
+        if not self.is_native(v):
+            self._drop(v)
+            return self._invalidate(w, v)
+        if v.kind == "popup":
             self._fill_popup(v)
-            user32.EnableWindow(v.native, bool(v.enabled))
-        elif v.kind in ("button", "label", "field", "checkbox"):
-            if v.kind != "field" or self.read_text(v) != v.text:
+        elif v.kind != "field" or self.read_text(v) != v.text:
+            self.setting = True              # not the user's doing
+            try:
                 user32.SetWindowTextW(v.native, v.text)
-            if v.kind == "checkbox":
-                user32.SendMessageW(v.native, BM_SETCHECK, 1 if v.state else 0, 0)
-            user32.EnableWindow(v.native, bool(v.enabled))
-            if v.kind == "label":
-                user32.InvalidateRect(v.native, None, True)
+            finally:
+                self.setting = False
+        if v.kind == "checkbox":
+            user32.SendMessageW(v.native, BM_SETCHECK, 1 if v.state else 0, 0)
+        user32.EnableWindow(v.native, bool(v.enabled))
 
     def read_text(self, v) -> str:
         if v.native is None:
@@ -468,23 +575,47 @@ class Win32Backend(Backend):
         return bar
 
     def _build_popup(self, menu_obj):
+        popup = user32.CreatePopupMenu()
+        self.popups[popup] = menu_obj
+        self._fill_menu(popup, menu_obj)
+        return popup
+
+    def _fill_menu(self, popup, menu_obj, opening=False) -> None:
+        """Put a menu's items into a popup. opening: it is about to show, so ask which items are enabled."""
         from .. import appkit
 
         R = self.R
-        popup = user32.CreatePopupMenu()
         for item in appkit._menu(R, menu_obj).items:
             it = appkit._item(R, item)
+            if getattr(it, "hidden", False):
+                continue
+            title = it.title.replace("&", "&&")
             if it.separator:
                 user32.AppendMenuW(popup, MF_SEPARATOR, 0, None)
             elif it.submenu:
-                user32.AppendMenuW(popup, MF_POPUP, self._build_popup(it.submenu), it.title.replace("&", "&&"))
+                user32.AppendMenuW(popup, MF_POPUP, self._build_popup(it.submenu), title)
             else:
-                mid = self.next_id
-                self.next_id += 1
-                self.menu_items[mid] = item
-                label = it.title.replace("&", "&&") + (f"\tCtrl+{it.key.upper()}" if it.key else "")
-                user32.AppendMenuW(popup, MF_STRING, mid, label)
-        return popup
+                mid = self.menu_ids.get(item)
+                if mid is None:
+                    mid = self.menu_ids[item] = self.next_id
+                    self.next_id += 1
+                    self.menu_items[mid] = item
+                flags = MF_CHECKED if getattr(it, "state", 0) else MF_STRING
+                if opening and not appkit.item_enabled(R, item):
+                    flags |= MF_GRAYED
+                key = shortcut(it.key, R.send(item, "keyEquivalentModifierMask")) if it.key else ""
+                user32.AppendMenuW(popup, flags, mid, title + (f"\t{key}" if key else ""))
+
+    def _menu_opens(self, popup) -> None:
+        from .. import appkit_events
+
+        menu = self.popups.get(popup)
+        if menu is None:
+            return
+        appkit_events.menu_opens(self.R, menu)
+        while user32.GetMenuItemCount(popup) > 0:
+            user32.DeleteMenu(popup, 0, MF_BYPOSITION)
+        self._fill_menu(popup, menu, opening=True)
 
     def set_status_item(self, item) -> None:
         super().set_status_item(item)
@@ -495,6 +626,13 @@ class Win32Backend(Backend):
         self.tray.remove(item)
 
     def show_status_menu(self, item, menu) -> None:
+        from .. import appkit
+
+        chosen = self.tray.pop_up(self._build_popup(menu))
+        if chosen in self.menu_items:
+            appkit.menu_activated(self.R, self.menu_items[chosen])
+
+    def show_context_menu(self, menu, v=None) -> None:
         from .. import appkit
 
         chosen = self.tray.pop_up(self._build_popup(menu))
@@ -524,41 +662,103 @@ class Win32Backend(Backend):
             user32.PostQuitMessage(0)
             return 0
 
+    def _paint(self, hwnd, w) -> None:
+        ps = PAINTSTRUCT()
+        hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
+        rc = W.RECT()
+        user32.GetClientRect(hwnd, ctypes.byref(rc))
+        mem = gdi32.CreateCompatibleDC(hdc)
+        bmp = gdi32.CreateCompatibleBitmap(hdc, max(rc.right, 1), max(rc.bottom, 1))
+        old = gdi32.SelectObject(mem, bmp)
+        dirty = ps.rcPaint
+        painter = GdiPainter(mem)
+        try:
+            user32.FillRect(mem, ctypes.byref(rc), self.bg_brush)
+            if w.background:
+                painter.fill_rect((0, 0, rc.right, rc.bottom), w.background)
+            gdi32.IntersectClipRect(mem, dirty.left, dirty.top, dirty.right, dirty.bottom)
+            self.compose(w, painter, skip=lambda v: v.native is not None,
+                         within=(dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top))
+        finally:
+            gdi32.BitBlt(hdc, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, mem,
+                         dirty.left, dirty.top, SRCCOPY)
+            gdi32.SelectObject(mem, old)
+            painter.close()
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            user32.EndPaint(hwnd, ctypes.byref(ps))
+
+    @staticmethod
+    def _flags() -> int:
+        """The modifier keys held down. Ctrl is Command here, as in every menu; the Windows key is Control."""
+        from .. import appkit_events as ev
+
+        held = [(0x10, ev.SHIFT), (0x11, ev.COMMAND), (0x12, ev.OPTION), (0x5B, ev.CONTROL)]
+        return sum(flag for vk, flag in held if user32.GetKeyState(vk) < 0)
+
+    def _pointer_or_key(self, hwnd, w, msg, wparam, lparam) -> bool:
+        """Mouse and keyboard messages of a window, for the views mactowin draws in it."""
+        from .. import appkit_events as ev
+
+        R = self.R
+        x, y = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short(lparam >> 16 & 0xFFFF).value
+        if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN):
+            user32.SetCapture(hwnd)
+            ev.mouse(R, w, "down", x, y, 0 if msg == WM_LBUTTONDOWN else 1, flags=self._flags())
+        elif msg in (WM_LBUTTONUP, WM_RBUTTONUP):
+            user32.ReleaseCapture()
+            ev.mouse(R, w, "up", x, y, 0 if msg == WM_LBUTTONUP else 1, flags=self._flags())
+        elif msg == WM_MOUSEMOVE:
+            ev.mouse(R, w, "drag" if wparam & 3 else "move", x, y, 1 if wparam & 2 else 0, flags=self._flags())
+        elif msg in (WM_MOUSEWHEEL, WM_MOUSEHWHEEL):
+            pt = W.POINT(x, y)                       # screen coordinates, unlike the other messages
+            user32.ScreenToClient(hwnd, ctypes.byref(pt))
+            turned = ctypes.c_short(wparam >> 16 & 0xFFFF).value / 120 * 3
+            across = msg == WM_MOUSEHWHEEL or bool(self._flags() & ev.SHIFT)
+            ev.wheel(R, w, pt.x, pt.y, (turned if msg == WM_MOUSEWHEEL else -turned) if across else 0.0,
+                     0.0 if across else turned)
+        elif msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            name = VK.get(wparam)
+            flags = self._flags()
+            if name is None and flags & ev.COMMAND and (0x30 <= wparam <= 0x5A):
+                name = chr(wparam).lower()
+            if name is None:
+                return False                         # WM_CHAR brings the text
+            self.last_key = name
+            ev.key(R, w, name, flags, repeat=bool(lparam & 1 << 30))
+        elif msg == WM_CHAR:
+            unit = chr(wparam & 0xFFFF)
+            if "\ud800" <= unit < "\udc00":
+                self.surrogate = unit
+                return True
+            text = (self.surrogate + unit).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+            self.surrogate = ""
+            if text >= " " and text != "\x7f" and not self._flags() & ev.COMMAND:
+                ev.key(R, w, text, self._flags() & ~ev.OPTION, text=text)
+        else:
+            return False
+        return True
+
     def _handle(self, hwnd, msg, wparam, lparam):
         from .. import appkit
 
         R = self.R
-        if hwnd == self.tray.hwnd and msg == self.tray.message:
+        if self.tray.hwnd is not None and hwnd == self.tray.hwnd and msg == self.tray.message:
             self.tray.on_message(wparam, lparam)
             return 0
-        if msg == WM_PAINT and hwnd in self.views_by_hwnd:
-            v = self.views_by_hwnd[hwnd]
-            ps = PAINTSTRUCT()
-            hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
-            rc = W.RECT()
-            user32.GetClientRect(hwnd, ctypes.byref(rc))
-            mem = gdi32.CreateCompatibleDC(hdc)
-            bmp = gdi32.CreateCompatibleBitmap(hdc, max(rc.right, 1), max(rc.bottom, 1))
-            old = gdi32.SelectObject(mem, bmp)
-            user32.FillRect(mem, ctypes.byref(rc), self.bg_brush)
-            painter = GdiPainter(mem)
-            try:
-                appkit.paint_view(R, v, painter)
-            finally:
-                painter.close()
-                gdi32.BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY)
-                gdi32.SelectObject(mem, old)
-                gdi32.DeleteObject(bmp)
-                gdi32.DeleteDC(mem)
-                user32.EndPaint(hwnd, ctypes.byref(ps))
+        w = self.windows_by_hwnd.get(hwnd)
+        if msg == WM_PAINT and w is not None:
+            self._paint(hwnd, w)
             return 0
-        if msg == WM_ERASEBKGND and hwnd in self.views_by_hwnd:
+        if msg == WM_ERASEBKGND and w is not None:
             return 1
-        if msg == WM_LBUTTONDOWN and hwnd in self.views_by_hwnd:
-            appkit.mouse_event(R, self.views_by_hwnd[hwnd], "down", lparam & 0xFFFF, (lparam >> 16) & 0xFFFF)
+        if msg == WM_SETFOCUS and w is not None:
+            self._refocus(w)                 # the window came to the front: back to where the user was typing
             return 0
-        if msg == WM_LBUTTONUP and hwnd in self.views_by_hwnd:
-            appkit.mouse_event(R, self.views_by_hwnd[hwnd], "up", lparam & 0xFFFF, (lparam >> 16) & 0xFFFF)
+        if w is not None and self._pointer_or_key(hwnd, w, msg, wparam, lparam):
+            return 0
+        if msg == WM_INITMENUPOPUP:
+            self._menu_opens(wparam)
             return 0
         if msg == WM_COMMAND:
             cid, code = wparam & 0xFFFF, (wparam >> 16) & 0xFFFF
@@ -572,10 +772,14 @@ class Win32Backend(Backend):
                 index = user32.SendMessageW(v.native, CB_GETCURSEL, 0, 0)
                 appkit.popup_select(R, v, index if index < 0x80000000 else -1, send_action=True)
             elif v is not None and code == 0 and v.kind == "checkbox":
-                v.state = 1 if user32.SendMessageW(v.native, BM_GETCHECK, 0, 0) else 0   # it toggled itself
-                if v.action:
-                    appkit.perform_action(R, v.action, v.target, v.obj)
-            return 0
+                v.state = 0 if user32.SendMessageW(v.native, BM_GETCHECK, 0, 0) else 1   # it toggled itself
+                appkit.activate_control(R, v)
+            elif v is not None and v.kind == "field" and code in (EN_SETFOCUS, EN_CHANGE) and not self.setting:
+                from .. import appkit_fields
+
+                (appkit_fields.editing_began if code == EN_SETFOCUS else appkit_fields.text_changed)(R, v)
+            if v is not None and v.kind in ("button", "checkbox") and v.window:
+                self._refocus(appkit.window(R, v.window))
             return 0
         if msg == WM_CTLCOLORSTATIC:
             gdi32.SetBkMode(wparam, TRANSPARENT)
@@ -595,9 +799,13 @@ class Win32Backend(Backend):
                 from ..autolayout import layout_window
 
                 w.frame = (w.frame[0], w.frame[1], float(cw), float(ch))
-                appkit.view(R, w.content).frame = (0.0, 0.0, float(cw), float(ch))
+                if (w.frame[2], w.frame[3]) != tuple(appkit.view(R, w.content).frame[2:]):
+                    R.send(w.content, "setFrameSize:", fargs=(float(cw), float(ch)))
                 layout_window(R, w)
                 self.update_view(w, appkit.view(R, w.content), layout=True)
+                from ..appkit_windows import resized
+
+                resized(R, w.obj)
             return 0
         if msg == WM_DESTROY and hwnd in self.windows_by_hwnd:
             return 0
@@ -614,12 +822,70 @@ class Win32Backend(Backend):
         self.timers.pop(handle, None)
         user32.KillTimer(None, handle)
 
+    def _control_key(self, msg) -> bool:
+        """A key pressed in a native control: menu shortcuts, and Return, Tab and Escape, are the app's."""
+        from .. import appkit, appkit_events as ev, appkit_fields
+
+        v = self.views_by_hwnd.get(msg.hWnd)
+        if v is None or not v.window:
+            return False
+        flags, name = self._flags(), VK.get(msg.wParam)
+        w = appkit.window(self.R, v.window)
+        if flags & ev.COMMAND and 0x30 <= msg.wParam <= 0x5A:
+            letter = chr(msg.wParam).lower()
+            if letter in "xcvza" and v.kind == "field":
+                return False                         # the control edits its own text
+            event = ev.new_event(self.R, ev.KEY_DOWN, w.obj, chars=letter, plain=letter, flags=flags)
+            return ev.key_equivalent(self.R, event)
+        if v.kind == "field" and name in ("return", "tab", "escape", "up", "down"):
+            return appkit_fields.field_key(self.R, v, name, flags)
+        if name == "tab":
+            self.R.send(w.obj, "selectPreviousKeyView:" if flags & ev.SHIFT else "selectNextKeyView:", 0)
+            return True
+        return False
+
+    def _refocus(self, w) -> None:
+        """Clicking a button took the keyboard from the first responder, which it does not on a Mac."""
+        from .. import appkit
+
+        first = self.R.state.get(("first-responder", w.obj), 0)
+        self.focus(w, appkit.view(self.R, first) if first and self.R.is_kind(first, "NSView") else None)
+
+    def select_text(self, v, anchor, head) -> None:
+        if v.native is not None:
+            from ..textedit import u16_index
+
+            user32.SendMessageW(v.native, EM_SETSEL, u16_index(v.text, anchor), u16_index(v.text, head))
+
+    def text_selection(self, v):
+        if v.native is None or v.kind != "field":
+            return None
+        from ..textedit import char_index
+
+        got = int(user32.SendMessageW(v.native, EM_GETSEL, 0, 0))
+        return char_index(v.text, got & 0xFFFF), char_index(v.text, got >> 16 & 0xFFFF)
+
+    def focus(self, w, v) -> None:
+        """The first responder changed: the keyboard follows it."""
+        if w.native is not None:
+            target = v.native if v is not None and v.native is not None else w.native
+            if user32.GetFocus() != target:
+                user32.SetFocus(target)
+
+    def run_until(self, ready, until: Optional[float]) -> None:
+        self._loop(until, ready)
+
     def run(self, until: Optional[float] = None) -> None:
+        self._loop(until, None)
+
+    def _loop(self, until: Optional[float], ready) -> None:
         self.start_script()
         self.loop_depth += 1
         msg = W.MSG()
         try:
             while not self.quitting:
+                if ready is not None and ready():
+                    break
                 if until is not None:
                     if time.time() >= until:
                         break
@@ -637,6 +903,8 @@ class Win32Backend(Backend):
                         except BaseException as e:   # noqa: BLE001
                             self.error = e
                             break
+                    continue
+                if msg.message == WM_KEYDOWN and self._control_key(msg):
                     continue
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
@@ -659,11 +927,6 @@ class Win32Backend(Backend):
             user32.SendMessageW(v.native, BM_CLICK, 0, 0)   # the real control clicks itself
         else:
             super().click(v)
-
-    def type_text(self, v, text: str) -> None:
-        v.text = text
-        if v.native is not None:
-            user32.SetWindowTextW(v.native, text)
 
     def measure_text(self, text, font):
         hdc = user32.GetDC(None)
@@ -724,6 +987,21 @@ class Win32Backend(Backend):
         user32.ReleaseDC(None, screen)
         write_png(path, width, height, buf.raw)
         sys.stderr.write(f"[gui] saved {path}\n")
+
+
+def shortcut(key: str, mask: int) -> str:
+    """How Windows menus write a key equivalent (Command is Ctrl here, Control the Windows key)."""
+    names = {"\r": "Enter", "\x1b": "Esc", "\t": "Tab", " ": "Space", "\x08": "Backspace", "\x7f": "Backspace",
+             "\uf700": "Up", "\uf701": "Down", "\uf702": "Left", "\uf703": "Right", "\uf728": "Del",
+             "\uf729": "Home", "\uf72b": "End", "\uf72c": "PgUp", "\uf72d": "PgDn"}
+    if "\uf704" <= key <= "\uf71b":
+        name = f"F{ord(key) - 0xF703}"
+    else:
+        name = names.get(key, key.upper())
+    if key != key.lower():
+        mask |= 1 << 17
+    return "".join(label for bit, label in ((20, "Ctrl+"), (18, "Win+"), (19, "Alt+"), (17, "Shift+"))
+                   if mask >> bit & 1) + name
 
 
 def write_png(path: str, width: int, height: int, bgra: bytes) -> None:

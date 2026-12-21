@@ -9,7 +9,7 @@ Win32 windows and controls on Windows, or offscreen images for tests. Custom vie
 from __future__ import annotations
 
 import struct
-from typing import List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from .foundation import new_array, new_string, post_notification, py_str
 from .libsystem import libc
@@ -60,6 +60,11 @@ class ViewState:
         self.stack = None                   # NSStackView layout state
         self.menu = 0                       # NSPopUpButton: its NSMenu
         self.selected = -1                  # NSPopUpButton: index of the selected item
+        self.origin = (0.0, 0.0)            # the bounds' origin: how far a clip view has scrolled
+        self.clips = False                  # subviews show only inside this view (clip views)
+        self.background: Optional[tuple] = None
+        self.pressed: Optional[bool] = None  # a button being held down
+        self.toggles = False                # a push button that stays in (NSButtonTypeToggle...)
 
 
 class WindowState:
@@ -131,6 +136,10 @@ def window(R: Runtime, obj: int) -> WindowState:
     return w
 
 
+# Views mactowin draws itself: kind -> fn(R, view state, painter with its origin at the view's top left)
+HOST_DRAW: Dict[str, Callable] = {}
+
+
 def _detect_custom(R: Runtime, v: ViewState) -> None:
     c = R.class_of(v.obj)
     found = R.lookup(c, "drawRect:")
@@ -150,11 +159,66 @@ def window_rect(R: Runtime, v: ViewState) -> Rect:
     cur = v
     while cur.superview:
         parent = view(R, cur.superview)
-        fx, fy, _fw, fh = cur.frame
-        x += fx
-        y += fy if parent.flipped else parent.frame[3] - (fy + fh)
+        px, py = _place(parent, cur)
+        x += px
+        y += py
         cur = parent
     return (x, y, v.frame[2], v.frame[3])
+
+
+def _place(parent: ViewState, v: ViewState) -> Tuple[float, float]:
+    """The top left corner of v inside parent, as the screen shows it (scrolled, y down)."""
+    fx, fy, _fw, fh = v.frame
+    ox, oy = parent.origin
+    return fx - ox, (fy - oy if parent.flipped else parent.frame[3] - (fy + fh - oy))
+
+
+def overlap(a: Rect, b: Rect) -> Rect:
+    x, y = max(a[0], b[0]), max(a[1], b[1])
+    return (x, y, max(0.0, min(a[0] + a[2], b[0] + b[2]) - x), max(0.0, min(a[1] + a[3], b[1] + b[3]) - y))
+
+
+def shown_views(R: Runtime, root: int) -> Iterator[Tuple[ViewState, Rect, Rect]]:
+    """The views of a window that can be seen, back to front: (view, its rect, the part that shows), in
+    the content area's coordinates with y down. Hidden views and what clip views cut off are left out."""
+    def visit(v: ViewState, x: float, y: float, box: Rect):
+        if v.hidden:
+            return
+        rect = (x, y, v.frame[2], v.frame[3])
+        seen = overlap(rect, box)
+        if v.clips:
+            box = seen
+        if box[2] <= 0 or box[3] <= 0:
+            return
+        if seen[2] > 0 and seen[3] > 0:
+            yield v, rect, seen
+        for s in list(v.subviews):
+            sv = view(R, s)
+            px, py = _place(v, sv)
+            yield from visit(sv, x + px, y + py, box)
+    top = view(R, root)
+    yield from visit(top, 0.0, 0.0, (-1e6, -1e6, 2e6, 2e6))
+
+
+def visible_rect(R: Runtime, v: ViewState) -> Rect:
+    """The part of a view its clip views (and their windows) let through, in the view's coordinates."""
+    rect = window_rect(R, v)
+    seen, cur = rect, v
+    while cur.superview:
+        cur = view(R, cur.superview)
+        if cur.clips or not cur.superview:
+            seen = overlap(seen, window_rect(R, cur))
+    x, top = seen[0] - rect[0] + v.origin[0], seen[1] - rect[1]
+    y = top if v.flipped else v.frame[3] - top - seen[3]
+    return (x, y + v.origin[1], seen[2], seen[3])
+
+
+def is_hidden(R: Runtime, v: ViewState) -> bool:
+    while not v.hidden:
+        if not v.superview:
+            return False
+        v = view(R, v.superview)
+    return True
 
 
 # ======================================================================= NSApplication
@@ -211,8 +275,10 @@ def _app_windows(R, obj, sel):
 
 @method("NSApplication", "keyWindow", "mainWindow")
 def _app_key_window(R, obj, sel):
-    ws = [w for w in app_state(R).windows if window(R, w).visible and not window(R, w).closed]
-    R.ret(ws[-1] if ws else 0)
+    main = R.data_cells.get("main-window", 0)
+    if sel == "mainWindow" and main and window(R, main).visible:
+        return R.ret(main)
+    R.ret(key_window(R))
 
 
 def _delegate_call(R: Runtime, sel: str, *args: int, default: int = 0) -> int:
@@ -276,13 +342,12 @@ def _app_stop(R, obj, sel):
 
 @method("NSApplication", "sendAction:to:from:")
 def _app_send_action(R, obj, sel):
-    perform_action(R, R.sel_name(R.x(2)), R.x(3), R.x(4))
-    R.ret(1)
+    R.ret(1 if perform_action(R, R.sel_name(R.x(2)), R.x(3), R.x(4)) else 0)
 
 
-@method("NSApplication", "runModalForWindow:")
-def _app_modal(R, obj, sel):
-    R.ret(0)
+@method("NSApplication", "targetForAction:to:from:", "targetForAction:")
+def _app_target_for(R, obj, sel):
+    R.ret(find_target(R, R.sel_name(R.x(2)), R.x(3) if "to:" in sel else 0) if R.x(2) else 0)
 
 
 @libc("NSApplicationMain")
@@ -302,25 +367,76 @@ def _ns_application_main(L):
     L.ret(0)
 
 
-def perform_action(R: Runtime, action: str, target: int, sender: int) -> None:
-    """Deliver a control's action: to its target, or along the responder chain (nil target)."""
+def _chain(R: Runtime, win: int) -> Iterator[int]:
+    """A window's responder chain: its first responder and up, the window, its delegate and controller."""
+    from .appkit_fields import first_responder
+
+    cur, seen = first_responder(R, win) or R.state.get(("content-vc", win), 0) or win, set()
+    while cur and cur not in seen:
+        seen.add(cur)
+        yield cur
+        if cur == win:
+            break
+        cur = R.send(cur, "nextResponder") if R.responds(cur, "nextResponder") else 0
+    for c in (R.state.get(("content-vc", win), 0), win, window(R, win).delegate,
+              R.state.get(("window-controller", win), 0)):
+        if c and c not in seen:
+            seen.add(c)
+            yield c
+    controller = R.state.get(("window-controller", win), 0)
+    doc = R.send(controller, "document") if controller and R.responds(controller, "document") else 0
+    if doc and doc not in seen:
+        yield doc
+
+
+def key_window(R: Runtime) -> int:
+    ws = [w for w in app_state(R).windows if window(R, w).visible and not window(R, w).closed]
+    return ws[-1] if ws else 0
+
+
+def find_target(R: Runtime, action: str, target: int = 0) -> int:
+    """Who gets an action: its target, or the first in the responder chain that implements it."""
     if target:
-        if R.responds(target, action):
-            R.send(target, action, sender)
-        return
+        return target if R.responds(target, action) else 0
     st = app_state(R)
-    candidates = []
-    ws = [w for w in st.windows if window(R, w).visible and not window(R, w).closed]
-    if ws:
-        w = window(R, ws[-1])
-        # the key window's view controller, the window, its delegate and controller (AppKit's order)
-        candidates += [R.state.get(("content-vc", ws[-1]), 0), ws[-1], w.delegate,
-                       R.state.get(("window-controller", ws[-1]), 0)]
-    candidates += [st.app, st.delegate]
-    for c in candidates:
+    key = key_window(R)
+    main = R.data_cells.get("main-window", 0)
+    for win in dict.fromkeys(w for w in (key, main) if w and window(R, w).visible):
+        for c in _chain(R, win):
+            if R.responds(c, action):
+                return c
+    controller = R.data_cells.get("document-controller", 0)
+    for c in (st.app, st.delegate, controller):
         if c and R.responds(c, action):
-            R.send(c, action, sender)
-            return
+            return c
+    return 0
+
+
+def perform_action(R: Runtime, action: str, target: int, sender: int) -> bool:
+    """Deliver a control's action: to its target, or along the responder chain (nil target)."""
+    c = find_target(R, action, target)
+    if c:
+        R.send(c, action, sender)
+    return bool(c)
+
+
+def item_enabled(R: Runtime, item: int) -> bool:
+    """Whether a menu item can be chosen, asking its target as AppKit does before a menu shows."""
+    it = _item(R, item)
+    if it.submenu:
+        return True
+    if it.separator or not it.action:
+        return False
+    menu = menu_of(R, item)
+    if menu and not _menu(R, menu).autoenables:
+        return it.enabled
+    target = find_target(R, it.action, it.target)
+    if not target:
+        return False
+    for sel in ("validateMenuItem:", "validateUserInterfaceItem:"):
+        if R.responds(target, sel):
+            return bool(R.send(target, sel, item) & 0xFF)
+    return it.enabled
 
 
 # ======================================================================= NSWindow
@@ -485,11 +601,6 @@ def _window_noop(R, obj, sel):
     R.ret(1)
 
 
-@method("NSWindow", "makeFirstResponder:")
-def _window_first_responder(R, obj, sel):
-    R.ret(1)
-
-
 @method("NSWindow", "styleMask")
 def _window_style(R, obj, sel):
     R.ret(window(R, obj).style)
@@ -522,8 +633,8 @@ def _view_frame(R, obj, sel):
 
 @method("NSView", "bounds")
 def _view_bounds(R, obj, sel):
-    f = view(R, obj).frame
-    R.ret_d(0.0, 0.0, f[2], f[3])
+    v = view(R, obj)
+    R.ret_d(*v.origin, v.frame[2], v.frame[3])
 
 
 @method("NSView", "setFrame:")
@@ -599,7 +710,7 @@ def _view_needs_display(R, obj, sel):
     _changed(R, v)
 
 
-@method("NSView", "drawRect:", "viewDidMoveToWindow", "viewWillMoveToWindow:", "layout", "updateLayer",
+@method("NSView", "viewDidMoveToWindow", "viewWillMoveToWindow:", "layout", "updateLayer",
         "setWantsLayer:", "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:",
         "setAutoresizesSubviews:", "setNeedsLayout:", "layoutSubtreeIfNeeded", "setToolTip:", "setIdentifier:",
         "setAccessibilityLabel:", "setFocusRingType:", "setAppearance:", "addTrackingArea:", "updateTrackingAreas")
@@ -657,13 +768,7 @@ def _changed(R: Runtime, v: ViewState, layout: bool = False) -> None:
             gui(R).update_view(w, v, layout)
 
 
-@method("NSResponder", "mouseDown:", "mouseUp:", "mouseDragged:", "keyDown:", "keyUp:", "rightMouseDown:",
-        "scrollWheel:", "mouseMoved:", "flagsChanged:")
-def _responder_noop(R, obj, sel):
-    pass
-
-
-@method("NSResponder", "acceptsFirstResponder", "becomeFirstResponder", "resignFirstResponder")
+@method("NSResponder", "becomeFirstResponder", "resignFirstResponder")
 def _responder_yes(R, obj, sel):
     R.ret(1)
 
@@ -795,13 +900,19 @@ def _control_set_enabled(R, obj, sel):
 
 @method("NSControl", "setAlignment:")
 def _control_align(R, obj, sel):
-    view(R, obj).alignment = R.x(2)
+    v = view(R, obj)
+    v.alignment = R.x(2)
+    _changed(R, v)
+
+
+@method("NSControl", "alignment")
+def _control_alignment(R, obj, sel):
+    R.ret(view(R, obj).alignment)
 
 
 @method("NSControl", "sendAction:to:")
 def _control_send_action(R, obj, sel):
-    perform_action(R, R.sel_name(R.x(2)), R.x(3), obj)
-    R.ret(1)
+    R.ret(1 if perform_action(R, R.sel_name(R.x(2)), R.x(3), obj) else 0)
 
 
 @method("NSControl", "performClick:")
@@ -809,11 +920,13 @@ def _control_perform_click(R, obj, sel):
     activate_control(R, view(R, obj))
 
 
-@method("NSControl", "sizeToFit", "setBezelStyle:", "setButtonType:", "setKeyEquivalent:", "setBordered:",
-        "setLineBreakMode:", "setMaximumNumberOfLines:", "setUsesSingleLineMode:", "setContinuous:",
-        "setControlSize:", "setPreferredMaxLayoutWidth:", "setImage:", "setImagePosition:", "setTextAlignment:")
-def _control_noop(R, obj, sel):
-    pass
+@method("NSControl", "sizeToFit")
+def _control_size_to_fit(R, obj, sel):
+    from .autolayout import intrinsic_size
+
+    v = view(R, obj)
+    w, h = intrinsic_size(R, v)
+    R.send(obj, "setFrameSize:", fargs=(w if w >= 0 else v.frame[2], h if h >= 0 else v.frame[3]))
 
 
 # ======================================================================= NSPopUpButton
@@ -845,6 +958,7 @@ def popup_select(R: Runtime, v: ViewState, index: int, send_action: bool = False
 def _popup_menu(R: Runtime, v: ViewState) -> int:
     if not v.menu:
         v.menu = R.send(R.send(R.host("NSMenu").addr, "alloc"), "initWithTitle:", new_string(R, ""))
+    R.state[("popup-of-menu", v.menu)] = v.obj
     return v.menu
 
 
@@ -972,10 +1086,29 @@ def _popup_noop(R, obj, sel):
     pass
 
 
+def select_radio(R: Runtime, v: ViewState) -> None:
+    """Turn a radio button on, and off the others of its group (same superview, same action)."""
+    for s in view(R, v.superview).subviews if v.superview else []:
+        other = view(R, s)
+        if other.kind == "radio" and other is not v and other.action == v.action and other.state:
+            other.state = 0
+            _changed(R, other)
+    v.state = 1
+    _changed(R, v)
+
+
 def activate_control(R: Runtime, v: ViewState) -> None:
     """A click on a button (or Return in a field): update its state and send its action."""
+    from .appkit_fields import control_value_changed
+
     if v.kind == "checkbox":
         v.state = 0 if v.state else 1
+    elif v.kind == "radio":
+        select_radio(R, v)
+    elif v.kind == "button" and v.toggles:
+        v.state = 0 if v.state else 1
+        _changed(R, v)
+    control_value_changed(R, v)
     if v.action:
         perform_action(R, v.action, v.target, v.obj)
 
@@ -1011,12 +1144,6 @@ def _field_editable(R, obj, sel):
     if v.kind in ("field", "label"):
         v.kind = "field" if v.editable else "label"
     _changed(R, v, layout=True)
-
-
-@method("NSTextField", "setBezeled:", "setDrawsBackground:", "setSelectable:", "setBackgroundColor:",
-        "setDelegate:", "setBordered:", "setUsesSingleLineMode:")
-def _field_noop(R, obj, sel):
-    pass
 
 
 @method("NSTextField", "setTextColor:")
@@ -1195,9 +1322,10 @@ def to_device(R: Runtime, x: float, y: float) -> Tuple[float, float]:
     """A point in the view being drawn (AppKit coordinates) to device pixels (top-left origin)."""
     st = app_state(R)
     v = st.paint_view
-    if v is None or v.flipped:
+    if v is None:
         return x, y
-    return x, v.frame[3] - y
+    ox, oy = getattr(v, "origin", (0.0, 0.0))
+    return x - ox, (y - oy if v.flipped else v.frame[3] - (y - oy))
 
 
 def device_rect(R: Runtime, r: Rect) -> Rect:
@@ -1207,15 +1335,27 @@ def device_rect(R: Runtime, r: Rect) -> Rect:
 
 
 def paint_view(R: Runtime, v: ViewState, p) -> None:
-    """Called by a backend: run the program's -drawRect: for v against painter p."""
+    """Called by a backend: draw v against painter p, with the program's own -drawRect: if it has one."""
+    if not v.custom_draw:
+        HOST_DRAW[v.kind](R, v, p)
+        return
     st = app_state(R)
     prev = (st.painter, st.paint_view, st.fill, st.stroke)
     st.painter, st.paint_view = p, v
     st.fill, st.stroke = (0, 0, 0, 1), (0, 0, 0, 1)
     try:
-        R.send(v.obj, "drawRect:", fargs=(0.0, 0.0, v.frame[2], v.frame[3]))
+        R.send(v.obj, "drawRect:", fargs=visible_rect(R, v))
     finally:
         st.painter, st.paint_view, st.fill, st.stroke = prev
+
+
+@method("NSView", "drawRect:")
+def _view_draw(R, obj, sel):
+    """[super drawRect:] in a subclass of a view mactowin draws: draw it."""
+    st = app_state(R)
+    v = view(R, obj)
+    if st.paint_view is v and st.painter is not None and v.kind in HOST_DRAW:
+        HOST_DRAW[v.kind](R, v, st.painter)
 
 
 @libc("NSRectFill", "NSRectFillUsingOperation")
@@ -1473,6 +1613,7 @@ class MenuState:
     def __init__(self, title=""):
         self.title = title
         self.items: List[int] = []
+        self.autoenables = True
 
 
 class MenuItemState:
@@ -1489,7 +1630,18 @@ def _menu(R: Runtime, obj: int) -> MenuState:
     m = R.state.get(obj)
     if not isinstance(m, MenuState):
         m = R.state[obj] = MenuState()
+        R.data_cells.setdefault("menus", []).append(obj)
     return m
+
+
+def menu_of(R: Runtime, item: int) -> int:
+    """The menu an item is in."""
+    it = _item(R, item)
+    known = getattr(it, "menu", 0)
+    if known and item in _menu(R, known).items:
+        return known
+    it.menu = next((m for m in R.data_cells.get("menus", []) if item in _menu(R, m).items), 0)
+    return it.menu
 
 
 def _item(R: Runtime, obj: int) -> MenuItemState:
@@ -1596,14 +1748,13 @@ def _item_tag(R, obj, sel):
     R.ret(_item(R, obj).tag)
 
 
-@method("NSMenuItem", "setKeyEquivalentModifierMask:", "setEnabled:", "setState:", "setImage:", "setToolTip:",
-        "setRepresentedObject:")
-def _item_noop(R, obj, sel):
-    pass
-
-
 def menu_activated(R: Runtime, item_obj: int) -> None:
     it = _item(R, item_obj)
+    popup = R.state.get(("popup-of-menu", menu_of(R, item_obj)))
+    if popup:                                # chosen in a pop-up button's menu
+        v = view(R, popup)
+        items = _popup_items(R, v)
+        return popup_select(R, v, items.index(item_obj) if item_obj in items else -1, send_action=True)
     if it.action:
         perform_action(R, it.action, it.target, item_obj)
 
@@ -1664,62 +1815,6 @@ def _screen_scale(R, obj, sel):
     R.ret_d(1.0)
 
 
-@classmethod_("NSEvent", "modifierFlags")
-def _event_mods(R, cls, sel):
-    R.ret(0)
-
-
-@method("NSEvent", "locationInWindow")
-def _event_location(R, obj, sel):
-    e = R.state.get(obj, {})
-    R.ret_d(*e.get("location", (0.0, 0.0)))
-
-
-@method("NSEvent", "clickCount")
-def _event_clicks(R, obj, sel):
-    R.ret(R.state.get(obj, {}).get("clicks", 1))
-
-
-@method("NSEvent", "characters", "charactersIgnoringModifiers")
-def _event_chars(R, obj, sel):
-    R.ret(new_string(R, R.state.get(obj, {}).get("chars", "")))
-
-
-@method("NSEvent", "keyCode")
-def _event_keycode(R, obj, sel):
-    R.ret(R.state.get(obj, {}).get("keycode", 0))
-
-
-@method("NSEvent", "modifierFlags", "type", "timestamp", "window")
-def _event_misc(R, obj, sel):
-    R.ret(0)
-
-
-def mouse_event(R: Runtime, v: ViewState, kind: str, x: float, y: float) -> None:
-    """A mouse event in view v at device point (x, y) (top-left origin within the view)."""
-    ax, ay = x, (y if v.flipped else v.frame[3] - y)
-    wx, wy, _w, _h = window_rect(R, v)
-    w = window(R, v.window) if v.window else None
-    win_h = w.frame[3] if w else v.frame[3]
-    ev = R.alloc(R.host("NSEvent"))
-    R.state[ev] = {"location": (wx + x, win_h - (wy + y)), "clicks": 1, "local": (ax, ay)}
-    sel = {"down": "mouseDown:", "up": "mouseUp:", "drag": "mouseDragged:"}[kind]
-    if R.responds(v.obj, sel):
-        R.send(v.obj, sel, ev)
-
-
-@method("NSView", "convertPoint:fromView:")
-def _view_convert_point(R, obj, sel):
-    # points arrive in window coordinates (fromView: nil); return them in the view's own
-    v = view(R, obj)
-    wx, wy, _w, _h = window_rect(R, v)
-    w = window(R, v.window) if v.window else None
-    win_h = w.frame[3] if w else v.frame[3]
-    x = R.d(0) - wx
-    y_top = (win_h - R.d(1)) - wy
-    R.ret_d(x, y_top if v.flipped else v.frame[3] - y_top)
-
-
 @classmethod_("NSWorkspace", "sharedWorkspace")
 def _workspace(R, cls, sel):
     R.ret(R.data_cells.get("ws") or R.data_cells.setdefault("ws", R.alloc(R.by_addr[cls])))
@@ -1746,5 +1841,5 @@ def _running_activate(R, obj, sel):
 
 
 __all__ = ["app_state", "gui", "view", "window", "window_rect", "paint_view", "activate_control", "close_window",
-           "window_should_close", "menu_activated", "mouse_event", "terminate", "ViewState", "WindowState",
+           "window_should_close", "menu_activated", "terminate", "ViewState", "WindowState",
            "MenuState", "MenuItemState"]

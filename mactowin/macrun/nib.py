@@ -472,6 +472,26 @@ def _apply_cell(R: Runtime, v, cell: int) -> None:
         v.kind = cs["kind"]
     v.editable = cs.get("editable", v.editable)
     v.state = cs.get("state", v.state)
+    v.alignment = cs.get("alignment", v.alignment)
+    v.placeholder = cs.get("placeholder", v.placeholder)
+    v.background = cs.get("background", v.background)
+    v.toggles = cs.get("toggles", v.toggles)
+    v.tag = v.tag or cs.get("tag", 0)
+    bag = R.state.setdefault(("props", v.obj), {})
+    if cs.get("kind") in ("button", "checkbox", "radio"):
+        for key, name in (("bordered", "bordered"), ("transparent", "transparent"), ("bezel", "bezelStyle"),
+                          ("image_position", "imagePosition")):
+            bag[name] = (cs[key], 0.0)
+        if cs["key"]:
+            from .foundation import new_string
+
+            bag["keyEquivalent"] = (new_string(R, cs["key"]), 0.0)
+            if cs["key_mask"]:
+                bag["keyEquivalentModifierMask"] = (cs["key_mask"], 0.0)
+    if cs.get("formatter"):
+        bag["formatter"] = (cs["formatter"], 0.0)
+    if cs.get("alternate_image"):
+        R.state[("alternate-image", v.obj)] = cs["alternate_image"]
     if cs.get("image") and not R.state.get(("image", v.obj)):
         R.state[("image", v.obj)] = cs["image"]
     if cs.get("menu"):
@@ -543,8 +563,32 @@ def _cell_init_coder(R, obj, sel):
         # NSSwitch / NSRadioButton (checked against real nibs)
         image = st.loader.a.obj(a.get("NSAlternateImage")) if isinstance(a.get("NSAlternateImage"), ObjectRef) else None
         image_name = st.loader.text(image.get("NSImageName")) if image is not None else ""
-        cs["kind"] = "checkbox" if image_name in ("NSSwitch", "NSRadioButton") else "button"
-        cs["state"] = int(a.get("NSState") or 0)
+        cs["kind"] = {"NSSwitch": "checkbox", "NSRadioButton": "radio"}.get(image_name, "button")
+        cs["state"] = int(a.get("NSState") or 0) or int(flags & 0x80000000 != 0)
+        alternate = a.get("NSAlternateImage")
+        if image is not None and image.class_name in ("NSCustomResource", "NSImage"):
+            cs["alternate_image"] = st.loader.decode(alternate.index)
+        bits = (a.get("NSButtonFlags") or 0) & 0xFFFFFFFF
+        cs["bordered"] = int(bool(bits & 0x800000))
+        cs["transparent"] = int(bool(bits & 0x8000))
+        # bits 18-22: image and text, below or left, horizontal, image over text (checked against real nibs)
+        cs["image_position"] = {0x0: 0, 0x10: 1, 0x12: 6}.get(
+            bits >> 18 & 0x1E, (2 if bits & 0x100000 else 3) if bits & 0x200000 else (4 if bits & 0x100000 else 5))
+        cs["toggles"] = bool(bits & 0x40000000) and cs["kind"] == "button"
+        cs["key"] = st.loader.text(a.get("NSKeyEquivalent")) if a.get("NSKeyEquivalent") is not None else ""
+        cs["key_mask"] = (a.get("NSButtonFlags2") or 0) & 0xFFFF0000
+        cs["bezel"] = int(a.get("NSBezelStyle") or 0)
+    # the archive keeps the alignments of old: 1 right, 2 center
+    cs["alignment"] = {1: 2, 2: 1}.get((a.get("NSCellFlags2") or 0) >> 26 & 7, 0)
+    cs["tag"] = int(a.get("NSTag") or 0)
+    if a.get("NSPlaceholderString") is not None:
+        cs["placeholder"] = st.loader.text(a.get("NSPlaceholderString"))
+    if isinstance(a.get("NSFormatter"), ObjectRef):
+        cs["formatter"] = st.loader.decode(a.get("NSFormatter").index)
+    if a.get("NSDrawsBackground") and isinstance(a.get("NSBackgroundColor"), ObjectRef):
+        back = R.state.get(st.loader.decode(a.get("NSBackgroundColor").index))
+        if isinstance(back, tuple) and len(back) == 4:
+            cs["background"] = back
     R.state[obj] = cs
     R.ret(obj)
 
@@ -614,6 +658,13 @@ def _item_init_coder(R, obj, sel):
     it.separator = bool(a.get("NSIsSeparator"))
     it.enabled = not a.get("NSIsDisabled")
     it.tag = int(a.get("NSTag") or 0)
+    it.modifiers = int(a.get("NSKeyEquivModMask") if a.get("NSKeyEquivModMask") is not None else 1 << 20)
+    it.state = int(a.get("NSState") or 0)
+    it.hidden = bool(a.get("NSIsHidden"))
+    if a.get("NSIsAlternate"):
+        R.state.setdefault(("props", obj), {})["alternate"] = (1, 0.0)
+    if isinstance(a.get("NSImage"), ObjectRef):
+        it.image = st.loader.decode(a.get("NSImage").index)
     sub = a.get("NSSubmenu")
     if isinstance(sub, ObjectRef):
         it.submenu = st.loader.decode(sub.index)
