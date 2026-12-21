@@ -775,7 +775,16 @@ class Runtime:
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
         else:
-            target(self, obj, sel)
+            try:
+                target(self, obj, sel)
+            except Exception as e:       # a bad pointer read here, not by the program: say in which method
+                if type(e).__name__ != "UcError":
+                    raise
+                from unicorn.arm64_const import UC_ARM64_REG_PC
+
+                if not self.m.describe(self.m.uc.reg_read(UC_ARM64_REG_PC)).startswith("stub "):
+                    raise
+                raise ObjCError(f"{'+' if c.is_meta else '-'}[{c.name} {sel}]: {e}") from None
 
     def ensure_initialized(self, c: ObjCClass) -> None:
         """+initialize, as the runtime sends it before a class's first message: superclasses first,
@@ -1321,14 +1330,16 @@ __all__ = ["Runtime", "host_class", "method", "classmethod_", "data_provider", "
 def _method_record(R: Runtime, c: ObjCClass, sel: str) -> int:
     """A method_t {SEL name, const char *types, IMP imp} for (class, selector), made once."""
     records = R.data_cells.setdefault("method_records", {})
+    owner: Optional[ObjCClass] = c
+    while owner is not None and sel not in owner.methods:
+        owner = owner.superclass                 # a Method belongs to the class that implements it
+    if owner is None:
+        return 0
+    c = owner
     key = (c.addr, sel)
     if key in records:
         return records[key]
-    found = R.lookup(c, sel)
-    if found is None:
-        return 0
-    kind, impl = found
-    imp = impl if kind == "guest" else (R.m.stub_for("_objc_msgSend") or 0)
+    imp = implementation(R, c, sel)
     rec = R.m.alloc_data(24)
     R.m.put_u64(rec, R.sel(sel))
     R.m.put_u64(rec + 8, R.data_cells.get("empty_types") or R.data_cells.setdefault("empty_types", R._cstr("v16@0:8")))
@@ -1349,12 +1360,25 @@ def _class_get_method(L):
     L.ret(_method_record(R, c, R.sel_name(L.arg(1))))
 
 
+def implementation(R: Runtime, c: ObjCClass, sel: str) -> int:
+    """The IMP of a method. One of mactowin's gets a stub of its own that runs exactly it, whatever the
+    program puts in its place (a swizzled method calls the original through this)."""
+    found = R.lookup(c, sel)
+    if found is None:
+        return R.m.stub_for("_objc_msgSend") or 0    # as _objc_msgForward would: says what is missing
+    if found[0] == "guest":
+        return found[1]
+    fn = found[1]
+    known = R.data_cells.setdefault("host_imps", {})
+    if (fn, sel) not in known:
+        known[(fn, sel)] = R.m._make_stub(f"{fn.__name__}[{sel}]", lambda: fn(R, R.m.x(0), sel))
+    return known[(fn, sel)]
+
+
 @libc("class_getMethodImplementation", "class_getMethodImplementation_stret")
 def _class_get_imp(L):
     R = _R(L)
-    found = R.lookup(R.class_at(L.arg(0)), R.sel_name(L.arg(1))) if L.arg(0) else None
-    # host methods (and unknown ones, like _objc_msgForward) are reached through objc_msgSend itself
-    L.ret(found[1] if found and found[0] == "guest" else (L.m.stub_for("_objc_msgSend") or 0))
+    L.ret(implementation(R, R.class_at(L.arg(0)), R.sel_name(L.arg(1))) if L.arg(0) else 0)
 
 
 @libc("method_getImplementation")
@@ -1395,12 +1419,15 @@ def _class_add_method(L):
     old = c.methods.get(sel)
     if L.stub_kind == "class_addMethod" and old is not None:
         return L.ret(0)
+    previous = implementation(R, c, sel) if old is not None else 0
     c.methods[sel] = ("guest", L.arg(2))
     R.cache.clear()
-    R.data_cells.get("method_records", {}).pop((c.addr, sel), None)
-    if L.stub_kind == "class_addMethod":
-        return L.ret(1)
-    L.ret(old[1] if old and old[0] == "guest" else 0)
+    if L.arg(3):
+        R.imp_type_ptrs.setdefault(L.arg(2), L.arg(3))
+    rec = R.data_cells.get("method_records", {}).get((c.addr, sel))
+    if rec:
+        L.m.put_u64(rec + 16, L.arg(2))          # (a Method the program holds stays the class's method)
+    L.ret(1 if L.stub_kind == "class_addMethod" else previous)
 
 
 # --- protocols: an object per name (guest protocol_t records carry their name at +8)

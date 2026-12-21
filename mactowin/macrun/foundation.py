@@ -113,6 +113,50 @@ def new_array(R: Runtime, items: List[int], mutable: bool = False) -> int:
     return obj
 
 
+class GuestKey:
+    """An object of the program's own class with its own -hash and -isEqual:, as a dictionary key."""
+
+    __slots__ = ("R", "obj", "_hash")
+
+    def __init__(self, R: Runtime, obj: int):
+        self.R, self.obj, self._hash = R, obj, R.send(obj, "hash")
+
+    def __hash__(self) -> int:
+        return self._hash
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, GuestKey) and (self.obj == other.obj or self._hash == other._hash and
+                                                bool(self.R.send(self.obj, "isEqual:", other.obj) & 0xFF))
+
+
+def _value_key(R: Runtime, obj: int):
+    """The value of an immutable value object (a URL, a date, data...), or None for other objects."""
+    c = R.class_of(obj)
+    found = R.lookup(c, "hash")
+    if found is not None and found[0] == "guest" and R.lookup(c, "isEqual:")[0] == "guest":
+        return ("g", GuestKey(R, obj))
+    v = R.state.get(obj)
+    if v is None:
+        return None
+    while c is not None and c.guest:
+        c = c.superclass
+    name = c.name if c is not None else ""
+    if name == "NSURL" and isinstance(v, tuple):
+        return v
+    if name in ("NSUUID", "NSIndexPath"):
+        return (name, v)
+    if name in ("NSDate", "__NSTaggedDate") and isinstance(v, (int, float)):
+        return ("d", v)
+    if name in ("NSData", "NSMutableData"):
+        from .foundation_extras import data_bytes
+        return ("b", data_bytes(R, obj))
+    if name in ("NSArray", "NSMutableArray") and isinstance(v, list):
+        return ("a", tuple(py_value(R, o) for o in v))
+    if name in ("NSSet", "NSMutableSet") and isinstance(v, dict):
+        return ("S", frozenset(v))
+    return None
+
+
 def py_value(R: Runtime, obj: int):
     """A Python value for an object, for comparisons and dictionary keys."""
     if not obj:
@@ -122,7 +166,7 @@ def py_value(R: Runtime, obj: int):
     v = R.state.get(obj)
     if R.is_kind(obj, "NSNumber"):
         return ("n", v[0])
-    return ("o", obj)
+    return _value_key(R, obj) or ("o", obj)
 
 
 def to_python(R: Runtime, obj: int):
@@ -1590,12 +1634,20 @@ def _thread_is_main(R, cls, sel):
 
 @method("NSThread", "isMainThread")
 def _thread_obj_is_main(R, obj, sel):
-    R.ret(1)
+    R.ret(1 if obj == thread_object(R, R.m.sched.main) else 0)
+
+
+def thread_object(R: Runtime, t) -> int:
+    """The NSThread of one of the program's threads."""
+    known = R.data_cells.setdefault("threads", {})
+    if t.handle not in known:
+        known[t.handle] = R.alloc(R.host("NSThread"))
+    return known[t.handle]
 
 
 @classmethod_("NSThread", "mainThread", "currentThread")
 def _thread_main(R, cls, sel):
-    R.ret(R.data_cells.get("thread") or R.data_cells.setdefault("thread", R.alloc(R.by_addr[cls])))
+    R.ret(thread_object(R, R.m.sched.main if sel == "mainThread" else R.m.sched.current))
 
 
 @classmethod_("NSThread", "sleepForTimeInterval:")

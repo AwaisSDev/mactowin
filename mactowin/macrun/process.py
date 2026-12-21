@@ -8,6 +8,7 @@ pipe() makes real host pipes, a parent can talk to its child through them as on 
 from __future__ import annotations
 
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -48,7 +49,12 @@ def find_program(L, name: str, search: bool, env: Dict[str, str]) -> Optional[st
     """A macOS path or PATH lookup -> a host file (mapped through mactowin's path map)."""
     if "/" in name or not search:
         host = L.m.map_path(name)
-        return host if os.path.isfile(host) else None
+        if os.path.isfile(host):
+            return host
+        if name.rsplit("/", 1)[0] in ("/bin", "/usr/bin", "/usr/sbin", "/sbin"):
+            # a tool macOS always has: the host's own of that name, when there is one (git, tar, python3...)
+            return shutil.which(name.rsplit("/", 1)[1])
+        return None
     for d in env.get("PATH", "/usr/bin:/bin").split(":"):
         if not d:
             continue
@@ -56,8 +62,6 @@ def find_program(L, name: str, search: bool, env: Dict[str, str]) -> Optional[st
         if os.path.isfile(cand):
             return cand
     # last resort: a native program of the host with that name (git, python...)
-    import shutil
-
     return shutil.which(name)
 
 

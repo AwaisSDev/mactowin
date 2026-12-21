@@ -441,16 +441,11 @@ def _method_exchange(L):
         return L.ret(0)
     ia, ib = L.m.u64(a + 16), L.m.u64(b + 16)
     owners = R.data_cells.get("method_owner", {})
-    fa, fb = owners.get(a), owners.get(b)
-    # a host method's record holds objc_msgSend as its IMP: swap the Python entries themselves
-    ea = fa[0].methods.get(fa[1]) if fa else None
-    eb = fb[0].methods.get(fb[1]) if fb else None
-    L.m.put_u64(a + 16, ib)
-    L.m.put_u64(b + 16, ia)
-    if fa and eb is not None:
-        fa[0].methods[fa[1]] = eb
-    if fb and ea is not None:
-        fb[0].methods[fb[1]] = ea
+    for rec, imp in ((a, ib), (b, ia)):          # (a host method's IMP is a stub that runs just it)
+        L.m.put_u64(rec + 16, imp)
+        if rec in owners:
+            c, sel = owners[rec]
+            c.methods[sel] = ("guest", imp)
     R.cache.clear()
     L.ret(0)
 

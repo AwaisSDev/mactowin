@@ -10,7 +10,7 @@ key-value observing, as on macOS: didChangeValueForKey: ends up in `changed`.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List
 
 from .foundation import new_array, new_string, py_str
 from .libsystem import libc

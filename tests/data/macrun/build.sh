@@ -41,4 +41,5 @@ objc() {
 objc foundation/foundationtest.m foundation/foundationtest
 objc foundation/objcxxtest.mm foundation/objcxxtest
 objc foundation/operationtest.m foundation/operationtest
+objc foundation/objecttest.m foundation/objecttest
 build cftest.c cftest

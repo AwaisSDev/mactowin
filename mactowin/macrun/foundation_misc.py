@@ -2099,12 +2099,6 @@ def _um_clear_target(R, obj, sel):
         stack[:] = [g for g in stack if g]
 
 
-@_new("NSUndoManager", "prepareWithInvocationTarget:")
-def _um_prepare(R, obj, sel):
-    _raise(R, "NSInternalInconsistencyException",
-           "-[NSUndoManager prepareWithInvocationTarget:] needs message forwarding, which mactowin does not do yet")
-
-
 @_new("NSUndoManager", "setActionIsDiscardable:", "setRunLoopModes:")
 def _um_noop(R, obj, sel):
     pass

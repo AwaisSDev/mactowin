@@ -117,6 +117,7 @@ class Machine:
 
         self.objc = ObjCRuntime(self)
         self.redirect_pc: Optional[int] = None
+        self.second_result = 0                   # x1 after the last call() (results of two registers)
         self.counting = False                    # the outermost run counts instructions (time slices)
         self.return_trap = self._make_stub("<return>", self._return_trap)
 
@@ -129,6 +130,9 @@ class Machine:
 
     def u64(self, addr: int) -> int:
         return struct.unpack("<Q", self.read(addr, 8))[0]
+
+    def u32(self, addr: int) -> int:
+        return struct.unpack("<I", self.read(addr, 4))[0]
 
     def put_u64(self, addr: int, v: int) -> None:
         self.write(addr, struct.pack("<Q", v & 0xFFFFFFFFFFFFFFFF))
@@ -645,7 +649,7 @@ class Machine:
             self._run_until_return(addr)
         finally:
             self.call_depth -= 1
-        result = self.x(0)
+        result, self.second_result = self.x(0), self.x(1)
         for r, v in saved.items():
             self.uc.reg_write(r, v)
         self.resume_pc, self.current_stub = saved_resume, saved_stub      # (a blocked call is retried by its stub)

@@ -607,6 +607,36 @@ def test_blocks_operations_and_predicates():
     ]
 
 
+def test_invocations_tasks_and_value_objects():
+    """NSInvocation and forwarding (NSProxy, undo), swizzled framework methods, NSTask with pipes, file
+    handles, streams, NSUUID, NSURLComponents, NSProgress, and value objects as dictionary keys."""
+    sh = [] if sys.platform != "win32" else ["no-shell"]
+    r = run_mac(DATA / "foundation" / "objecttest", *sh)
+    assert r.returncode == 0, r.stderr.decode()
+    want = [
+        'signature d 5 f',
+        'invoked 11.0',
+        'forwarded 9.0, 1..5, 7+2, 106, 4 messages',
+        'undo 12 5 0, redo 5',
+        'swizzled HEY!, back HEY',
+        'task: got mail in here',
+        'status 3 running 0',
+        'missing tool: 0 error',
+        'handle 10 89a',
+        'streams stre 4 4 status 5',
+        'uuid E621E1F8-C36C-495A-93FC-0C247A3E6E5F 5f 0 1',
+        'components example.com /a b 8080 a&b',
+        'built https://me@example.com/new%20path?q=1%262%20%C3%A9#top',
+        'progress 0.45 0.70',
+        'mutable 2 ro é 2 2',
+        'keys key url date array path uuid',
+        'class name Calc',
+    ]
+    if sh:
+        want = [w for w in want if not w.startswith(("task:", "status 3"))]
+    assert r.stdout.decode().splitlines() == want
+
+
 def test_corefoundation():
     """CoreFoundation's C API over Foundation's objects: strings, arrays and dictionaries with and
     without object callbacks, numbers, booleans, data, URLs, UUIDs, preferences, property lists, the

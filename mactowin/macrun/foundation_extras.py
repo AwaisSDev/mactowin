@@ -2178,9 +2178,14 @@ def _thread_start(R, obj, sel):
         enqueue(R, new_queue(R, "com.apple.NSThread", False), _block_item(R, st[1]))
 
 
-@method("NSThread", "main", "cancel", "setName:", "setStackSize:", "setQualityOfService:", "setThreadPriority:")
+@method("NSThread", "main", "cancel", "setStackSize:", "setQualityOfService:", "setThreadPriority:")
 def _thread_noop(R, obj, sel):
     pass
+
+
+@method("NSThread", "setName:")
+def _thread_set_name(R, obj, sel):
+    R.state[("thread-name", obj)] = py_str(R, R.x(2)) if R.x(2) else ""
 
 
 @method("NSThread", "isCancelled", "isExecuting", "isFinished")
