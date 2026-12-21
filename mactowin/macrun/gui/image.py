@@ -8,13 +8,16 @@ from __future__ import annotations
 import functools
 import heapq
 import itertools
+import math
 import os
 import sys
 import time
 from typing import Callable, Optional
 
 from ..exceptions import guarded
+from ..graphics import outline
 from . import Backend
+from .draw import Shapes
 
 TITLE_BAR = 28
 BG = (236, 236, 236, 255)
@@ -54,69 +57,166 @@ def _font(size: float, bold=False):
         return ImageFont.load_default()
 
 
-class PilPainter:
+SMOOTH = 4                          # samples per pixel, each way, for the edges of paths
+
+
+class PilPainter(Shapes):
     """The painter -drawRect: draws with: device coordinates within the view (top-left origin)."""
 
     def __init__(self, draw, ox: float, oy: float):
         self.d, self.ox, self.oy = draw, ox, oy
         self.saved = []
+        self.levels = []                # what save() and clips keep: [(image before, box or mask)]
 
+    @property
+    def img(self):
+        return self.d._image
+
+    # ---------------------------------------------------------------- clipping: draw everywhere, then put back
     def push(self, x, y, clip=None):
         """Move the origin to (x, y); draw only inside clip until pop()."""
-        before = box = None
-        img = getattr(self.d, "_image", None)
-        if clip is not None and img is not None:
-            cx, cy, cw, ch = clip
-            box = (max(0, int(round(self.ox + cx))), max(0, int(round(self.oy + cy))),
-                   min(img.width, int(round(self.ox + cx + cw))), min(img.height, int(round(self.oy + cy + ch))))
-            before = img.copy()          # what falls outside is put back by pop()
-        self.saved.append((self.ox, self.oy, before, box))
+        self.save()
+        if clip is not None:
+            self.clip_rect(clip)
+        self.saved.append((self.ox, self.oy))
         self.ox, self.oy = self.ox + x, self.oy + y
 
     def pop(self):
-        self.ox, self.oy, before, box = self.saved.pop()
-        if before is None:
-            return
-        img = self.d._image
-        inside = img.crop(box) if box[2] > box[0] and box[3] > box[1] else None
-        img.paste(before, (0, 0))
-        if inside is not None:
-            img.paste(inside, box[:2])
+        self.ox, self.oy = self.saved.pop()
+        self.restore()
 
-    def _r(self, r):
+    def save(self):
+        self.levels.append([])
+
+    def clip_rect(self, r):
+        img = self.img
         x, y, w, h = r
-        return [self.ox + x, self.oy + y, self.ox + x + max(w, 0) - 1, self.oy + y + max(h, 0) - 1]
+        box = (max(0, int(round(self.ox + x))), max(0, int(round(self.oy + y))),
+               min(img.width, int(round(self.ox + x + w))), min(img.height, int(round(self.oy + y + h))))
+        self.levels[-1].append((img.copy(), box))
 
+    def clip_path(self, contours, even_odd=False):
+        from PIL import Image
+
+        img = self.img
+        mask = Image.new("L", img.size, 0)
+        got = self._cover(contours, even_odd)
+        if got is not None:
+            mask.paste(got[0], got[1][:2])
+        self.levels[-1].append((img.copy(), mask))
+
+    def restore(self):
+        from PIL import Image
+
+        img = self.img
+        for before, where in reversed(self.levels.pop()):
+            if isinstance(where, tuple):
+                inside = img.crop(where) if where[2] > where[0] and where[3] > where[1] else None
+                img.paste(before, (0, 0))
+                if inside is not None:
+                    img.paste(inside, where[:2])
+            else:
+                img.paste(Image.composite(img, before, where), (0, 0))
+
+    # ---------------------------------------------------------------- shapes
     def fill_rect(self, r, color):
-        if r[2] > 0 and r[3] > 0:
-            self.d.rectangle(self._r(r), fill=_rgba(color))
+        x, y, w, h = r
+        if w <= 0 or h <= 0:
+            return
+        x0, y0 = math.floor(self.ox + x + 0.5), math.floor(self.oy + y + 0.5)
+        x1, y1 = max(x0 + 1, math.floor(self.ox + x + w + 0.5)), max(y0 + 1, math.floor(self.oy + y + h + 0.5))
+        self._paint(None, (x0, y0, x1, y1), color)
 
-    def stroke_rect(self, r, color, width):
-        self.d.rectangle(self._r(r), outline=_rgba(color), width=max(1, int(width)))
+    def clear_rect(self, r):
+        """Pixels as if never drawn on."""
+        x, y, w, h = r
+        box = tuple(int(math.floor(v + 0.5)) for v in (self.ox + x, self.oy + y, self.ox + x + w, self.oy + y + h))
+        if box[2] > box[0] and box[3] > box[1]:
+            self.img.paste((0, 0, 0, 0) if self.img.mode == "RGBA" else (255, 255, 255), box)
 
-    def oval(self, r, color, fill, width):
-        if fill:
-            self.d.ellipse(self._r(r), fill=_rgba(color))
+    def _paint(self, mask, box, color):
+        """Colour through a mask of the box's size (None: all of it)."""
+        from PIL import Image
+
+        img = self.img
+        x0, y0, x1, y1 = box
+        cut = (max(0, x0), max(0, y0), min(img.width, x1), min(img.height, y1))
+        if cut[2] <= cut[0] or cut[3] <= cut[1]:
+            return
+        if mask is not None and cut != tuple(box):
+            mask = mask.crop((cut[0] - x0, cut[1] - y0, cut[2] - x0, cut[3] - y0))
+        r, g, b, a = _rgba(color)
+        if mask is None:
+            if a == 255:
+                return img.paste((r, g, b, 255) if img.mode == "RGBA" else (r, g, b), cut)
+            mask = Image.new("L", (cut[2] - cut[0], cut[3] - cut[1]), a)
+        elif a < 255:
+            mask = mask.point(lambda v: v * a // 255)
+        if img.mode == "RGBA":
+            layer = Image.new("RGBA", mask.size, (r, g, b, 0))
+            layer.putalpha(mask)
+            img.alpha_composite(layer, cut[:2])
         else:
-            self.d.ellipse(self._r(r), outline=_rgba(color), width=max(1, int(width)))
+            img.paste((r, g, b), cut, mask)
 
-    def round_rect(self, r, rx, ry, color, fill, width):
-        if fill:
-            self.d.rounded_rectangle(self._r(r), radius=int(max(rx, ry)), fill=_rgba(color))
-        else:
-            self.d.rounded_rectangle(self._r(r), radius=int(max(rx, ry)), outline=_rgba(color),
-                                     width=max(1, int(width)))
+    def _box(self, pts):
+        """The pixels these points can touch, or None when they are off the image."""
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        x0, y0 = max(0, math.floor(self.ox + min(xs))), max(0, math.floor(self.oy + min(ys)))
+        x1 = min(self.img.width, math.ceil(self.ox + max(xs)))
+        y1 = min(self.img.height, math.ceil(self.oy + max(ys)))
+        return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
 
-    def polygon(self, pts, color):
-        if len(pts) > 2:
-            self.d.polygon([(self.ox + x, self.oy + y) for x, y in pts], fill=_rgba(color))
+    def _samples(self, pts, box):
+        s, dx, dy = SMOOTH, self.ox - box[0], self.oy - box[1]
+        return [((x + dx) * s - 0.5, (y + dy) * s - 0.5) for x, y in pts]
 
-    def polyline(self, pts, color, width, closed):
-        pts = [(self.ox + x, self.oy + y) for x, y in pts]
-        if closed and pts:
-            pts.append(pts[0])
-        if len(pts) > 1:
-            self.d.line(pts, fill=_rgba(color), width=max(1, int(width)))
+    def _cover(self, contours, even_odd=False):
+        """How much of each pixel the contours cover: (mask, box)."""
+        from PIL import Image, ImageChops, ImageDraw
+
+        pts = [p for c in contours for p in c]
+        box = self._box(pts) if pts else None
+        if box is None:
+            return None
+        size = ((box[2] - box[0]) * SMOOTH, (box[3] - box[1]) * SMOOTH)
+        if len(contours) == 1:
+            total = Image.new("L", size, 0)
+            ImageDraw.Draw(total).polygon(self._samples(contours[0], box), fill=255)
+        elif even_odd:
+            total = Image.new("1", size, 0)
+            for c in contours:
+                one = Image.new("1", size, 0)
+                ImageDraw.Draw(one).polygon(self._samples(c, box), fill=1)
+                total = ImageChops.logical_xor(total, one)
+            total = total.convert("L")
+        else:                                   # nonzero winding: count turns around each sample from 128
+            total = Image.new("L", size, 128)
+            for c in contours:
+                one = Image.new("L", size, 0)
+                ImageDraw.Draw(one).polygon(self._samples(c, box), fill=1)
+                area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(c, c[1:] + c[:1]))
+                total = ImageChops.add(total, one) if area > 0 else ImageChops.subtract(total, one)
+            total = total.point(lambda v: 0 if v == 128 else 255)
+        return total.reduce(SMOOTH), box
+
+    def fill_path(self, contours, color, even_odd=False):
+        got = self._cover([c for c in contours if len(c) > 2], even_odd)
+        if got is not None:
+            self._paint(*got, color)
+
+    def stroke_path(self, contours, color, width, cap=0, join=0, miter=10.0):
+        from PIL import Image, ImageDraw
+
+        parts = outline(contours, width, cap, join, miter)
+        box = self._box([p for part in parts for p in part]) if parts else None
+        if box is None:
+            return
+        mask = Image.new("L", ((box[2] - box[0]) * SMOOTH, (box[3] - box[1]) * SMOOTH), 0)
+        d = ImageDraw.Draw(mask)
+        for part in parts:                      # (their union, without counting turns)
+            d.polygon(self._samples(part, box), fill=255)
+        self._paint(mask.reduce(SMOOTH), box, color)
 
     def text(self, x, y, s, size, bold, color):
         self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size, bold))

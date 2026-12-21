@@ -1,25 +1,23 @@
-"""AppKit drawing into bitmaps and PDF contexts: NSGraphicsContext over a CGContext and
-+[NSGraphicsContext setCurrentContext:], NSColorSpace, a few more NSColor and NSBezierPath methods,
-and CGPDFContext/CGDataConsumer (a PDF context draws nowhere yet: its pages come out empty).
+"""What AppKit draws into: NSGraphicsContext (a view's, a bitmap's or a CGContext's), images with the focus locked or
+drawn by a block, NSShadow and transforms applied to the context, NSColorSpace, a few more NSColor methods, and
+CGPDFContext/CGDataConsumer (a PDF context draws nowhere yet: its pages come out empty).
 
-While a bitmap context is current, AppKit's drawing (NSBezierPath, NSString, NSImage, NSRectFill...)
-goes to that bitmap: the painter AppKit draws with is switched to the bitmap's, and device coordinates
-follow the context (flipped or not) instead of the view being drawn.
+app_state(R).drawing is the drawing in progress (appkit.Drawing). Quartz and AppKit share its context's state.
 """
 
 from __future__ import annotations
 
-import math
 import struct
 from typing import Optional
 
 from . import appkit
 from . import coregraphics as cg
-from .appkit import app_state
-from .appkit_extras import APPKIT_MODULES
-from .foundation_collections import _cls_new, _new
+from .appkit import Drawing, app_state
+from .appkit_extras import APPKIT_MODULES, _color_rgba, _img, bag_value, image_rgba
+from .foundation_collections import _cls_new, _new, _raise
+from .graphics import ContextData, concat
 from .libsystem import libc
-from .objc import Runtime, host_class
+from .objc import Runtime, call_block, host_class
 
 APPKIT_MODULES.add("appkit_drawing")
 
@@ -27,128 +25,222 @@ for _n, _s in (("NSColorSpace", "NSObject"), ("__CGDataConsumer", "NSObject")):
     host_class(_n, _s)
 
 
-class _Surface:
-    """Stands in for the view being drawn while a bitmap context is current: its size and flippedness."""
+# ======================================================================= NSGraphicsContext
 
-    def __init__(self, width: float, height: float, flipped: bool):
-        self.frame = (0.0, 0.0, width, height)
-        self.flipped = flipped
-        self.obj = 0
+def drawing_of(R: Runtime, gc: int) -> Optional[Drawing]:
+    d = R.state.get(("gc", gc)) if gc else None
+    return d if isinstance(d, Drawing) else None
 
 
-class _TouchingPainter:
-    """A bitmap's painter that notes each drawing operation, so the pixels reach the program's buffer."""
-
-    def __init__(self, bitmap):
-        self._b = bitmap
-
-    def __getattr__(self, name):
-        target = getattr(self._b.painter, name)
-        if not callable(target):
-            return target
-
-        def call(*a, **k):
-            r = target(*a, **k)
-            self._b.touched()
-            return r
-        return call
+def current(R: Runtime) -> Optional[Drawing]:
+    """The drawing in progress, or None."""
+    st = app_state(R)
+    return None if st.drawing is st.idle else st.drawing
 
 
-def _gc_state(R: Runtime, obj: int) -> Optional[dict]:
-    st = R.state.get(("gc", obj))
-    return st if isinstance(st, dict) else None
+def _reused(R: Runtime, kind: str, d: Drawing, cls: str) -> int:
+    """The object that stands for a view's drawings: one for each view, not for each time it is drawn."""
+    key = (kind, d.view.obj if d.view is not None else 0)
+    if key[1] and key in R.data_cells:
+        return R.data_cells[key]
+    obj = R.data_cells[key] = R.alloc(R.host(cls))
+    return obj
+
+
+def graphics_context(R: Runtime, d: Drawing) -> int:
+    if not d.gc:
+        d.gc = _reused(R, "gc-of", d, "NSGraphicsContext")
+    R.state[("gc", d.gc)] = d
+    return d.gc
+
+
+def cg_context(R: Runtime, d: Drawing) -> int:
+    if not d.cg:
+        d.cg = _reused(R, "cg-of", d, "__CGContext")
+        R.state[d.cg] = d.ctx
+    return d.cg
+
+
+def bitmap_drawing(R: Runtime, width: int, height: int, flipped: bool = False, rgba: bytes = b"") -> Drawing:
+    """Drawing into pixels: d.ctx.bitmap.img."""
+    from PIL import Image
+
+    from .coregraphics_image import blank_bitmap
+
+    b = blank_bitmap(R, width, height)
+    if rgba:
+        b.img.paste(Image.frombytes("RGBA", (width, height), bytes(rgba)))
+    d = Drawing(b.context(), None, flipped)
+    if flipped:
+        d.ctx.gs.ctm = (1.0, 0.0, 0.0, -1.0, 0.0, float(height))
+    d.cg = R.alloc(R.host("__CGContext"))
+    R.state[d.cg] = d.ctx
+    return d
+
+
+@_cls_new("NSGraphicsContext", "currentContext")
+def _gc_current(R, cls, sel):
+    d = current(R)
+    R.ret(graphics_context(R, d) if d else 0)
 
 
 @_cls_new("NSGraphicsContext", "graphicsContextWithCGContext:flipped:", "graphicsContextWithGraphicsPort:flipped:")
 def _gc_with_cg(R, cls, sel):
+    c = cg._ctx(R, R.x(2))
+    if c is None:
+        return R.ret(0)
     obj = R.alloc(R.by_addr[cls])
-    R.state[("gc", obj)] = {"cg": R.x(2), "flipped": bool(R.x(3) & 0xFF)}
+    R.state[("gc", obj)] = Drawing(c, None, bool(R.x(3) & 0xFF), R.x(2), obj)
     R.ret(obj)
 
 
-@_cls_new("NSGraphicsContext", "setCurrentContext:")
+@_cls_new("NSGraphicsContext", "graphicsContextWithWindow:")
+def _gc_with_window(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])                          # drawing outside -drawRect: does not show here
+    R.state[("gc", obj)] = Drawing(ContextData(), None, False, 0, obj)
+    R.ret(obj)
+
+
+@_cls_new("NSGraphicsContext", "setCurrentContext:", "setGraphicsState:")
 def _gc_set_current(R, cls, sel):
     st = app_state(R)
-    stack = R.data_cells.setdefault("gc-saved", [])
-    gc = R.x(2)
-    info = _gc_state(R, gc) if gc else None
-    if info is None:
-        # back to the drawing in progress (or none)
-        if stack:
-            st.painter, st.paint_view, R.data_cells["gc-current"] = stack.pop()
-        else:
-            R.data_cells["gc-current"] = 0
-        return
-    stack.append((st.painter, st.paint_view, R.data_cells.get("gc-current", 0)))
-    R.data_cells["gc-current"] = gc
-    c = cg._ctx(R, info["cg"])
-    b = getattr(c, "bitmap", None) if c else None
-    if b is not None:
-        st.painter = _TouchingPainter(b)
-        st.paint_view = _Surface(b.fmt.width, b.fmt.height, info["flipped"])
-    else:
-        st.painter, st.paint_view = None, _Surface(0, 0, info["flipped"])   # a PDF context: nowhere yet
+    st.drawing = drawing_of(R, R.x(2)) or st.idle
+
+
+@_cls_new("NSGraphicsContext", "saveGraphicsState")
+def _gc_save_class(R, cls, sel):
+    """Keeps which context is current as well as its state."""
+    st = app_state(R)
+    st.saved_drawings.append(st.drawing)
+    st.drawing.ctx.save()
+
+
+@_cls_new("NSGraphicsContext", "restoreGraphicsState")
+def _gc_restore_class(R, cls, sel):
+    st = app_state(R)
+    if st.saved_drawings:
+        st.drawing = st.saved_drawings.pop()
+        st.drawing.ctx.restore()
+
+
+@_new("NSGraphicsContext", "saveGraphicsState", "restoreGraphicsState")
+def _gc_save(R, obj, sel):
+    d = drawing_of(R, obj)
+    if d is not None:
+        d.ctx.save() if sel.startswith("save") else d.ctx.restore()
+
+
+@_new("NSGraphicsContext", "CGContext", "graphicsPort")
+def _gc_cg(R, obj, sel):
+    d = drawing_of(R, obj)
+    R.ret(cg_context(R, d) if d else 0)
 
 
 @_new("NSGraphicsContext", "isFlipped")
 def _gc_flipped(R, obj, sel):
-    info = _gc_state(R, obj)
-    if info is not None:
-        return R.ret(1 if info["flipped"] else 0)
-    v = app_state(R).paint_view
-    R.ret(1 if v is not None and v.flipped else 0)
+    d = drawing_of(R, obj)
+    R.ret(1 if d and d.flipped else 0)
 
 
 @_new("NSGraphicsContext", "isDrawingToScreen")
 def _gc_to_screen(R, obj, sel):
-    R.ret(0 if _gc_state(R, obj) else 1)
+    d = drawing_of(R, obj)
+    R.ret(1 if d and d.ctx.bitmap is None else 0)
 
 
-@_new("NSGraphicsContext", "flushGraphics", "setPatternPhase:", "setColorRenderingIntent:")
+@_cls_new("NSGraphicsContext", "currentContextDrawingToScreen")
+def _gc_current_to_screen(R, cls, sel):
+    d = current(R)
+    R.ret(1 if d and d.ctx.bitmap is None else 0)
+
+
+@_new("NSGraphicsContext", "shouldAntialias")
+def _gc_antialias(R, obj, sel):
+    R.ret(1)
+
+
+_GC_SETTINGS = {"imageInterpolation": 0, "compositingOperation": 2, "colorRenderingIntent": 0}
+
+
+@_new("NSGraphicsContext", *_GC_SETTINGS)
+def _gc_setting(R, obj, sel):
+    R.ret(bag_value(R, obj, sel, _GC_SETTINGS[sel]))
+
+
+@_new("NSGraphicsContext", "flushGraphics", "setPatternPhase:", "setShouldAntialias:")
 def _gc_noop(R, obj, sel):
     pass
 
 
-def current_cg_override(R: Runtime) -> int:
-    """The CGContext of the NSGraphicsContext made current with setCurrentContext:, if any."""
-    gc = R.data_cells.get("gc-current", 0)
-    info = _gc_state(R, gc) if gc else None
-    return info["cg"] if info else 0
+@_new("NSAffineTransform", "set", "concat")
+def _transform_concat(R, obj, sel):
+    from .foundation_values import matrix
+
+    c = app_state(R).drawing.ctx
+    if sel == "concat":
+        c.gs.ctm = concat(matrix(R, obj), c.gs.ctm)
+    else:                                                  # on top of the context's first transform
+        c.gs.ctm = concat(matrix(R, obj), (c.stack[0] if c.stack else c.gs).ctm)
 
 
-def _install_overrides() -> None:
-    from .objc import _HOST_METHODS
+@_new("NSShadow", "set")
+def _shadow_set(R, obj, sel):
+    from .appkit_controls import _shadow
 
-    meta = _HOST_METHODS[("NSGraphicsContext", True)]
-    inner_current = meta["currentContext"]
-
-    def current(R, cls, sel):
-        gc = R.data_cells.get("gc-current", 0)
-        if gc:
-            return R.ret(gc)
-        inner_current(R, cls, sel)
-    meta["currentContext"] = current
-
-    inst = _HOST_METHODS[("NSGraphicsContext", False)]
-    inner_cg = inst["CGContext"]
-
-    def cg_context(R, obj, sel):
-        info = _gc_state(R, obj)
-        if info is not None:
-            return R.ret(info["cg"])
-        inner_cg(R, obj, sel)
-    inst["CGContext"] = cg_context
-    inst["graphicsPort"] = cg_context
-
-    original = cg.current_context
-
-    def current_context(R):
-        override = current_cg_override(R)
-        return override or original(R)
-    cg.current_context = current_context
+    st = _shadow(R, obj)
+    color = _color_rgba(R, st["color"]) if st["color"] else (0.0, 0.0, 0.0, 1 / 3)
+    app_state(R).drawing.ctx.gs.shadow = (*st["offset"], st["blur"], color)
 
 
-_install_overrides()
+@_new("NSFont", "set", "setInContext:")
+def _font_set(R, obj, sel):
+    d = drawing_of(R, R.x(2)) if sel.endswith(":") else app_state(R).drawing
+    st = R.state.get(obj)
+    if d is not None and isinstance(st, tuple):
+        d.ctx.gs.font = st
+
+
+# ======================================================================= drawing into images
+
+def draw_with_handler(R: Runtime, st) -> None:
+    """The pixels of +imageWithSize:flipped:drawingHandler:, drawn when first needed."""
+    w, h = max(1, int(round(st.size[0]))), max(1, int(round(st.size[1])))
+    if w * h > 16_000_000:
+        return
+    d = bitmap_drawing(R, w, h, st.flipped)
+    with appkit.drawing(R, d):
+        call_block(R, st.handler, fargs=(0.0, 0.0, float(w), float(h)))
+    st.rgba, st.loaded = (w, h, d.ctx.bitmap.img.tobytes()), True
+
+
+@_new("NSImage", "lockFocus", "lockFocusFlipped:")
+def _image_lock(R, obj, sel):
+    st, image = app_state(R), _img(R, obj)
+    w, h = int(round(image.size[0])), int(round(image.size[1]))
+    if w <= 0 or h <= 0:
+        return _raise(R, "NSImageCacheException", "Can't lock focus on image <%#x>, because the size of the image is "
+                                                  "{%g, %g}." % ((obj,) + tuple(image.size)))
+    before = image_rgba(R, obj)
+    d = bitmap_drawing(R, w, h, sel.endswith(":") and bool(R.x(2) & 0xFF) or bool(bag_value(R, obj, "flipped")))
+    if before is not None:
+        d.ctx.bitmap.painter.image((0, 0, w, h), *before)
+    st.saved_drawings.append(st.drawing)
+    R.state.setdefault("image-focus", []).append((obj, d, st.drawing))
+    st.drawing = d
+
+
+@_new("NSImage", "unlockFocus")
+def _image_unlock(R, obj, sel):
+    st, locked = app_state(R), R.state.get("image-focus") or []
+    if not locked:
+        return
+    obj, d, before = locked.pop()
+    if before in st.saved_drawings:
+        del st.saved_drawings[max(i for i, x in enumerate(st.saved_drawings) if x is before):]
+    st.drawing = before
+    d.ctx.finish()
+    image, img = _img(R, obj), d.ctx.bitmap.img
+    image.rgba, image.loaded, image.handler = (img.width, img.height, img.tobytes()), True, 0
 
 
 # ======================================================================= NSColorSpace
@@ -238,49 +330,6 @@ def _color_level(R, obj, sel):
     R.ret(appkit._color(R, (r + (target - r) * level, g + (target - g) * level, b + (target - b) * level, a)))
 
 
-# ======================================================================= NSBezierPath arcs
-
-@_new("NSBezierPath", "appendBezierPathWithArcFromPoint:toPoint:radius:")
-def _bp_arc_from(R, obj, sel):
-    p = appkit._path(R, obj)
-    x1, y1, x2, y2, r = R.d(0), R.d(1), R.d(2), R.d(3), R.d(4)
-    x0, y0 = p.current[-1] if p.current else (x1, y1)
-    pts = _tangent_arc((x0, y0), (x1, y1), (x2, y2), r)
-    if not p.current:
-        p.current.append(pts[0] if pts else (x1, y1))
-    p.current.extend(pts)
-
-
-def _tangent_arc(p0, p1, p2, r):
-    """The arc of radius r tangent to p0-p1 and p1-p2 (PostScript arct): points from tangent to tangent."""
-    v1 = (p0[0] - p1[0], p0[1] - p1[1])
-    v2 = (p2[0] - p1[0], p2[1] - p1[1])
-    l1, l2 = math.hypot(*v1), math.hypot(*v2)
-    if l1 < 1e-9 or l2 < 1e-9 or r <= 0:
-        return [p1]
-    u1, u2 = (v1[0] / l1, v1[1] / l1), (v2[0] / l2, v2[1] / l2)
-    cos_t = max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1]))
-    theta = math.acos(cos_t)
-    if theta < 1e-6 or abs(theta - math.pi) < 1e-6:
-        return [p1]
-    d = r / math.tan(theta / 2)
-    t1 = (p1[0] + u1[0] * d, p1[1] + u1[1] * d)
-    t2 = (p1[0] + u2[0] * d, p1[1] + u2[1] * d)
-    bis = (u1[0] + u2[0], u1[1] + u2[1])
-    bl = math.hypot(*bis)
-    dist = r / math.sin(theta / 2)
-    c = (p1[0] + bis[0] / bl * dist, p1[1] + bis[1] / bl * dist)
-    a1 = math.atan2(t1[1] - c[1], t1[0] - c[0])
-    a2 = math.atan2(t2[1] - c[1], t2[0] - c[0])
-    sweep = a2 - a1
-    while sweep > math.pi:
-        sweep -= 2 * math.pi
-    while sweep < -math.pi:
-        sweep += 2 * math.pi
-    n = max(2, int(abs(sweep) / (math.pi / 24)) + 1)
-    return [(c[0] + r * math.cos(a1 + sweep * i / n), c[1] + r * math.sin(a1 + sweep * i / n)) for i in range(n + 1)]
-
-
 # ======================================================================= CGDataConsumer, CGPDFContext
 
 @libc("CGDataConsumerCreateWithCFData", "CGDataConsumerCreateWithURL", "CGDataConsumerCreate")
@@ -301,9 +350,7 @@ def _pdf_context(L):
     R = L.m.objc
     obj = R.alloc(R.host("__CGContext"))
     box = struct.unpack("<4d", L.m.read(L.arg(1), 32)) if L.arg(1) else (0.0, 0.0, 612.0, 792.0)
-    c = cg.ContextData(("pdf", obj))
-    c.pdf_box = box
-    R.state[obj] = c
+    R.state[obj] = ContextData(None, None, box)
     L.ret(obj)
 
 

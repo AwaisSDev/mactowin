@@ -1,14 +1,21 @@
 """What views look like: every view mactowin draws itself, through a painter both backends provide.
 
 A painter works in points with the origin at the top left of what is being drawn:
-    fill_rect stroke_rect oval round_rect polygon polyline text image
+    fill_rect text text_on image
+    fill_path(contours, color, even_odd)             contours: lists of points
+    stroke_path(contours, color, width, cap, join, miter)     contours: (points, closed)
     push(x, y, clip=None)   move the origin to (x, y), drawing only inside clip (a rect, old origin)
     pop()                   undo the last push
+    save(), clip_rect(r), clip_path(contours, even_odd), restore()
+and has the shapes of Shapes, made of these.
 """
 
 from __future__ import annotations
 
+import math
 from typing import List, Tuple
+
+from ..graphics import PathData
 
 TEXT = (0.12, 0.12, 0.12, 1.0)
 DIMMED = (0.62, 0.62, 0.62, 1.0)
@@ -18,6 +25,70 @@ SELECTION = (0.70, 0.84, 1.0, 1.0)
 ACCENT = (0.0, 0.478, 1.0, 1.0)
 
 Font = Tuple[float, bool]
+
+
+class Shapes:
+    """Simple shapes for a painter: crisp where their sides lie along the axes. Lines stay inside their rect."""
+
+    def stroke_rect(self, r, color, width) -> None:
+        x, y, w, h = r
+        t = max(1.0, round(width))
+        if w <= 2 * t or h <= 2 * t:
+            return self.fill_rect(r, color)
+        for bar in ((x, y, w, t), (x, y + h - t, w, t), (x, y + t, t, h - 2 * t), (x + w - t, y + t, t, h - 2 * t)):
+            self.fill_rect(bar, color)
+
+    def _shape(self, path: PathData, color, fill, width) -> None:
+        if fill:
+            self.fill_path([pts for pts, _c in path.contours()], color)
+        else:
+            self.stroke_path(path.contours(), color, width)
+
+    def _inset(self, r, fill, width):
+        d = 0.0 if fill else width / 2
+        return r[0] + d, r[1] + d, max(0.0, r[2] - 2 * d), max(0.0, r[3] - 2 * d)
+
+    def oval(self, r, color, fill, width) -> None:
+        path = PathData()
+        path.ellipse(*self._inset(r, fill, width))
+        self._shape(path, color, fill, width)
+
+    def round_rect(self, r, rx, ry, color, fill, width) -> None:
+        path = PathData()
+        path.rounded(*self._inset(r, fill, width), rx, ry)
+        self._shape(path, color, fill, width)
+
+    def shadow(self, contours, even_odd, offset, blur, color) -> None:
+        """A blurred copy of a filled shape, moved by offset."""
+        from PIL import Image, ImageDraw, ImageFilter
+
+        from .image import PilPainter
+
+        pts = [p for c in contours for p in c]
+        pad = int(blur) + 2
+        x0, y0 = math.floor(min(p[0] for p in pts)) - pad, math.floor(min(p[1] for p in pts)) - pad
+        w = math.ceil(max(p[0] for p in pts)) + pad - x0
+        h = math.ceil(max(p[1] for p in pts)) + pad - y0
+        img = Image.new("RGBA", (w, h), tuple(int(max(0.0, min(1.0, v)) * 255) for v in color[:3]) + (0,))
+        mask = PilPainter(ImageDraw.Draw(img), -x0, -y0)._cover(contours, even_odd)
+        if mask is None:
+            return
+        full = Image.new("L", (w, h), 0)
+        full.paste(mask[0], mask[1][:2])
+        full = full.filter(ImageFilter.GaussianBlur(blur / 2)).point(lambda v: int(v * color[3]))
+        img.putalpha(full)
+        self.image((x0 + offset[0], y0 + offset[1], w, h), w, h, img.tobytes(), 1.0)
+
+    def polygon(self, pts, color) -> None:
+        if len(pts) > 2:
+            self.fill_path([list(pts)], color)
+
+    def polyline(self, pts, color, width, closed) -> None:
+        if len(pts) < 2:
+            return
+        if int(round(width)) % 2 and all(a[0] == b[0] or a[1] == b[1] for a, b in zip(pts, pts[1:])):
+            pts = [(int(x) + 0.5, int(y) + 0.5) for x, y in pts]        # along the pixels, not between them
+        self.stroke_path([(list(pts), closed)], color, max(1.0, width))
 
 
 def line_height(font: Font) -> float:

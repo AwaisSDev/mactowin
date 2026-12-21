@@ -12,6 +12,7 @@ import struct
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
+from .graphics import ContextData, transformed_rect
 from .foundation import new_array, new_string, post_notification, py_str
 from .libsystem import libc
 from .objc import Runtime, classmethod_, data_provider, host_class, method
@@ -85,19 +86,34 @@ class WindowState:
         self.background: Optional[tuple] = None
 
 
+class Drawing:
+    """A drawing in progress: what the current NSGraphicsContext stands for."""
+    __slots__ = ("ctx", "view", "flipped", "cg", "gc")
+
+    def __init__(self, ctx: ContextData, view=None, flipped: bool = False, cg: int = 0, gc: int = 0):
+        self.ctx, self.view, self.flipped = ctx, view, flipped
+        self.cg, self.gc = cg, gc                          # the program's CGContext and NSGraphicsContext, once asked for
+
+
 class AppState:
     def __init__(self):
         self.app = 0
         self.delegate = 0
         self.windows: List[int] = []
         self.main_menu = 0
-        self.fill = (0.0, 0.0, 0.0, 1.0)
-        self.stroke = (0.0, 0.0, 0.0, 1.0)
-        self.painter = None
-        self.paint_view: Optional[ViewState] = None
+        self.idle = self.drawing = Drawing(ContextData())  # idle: while nothing is being drawn
+        self.saved_drawings: List[Drawing] = []            # +[NSGraphicsContext saveGraphicsState]
         self.running = False
         self.terminating = False
         self.backend = None
+
+    @property
+    def painter(self):
+        return self.drawing.ctx.painter
+
+    @property
+    def paint_view(self) -> Optional[ViewState]:
+        return self.drawing.view
 
 
 SCREEN = (0.0, 0.0, 1440.0, 900.0)
@@ -1246,20 +1262,15 @@ for _sel, _rgba in _NAMED.items():
     classmethod_("NSColor", _sel)(lambda R, cls, sel, _c=_rgba: R.ret(_color(R, _c)))
 
 
-@method("NSColor", "setFill")
-def _color_set_fill(R, obj, sel):
-    app_state(R).fill = R.state.get(obj, (0, 0, 0, 1))
-
-
-@method("NSColor", "setStroke")
-def _color_set_stroke(R, obj, sel):
-    app_state(R).stroke = R.state.get(obj, (0, 0, 0, 1))
-
-
-@method("NSColor", "set")
+@method("NSColor", "set", "setFill", "setStroke")
 def _color_set(R, obj, sel):
-    st = app_state(R)
-    st.fill = st.stroke = R.state.get(obj, (0, 0, 0, 1))
+    st = R.state.get(obj)
+    rgba = st if isinstance(st, tuple) and len(st) == 4 else (0.0, 0.0, 0.0, 1.0)
+    gs = app_state(R).drawing.ctx.gs
+    if sel != "setStroke":
+        gs.fill = rgba
+    if sel != "setFill":
+        gs.stroke = rgba
 
 
 @method("NSColor", "colorWithAlphaComponent:")
@@ -1288,44 +1299,47 @@ def _font(R: Runtime, size: float, bold: bool) -> int:
 # ---------------------------------------------------------------- the painter (drawRect:)
 
 def painter(R: Runtime):
-    st = app_state(R)
-    return st.painter
+    return app_state(R).drawing.ctx.painter
 
 
 def to_device(R: Runtime, x: float, y: float) -> Tuple[float, float]:
-    """A point in the view being drawn (AppKit coordinates) to device pixels (top-left origin)."""
-    st = app_state(R)
-    v = st.paint_view
-    if v is None:
-        return x, y
-    ox, oy = getattr(v, "origin", (0.0, 0.0))
-    return x - ox, (y - oy if v.flipped else v.frame[3] - (y - oy))
+    """A point in the coordinates of the drawing in progress as the painter's (top-left origin)."""
+    return app_state(R).drawing.ctx.to_device(x, y)
 
 
 def device_rect(R: Runtime, r: Rect) -> Rect:
-    x, y, w, h = r
-    dx, dy = to_device(R, x, y + (0 if app_state(R).paint_view and app_state(R).paint_view.flipped else h))
-    return (dx, dy, w, h)
+    return transformed_rect(app_state(R).drawing.ctx.full(), r)
 
 
 @contextmanager
-def painting(R: Runtime, v: ViewState, p):
-    """While v is being drawn with painter p."""
+def drawing(R: Runtime, d: Drawing):
+    """While d is what is being drawn."""
     st = app_state(R)
-    prev = (st.painter, st.paint_view, st.fill, st.stroke)
-    st.painter, st.paint_view = p, v
-    st.fill, st.stroke = (0, 0, 0, 1), (0, 0, 0, 1)
+    before, saved = st.drawing, len(st.saved_drawings)
+    st.drawing = d
     try:
-        yield
+        yield d
     finally:
-        st.painter, st.paint_view, st.fill, st.stroke = prev
+        d.ctx.finish()
+        del st.saved_drawings[saved:]
+        st.drawing = before
+
+
+def painting(R: Runtime, v: ViewState, p):
+    """While v is being drawn with painter p, whose origin is the view's top left corner."""
+    (_x, _y, w, h), (ox, oy) = v.frame, getattr(v, "origin", (0.0, 0.0))
+    ctx = ContextData(p, lambda x, y: (x, h - y), (0.0, 0.0, w, h))
+    ctx.gs.ctm = (1.0, 0.0, 0.0, -1.0, -ox, h + oy) if v.flipped else (1.0, 0.0, 0.0, 1.0, -ox, -oy)
+    return drawing(R, Drawing(ctx, v, v.flipped))
 
 
 def paint_view(R: Runtime, v: ViewState, p) -> None:
     """Called by a backend: draw v against painter p, with the program's own -drawRect: if it has one."""
     with painting(R, v, p):
         if v.custom_draw:
-            R.send(v.obj, "drawRect:", fargs=visible_rect(R, v))
+            seen, gs = visible_rect(R, v), app_state(R).drawing.ctx.gs
+            gs.clip = transformed_rect(gs.ctm, seen)
+            R.send(v.obj, "drawRect:", fargs=seen)
         else:
             HOST_DRAW[v.kind](R, v, p)
 
@@ -1337,191 +1351,6 @@ def _view_draw(R, obj, sel):
     v = view(R, obj)
     if st.paint_view is v and st.painter is not None and v.kind in HOST_DRAW:
         HOST_DRAW[v.kind](R, v, st.painter)
-
-
-@libc("NSRectFill", "NSRectFillUsingOperation")
-def _ns_rect_fill(L):
-    R = L.m.objc
-    p = painter(R)
-    if p is not None:
-        p.fill_rect(device_rect(R, rect_args(R)), app_state(R).fill)
-
-
-@libc("NSFrameRect")
-def _ns_frame_rect(L):
-    R = L.m.objc
-    p = painter(R)
-    if p is not None:
-        p.stroke_rect(device_rect(R, rect_args(R)), app_state(R).fill, 1.0)
-
-
-@libc("NSEraseRect")
-def _ns_erase_rect(L):
-    R = L.m.objc
-    p = painter(R)
-    if p is not None:
-        p.fill_rect(device_rect(R, rect_args(R)), (1, 1, 1, 1))
-
-
-class Path:
-    def __init__(self):
-        self.parts: List[tuple] = []      # ("rect", r) | ("oval", r) | ("round", r, rx, ry) | ("poly", pts, closed)
-        self.current: List[Tuple[float, float]] = []
-        self.line_width = 1.0
-
-    def flush(self, closed: bool = False):
-        if len(self.current) > 1:
-            self.parts.append(("poly", list(self.current), closed))
-        self.current = []
-
-
-def _path(R: Runtime, obj: int) -> Path:
-    p = R.state.get(obj)
-    if not isinstance(p, Path):
-        p = R.state[obj] = Path()
-    return p
-
-
-def _new_path(R: Runtime, part=None) -> int:
-    obj = R.alloc(R.host("NSBezierPath"))
-    p = _path(R, obj)
-    if part:
-        p.parts.append(part)
-    return obj
-
-
-@classmethod_("NSBezierPath", "bezierPath")
-def _bp_new(R, cls, sel):
-    R.ret(_new_path(R))
-
-
-@classmethod_("NSBezierPath", "bezierPathWithRect:")
-def _bp_rect(R, cls, sel):
-    R.ret(_new_path(R, ("rect", rect_args(R))))
-
-
-@classmethod_("NSBezierPath", "bezierPathWithOvalInRect:")
-def _bp_oval(R, cls, sel):
-    R.ret(_new_path(R, ("oval", rect_args(R))))
-
-
-@classmethod_("NSBezierPath", "bezierPathWithRoundedRect:xRadius:yRadius:")
-def _bp_round(R, cls, sel):
-    R.ret(_new_path(R, ("round", rect_args(R), R.d(4), R.d(5))))
-
-
-@classmethod_("NSBezierPath", "fillRect:")
-def _bp_fill_rect(R, cls, sel):
-    p = painter(R)
-    if p is not None:
-        p.fill_rect(device_rect(R, rect_args(R)), app_state(R).fill)
-
-
-@classmethod_("NSBezierPath", "strokeRect:")
-def _bp_stroke_rect(R, cls, sel):
-    p = painter(R)
-    if p is not None:
-        p.stroke_rect(device_rect(R, rect_args(R)), app_state(R).stroke, 1.0)
-
-
-@classmethod_("NSBezierPath", "strokeLineFromPoint:toPoint:")
-def _bp_line(R, cls, sel):
-    p = painter(R)
-    if p is not None:
-        p.polyline([to_device(R, R.d(0), R.d(1)), to_device(R, R.d(2), R.d(3))], app_state(R).stroke, 1.0, False)
-
-
-@method("NSBezierPath", "moveToPoint:")
-def _bp_move(R, obj, sel):
-    p = _path(R, obj)
-    p.flush()
-    p.current = [(R.d(0), R.d(1))]
-
-
-@method("NSBezierPath", "lineToPoint:", "curveToPoint:controlPoint1:controlPoint2:")
-def _bp_lineto(R, obj, sel):
-    _path(R, obj).current.append((R.d(0), R.d(1)))
-
-
-@method("NSBezierPath", "closePath")
-def _bp_close(R, obj, sel):
-    _path(R, obj).flush(True)
-
-
-@method("NSBezierPath", "appendBezierPathWithRect:")
-def _bp_append_rect(R, obj, sel):
-    _path(R, obj).parts.append(("rect", rect_args(R)))
-
-
-@method("NSBezierPath", "appendBezierPathWithOvalInRect:")
-def _bp_append_oval(R, obj, sel):
-    _path(R, obj).parts.append(("oval", rect_args(R)))
-
-
-@method("NSBezierPath", "lineWidth")
-def _bp_line_width(R, obj, sel):
-    R.ret_d(_path(R, obj).line_width)
-
-
-@method("NSBezierPath", "setLineWidth:")
-def _bp_set_line_width(R, obj, sel):
-    _path(R, obj).line_width = R.d(0)
-
-
-@method("NSBezierPath", "setLineCapStyle:", "setLineJoinStyle:", "setLineDash:count:phase:", "addClip",
-        "setWindingRule:")
-def _bp_noop(R, obj, sel):
-    pass
-
-
-def _draw_path(R: Runtime, obj: int, fill: bool) -> None:
-    pnt = painter(R)
-    if pnt is None:
-        return
-    path = _path(R, obj)
-    path.flush()
-    st = app_state(R)
-    color = st.fill if fill else st.stroke
-    for part in path.parts + ([("poly", path.current, False)] if len(path.current) > 1 else []):
-        kind = part[0]
-        if kind == "rect":
-            (pnt.fill_rect if fill else lambda r, c: pnt.stroke_rect(r, c, path.line_width))(device_rect(R, part[1]), color)
-        elif kind == "oval":
-            pnt.oval(device_rect(R, part[1]), color, fill, path.line_width)
-        elif kind == "round":
-            pnt.round_rect(device_rect(R, part[1]), part[2], part[3], color, fill, path.line_width)
-        elif kind == "poly":
-            pts = [to_device(R, x, y) for x, y in part[1]]
-            if fill:
-                pnt.polygon(pts, color)
-            else:
-                pnt.polyline(pts, color, path.line_width, part[2])
-
-
-@method("NSBezierPath", "fill")
-def _bp_fill(R, obj, sel):
-    _draw_path(R, obj, True)
-
-
-@method("NSBezierPath", "stroke")
-def _bp_stroke(R, obj, sel):
-    _draw_path(R, obj, False)
-
-
-@classmethod_("NSGraphicsContext", "currentContext")
-def _gc_current(R, cls, sel):
-    R.ret(R.data_cells.get("gctx") or R.data_cells.setdefault("gctx", R.alloc(R.by_addr[cls])))
-
-
-@classmethod_("NSGraphicsContext", "saveGraphicsState", "restoreGraphicsState")
-def _gc_state_class(R, cls, sel):
-    pass
-
-
-@method("NSGraphicsContext", "saveGraphicsState", "restoreGraphicsState", "setShouldAntialias:",
-        "setImageInterpolation:", "setCompositingOperation:")
-def _gc_state(R, obj, sel):
-    pass
 
 
 # ---------------------------------------------------------------- text drawing

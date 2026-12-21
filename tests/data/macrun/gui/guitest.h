@@ -316,3 +316,144 @@ static inline void say(NSString *format, ...) {
 @end
 extern NSString *const NSFontAttributeName, *const NSForegroundColorAttributeName, *const NSParagraphStyleAttributeName,
     *const NSBackgroundColorAttributeName, *const NSUnderlineStyleAttributeName, *const NSLinkAttributeName;
+
+// ---------------------------------------------------------------- drawing
+static inline NSSize NSMakeSize(CGFloat w, CGFloat h) { NSSize s = {w, h}; return s; }
+typedef struct CGContext *CGContextRef;
+typedef const struct CGColor *CGColorRef;
+typedef const struct CGPath *CGPathRef;
+typedef const struct CGFont *CGFontRef;
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef struct CGGradient *CGGradientRef;
+typedef struct CGFunction *CGFunctionRef;
+typedef struct CGShading *CGShadingRef;
+typedef struct CGImage *CGImageRef;
+typedef const struct __CTLine *CTLineRef;
+typedef const struct __CTRun *CTRunRef;
+typedef const struct __CTTypesetter *CTTypesetterRef;
+typedef const struct __CTFramesetter *CTFramesetterRef;
+typedef const struct __CTFrame *CTFrameRef;
+typedef struct { CGFloat a, b, c, d, tx, ty; } CGAffineTransform;
+typedef struct { long location, length; } CFRange;
+typedef struct { unsigned version; void (*evaluate)(void *, const CGFloat *, CGFloat *); void (*release)(void *); }
+    CGFunctionCallbacks;
+@interface NSBezierPath (More)
++ (NSBezierPath *)bezierPath;
++ (void)fillRect:(NSRect)r;
++ (void)strokeLineFromPoint:(NSPoint)a toPoint:(NSPoint)b;
+@property CGFloat lineWidth;
+@property NSUInteger lineCapStyle, lineJoinStyle, windingRule;
+@property (readonly) NSRect bounds, controlPointBounds;
+@property (readonly) NSPoint currentPoint;
+@property (readonly) NSInteger elementCount;
+@property (readonly) BOOL isEmpty;
+@property (readonly) NSBezierPath *bezierPathByReversingPath;
+- (void)moveToPoint:(NSPoint)p;
+- (void)lineToPoint:(NSPoint)p;
+- (void)relativeLineToPoint:(NSPoint)p;
+- (void)curveToPoint:(NSPoint)p controlPoint1:(NSPoint)a controlPoint2:(NSPoint)b;
+- (void)relativeCurveToPoint:(NSPoint)p controlPoint1:(NSPoint)a controlPoint2:(NSPoint)b;
+- (void)appendBezierPathWithRect:(NSRect)r;
+- (void)appendBezierPathWithArcWithCenter:(NSPoint)c radius:(CGFloat)r startAngle:(CGFloat)a endAngle:(CGFloat)b;
+- (void)closePath;
+- (void)setLineDash:(const CGFloat *)d count:(NSInteger)n phase:(CGFloat)p;
+- (NSUInteger)elementAtIndex:(NSInteger)i associatedPoints:(NSPoint *)p;
+- (BOOL)containsPoint:(NSPoint)p;
+- (void)fill;
+- (void)stroke;
+- (void)addClip;
+@end
+@interface NSAffineTransform : NSObject
++ (NSAffineTransform *)transform;
+- (void)translateXBy:(CGFloat)x yBy:(CGFloat)y;
+- (void)rotateByDegrees:(CGFloat)a;
+- (void)concat;
+@end
+@interface NSShadow : NSObject
+@property NSSize shadowOffset;
+@property CGFloat shadowBlurRadius;
+@property (strong) NSColor *shadowColor;
+- (void)set;
+@end
+@interface NSGradient : NSObject
+- (id)initWithStartingColor:(NSColor *)a endingColor:(NSColor *)b;
+- (id)initWithColorsAndLocations:(NSColor *)c, ...;
+- (void)drawInRect:(NSRect)r angle:(CGFloat)a;
+- (void)drawInBezierPath:(NSBezierPath *)p relativeCenterPosition:(NSPoint)c;
+- (NSColor *)interpolatedColorAtLocation:(CGFloat)t;
+@end
+@interface NSGraphicsContext : NSObject
++ (NSGraphicsContext *)currentContext;
++ (void)setCurrentContext:(NSGraphicsContext *)c;
++ (NSGraphicsContext *)graphicsContextWithCGContext:(CGContextRef)c flipped:(BOOL)f;
++ (void)saveGraphicsState;
++ (void)restoreGraphicsState;
+@property (readonly) CGContextRef CGContext;
+@property (readonly) BOOL isFlipped;
+@end
+@interface NSImage : NSObject
++ (NSImage *)imageWithSize:(NSSize)s flipped:(BOOL)f drawingHandler:(BOOL (^)(NSRect))h;
+- (id)initWithSize:(NSSize)s;
+- (void)lockFocus;
+- (void)unlockFocus;
+- (void)drawInRect:(NSRect)r;
+- (void)drawInRect:(NSRect)r fromRect:(NSRect)f operation:(NSUInteger)o fraction:(CGFloat)a;
+@end
+@interface NSColor (Drawing)
++ (NSColor *)colorWithCalibratedRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
+@property (readonly) CGFloat redComponent, greenComponent, blueComponent;
+@property (readonly) CGColorRef CGColor;
+- (void)set;
+- (void)setFill;
+- (void)setStroke;
+@end
+@interface NSString (Drawing)
+- (void)drawAtPoint:(NSPoint)p withAttributes:(NSDictionary *)a;
+@end
+void NSRectFill(NSRect r);
+void NSFrameRectWithWidth(NSRect r, CGFloat w);
+CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+CGContextRef CGBitmapContextCreate(void *d, size_t w, size_t h, size_t bpc, size_t row, CGColorSpaceRef s, unsigned info);
+CGImageRef CGBitmapContextCreateImage(CGContextRef c);
+void CGContextSaveGState(CGContextRef c);
+void CGContextRestoreGState(CGContextRef c);
+void CGContextTranslateCTM(CGContextRef c, CGFloat x, CGFloat y);
+void CGContextScaleCTM(CGContextRef c, CGFloat x, CGFloat y);
+void CGContextRotateCTM(CGContextRef c, CGFloat a);
+CGAffineTransform CGContextGetCTM(CGContextRef c);
+NSRect CGContextGetClipBoundingBox(CGContextRef c);
+void CGContextSetRGBFillColor(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+void CGContextFillRect(CGContextRef c, NSRect r);
+void CGContextFillEllipseInRect(CGContextRef c, NSRect r);
+void CGContextClipToRect(CGContextRef c, NSRect r);
+void CGContextClipToMask(CGContextRef c, NSRect r, CGImageRef m);
+void CGContextDrawImage(CGContextRef c, NSRect r, CGImageRef i);
+void CGContextAddEllipseInRect(CGContextRef c, NSRect r);
+void CGContextAddRect(CGContextRef c, NSRect r);
+void CGContextEOFillPath(CGContextRef c);
+void CGContextClip(CGContextRef c);
+void CGContextSetTextPosition(CGContextRef c, CGFloat x, CGFloat y);
+CGGradientRef CGGradientCreateWithColorComponents(CGColorSpaceRef s, const CGFloat *c, const CGFloat *l, size_t n);
+void CGContextDrawLinearGradient(CGContextRef c, CGGradientRef g, NSPoint a, NSPoint b, unsigned o);
+void CGContextDrawRadialGradient(CGContextRef c, CGGradientRef g, NSPoint a, CGFloat r, NSPoint b, CGFloat s, unsigned o);
+CGFunctionRef CGFunctionCreate(void *i, size_t n, const CGFloat *d, size_t m, const CGFloat *r, const CGFunctionCallbacks *c);
+CGShadingRef CGShadingCreateAxial(CGColorSpaceRef s, NSPoint a, NSPoint b, CGFunctionRef f, BOOL x, BOOL y);
+void CGContextDrawShading(CGContextRef c, CGShadingRef s);
+CGPathRef CGPathCreateWithRect(NSRect r, const CGAffineTransform *m);
+CTLineRef CTLineCreateWithAttributedString(NSAttributedString *a);
+void CTLineDraw(CTLineRef l, CGContextRef c);
+double CTLineGetTypographicBounds(CTLineRef l, CGFloat *a, CGFloat *d, CGFloat *g);
+CGFloat CTLineGetOffsetForStringIndex(CTLineRef l, long i, CGFloat *s);
+long CTLineGetStringIndexForPosition(CTLineRef l, NSPoint p);
+NSArray *CTLineGetGlyphRuns(CTLineRef l);
+CFRange CTLineGetStringRange(CTLineRef l);
+long CTRunGetGlyphCount(CTRunRef r);
+CFRange CTRunGetStringRange(CTRunRef r);
+void CTRunGetStringIndices(CTRunRef r, CFRange q, long *i);
+CTTypesetterRef CTTypesetterCreateWithAttributedString(NSAttributedString *a);
+long CTTypesetterSuggestLineBreak(CTTypesetterRef t, long s, double w);
+CTFramesetterRef CTFramesetterCreateWithAttributedString(NSAttributedString *a);
+CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef f, CFRange r, CGPathRef p, NSDictionary *a);
+NSArray *CTFrameGetLines(CTFrameRef f);
+CFRange CTFrameGetVisibleStringRange(CTFrameRef f);
+void CTFrameDraw(CTFrameRef f, CGContextRef c);

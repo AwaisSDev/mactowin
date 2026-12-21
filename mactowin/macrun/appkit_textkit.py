@@ -16,6 +16,7 @@ from .attributed import (NOT_FOUND, AttributedText, _atext, _or_empty, _own, _wr
                          merge, without)
 from .foundation import classmethod_, method, new_array, post_notification, py_str, py_value
 from .foundation_collections import _items, _stop_cell, _stopped
+from .graphics import ScaledPainter, scale_of
 from .objc import _HOST_CLASSES, Runtime, call_block, host_class
 from .textlayout import ASCENT, FAR, Layout, default_line_height
 
@@ -1324,23 +1325,25 @@ def _attr_draw(R, obj, sel):
 
 
 def _draw(R: Runtime, a: AttributedText, sel: str, options: int) -> None:
-    p = painter(R)
-    if p is None or not a.text:
+    d = appkit.app_state(R).drawing
+    if d.ctx.painter is None or not a.text:
         return
-    v = appkit.app_state(R).paint_view
-    if sel.startswith("drawAtPoint"):
-        lay = string_layout(R, a)
-        up = 0.0 if v is None or v.flipped else lay.size()[1]
-        x, y = appkit.to_device(R, R.d(0), R.d(1) + up)
-        lay.draw_background(p, x, y, 0, len(a.text))
-        return lay.draw(p, x, y)
-    rect = rect_args(R)
-    if not options & _LINES and sel.startswith("drawWithRect"):      # the rectangle's origin is on the baseline
-        lay = string_layout(R, a, options=0)
-        x, y = appkit.to_device(R, rect[0], rect[1])
-        return lay.draw(p, x, y - lay.paragraphs[0].lines[0].baseline)
-    draw_text(R, p, a, appkit.device_rect(R, rect), options)
-
+    x, y, w, h = rect_args(R)
+    on_baseline = not options & _LINES and sel.startswith("drawWithRect")     # the rectangle's origin is there
+    lay = string_layout(R, a) if sel.startswith("drawAtPoint") else string_layout(R, a, options=0) if on_baseline \
+        else None
+    if lay is not None:
+        h = 0.0 if on_baseline else lay.size()[1]
+    left, top = appkit.to_device(R, x, y if d.flipped else y + h)
+    p, scale = d.ctx.painter, scale_of(d.ctx.full())
+    if abs(scale - 1) > 0.01:                                         # laid out at its own size, drawn at another
+        p, left, top = ScaledPainter(p, scale, left, top), 0.0, 0.0
+    if lay is not None:
+        if on_baseline:
+            top -= lay.paragraphs[0].lines[0].baseline
+        lay.draw_background(p, left, top, 0, len(a.text))
+        return lay.draw(p, left, top)
+    draw_text(R, p, a, (left, top, w, h), options)
 
 
 # ======================================================================= text blocks, tables and lists

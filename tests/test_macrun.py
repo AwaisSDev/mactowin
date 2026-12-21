@@ -846,6 +846,47 @@ def test_gui_fonts():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_drawing(tmp_path):
+    """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
+    from PIL import Image
+
+    shot = tmp_path / "drawing.png"
+    assert gui_test("drawing", "wait:300", shot) == [
+        "path 2 of 3 at 30,50 control 70,50",
+        "bounds 50 40 control 60 40",
+        "inside 1 0",
+        "reversed from 30,50",
+        "corner 15,0,0,15 clipped 0,0,15,15 empty 0,0,0,0",
+        "color back 15,0,0,15",
+        "appkit 0,15,0,15 context 0",
+        "turned over 15,0,0,15 15,0,0,15",
+        "runs 3 glyphs 4 at 6 last 9",
+        "index 6 16 in order 1",
+        "break 6",
+        "flipped 0 ctm 1 clip 400,300",
+        "drawn 1",
+        "frame lines 3 all 0",
+        "flipped 0 ctm 1 clip 400,300",
+        "drawn 1",
+        "frame lines 3 all 0"]
+    im = Image.open(shot).convert("RGB")
+
+    def at(x, y, want):
+        got = im.getpixel((x, y))
+        assert all(abs(a - b) < 12 for a, b in zip(got, want)), (x, y, got, want)
+    white, blue = (255, 255, 255), (26, 128, 230)
+    at(60, 90, (230, 51, 77))                                        # inside the heart
+    at(130, 95, blue), at(155, 95, white)                            # the ring and its hole
+    at(212, 60, white), at(250, 65, (175, 22, 121)), at(250, 120, (255, 223, 0))      # clipped, yellow at the bottom
+    at(335, 80, (246, 249, 251)), at(312, 60, white)                 # the ball: lit from the upper left
+    at(82, 190, (197, 197, 197)), at(140, 193, (230, 153, 26))       # the shadow; the turned square
+    at(220, 200, (51, 51, 204)), at(220, 178, (204, 204, 51)), at(270, 190, (153, 153, 230))      # the images
+    at(320, 190, (204, 26, 128)), at(302, 170, white)
+    at(205, 308, (229, 0, 26)), at(245, 268, (25, 0, 230)), at(290, 288, white)
+    at(333, 290, (18, 237, 128)), at(377, 290, (242, 13, 128)), at(323, 290, white)
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_text_view():
     """Typing, undo and redo, what a delegate refuses, moving by words and lines, cut and paste, the mouse."""
     out = gui_test("editor", "keys:Hi;key:cmd+i;key:cmd+z;key:cmd+i;key:cmd+shift+z;key:cmd+z;keys:#;key:escape;"

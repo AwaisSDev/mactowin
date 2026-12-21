@@ -1,13 +1,9 @@
-"""CoreGraphics and CoreText: Quartz drawing and text layout, painted by the GUI backend.
+"""CoreGraphics: Quartz contexts, paths, colours, geometry and affine transforms.
 
-A program draws through a CGContext (from [[NSGraphicsContext currentContext] CGContext] in -drawRect:).
-mactowin's CGContext keeps Quartz's graphics state (current transformation matrix, colors, line
-width, alpha, text position, a save/restore stack) and the current path; filling and stroking
-transform the path to the view's coordinates and paint it with the backend's painter (GDI on
-Windows, Pillow offscreen), the way NSBezierPath does.
-
-CoreText lays out attributed strings: CTFont is NSFont (toll-free bridged on macOS too), CTLine draws a
-run of styled text at the text position, CTFramesetter wraps text into a frame.
+A program draws through a CGContext (from [[NSGraphicsContext currentContext] CGContext] in -drawRect:, or a bitmap
+context). Its graphics state, clip and current path are a graphics.ContextData, which paints through the painter of
+the GUI backend. AppKit's own drawing (bezier.py) uses the same one. Images are in coregraphics_image.py, gradients
+in gradients.py, CoreText in coretext.py.
 
 Calling convention notes (arm64): CGPoint/CGSize/CGRect are homogeneous float aggregates, passed and
 returned in d0-d7; a CGAffineTransform (six CGFloats, 48 bytes) is passed by reference and returned
@@ -18,49 +14,21 @@ from __future__ import annotations
 
 import math
 import struct
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
-from .appkit import app_state, painter, to_device
-from .attributed import _atext
 from .foundation import new_string, py_str
+from .graphics import (IDENTITY, ContextData, Matrix, PathData, Point, apply, concat, dashed, invert, outline,
+                       rect_points, scale_of, transformed_rect)
 from .libsystem import libc
-from .objc import Runtime, classmethod_, data_provider, host_class, method
+from .objc import Runtime, data_provider, host_class
 
-Point = Tuple[float, float]
-Matrix = Tuple[float, float, float, float, float, float]   # a, b, c, d, tx, ty
-IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-
-for _n in ("__CGContext", "__CGColor", "__CGColorSpace", "__CGPath", "__CTLine", "__CTFramesetter", "__CTFrame"):
+for _n in ("__CGContext", "__CGColor", "__CGColorSpace", "__CGPath"):
     host_class(_n, "NSObject")
 host_class("__CGMutablePath", "__CGPath")
 
 
 def _R(L) -> Runtime:
     return L.m.objc
-
-
-# ======================================================================= affine transforms
-
-def concat(m1: Matrix, m2: Matrix) -> Matrix:
-    """m1 then m2 (Quartz's CGAffineTransformConcat)."""
-    a1, b1, c1, d1, x1, y1 = m1
-    a2, b2, c2, d2, x2, y2 = m2
-    return (a1 * a2 + b1 * c2, a1 * b2 + b1 * d2, c1 * a2 + d1 * c2, c1 * b2 + d1 * d2,
-            x1 * a2 + y1 * c2 + x2, x1 * b2 + y1 * d2 + y2)
-
-
-def apply(m: Matrix, x: float, y: float) -> Point:
-    a, b, c, d, tx, ty = m
-    return a * x + c * y + tx, b * x + d * y + ty
-
-
-def invert(m: Matrix) -> Matrix:
-    a, b, c, d, tx, ty = m
-    det = a * d - b * c
-    if abs(det) < 1e-12:
-        return m
-    ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
-    return ia, ib, ic, id_, -(tx * ia + ty * ic), -(tx * ib + ty * id_)
 
 
 def _read_matrix(R: Runtime, addr: int) -> Matrix:
@@ -71,320 +39,188 @@ def _ret_matrix(R: Runtime, m: Matrix) -> None:
     R.m.write(R.x(8), struct.pack("<6d", *m))
 
 
-# ======================================================================= paths
-
-class PathData:
-    """Subpaths as point lists (curves and arcs flattened); each with a closed flag."""
-
-    def __init__(self):
-        self.subpaths: List[Tuple[List[Point], bool]] = []
-        self.current: List[Point] = []
-
-    def move(self, p: Point) -> None:
-        self.flush()
-        self.current = [p]
-
-    def line(self, p: Point) -> None:
-        if not self.current:
-            self.current = [p]
-        else:
-            self.current.append(p)
-
-    def close(self) -> None:
-        if self.current:
-            self.subpaths.append((self.current, True))
-            start = self.current[0]
-            self.current = [start]
-
-    def flush(self) -> None:
-        if len(self.current) > 1:
-            self.subpaths.append((self.current, False))
-        self.current = []
-
-    def all(self) -> List[Tuple[List[Point], bool]]:
-        self.flush()
-        return list(self.subpaths)
-
-    def last(self) -> Point:
-        return self.current[-1] if self.current else (0.0, 0.0)
-
-    def bounds(self):
-        pts = [p for sp, _c in self.subpaths for p in sp] + self.current
-        if not pts:
-            return (math.inf, math.inf, 0.0, 0.0)
-        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-        return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-
-    def copy(self) -> "PathData":
-        p = PathData()
-        p.subpaths = [(list(sp), c) for sp, c in self.subpaths]
-        p.current = list(self.current)
-        return p
-
-
-def _rect_points(x, y, w, h) -> List[Point]:
-    return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
-
-
-def _ellipse_points(x, y, w, h, n: int = 48) -> List[Point]:
-    cx, cy, rx, ry = x + w / 2, y + h / 2, w / 2, h / 2
-    return [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n)) for i in range(n)]
-
-
-def _arc_points(cx, cy, r, start, end, clockwise: bool) -> List[Point]:
-    # Quartz: with y up, "clockwise" runs from start to end with decreasing angles
-    if clockwise:
-        while end > start:
-            end -= 2 * math.pi
-    else:
-        while end < start:
-            end += 2 * math.pi
-    sweep = end - start
-    n = max(2, int(abs(sweep) / (math.pi / 24)) + 1)
-    return [(cx + r * math.cos(start + sweep * i / n), cy + r * math.sin(start + sweep * i / n)) for i in range(n + 1)]
-
-
-def _cubic(p0, p1, p2, p3, n: int = 16) -> List[Point]:
-    out = []
-    for i in range(1, n + 1):
-        t = i / n
-        u = 1 - t
-        out.append((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
-                    u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
-    return out
-
-
-def _quad(p0, p1, p2, n: int = 12) -> List[Point]:
-    out = []
-    for i in range(1, n + 1):
-        t = i / n
-        u = 1 - t
-        out.append((u * u * p0[0] + 2 * u * t * p1[0] + t * t * p2[0], u * u * p0[1] + 2 * u * t * p1[1] + t * t * p2[1]))
-    return out
+def _points(L, addr: int, count: int) -> List[Point]:
+    return [struct.unpack("<2d", L.m.read(addr + 16 * i, 16)) for i in range(count)]
 
 
 # ======================================================================= the context
-
-class GState:
-    def __init__(self):
-        self.ctm: Matrix = IDENTITY
-        self.fill = (0.0, 0.0, 0.0, 1.0)
-        self.stroke = (0.0, 0.0, 0.0, 1.0)
-        self.line_width = 1.0
-        self.alpha = 1.0
-        self.text_pos: Point = (0.0, 0.0)
-        self.font = (12.0, False)
-
-    def copy(self) -> "GState":
-        g = GState()
-        g.__dict__.update(self.__dict__)
-        return g
-
-
-class ContextData:
-    def __init__(self, pass_id):
-        self.pass_id = pass_id
-        self.gs = GState()
-        self.stack: List[GState] = []
-        self.path = PathData()           # in the context's user space at the time each point was added
-
 
 def _ctx(R: Runtime, obj: int) -> Optional[ContextData]:
     c = R.state.get(obj)
     return c if isinstance(c, ContextData) else None
 
 
-def current_context(R: Runtime) -> int:
-    """The CGContext of the drawing in progress (fresh graphics state for each drawRect:)."""
-    st = app_state(R)
-    pass_id = (id(st.painter), id(st.paint_view))
-    obj = R.data_cells.get("cg_context")
-    if obj is None:
-        obj = R.data_cells["cg_context"] = R.alloc(R.host("__CGContext"))
-    c = _ctx(R, obj)
-    if c is None or c.pass_id != pass_id:
-        R.state[obj] = ContextData(pass_id)
-    return obj
-
-
-@method("NSGraphicsContext", "CGContext", "graphicsPort")
-def _gc_cgcontext(R, obj, sel):
-    R.ret(current_context(R))
-
-
 @libc("NSGraphicsGetCurrentContext", "UIGraphicsGetCurrentContext")
 def _graphics_current(L):
-    L.ret(current_context(_R(L)))
+    from .appkit_drawing import cg_context, current
+
+    R = _R(L)
+    d = current(R)
+    L.ret(cg_context(R, d) if d else 0)
 
 
-def target(R: Runtime, c: Optional[ContextData]):
-    """(painter, user-space-after-CTM -> device point) for a context: the view being drawn, or a
-    bitmap context's own pixels (coregraphics_image)."""
-    b = getattr(c, "bitmap", None) if c is not None else None
-    if b is not None:
-        return b.painter, b.device
-    return painter(R), (lambda x, y: to_device(R, x, y))
-
-
-def touched(c: Optional[ContextData]) -> None:
-    b = getattr(c, "bitmap", None) if c is not None else None
-    if b is not None:
-        b.touched()
-
-
-def _device(R: Runtime, c: ContextData, pts: List[Point]) -> List[Point]:
-    dev = target(R, c)[1]
-    return [dev(x, y) for x, y in pts]
-
-
-def _color(c: ContextData, rgba) -> tuple:
-    r, g, b, a = (list(rgba) + [1.0] * 4)[:4]
-    return (r, g, b, a * c.gs.alpha)
-
-
-def _scale(m: Matrix) -> float:
-    return math.sqrt(abs(m[0] * m[3] - m[1] * m[2])) or 1.0
-
-
-def _paint(R: Runtime, c: ContextData, subpaths, fill: bool, stroke: bool) -> None:
-    p = target(R, c)[0]
-    if p is None:
-        return
-    touched(c)
-    for pts, closed in subpaths:
-        dev = _device(R, c, pts)
-        if fill and len(dev) >= 3:
-            p.polygon(dev, _color(c, c.gs.fill))
-        if stroke and len(dev) >= 2:
-            p.polyline(dev, _color(c, c.gs.stroke), max(1.0, c.gs.line_width * _scale(c.gs.ctm)), closed)
-
-
-def _user_pts(c: ContextData, pts: List[Point]) -> List[Point]:
-    return [apply(c.gs.ctm, x, y) for x, y in pts]
+def on_context(*names: str):
+    """A function whose first argument is a context: called as fn(R, L, c), not at all without one."""
+    def add(fn):
+        @libc(*names)
+        def stub(L):
+            R = _R(L)
+            c = _ctx(R, L.arg(0))
+            if c is not None:
+                fn(R, L, c)
+        return fn
+    return add
 
 
 def _rect_arg(R: Runtime, first: int = 0):
     return tuple(R.d(first + i) for i in range(4))
 
 
-@libc("CGContextSaveGState")
-def _cg_save(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c:
-        c.stack.append(c.gs.copy())
+# --- the graphics state
+
+@on_context("CGContextSaveGState")
+def _cg_save(R, L, c):
+    c.save()
 
 
-@libc("CGContextRestoreGState")
-def _cg_restore(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c and c.stack:
-        c.gs = c.stack.pop()
+@on_context("CGContextRestoreGState")
+def _cg_restore(R, L, c):
+    c.restore()
 
 
-@libc("CGContextSetRGBFillColor", "CGContextSetRGBStrokeColor")
-def _cg_set_rgb(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        rgba = (R.d(0), R.d(1), R.d(2), R.d(3))
-        if "Fill" in L.stub_kind:
-            c.gs.fill = rgba
-        else:
-            c.gs.stroke = rgba
+def _set_ink(L, c: ContextData, rgba) -> None:
+    if "Fill" in L.stub_kind:
+        c.gs.fill = rgba
+    else:
+        c.gs.stroke = rgba
 
 
-@libc("CGContextSetGrayFillColor", "CGContextSetGrayStrokeColor")
-def _cg_set_gray(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        rgba = (R.d(0), R.d(0), R.d(0), R.d(1))
-        if "Fill" in L.stub_kind:
-            c.gs.fill = rgba
-        else:
-            c.gs.stroke = rgba
+@on_context("CGContextSetRGBFillColor", "CGContextSetRGBStrokeColor")
+def _cg_set_rgb(R, L, c):
+    _set_ink(L, c, (R.d(0), R.d(1), R.d(2), R.d(3)))
 
 
-@libc("CGContextSetFillColorWithColor", "CGContextSetStrokeColorWithColor")
-def _cg_set_color(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
+@on_context("CGContextSetGrayFillColor", "CGContextSetGrayStrokeColor")
+def _cg_set_gray(R, L, c):
+    _set_ink(L, c, (R.d(0), R.d(0), R.d(0), R.d(1)))
+
+
+@on_context("CGContextSetCMYKFillColor", "CGContextSetCMYKStrokeColor")
+def _cg_set_cmyk(R, L, c):
+    _set_ink(L, c, from_components((R.d(0), R.d(1), R.d(2), R.d(3), R.d(4)), 4))
+
+
+@on_context("CGContextSetFillColorWithColor", "CGContextSetStrokeColorWithColor")
+def _cg_set_color(R, L, c):
     rgba = R.state.get(L.arg(1)) if L.arg(1) else None
-    if c and isinstance(rgba, tuple):
-        if "Fill" in L.stub_kind:
-            c.gs.fill = rgba
-        else:
-            c.gs.stroke = rgba
+    if isinstance(rgba, tuple):
+        _set_ink(L, c, rgba)
 
 
-@libc("CGContextSetFillColor", "CGContextSetStrokeColor")
-def _cg_set_components(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c and L.arg(1):
-        rgba = struct.unpack("<4d", L.m.read(L.arg(1), 32))
-        if "Fill" in L.stub_kind:
-            c.gs.fill = rgba
-        else:
-            c.gs.stroke = rgba
+@on_context("CGContextSetFillColorSpace", "CGContextSetStrokeColorSpace")
+def _cg_set_space(R, L, c):
+    n = R.state.get(L.arg(1))
+    n = n if isinstance(n, int) else 3
+    if "Fill" in L.stub_kind:
+        c.gs.fill_space, c.gs.fill = n, (0.0, 0.0, 0.0, 1.0)
+    else:
+        c.gs.stroke_space, c.gs.stroke = n, (0.0, 0.0, 0.0, 1.0)
 
 
-@libc("CGContextSetLineWidth")
-def _cg_line_width(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c:
-        c.gs.line_width = _R(L).d(0)
+@on_context("CGContextSetFillColor", "CGContextSetStrokeColor")
+def _cg_set_components(R, L, c):
+    if L.arg(1):
+        n = c.gs.fill_space if "Fill" in L.stub_kind else c.gs.stroke_space
+        _set_ink(L, c, from_components(struct.unpack(f"<{n + 1}d", L.m.read(L.arg(1), 8 * (n + 1))), n))
 
 
-@libc("CGContextSetAlpha")
-def _cg_alpha(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c:
-        c.gs.alpha = max(0.0, min(1.0, _R(L).d(0)))
+def from_components(v, n: int) -> tuple:
+    """A colour's components (alpha last) in a gray (1), RGB (3) or CMYK (4) space as RGBA."""
+    if n == 1:
+        return v[0], v[0], v[0], v[1]
+    if n == 4:
+        return tuple((1 - x) * (1 - v[3]) for x in v[:3]) + (v[4],)
+    return tuple(v[:4])
 
 
-@libc("CGContextSetLineCap", "CGContextSetLineJoin", "CGContextSetMiterLimit", "CGContextSetLineDash",
-      "CGContextSetShouldAntialias", "CGContextSetAllowsAntialiasing", "CGContextSetInterpolationQuality",
-      "CGContextSetBlendMode", "CGContextSetShadow", "CGContextSetShadowWithColor", "CGContextSetFlatness",
-      "CGContextSetTextMatrix", "CGContextSetTextDrawingMode", "CGContextSetFillColorSpace",
-      "CGContextSetStrokeColorSpace", "CGContextSetShouldSmoothFonts", "CGContextFlush", "CGContextSynchronize",
-      "CGContextClip", "CGContextEOClip", "CGContextClipToRect", "CGContextClipToRects", "CGContextSetCharacterSpacing")
+@on_context("CGContextSetLineWidth")
+def _cg_line_width(R, L, c):
+    c.gs.line_width = R.d(0)
+
+
+@on_context("CGContextSetLineCap")
+def _cg_cap(R, L, c):
+    c.gs.cap = min(L.arg(1) & 0xFFFFFFFF, 2)
+
+
+@on_context("CGContextSetLineJoin")
+def _cg_join(R, L, c):
+    c.gs.join = min(L.arg(1) & 0xFFFFFFFF, 2)
+
+
+@on_context("CGContextSetMiterLimit")
+def _cg_miter(R, L, c):
+    c.gs.miter = R.d(0)
+
+
+@on_context("CGContextSetLineDash")
+def _cg_dash(R, L, c):
+    n = L.arg(2) if L.arg(1) else 0
+    c.gs.dash = (R.d(0), struct.unpack(f"<{n}d", L.m.read(L.arg(1), 8 * n)) if n else ())
+
+
+@on_context("CGContextSetAlpha")
+def _cg_alpha(R, L, c):
+    c.gs.alpha = max(0.0, min(1.0, R.d(0)))
+
+
+@on_context("CGContextSetShadow", "CGContextSetShadowWithColor")
+def _cg_shadow(R, L, c):
+    color = R.state.get(L.arg(1)) if "Color" in L.stub_kind else (0.0, 0.0, 0.0, 1 / 3)
+    c.gs.shadow = (R.d(0), R.d(1), R.d(2), color) if isinstance(color, tuple) else None
+
+
+@libc("CGContextSetShouldAntialias", "CGContextSetAllowsAntialiasing", "CGContextSetInterpolationQuality",
+      "CGContextSetBlendMode", "CGContextSetFlatness", "CGContextSetTextDrawingMode", "CGContextSetShouldSmoothFonts",
+      "CGContextSetAllowsFontSmoothing", "CGContextSetFontSmoothingStyle", "CGContextSetAllowsFontSubpixelPositioning",
+      "CGContextSetShouldSubpixelPositionFonts", "CGContextSetAllowsFontSubpixelQuantization",
+      "CGContextSetShouldSubpixelQuantizeFonts", "CGContextSetRenderingIntent", "CGContextSetPatternPhase",
+      "CGContextFlush", "CGContextSynchronize", "CGContextSetCharacterSpacing", "CGContextSetFillPattern",
+      "CGContextSetStrokePattern")
 def _cg_ignored(L):
-    pass   # state mactowin's painters do not model (antialiasing, caps, clipping...)
+    pass   # state mactowin's painters do not model
+
+
+@libc("CGContextGetInterpolationQuality", "CGContextGetFontSmoothingStyle")
+def _cg_zero(L):
+    L.ret(0)
 
 
 # --- the CTM
-@libc("CGContextTranslateCTM")
-def _cg_translate(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.gs.ctm = concat((1.0, 0.0, 0.0, 1.0, R.d(0), R.d(1)), c.gs.ctm)
+
+def prepend(c: ContextData, m: Matrix) -> None:
+    c.gs.ctm = concat(m, c.gs.ctm)
 
 
-@libc("CGContextScaleCTM")
-def _cg_scale(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.gs.ctm = concat((R.d(0), 0.0, 0.0, R.d(1), 0.0, 0.0), c.gs.ctm)
+@on_context("CGContextTranslateCTM")
+def _cg_translate(R, L, c):
+    prepend(c, (1.0, 0.0, 0.0, 1.0, R.d(0), R.d(1)))
 
 
-@libc("CGContextRotateCTM")
-def _cg_rotate(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        a = R.d(0)
-        c.gs.ctm = concat((math.cos(a), math.sin(a), -math.sin(a), math.cos(a), 0.0, 0.0), c.gs.ctm)
+@on_context("CGContextScaleCTM")
+def _cg_scale(R, L, c):
+    prepend(c, (R.d(0), 0.0, 0.0, R.d(1), 0.0, 0.0))
 
 
-@libc("CGContextConcatCTM")
-def _cg_concat(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.gs.ctm = concat(_read_matrix(R, L.arg(1)), c.gs.ctm)
+@on_context("CGContextRotateCTM")
+def _cg_rotate(R, L, c):
+    a = R.d(0)
+    prepend(c, (math.cos(a), math.sin(a), -math.sin(a), math.cos(a), 0.0, 0.0))
+
+
+@on_context("CGContextConcatCTM")
+def _cg_concat(R, L, c):
+    prepend(c, _read_matrix(R, L.arg(1)))
 
 
 @libc("CGContextGetCTM", "CGContextGetUserSpaceToDeviceSpaceTransform")
@@ -397,196 +233,239 @@ def _cg_get_ctm(L):
 @libc("CGContextGetClipBoundingBox")
 def _cg_clip_box(L):
     R = _R(L)
-    v = app_state(R).paint_view
-    R.ret_d(0.0, 0.0, *(v.frame[2:4] if v else (0.0, 0.0)))
+    c = _ctx(R, L.arg(0))
+    R.ret_d(*(c.user_clip() if c else (0.0, 0.0, 0.0, 0.0)))
+
+
+@on_context("CGContextConvertRectToDeviceSpace", "CGContextConvertRectToUserSpace")
+def _cg_convert_rect(R, L, c):
+    m = c.gs.ctm if "Device" in L.stub_kind else invert(c.gs.ctm)
+    R.ret_d(*transformed_rect(m, _rect_arg(R)))
+
+
+@on_context("CGContextConvertPointToDeviceSpace", "CGContextConvertPointToUserSpace")
+def _cg_convert_point(R, L, c):
+    R.ret_d(*apply(c.gs.ctm if "Device" in L.stub_kind else invert(c.gs.ctm), R.d(0), R.d(1)))
+
+
+@on_context("CGContextConvertSizeToDeviceSpace", "CGContextConvertSizeToUserSpace")
+def _cg_convert_size(R, L, c):
+    a, b, cc, d, _x, _y = c.gs.ctm if "Device" in L.stub_kind else invert(c.gs.ctm)
+    w, h = R.d(0), R.d(1)
+    R.ret_d(a * w + cc * h, b * w + d * h)
 
 
 # --- immediate drawing
-@libc("CGContextFillRect", "CGContextStrokeRect", "CGContextClearRect", "CGContextFillEllipseInRect",
-      "CGContextStrokeEllipseInRect", "CGContextStrokeRectWithWidth")
-def _cg_draw_rect(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if not c:
-        return
-    x, y, w, h = _rect_arg(R)
-    pts = _ellipse_points(x, y, w, h) if "Ellipse" in L.stub_kind else _rect_points(x, y, w, h)
-    kind = L.stub_kind
+
+@on_context("CGContextFillRect", "CGContextStrokeRect", "CGContextClearRect", "CGContextFillEllipseInRect",
+            "CGContextStrokeEllipseInRect", "CGContextStrokeRectWithWidth")
+def _cg_draw_rect(R, L, c):
+    r, kind = _rect_arg(R), L.stub_kind
+    path = PathData()
+    (path.ellipse if "Ellipse" in kind else path.rect)(*r)
+    path = path.transformed(c.gs.ctm)
     if kind == "CGContextClearRect":
-        clear = (0.0, 0.0, 0.0, 0.0) if getattr(c, "bitmap", None) is not None else (1.0, 1.0, 1.0, 1.0)
-        saved, c.gs.fill = c.gs.fill, clear
-        _paint(R, c, [(_user_pts(c, pts), True)], True, False)
-        c.gs.fill = saved
-    elif kind == "CGContextStrokeRectWithWidth":
-        saved, c.gs.line_width = c.gs.line_width, R.d(4)
-        _paint(R, c, [(_user_pts(c, pts), True)], False, True)
-        c.gs.line_width = saved
+        if c.painter is not None:
+            c.painter.clear_rect(transformed_rect(c.full(), r))
+            c.touched()
+    elif "Fill" in kind:
+        c.fill_path(path)
     else:
-        _paint(R, c, [(_user_pts(c, pts), True)], "Fill" in kind, "Stroke" in kind)
+        c.stroke_path(path, width=R.d(4) if kind.endswith("WithWidth") else None)
 
 
-@libc("CGContextFillRects")
-def _cg_fill_rects(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        for i in range(L.arg(2)):
-            x, y, w, h = struct.unpack("<4d", L.m.read(L.arg(1) + 32 * i, 32))
-            _paint(R, c, [(_user_pts(c, _rect_points(x, y, w, h)), True)], True, False)
+@on_context("CGContextFillRects")
+def _cg_fill_rects(R, L, c):
+    for i in range(L.arg(2)):
+        c.fill_path(c.user_rect(*struct.unpack("<4d", L.m.read(L.arg(1) + 32 * i, 32))))
 
 
-@libc("CGContextStrokeLineSegments")
-def _cg_segments(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        pts = [struct.unpack("<2d", L.m.read(L.arg(1) + 16 * i, 16)) for i in range(L.arg(2))]
-        for i in range(0, len(pts) - 1, 2):
-            _paint(R, c, [(_user_pts(c, [pts[i], pts[i + 1]]), False)], False, True)
+@on_context("CGContextStrokeLineSegments")
+def _cg_segments(R, L, c):
+    pts, path = _points(L, L.arg(1), L.arg(2)), PathData()
+    for a, b in zip(pts[::2], pts[1::2]):
+        path.move(a)
+        path.line(b)
+    c.stroke_path(path.transformed(c.gs.ctm))
 
 
 # --- the current path (kept in transformed coordinates, as Quartz does)
-@libc("CGContextBeginPath")
-def _cg_begin(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c:
-        c.path = PathData()
 
-
-@libc("CGContextMoveToPoint")
-def _cg_move(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.path.move(apply(c.gs.ctm, R.d(0), R.d(1)))
-
-
-@libc("CGContextAddLineToPoint")
-def _cg_line(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.path.line(apply(c.gs.ctm, R.d(0), R.d(1)))
-
-
-@libc("CGContextAddCurveToPoint")
-def _cg_curve(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        m = c.gs.ctm
-        pts = _cubic(c.path.last(), apply(m, R.d(0), R.d(1)), apply(m, R.d(2), R.d(3)), apply(m, R.d(4), R.d(5)))
-        for p in pts:
-            c.path.line(p)
-
-
-@libc("CGContextAddQuadCurveToPoint")
-def _cg_quad(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        m = c.gs.ctm
-        for p in _quad(c.path.last(), apply(m, R.d(0), R.d(1)), apply(m, R.d(2), R.d(3))):
-            c.path.line(p)
-
-
-@libc("CGContextAddArc")
-def _cg_arc(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        pts = _arc_points(R.d(0), R.d(1), R.d(2), R.d(3), R.d(4), bool(L.arg(1) & 0xFFFFFFFF))
-        for i, p in enumerate(_user_pts(c, pts)):
-            (c.path.line if c.path.current or i else c.path.move)(p)
-
-
-@libc("CGContextAddRect", "CGContextAddEllipseInRect")
-def _cg_add_rect(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        x, y, w, h = _rect_arg(R)
-        pts = _ellipse_points(x, y, w, h) if "Ellipse" in L.stub_kind else _rect_points(x, y, w, h)
-        c.path.flush()
-        c.path.subpaths.append((_user_pts(c, pts), True))
-
-
-@libc("CGContextAddRects")
-def _cg_add_rects(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.path.flush()
-        for i in range(L.arg(2)):
-            x, y, w, h = struct.unpack("<4d", L.m.read(L.arg(1) + 32 * i, 32))
-            c.path.subpaths.append((_user_pts(c, _rect_points(x, y, w, h)), True))
-
-
-@libc("CGContextAddLines")
-def _cg_add_lines(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        pts = [struct.unpack("<2d", L.m.read(L.arg(1) + 16 * i, 16)) for i in range(L.arg(2))]
-        for i, p in enumerate(_user_pts(c, pts)):
-            (c.path.line if i else c.path.move)(p)
-
-
-@libc("CGContextClosePath")
-def _cg_close(L):
-    c = _ctx(_R(L), L.arg(0))
-    if c:
-        c.path.close()
-
-
-@libc("CGContextAddPath")
-def _cg_add_path(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    src = R.state.get(L.arg(1))
-    if c and isinstance(src, PathData):
-        c.path.flush()
-        for pts, closed in src.all():
-            c.path.subpaths.append((_user_pts(c, pts), closed))
-        if src.current:
-            c.path.current = _user_pts(c, src.current)
-
-
-def _device_paths(R: Runtime, c: ContextData):
-    # the current path's points were transformed by the CTM as they were added
-    paths = c.path.all()
+@on_context("CGContextBeginPath")
+def _cg_begin(R, L, c):
     c.path = PathData()
-    return paths
 
 
-@libc("CGContextFillPath", "CGContextEOFillPath", "CGContextStrokePath")
-def _cg_fill_path(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        _paint(R, c, _device_paths(R, c), "Fill" in L.stub_kind, "Stroke" in L.stub_kind)
+@on_context("CGContextMoveToPoint")
+def _cg_move(R, L, c):
+    c.path.move(apply(c.gs.ctm, R.d(0), R.d(1)))
 
 
-@libc("CGContextDrawPath")
-def _cg_draw_path(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        mode = L.arg(1) & 0xFFFFFFFF   # kCGPathFill, EOFill, Stroke, FillStroke, EOFillStroke
-        _paint(R, c, _device_paths(R, c), mode in (0, 1, 3, 4), mode in (2, 3, 4))
+@on_context("CGContextAddLineToPoint")
+def _cg_line(R, L, c):
+    c.path.line(apply(c.gs.ctm, R.d(0), R.d(1)))
+
+
+@on_context("CGContextAddCurveToPoint")
+def _cg_curve(R, L, c):
+    c.path.curve(*(apply(c.gs.ctm, R.d(i), R.d(i + 1)) for i in (0, 2, 4)))
+
+
+@on_context("CGContextAddQuadCurveToPoint")
+def _cg_quad(R, L, c):
+    c.path.quad(*(apply(c.gs.ctm, R.d(i), R.d(i + 1)) for i in (0, 2)))
+
+
+@on_context("CGContextAddArc")
+def _cg_arc(R, L, c):
+    c.path.arc(R.d(0), R.d(1), R.d(2), R.d(3), R.d(4), bool(L.arg(1) & 0xFFFFFFFF), c.gs.ctm)
+
+
+@on_context("CGContextAddArcToPoint")
+def _cg_arc_to(R, L, c):
+    # (in user space, where the arc is a circle's)
+    back, part = invert(c.gs.ctm), PathData()
+    part.move(apply(back, *c.path.last()))
+    part.arc_to((R.d(0), R.d(1)), (R.d(2), R.d(3)), R.d(4))
+    c.path.elements += part.transformed(c.gs.ctm).elements[1:]
+
+
+@on_context("CGContextAddRect", "CGContextAddEllipseInRect")
+def _cg_add_rect(R, L, c):
+    path = PathData()
+    (path.ellipse if "Ellipse" in L.stub_kind else path.rect)(*_rect_arg(R))
+    c.path.add(path, c.gs.ctm)
+
+
+@on_context("CGContextAddRects")
+def _cg_add_rects(R, L, c):
+    for i in range(L.arg(2)):
+        c.path.add(c.user_rect(*struct.unpack("<4d", L.m.read(L.arg(1) + 32 * i, 32))))
+
+
+@on_context("CGContextAddLines")
+def _cg_add_lines(R, L, c):
+    for i, p in enumerate(_points(L, L.arg(1), L.arg(2))):
+        (c.path.line if i else c.path.move)(apply(c.gs.ctm, *p))
+
+
+@on_context("CGContextClosePath")
+def _cg_close(R, L, c):
+    c.path.close()
+
+
+@on_context("CGContextAddPath")
+def _cg_add_path(R, L, c):
+    src = _pathdata(R, L.arg(1))
+    if src:
+        c.path.add(src, c.gs.ctm)
+
+
+@on_context("CGContextReplacePathWithStrokedPath")
+def _cg_stroked_path(R, L, c):
+    c.path = _stroked(c.path, c.gs.line_width * scale_of(c.gs.ctm), c.gs.cap, c.gs.join, c.gs.miter)
+
+
+def _stroked(path: PathData, width: float, cap: int, join: int, miter: float) -> PathData:
+    out = PathData()
+    for pts in outline(path.contours(), width, cap, join, miter):
+        out.polygon(pts)
+    return out
+
+
+def _take_path(c: ContextData) -> PathData:
+    path, c.path = c.path, PathData()
+    return path
+
+
+@on_context("CGContextFillPath", "CGContextEOFillPath")
+def _cg_fill_path(R, L, c):
+    c.fill_path(_take_path(c), "EO" in L.stub_kind)
+
+
+@on_context("CGContextStrokePath")
+def _cg_stroke_path(R, L, c):
+    c.stroke_path(_take_path(c))
+
+
+@on_context("CGContextDrawPath")
+def _cg_draw_path(R, L, c):
+    mode, path = L.arg(1) & 0xFFFFFFFF, _take_path(c)       # kCGPathFill, EOFill, Stroke, FillStroke, EOFillStroke
+    if mode in (0, 1, 3, 4):
+        c.fill_path(path, mode in (1, 4))
+    if mode in (2, 3, 4):
+        c.stroke_path(path)
+
+
+@on_context("CGContextClip", "CGContextEOClip")
+def _cg_clip(R, L, c):
+    c.clip_path(_take_path(c), "EO" in L.stub_kind)
+
+
+@on_context("CGContextClipToRect")
+def _cg_clip_rect(R, L, c):
+    c.clip_path(c.user_rect(*_rect_arg(R)))
+
+
+@on_context("CGContextClipToRects")
+def _cg_clip_rects(R, L, c):
+    path = PathData()
+    for i in range(L.arg(2)):
+        path.add(c.user_rect(*struct.unpack("<4d", L.m.read(L.arg(1) + 32 * i, 32))))
+    c.clip_path(path)
+
+
+@on_context("CGContextClipToMask")
+def _cg_clip_mask(R, L, c):
+    """An image mask paints where it is black, another image used as one where it is opaque (or, gray, light)."""
+    from .coregraphics_image import mask_alpha
+
+    r = _rect_arg(R)
+    c.clip_path(c.user_rect(*r))
+    got = mask_alpha(R, L.arg(1))
+    if got is not None:
+        c.gs.mask = (transformed_rect(c.gs.ctm, r),) + got
+
+
+@on_context("CGContextResetClip")
+def _cg_reset_clip(R, L, c):
+    if c.painter is not None:
+        c._drop_clips()
+    c.gs.mask = None
 
 
 @libc("CGContextIsPathEmpty")
 def _cg_path_empty(L):
     c = _ctx(_R(L), L.arg(0))
-    L.ret(1 if not c or not (c.path.subpaths or c.path.current) else 0)
+    L.ret(1 if not c or c.path.empty() else 0)
 
 
 @libc("CGContextGetPathBoundingBox")
 def _cg_path_box(L):
     R = _R(L)
     c = _ctx(R, L.arg(0))
-    R.ret_d(*(c.path.bounds() if c else (math.inf, math.inf, 0.0, 0.0)))
+    box = c.path.control_bounds() if c else None
+    R.ret_d(*(transformed_rect(invert(c.gs.ctm), box) if box else NULL_RECT))
+
+
+@libc("CGContextGetPathCurrentPoint")
+def _cg_path_point(L):
+    R = _R(L)
+    c = _ctx(R, L.arg(0))
+    R.ret_d(*(apply(invert(c.gs.ctm), *c.path.last()) if c and not c.path.empty() else (0.0, 0.0)))
+
+
+@libc("CGContextCopyPath")
+def _cg_copy_path(L):
+    R = _R(L)
+    c = _ctx(R, L.arg(0))
+    L.ret(new_path(R, c.path.transformed(invert(c.gs.ctm)), False) if c and not c.path.empty() else 0)
+
+
+@libc("CGContextPathContainsPoint")
+def _cg_path_contains(L):
+    c, R = _ctx(_R(L), L.arg(0)), _R(L)
+    L.ret(1 if c and c.path.contains(*apply(c.gs.ctm, R.d(0), R.d(1)), L.arg(1) & 0xFFFFFFFF in (1, 4)) else 0)
 
 
 @libc("CGContextGetTypeID")
@@ -594,152 +473,233 @@ def _cg_context_type(L):
     L.ret(1001)
 
 
+@libc("CGColorGetTypeID", "CGPathGetTypeID")
+def _type_ids(L):
+    L.ret(1104 if L.stub_kind == "CGColorGetTypeID" else 1105)
+
+
 # ======================================================================= CGPath objects
+
+NULL_RECT = (math.inf, math.inf, 0.0, 0.0)
+
 
 def _pathdata(R: Runtime, obj: int) -> Optional[PathData]:
     p = R.state.get(obj)
     return p if isinstance(p, PathData) else None
 
 
-def _new_path(R: Runtime, data: Optional[PathData] = None, mutable: bool = True) -> int:
+def new_path(R: Runtime, data: Optional[PathData] = None, mutable: bool = True) -> int:
     obj = R.alloc(R.host("__CGMutablePath" if mutable else "__CGPath"))
-    R.state[obj] = data or PathData()
+    R.state[obj] = data if data is not None else PathData()
     return obj
 
 
 @libc("CGPathCreateMutable")
 def _path_create(L):
-    L.ret(_new_path(_R(L)))
+    L.ret(new_path(_R(L)))
 
 
 @libc("CGPathCreateCopy", "CGPathCreateMutableCopy")
 def _path_copy(L):
     R = _R(L)
     p = _pathdata(R, L.arg(0))
-    L.ret(_new_path(R, p.copy() if p else None, "Mutable" in L.stub_kind) if p else 0)
+    L.ret(new_path(R, p.copy(), "Mutable" in L.stub_kind) if p else 0)
+
+
+@libc("CGPathCreateCopyByTransformingPath", "CGPathCreateMutableCopyByTransformingPath")
+def _path_transform(L):
+    R = _R(L)
+    p = _pathdata(R, L.arg(0))
+    L.ret(new_path(R, p.transformed(_read_matrix(R, L.arg(1))), "Mutable" in L.stub_kind) if p else 0)
+
+
+@libc("CGPathCreateCopyByStrokingPath")
+def _path_stroke_copy(L):
+    # (path, transform, width, cap, join, miter limit)
+    R = _R(L)
+    p = _pathdata(R, L.arg(0))
+    if not p:
+        return L.ret(0)
+    out = _stroked(p, R.d(0), min(L.arg(2) & 0xFFFFFFFF, 2), min(L.arg(3) & 0xFFFFFFFF, 2), R.d(1))
+    L.ret(new_path(R, out.transformed(_read_matrix(R, L.arg(1))), False))
+
+
+@libc("CGPathCreateCopyByDashingPath")
+def _path_dash_copy(L):
+    # (path, transform, phase, lengths, count)
+    R = _R(L)
+    p, n = _pathdata(R, L.arg(0)), L.arg(3)
+    if not p:
+        return L.ret(0)
+    out = PathData()
+    for pts, _c in dashed(p.contours(), struct.unpack(f"<{n}d", L.m.read(L.arg(2), 8 * n)), R.d(0)):
+        out.polygon(pts, False)
+    L.ret(new_path(R, out.transformed(_read_matrix(R, L.arg(1))), False))
 
 
 @libc("CGPathCreateWithRect", "CGPathCreateWithEllipseInRect")
 def _path_with_rect(L):
-    R = _R(L)
-    x, y, w, h = _rect_arg(R)
-    m = _read_matrix(R, L.arg(0))
-    pts = _ellipse_points(x, y, w, h) if "Ellipse" in L.stub_kind else _rect_points(x, y, w, h)
-    d = PathData()
-    d.subpaths.append(([apply(m, *p) for p in pts], True))
-    L.ret(_new_path(R, d, False))
+    R, d = _R(L), PathData()
+    (d.ellipse if "Ellipse" in L.stub_kind else d.rect)(*_rect_arg(R))
+    L.ret(new_path(R, d.transformed(_read_matrix(R, L.arg(0))), False))
 
 
 @libc("CGPathCreateWithRoundedRect")
 def _path_round(L):
-    R = _R(L)
-    x, y, w, h = _rect_arg(R)
-    rx, ry = min(R.d(4), w / 2), min(R.d(5), h / 2)
-    m = _read_matrix(R, L.arg(0))
-    pts: List[Point] = []
-    for cx, cy, a0 in ((x + w - rx, y + ry, -math.pi / 2), (x + w - rx, y + h - ry, 0.0),
-                       (x + rx, y + h - ry, math.pi / 2), (x + rx, y + ry, math.pi)):
-        pts += [(cx + rx * math.cos(a0 + math.pi / 2 * i / 8), cy + ry * math.sin(a0 + math.pi / 2 * i / 8))
-                for i in range(9)]
+    R, d = _R(L), PathData()
+    d.rounded(*_rect_arg(R), R.d(4), R.d(5))
+    L.ret(new_path(R, d.transformed(_read_matrix(R, L.arg(0))), False))
+
+
+def on_path(*names: str):
+    """A function that adds to a path: (path, transform or something else, ...), called as fn(R, L, path)."""
+    def add(fn):
+        @libc(*names)
+        def stub(L):
+            R = _R(L)
+            p = _pathdata(R, L.arg(0))
+            if p is not None:
+                fn(R, L, p)
+        return fn
+    return add
+
+
+@on_path("CGPathMoveToPoint", "CGPathAddLineToPoint")
+def _path_move_line(R, L, p):
+    (p.move if "Move" in L.stub_kind else p.line)(apply(_read_matrix(R, L.arg(1)), R.d(0), R.d(1)))
+
+
+@on_path("CGPathAddCurveToPoint")
+def _path_curve(R, L, p):
+    m = _read_matrix(R, L.arg(1))
+    p.curve(*(apply(m, R.d(i), R.d(i + 1)) for i in (0, 2, 4)))
+
+
+@on_path("CGPathAddQuadCurveToPoint")
+def _path_quad(R, L, p):
+    m = _read_matrix(R, L.arg(1))
+    p.quad(*(apply(m, R.d(i), R.d(i + 1)) for i in (0, 2)))
+
+
+@on_path("CGPathAddArc")
+def _path_arc(R, L, p):
+    p.arc(R.d(0), R.d(1), R.d(2), R.d(3), R.d(4), bool(L.arg(2) & 0xFF), _read_matrix(R, L.arg(1)))
+
+
+@on_path("CGPathAddRelativeArc")
+def _path_relative_arc(R, L, p):
+    p.arc(R.d(0), R.d(1), R.d(2), R.d(3), R.d(3) + R.d(4), R.d(4) < 0, _read_matrix(R, L.arg(1)))
+
+
+@on_path("CGPathAddArcToPoint")
+def _path_arc_to(R, L, p):
+    p.arc_to((R.d(0), R.d(1)), (R.d(2), R.d(3)), R.d(4))
+
+
+@on_path("CGPathAddRect", "CGPathAddEllipseInRect")
+def _path_add_rect(R, L, p):
     d = PathData()
-    d.subpaths.append(([apply(m, *p) for p in pts], True))
-    L.ret(_new_path(R, d, False))
+    (d.ellipse if "Ellipse" in L.stub_kind else d.rect)(*_rect_arg(R))
+    p.add(d, _read_matrix(R, L.arg(1)))
 
 
-@libc("CGPathMoveToPoint", "CGPathAddLineToPoint")
-def _path_move_line(L):
-    R = _R(L)
-    p = _pathdata(R, L.arg(0))
-    if p:
-        pt = apply(_read_matrix(R, L.arg(1)), R.d(0), R.d(1))
-        (p.move if "Move" in L.stub_kind else p.line)(pt)
+@on_path("CGPathAddRoundedRect")
+def _path_add_rounded(R, L, p):
+    d = PathData()
+    d.rounded(*_rect_arg(R), R.d(4), R.d(5))
+    p.add(d, _read_matrix(R, L.arg(1)))
 
 
-@libc("CGPathAddCurveToPoint")
-def _path_curve(L):
-    R = _R(L)
-    p = _pathdata(R, L.arg(0))
-    if p:
-        m = _read_matrix(R, L.arg(1))
-        for q in _cubic(p.last(), apply(m, R.d(0), R.d(1)), apply(m, R.d(2), R.d(3)), apply(m, R.d(4), R.d(5))):
-            p.line(q)
+@on_path("CGPathAddRects")
+def _path_add_rects(R, L, p):
+    d = PathData()
+    for i in range(L.arg(3)):
+        d.rect(*struct.unpack("<4d", L.m.read(L.arg(2) + 32 * i, 32)))
+    p.add(d, _read_matrix(R, L.arg(1)))
 
 
-@libc("CGPathAddQuadCurveToPoint")
-def _path_quad(L):
-    R = _R(L)
-    p = _pathdata(R, L.arg(0))
-    if p:
-        m = _read_matrix(R, L.arg(1))
-        for q in _quad(p.last(), apply(m, R.d(0), R.d(1)), apply(m, R.d(2), R.d(3))):
-            p.line(q)
+@on_path("CGPathAddLines")
+def _path_add_lines(R, L, p):
+    m = _read_matrix(R, L.arg(1))
+    for i, pt in enumerate(_points(L, L.arg(2), L.arg(3))):
+        (p.line if i else p.move)(apply(m, *pt))
 
 
-@libc("CGPathAddArc")
-def _path_arc(L):
-    R = _R(L)
-    p = _pathdata(R, L.arg(0))
-    if p:
-        m = _read_matrix(R, L.arg(1))
-        pts = _arc_points(R.d(0), R.d(1), R.d(2), R.d(3), R.d(4), bool(L.arg(2) & 0xFF))
-        for i, q in enumerate(pts):
-            (p.line if p.current or i else p.move)(apply(m, *q))
+@on_path("CGPathAddPath")
+def _path_add_path(R, L, p):
+    q = _pathdata(R, L.arg(2))
+    if q:
+        p.add(q, _read_matrix(R, L.arg(1)))
 
 
-@libc("CGPathAddRect", "CGPathAddEllipseInRect")
-def _path_add_rect(L):
-    R = _R(L)
-    p = _pathdata(R, L.arg(0))
-    if p:
-        x, y, w, h = _rect_arg(R)
-        m = _read_matrix(R, L.arg(1))
-        pts = _ellipse_points(x, y, w, h) if "Ellipse" in L.stub_kind else _rect_points(x, y, w, h)
-        p.flush()
-        p.subpaths.append(([apply(m, *q) for q in pts], True))
-
-
-@libc("CGPathAddPath")
-def _path_add_path(L):
-    R = _R(L)
-    p, q = _pathdata(R, L.arg(0)), _pathdata(R, L.arg(2))
-    if p and q:
-        m = _read_matrix(R, L.arg(1))
-        p.flush()
-        p.subpaths += [([apply(m, *pt) for pt in pts], closed) for pts, closed in q.all()]
-
-
-@libc("CGPathCloseSubpath")
-def _path_close(L):
-    p = _pathdata(_R(L), L.arg(0))
-    if p:
-        p.close()
+@on_path("CGPathCloseSubpath")
+def _path_close(R, L, p):
+    p.close()
 
 
 @libc("CGPathGetBoundingBox", "CGPathGetPathBoundingBox")
 def _path_bounds(L):
     R = _R(L)
     p = _pathdata(R, L.arg(0))
-    R.ret_d(*(p.bounds() if p else (math.inf, math.inf, 0.0, 0.0)))
+    box = (p.bounds() if "PathBounding" in L.stub_kind else p.control_bounds()) if p else None
+    R.ret_d(*(box or NULL_RECT))
+
+
+@libc("CGPathGetCurrentPoint")
+def _path_current(L):
+    p = _pathdata(_R(L), L.arg(0))
+    _R(L).ret_d(*(p.last() if p else (0.0, 0.0)))
 
 
 @libc("CGPathIsEmpty")
 def _path_is_empty(L):
     p = _pathdata(_R(L), L.arg(0))
-    L.ret(1 if not p or not (p.subpaths or p.current) else 0)
+    L.ret(1 if not p or p.empty() else 0)
+
+
+@libc("CGPathIsRect")
+def _path_is_rect(L):
+    p = _pathdata(_R(L), L.arg(0))
+    r = p.as_rect() if p else None
+    if r and L.arg(1):
+        L.m.write(L.arg(1), struct.pack("<4d", *r))
+    L.ret(1 if r else 0)
+
+
+@libc("CGPathEqualToPath")
+def _path_equal(L):
+    a, b = _pathdata(_R(L), L.arg(0)), _pathdata(_R(L), L.arg(1))
+    L.ret(1 if a is b or a and b and a.elements == b.elements else 0)
 
 
 @libc("CGPathContainsPoint")
 def _path_contains(L):
+    # (path, transform, point, even-odd)
     R = _R(L)
     p = _pathdata(R, L.arg(0))
-    x, y = R.d(0), R.d(1)
-    inside = False
-    for pts, _c in (p.all() if p else []):
-        for i in range(len(pts)):
-            (x1, y1), (x2, y2) = pts[i - 1], pts[i]
-            if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / ((y2 - y1) or 1e-12) + x1:
-                inside = not inside
-    L.ret(1 if inside else 0)
+    at = apply(invert(_read_matrix(R, L.arg(1))), R.d(0), R.d(1))
+    L.ret(1 if p and p.contains(*at, bool(L.arg(2) & 0xFF)) else 0)
+
+
+@libc("CGPathApply", "CGPathApplyWithBlock")
+def _path_apply(L):
+    """Hands each element over as struct { CGPathElementType type; CGPoint *points; }."""
+    from .objc import call_block
+
+    R = _R(L)
+    p = _pathdata(R, L.arg(0))
+    info, fn = (L.arg(1), L.arg(2)) if L.stub_kind == "CGPathApply" else (0, L.arg(1))
+    if not p or not fn:
+        return
+    cell = L.malloc_(16 + 48)
+    for e in list(p.elements):
+        L.m.write(cell, struct.pack("<QQ", "MLQCZ".index(e[0]), cell + 16) +
+                  b"".join(struct.pack("<2d", *pt) for pt in e[1:]))
+        if info or L.stub_kind == "CGPathApply":
+            L.m.call(fn, info, cell)
+        else:
+            call_block(R, fn, cell)
+    L.free_(cell)
 
 
 @libc("CGPathRelease", "CGPathRetain", "CGColorRelease", "CGColorRetain", "CGColorSpaceRelease",
@@ -772,8 +732,7 @@ def _color_gray(L):
 def _color_create(L):
     R = _R(L)
     n = (R.state.get(L.arg(0)) or 3) if L.arg(0) else 3
-    comps = struct.unpack(f"<{n + 1}d", L.m.read(L.arg(1), 8 * (n + 1)))
-    L.ret(new_cgcolor(R, (comps[0], comps[0], comps[0], comps[1]) if n == 1 else comps[:4]))
+    L.ret(new_cgcolor(R, from_components(struct.unpack(f"<{n + 1}d", L.m.read(L.arg(1), 8 * (n + 1))), n)))
 
 
 @libc("CGColorCreateCopyWithAlpha")
@@ -1098,263 +1057,9 @@ def _size_apply(L):
 def _rect_apply(L):
     R = _R(L)
     m = _read_matrix(R, L.arg(0))
-    pts = [apply(m, *p) for p in _rect_points(*_std(_rect(R)))]
+    pts = [apply(m, *p) for p in rect_points(*_std(_rect(R)))]
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     R.ret_d(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
-
-
-# ======================================================================= CoreText
-
-def _font_of(R: Runtime, attrs: int, default=(12.0, False)):
-    d = R.state.get(attrs) if attrs else None
-    if isinstance(d, dict):
-        hit = d.get(("s", "NSFont"))
-        if hit and isinstance(R.state.get(hit[1]), tuple):
-            return R.state[hit[1]]
-    return default
-
-
-def _color_of(R: Runtime, attrs: int, default):
-    d = R.state.get(attrs) if attrs else None
-    if isinstance(d, dict):
-        for key in ("NSColor", "CTForegroundColor"):
-            hit = d.get(("s", key))
-            if hit and isinstance(R.state.get(hit[1]), tuple):
-                return R.state[hit[1]]
-        if d.get(("s", "CTForegroundColorFromContext")):
-            return default
-    return default
-
-
-@libc("CTFontCreateWithName", "CTFontCreateWithNameAndOptions")
-def _ct_font(L):
-    R = _R(L)
-    from .fonts import named_font
-
-    L.ret(named_font(R, py_str(R, L.arg(0)) if L.arg(0) else "", R.d(0) or 12.0))
-
-
-@libc("CTFontCreateUIFontForLanguage")
-def _ct_ui_font(L):
-    R = _R(L)
-    kind = L.arg(0) & 0xFFFFFFFF
-    from .fonts import Face, make_font
-
-    # 1 is the user's fixed pitch font; the others are the system font, emphasized ones bold
-    L.ret(make_font(R, R.d(0) or 13.0, Face("Menlo") if kind == 1 else kind in (3, 9, 101)))
-
-
-@libc("CTFontCreateCopyWithAttributes", "CTFontCreateCopyWithSymbolicTraits")
-def _ct_font_copy(L):
-    R = _R(L)
-    from .fonts import Face, font, font_face, make_font
-
-    size, face = font(R, L.arg(0))
-    if L.stub_kind == "CTFontCreateCopyWithSymbolicTraits":    # (font, size, matrix, value, mask)
-        f, value, mask = font_face(R, L.arg(0)), L.arg(2), L.arg(3)
-        face = Face(f.family, bool(value & 2) if mask & 2 else f.bold, bool(value & 1) if mask & 1 else f.italic)
-    L.ret(make_font(R, R.d(0) or size, face))
-
-
-@libc("CTFontGetSize")
-def _ct_font_size(L):
-    R = _R(L)
-    R.ret_d(R.state.get(L.arg(0), (12.0, False))[0])
-
-
-@libc("CTFontGetAscent", "CTFontGetDescent", "CTFontGetLeading", "CTFontGetCapHeight", "CTFontGetXHeight")
-def _ct_font_metric(L):
-    R = _R(L)
-    size = R.state.get(L.arg(0), (12.0, False))[0]
-    R.ret_d(size * {"CTFontGetAscent": 0.95, "CTFontGetDescent": 0.25, "CTFontGetLeading": 0.0,
-                    "CTFontGetCapHeight": 0.7, "CTFontGetXHeight": 0.52}[L.stub_kind])
-
-
-def _measure(R: Runtime, text: str, font) -> float:
-    backend = app_state(R).backend
-    if backend is not None:
-        got = backend.measure_text(text, font)
-        if got is not None:
-            return got[0]
-    return len(text) * font[0] * 0.56
-
-
-class LineData:
-    def __init__(self, runs):
-        self.runs = runs        # [(text, (size, bold), color or None)]
-
-    def width(self, R: Runtime) -> float:
-        return sum(_measure(R, t, f) for t, f, _c in self.runs)
-
-    def size(self) -> float:
-        return max((f[0] for _t, f, _c in self.runs), default=12.0)
-
-
-def _runs(R: Runtime, obj: int):
-    a = _atext(R, obj)
-    return [(t, _font_of(R, attrs), _color_of(R, attrs, None)) for t, attrs in a.pieces()]
-
-
-@libc("CTLineCreateWithAttributedString")
-def _ct_line(L):
-    R = _R(L)
-    line = R.alloc(R.host("__CTLine"))
-    R.state[line] = LineData(_runs(R, L.arg(0)))
-    L.ret(line)
-
-
-def _draw_runs(R: Runtime, c: ContextData, runs, x: float, y: float) -> None:
-    """Draw runs with their baseline starting at (x, y) in the context's user space."""
-    p, dev = target(R, c)
-    if p is None:
-        return
-    touched(c)
-    for text, font, color in runs:
-        bx, by = apply(c.gs.ctm, x, y)
-        dx, dy = dev(bx, by)
-        size = font[0] * _scale(c.gs.ctm)
-        p.text(dx, dy - size * 0.95, text, size, font[1], _color(c, color or c.gs.fill))   # top of the glyphs
-        x += _measure(R, text, font)
-
-
-@libc("CTLineDraw")
-def _ct_line_draw(L):
-    R = _R(L)
-    line, c = R.state.get(L.arg(0)), _ctx(R, L.arg(1))
-    if isinstance(line, LineData) and c:
-        _draw_runs(R, c, line.runs, *c.gs.text_pos)
-        c.gs.text_pos = (c.gs.text_pos[0] + line.width(R), c.gs.text_pos[1])
-
-
-@libc("CTLineGetTypographicBounds")
-def _ct_line_bounds(L):
-    R = _R(L)
-    line = R.state.get(L.arg(0))
-    size = line.size() if isinstance(line, LineData) else 12.0
-    for ptr, v in ((L.arg(1), size * 0.95), (L.arg(2), size * 0.25), (L.arg(3), 0.0)):
-        if ptr:
-            L.m.write(ptr, struct.pack("<d", v))
-    R.ret_d(line.width(R) if isinstance(line, LineData) else 0.0)
-
-
-@libc("CTLineGetImageBounds")
-def _ct_line_image_bounds(L):
-    R = _R(L)
-    line = R.state.get(L.arg(0))
-    if not isinstance(line, LineData):
-        return R.ret_d(0.0, 0.0, 0.0, 0.0)
-    size = line.size()
-    R.ret_d(0.0, -size * 0.25, line.width(R), size * 1.2)
-
-
-@libc("CTLineGetGlyphCount")
-def _ct_line_glyphs(L):
-    line = _R(L).state.get(L.arg(0))
-    L.ret(sum(len(t) for t, _f, _c in line.runs) if isinstance(line, LineData) else 0)
-
-
-@libc("CGContextSetTextPosition")
-def _cg_text_pos(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    if c:
-        c.gs.text_pos = (R.d(0), R.d(1))
-
-
-@libc("CGContextGetTextPosition")
-def _cg_get_text_pos(L):
-    R = _R(L)
-    c = _ctx(R, L.arg(0))
-    R.ret_d(*(c.gs.text_pos if c else (0.0, 0.0)))
-
-
-# --- frames: text wrapped into a path's bounding box, first line at the top
-class FrameData:
-    def __init__(self, runs, rect):
-        self.runs, self.rect = runs, rect
-
-
-def _wrap(R: Runtime, runs, width: float):
-    """Break runs into lines of at most width (words kept whole), honoring newlines."""
-    lines, cur, cur_w = [], [], 0.0
-    for text, font, color in runs:
-        for k, para in enumerate(text.split("\n")):
-            if k:
-                lines.append(cur)
-                cur, cur_w = [], 0.0
-            for word in para.split(" "):
-                piece = (word if not cur or cur_w == 0 else " " + word)
-                w = _measure(R, piece, font)
-                if cur and cur_w + w > width and cur_w > 0:
-                    lines.append(cur)
-                    cur, cur_w = [], 0.0
-                    piece, w = word, _measure(R, word, font)
-                cur.append((piece, font, color))
-                cur_w += w
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-@libc("CTFramesetterCreateWithAttributedString")
-def _ct_framesetter(L):
-    R = _R(L)
-    fs = R.alloc(R.host("__CTFramesetter"))
-    R.state[fs] = _runs(R, L.arg(0))
-    L.ret(fs)
-
-
-@libc("CTFramesetterCreateFrame")
-def _ct_frame(L):
-    R = _R(L)
-    runs, path = R.state.get(L.arg(0)) or [], _pathdata(R, L.arg(3))
-    frame = R.alloc(R.host("__CTFrame"))
-    R.state[frame] = FrameData(runs, path.bounds() if path else (0.0, 0.0, 0.0, 0.0))
-    L.ret(frame)
-
-
-@libc("CTFrameDraw")
-def _ct_frame_draw(L):
-    R = _R(L)
-    f, c = R.state.get(L.arg(0)), _ctx(R, L.arg(1))
-    if not isinstance(f, FrameData) or not c:
-        return
-    x, y, w, h = f.rect
-    top = y + h
-    for line in _wrap(R, f.runs, w):
-        size = max((fnt[0] for _t, fnt, _c in line), default=12.0)
-        top -= size * 1.2
-        if top < y - 0.5:
-            break
-        _draw_runs(R, c, line, x, top + size * 0.25)
-
-
-@libc("CTFramesetterSuggestFrameSizeWithConstraints")
-def _ct_suggest(L):
-    R = _R(L)
-    runs = R.state.get(L.arg(0)) or []
-    width = R.d(0) if R.d(0) < 1e300 else 1e9
-    lines = _wrap(R, runs, width)
-    w = max((sum(_measure(R, t, f) for t, f, _c in ln) for ln in lines), default=0.0)
-    h = sum(max((f[0] for _t, f, _c in ln), default=12.0) * 1.2 for ln in lines)
-    if L.arg(4):
-        n = sum(len(t) for t, _f, _c in runs)
-        L.m.write(L.arg(4), struct.pack("<qq", 0, n))
-    R.ret_d(w, h)
-
-
-@libc("CTLineGetTypeID", "CTFontGetTypeID", "CTFrameGetTypeID", "CTFramesetterGetTypeID", "CGColorGetTypeID",
-      "CGPathGetTypeID")
-def _ct_type_ids(L):
-    L.ret({"CTLineGetTypeID": 1100, "CTFontGetTypeID": 1101, "CTFrameGetTypeID": 1102,
-           "CTFramesetterGetTypeID": 1103, "CGColorGetTypeID": 1104, "CGPathGetTypeID": 1105}[L.stub_kind])
-
-
-for _sym, _text in (("_kCTFontAttributeName", "NSFont"), ("_kCTForegroundColorAttributeName", "CTForegroundColor"),
-                    ("_kCTForegroundColorFromContextAttributeName", "CTForegroundColorFromContext"),
-                    ("_kCTParagraphStyleAttributeName", "NSParagraphStyle"),
-                    ("_kCTKernAttributeName", "NSKern"), ("_kCTUnderlineStyleAttributeName", "NSUnderline")):
-    data_provider(_sym)(lambda R, t=_text: _string_cell(R, t))
 
 
 # ======================================================================= CoreFoundation pieces drawing code uses
@@ -1386,8 +1091,3 @@ def _cf_dict_create(L):
         entries[py_value(R, k)] = (k, v)
     R.state[d] = entries
     L.ret(d)
-
-
-@classmethod_("NSGraphicsContext", "currentContextDrawingToScreen")
-def _gc_to_screen(R, cls, sel):
-    R.ret(1)

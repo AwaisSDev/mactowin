@@ -12,15 +12,19 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as W
+import math
 import os
 import struct
 import sys
 import time
 import zlib
+from contextlib import contextmanager
 from typing import Callable, Dict, List, Optional
 
 from ..exceptions import guarded
+from ..graphics import outline
 from . import Backend
+from .draw import Shapes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32")
@@ -115,16 +119,10 @@ _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 _sig(user32.LoadCursorW, W.HANDLE, W.HINSTANCE, W.LPVOID)
 _sig(user32.PostQuitMessage, None, ctypes.c_int)
 _sig(gdi32.CreateSolidBrush, W.HBRUSH, W.COLORREF)
-_sig(gdi32.CreatePen, W.HPEN, ctypes.c_int, ctypes.c_int, W.COLORREF)
 _sig(gdi32.SelectObject, W.HGDIOBJ, W.HDC, W.HGDIOBJ)
 _sig(gdi32.DeleteObject, W.BOOL, W.HGDIOBJ)
 _sig(gdi32.GetStockObject, W.HGDIOBJ, ctypes.c_int)
-_sig(gdi32.Ellipse, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
-_sig(gdi32.Rectangle, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
-_sig(gdi32.RoundRect, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-     ctypes.c_int)
 _sig(gdi32.Polygon, W.BOOL, W.HDC, ctypes.POINTER(W.POINT), ctypes.c_int)
-_sig(gdi32.Polyline, W.BOOL, W.HDC, ctypes.POINTER(W.POINT), ctypes.c_int)
 _sig(gdi32.SetTextColor, W.COLORREF, W.HDC, W.COLORREF)
 _sig(gdi32.SetBkMode, ctypes.c_int, W.HDC, ctypes.c_int)
 _sig(gdi32.SetBkColor, W.COLORREF, W.HDC, W.COLORREF)
@@ -141,7 +139,10 @@ _sig(gdi32.GetDIBits, ctypes.c_int, W.HDC, W.HBITMAP, W.UINT, W.UINT, W.LPVOID, 
 _sig(gdi32.SaveDC, ctypes.c_int, W.HDC)
 _sig(gdi32.RestoreDC, W.BOOL, W.HDC, ctypes.c_int)
 _sig(gdi32.IntersectClipRect, ctypes.c_int, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
-_sig(gdi32.OffsetViewportOrgEx, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, W.LPVOID)
+_sig(gdi32.BeginPath, W.BOOL, W.HDC)
+_sig(gdi32.EndPath, W.BOOL, W.HDC)
+_sig(gdi32.SetPolyFillMode, ctypes.c_int, W.HDC, ctypes.c_int)
+_sig(gdi32.SelectClipPath, W.BOOL, W.HDC, ctypes.c_int)
 _sig(gdi32.CreateRectRgn, W.HRGN, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int)
 _sig(user32.SetWindowRgn, ctypes.c_int, W.HWND, W.HRGN, W.BOOL)
 _sig(user32.SetCapture, W.HWND, W.HWND)
@@ -156,15 +157,6 @@ _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
 _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
      W.DWORD)
 
-
-class BLENDFUNCTION(ctypes.Structure):
-    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte), ("SourceConstantAlpha", ctypes.c_ubyte),
-                ("AlphaFormat", ctypes.c_ubyte)]
-
-
-msimg32 = ctypes.WinDLL("msimg32")
-_sig(msimg32.AlphaBlend, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC, ctypes.c_int,
-     ctypes.c_int, ctypes.c_int, ctypes.c_int, BLENDFUNCTION)
 
 WM_DESTROY, WM_SIZE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND = 0x2, 0x5, 0xF, 0x10, 0x14
 WM_COMMAND, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x113, 0x201, 0x202, 0x200
@@ -186,7 +178,6 @@ WM_INITMENUPOPUP = 0x117
 CS_HREDRAW, CS_VREDRAW = 2, 1
 SRCCOPY, PW_RENDERFULLCONTENT = 0xCC0020, 2
 TRANSPARENT = 1
-NULL_BRUSH, NULL_PEN = 5, 8
 BG_RGB = (236, 236, 236)
 
 # virtual keys -> the names appkit_events.KEYS uses
@@ -202,78 +193,161 @@ def _rgb(c, over=BG_RGB) -> int:
     return rr | (gg << 8) | (bb << 16)
 
 
-class GdiPainter:
+class _PointF(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float)]
+
+
+class _GdiPlus:
+    """The parts of GDI+ that draw smooth shapes and images, started when first needed."""
+
+    ARGB = 0x26200A                                             # PixelFormat32bppARGB
+    SMOOTH, HALF_PIXEL, PIXEL = 4, 4, 2
+
+    def __init__(self):
+        self.dll = ctypes.WinDLL("gdiplus")
+        P, I, U = ctypes.c_void_p, ctypes.c_int, ctypes.c_uint
+        for name, *args in (
+                ("GdipCreateFromHDC", W.HDC, P), ("GdipDeleteGraphics", P), ("GdipSetSmoothingMode", P, I),
+                ("GdipSetPixelOffsetMode", P, I), ("GdipSetInterpolationMode", P, I),
+                ("GdipCreatePath", I, P), ("GdipDeletePath", P), ("GdipAddPathPolygon", P, P, I),
+                ("GdipCreateSolidFill", U, P), ("GdipDeleteBrush", P), ("GdipFillPath", P, P, P),
+                ("GdipFillRectangleI", P, P, I, I, I, I), ("GdipCreateBitmapFromScan0", I, I, I, I, P, P), ("GdipDisposeImage", P),
+                ("GdipCreateImageAttributes", P), ("GdipDisposeImageAttributes", P),
+                ("GdipSetImageAttributesWrapMode", P, I, U, I),
+                ("GdipSetImageAttributesColorMatrix", P, I, I, P, P, I),
+                ("GdipDrawImageRectRectI", P, P, I, I, I, I, I, I, I, I, I, P, P, P)):
+            _sig(getattr(self.dll, name), I, *args)
+
+        class StartupInput(ctypes.Structure):
+            _fields_ = [("GdiplusVersion", ctypes.c_uint32), ("DebugEventCallback", P),
+                        ("SuppressBackgroundThread", W.BOOL), ("SuppressExternalCodecs", W.BOOL)]
+        self.token = ctypes.c_size_t()
+        self.dll.GdiplusStartup(ctypes.byref(self.token), ctypes.byref(StartupInput(1, None, False, False)), None)
+
+    def make(self, name, *args):
+        out = ctypes.c_void_p()
+        getattr(self.dll, name)(*args, ctypes.byref(out))
+        return out
+
+    @contextmanager
+    def graphics(self, hdc):
+        g = self.make("GdipCreateFromHDC", hdc)
+        self.dll.GdipSetSmoothingMode(g, self.SMOOTH)
+        self.dll.GdipSetPixelOffsetMode(g, self.HALF_PIXEL)     # (0, 0) is the corner of a pixel, as in Quartz
+        try:
+            yield g
+        finally:
+            self.dll.GdipDeleteGraphics(g)
+
+
+_gdiplus: List[_GdiPlus] = []
+
+
+def gdiplus() -> _GdiPlus:
+    if not _gdiplus:
+        _gdiplus.append(_GdiPlus())
+    return _gdiplus[0]
+
+
+def _argb(c) -> int:
+    r, g, b, a = (int(max(0.0, min(1.0, v)) * 255 + 0.5) for v in (list(c) + [1.0] * 4)[:4])
+    return a << 24 | r << 16 | g << 8 | b
+
+
+class GdiPainter(Shapes):
+    """Rects and text through GDI, everything with curves, slopes or transparency through GDI+."""
+
     def __init__(self, hdc):
         self.hdc = hdc
         self.objects = []
+        self.ox = self.oy = 0.0
+        self.saved = []
 
+    # ---------------------------------------------------------------- clipping
     def push(self, x, y, clip=None):
         """Move the origin to (x, y); draw only inside clip until pop()."""
-        gdi32.SaveDC(self.hdc)
+        self.save()
         if clip is not None:
-            gdi32.IntersectClipRect(self.hdc, *self._box(clip))
-        gdi32.OffsetViewportOrgEx(self.hdc, int(round(x)), int(round(y)), None)
+            self.clip_rect(clip)
+        self.saved.append((self.ox, self.oy))
+        self.ox, self.oy = self.ox + x, self.oy + y
 
     def pop(self):
+        self.ox, self.oy = self.saved.pop()
+        self.restore()
+
+    def save(self):
+        gdi32.SaveDC(self.hdc)
+
+    def restore(self):
         gdi32.RestoreDC(self.hdc, -1)
 
+    def clip_rect(self, r):
+        gdi32.IntersectClipRect(self.hdc, *self._box(r))
+
+    def clip_path(self, contours, even_odd=False):
+        gdi32.BeginPath(self.hdc)
+        for pts in contours:
+            arr = (W.POINT * len(pts))(*[W.POINT(int(round(self.ox + x)), int(round(self.oy + y))) for x, y in pts])
+            gdi32.Polygon(self.hdc, arr, len(pts))
+        gdi32.EndPath(self.hdc)
+        if not contours:
+            gdi32.IntersectClipRect(self.hdc, 0, 0, 0, 0)
+            return
+        gdi32.SetPolyFillMode(self.hdc, 1 if even_odd else 2)
+        gdi32.SelectClipPath(self.hdc, 1)                       # RGN_AND
+
+    # ---------------------------------------------------------------- shapes
     def _brush(self, color):
         b = gdi32.CreateSolidBrush(_rgb(color))
         self.objects.append(b)
         return b
 
-    def _pen(self, color, width):
-        p = gdi32.CreatePen(0, max(1, int(round(width))), _rgb(color))
-        self.objects.append(p)
-        return p
-
-    def _fill_mode(self, color):
-        gdi32.SelectObject(self.hdc, self._brush(color))
-        gdi32.SelectObject(self.hdc, gdi32.GetStockObject(NULL_PEN))
-
-    def _stroke_mode(self, color, width):
-        gdi32.SelectObject(self.hdc, gdi32.GetStockObject(NULL_BRUSH))
-        gdi32.SelectObject(self.hdc, self._pen(color, width))
-
-    @staticmethod
-    def _box(r):
+    def _box(self, r):
         x, y, w, h = r
-        return int(round(x)), int(round(y)), int(round(x + w)), int(round(y + h))
+        x, y = self.ox + x, self.oy + y
+        return math.floor(x + 0.5), math.floor(y + 0.5), math.floor(x + w + 0.5), math.floor(y + h + 0.5)
 
     def fill_rect(self, r, color):
-        rc = W.RECT(*self._box(r))
-        user32.FillRect(self.hdc, ctypes.byref(rc), self._brush(color))
-
-    def stroke_rect(self, r, color, width):
-        self._stroke_mode(color, width)
-        gdi32.Rectangle(self.hdc, *self._box(r))
-
-    def oval(self, r, color, fill, width):
-        self._fill_mode(color) if fill else self._stroke_mode(color, width)
+        if r[2] <= 0 or r[3] <= 0:
+            return
         x0, y0, x1, y1 = self._box(r)
-        gdi32.Ellipse(self.hdc, x0, y0, x1 + (1 if fill else 0), y1 + (1 if fill else 0))
+        x1, y1 = max(x1, x0 + 1), max(y1, y0 + 1)
+        if len(color) < 4 or color[3] >= 0.999:
+            user32.FillRect(self.hdc, ctypes.byref(W.RECT(x0, y0, x1, y1)), self._brush(color))
+        elif color[3] > 0:
+            plus = gdiplus()
+            brush = plus.make("GdipCreateSolidFill", _argb(color))
+            with plus.graphics(self.hdc) as g:
+                plus.dll.GdipFillRectangleI(g, brush, x0, y0, x1 - x0, y1 - y0)
+            plus.dll.GdipDeleteBrush(brush)
 
-    def round_rect(self, r, rx, ry, color, fill, width):
-        self._fill_mode(color) if fill else self._stroke_mode(color, width)
-        gdi32.RoundRect(self.hdc, *self._box(r), int(2 * rx), int(2 * ry))
+    def clear_rect(self, r):
+        pass                                                    # a window has nothing behind it to show
 
-    def polygon(self, pts, color):
-        self._fill_mode(color)
-        arr = (W.POINT * len(pts))(*[W.POINT(int(round(x)), int(round(y))) for x, y in pts])
-        gdi32.Polygon(self.hdc, arr, len(pts))
+    def fill_path(self, contours, color, even_odd=False):
+        plus = gdiplus()
+        path = plus.make("GdipCreatePath", 0 if even_odd else 1)
+        for pts in contours:
+            if len(pts) > 2:
+                arr = (_PointF * len(pts))(*[_PointF(self.ox + x, self.oy + y) for x, y in pts])
+                plus.dll.GdipAddPathPolygon(path, arr, len(pts))
+        brush = plus.make("GdipCreateSolidFill", _argb(color))
+        with plus.graphics(self.hdc) as g:
+            plus.dll.GdipFillPath(g, brush, path)
+        plus.dll.GdipDeleteBrush(brush)
+        plus.dll.GdipDeletePath(path)
 
-    def polyline(self, pts, color, width, closed):
-        self._stroke_mode(color, width)
-        pts = list(pts) + ([pts[0]] if closed and pts else [])
-        arr = (W.POINT * len(pts))(*[W.POINT(int(round(x)), int(round(y))) for x, y in pts])
-        gdi32.Polyline(self.hdc, arr, len(pts))
+    def stroke_path(self, contours, color, width, cap=0, join=0, miter=10.0):
+        self.fill_path(outline(contours, width, cap, join, miter), color)
 
+    # ---------------------------------------------------------------- text and images
     def text(self, x, y, s, size, bold, color):
         font = _font(size, bold)
         gdi32.SelectObject(self.hdc, font)
         gdi32.SetBkMode(self.hdc, TRANSPARENT)
         gdi32.SetTextColor(self.hdc, _rgb(color))
-        gdi32.TextOutW(self.hdc, int(x), int(y), s, len(s))
+        gdi32.TextOutW(self.hdc, int(self.ox + x), int(self.oy + y), s, len(s.encode("utf-16-le")) // 2)
 
     def text_on(self, x, baseline, s, size, bold, color):
         """Text standing on a baseline, whatever the font's ascent."""
@@ -282,28 +356,27 @@ class GdiPainter:
         gdi32.SetTextAlign(self.hdc, before)
 
     def image(self, r, width, height, rgba, alpha=1.0):
-        """Draw RGBA pixels (straight alpha, top row first) scaled into rect r, blended (AlphaBlend)."""
-        x, y, w, h = self._box(r)
-        if w <= x or h <= y or not width or not height:
+        """Draw RGBA pixels (straight alpha, top row first) scaled into rect r."""
+        x0, y0, x1, y1 = self._box(r)
+        if x1 <= x0 or y1 <= y0 or not width or not height or alpha <= 0:
             return
-        premult = bytearray(width * height * 4)
-        for i in range(0, len(premult), 4):
-            rr, gg, bb, aa = rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]
-            premult[i], premult[i + 1], premult[i + 2], premult[i + 3] = (bb * aa // 255, gg * aa // 255,
-                                                                          rr * aa // 255, aa)
-        bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
-        bits = ctypes.c_void_p()
-        dib = gdi32.CreateDIBSection(self.hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-        if not dib:
-            return
-        ctypes.memmove(bits, bytes(premult), len(premult))
-        mem = gdi32.CreateCompatibleDC(self.hdc)
-        old = gdi32.SelectObject(mem, dib)
-        blend = BLENDFUNCTION(0, 0, max(0, min(255, int(alpha * 255))), 1)    # AC_SRC_OVER, AC_SRC_ALPHA
-        msimg32.AlphaBlend(self.hdc, x, y, w - x, h - y, mem, 0, 0, width, height, blend)
-        gdi32.SelectObject(mem, old)
-        gdi32.DeleteDC(mem)
-        gdi32.DeleteObject(dib)
+        data = bytearray(rgba)
+        data[0::4], data[2::4] = data[2::4], data[0::4]             # GDI+ wants blue first
+        bits = (ctypes.c_ubyte * len(data)).from_buffer(data)
+        plus = gdiplus()
+        bitmap = plus.make("GdipCreateBitmapFromScan0", width, height, width * 4, plus.ARGB, bits)
+        how = plus.make("GdipCreateImageAttributes")
+        plus.dll.GdipSetImageAttributesWrapMode(how, 3, 0, 0)       # edges blend with themselves, not with nothing
+        if alpha < 1.0:
+            matrix = (ctypes.c_float * 25)(*[1.0 if i % 6 == 0 else 0.0 for i in range(25)])
+            matrix[18] = alpha
+            plus.dll.GdipSetImageAttributesColorMatrix(how, 0, 1, matrix, None, 0)
+        with plus.graphics(self.hdc) as g:
+            plus.dll.GdipSetInterpolationMode(g, 5 if (x1 - x0, y1 - y0) == (width, height) else 7)
+            plus.dll.GdipDrawImageRectRectI(g, bitmap, x0, y0, x1 - x0, y1 - y0, 0, 0, width, height, plus.PIXEL,
+                                            how, None, None)
+        plus.dll.GdipDisposeImageAttributes(how)
+        plus.dll.GdipDisposeImage(bitmap)
 
     def close(self):
         for o in self.objects:

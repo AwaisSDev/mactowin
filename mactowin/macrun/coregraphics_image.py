@@ -2,18 +2,20 @@
 
 A CGImage here is an object whose state is appkit_extras.ImageState with its pixels decoded (straight
 RGBA, top row first), the same state an NSImage has, so NSImage and CGImage hand pixels to each other
-freely. A bitmap context is a CGContext (coregraphics.ContextData) whose drawing goes to a Pillow image
+freely. A bitmap context is a CGContext (graphics.ContextData) whose drawing goes to a Pillow image
 instead of the window; its pixels are copied out to the program's buffer in the format it asked for
 (premultiplied or not, alpha first or last, either byte order, or 8-bit gray).
 """
 
 from __future__ import annotations
 
+import math
 from typing import Optional, Tuple
 
 from . import coregraphics as cg
 from .appkit_extras import ImageState, _decode, image_rgba
 from .foundation import py_str
+from .graphics import ContextData
 from .libsystem import libc
 from .objc import Runtime, host_class
 
@@ -398,8 +400,12 @@ class Bitmap:
         self.painter = PilPainter(self.draw, 0, 0)
         self.dirty = False
 
-    def device(self, x: float, y: float) -> Tuple[float, float]:
-        return x, self.fmt.height - y          # Quartz bitmap space: origin bottom left, y up
+    def context(self) -> ContextData:
+        """A fresh context that draws into it. Quartz bitmap space: origin at the bottom left, y up."""
+        w, h = self.fmt.width, self.fmt.height
+        c = ContextData(_TouchingPainter(self), lambda x, y: (x, h - y), (0.0, 0.0, float(w), float(h)))
+        c.bitmap = self
+        return c
 
     def flush(self) -> None:
         if not self.dirty or not self.data:
@@ -413,6 +419,31 @@ class Bitmap:
         self.dirty = True
         if self.data and not self.owned and self.fmt.width * self.fmt.height <= 512 * 512:
             self.flush()                       # the program may read its buffer without asking us
+
+
+def blank_bitmap(R: Runtime, width: int, height: int) -> Bitmap:
+    """Pixels no program buffer goes with."""
+    return Bitmap(R, Format(width, height, 8, 32, 4 * width, ALPHA_PREMUL_LAST, 3), 0, True)
+
+
+class _TouchingPainter:
+    """A bitmap's painter that notes each drawing operation, so the pixels reach the program's buffer."""
+
+    def __init__(self, bitmap: Bitmap):
+        self._b = bitmap
+
+    def __getattr__(self, name):
+        target = getattr(self._b.painter, name)
+        if not callable(target):
+            return target
+
+        def call(*a, **k):
+            r = target(*a, **k)
+            if name not in ("save", "clip_rect", "clip_path"):
+                self._b.touched()
+            return r
+        self.__dict__[name] = call
+        return call
 
 
 def bitmap_of(R: Runtime, ctx: int) -> Optional[Bitmap]:
@@ -441,9 +472,7 @@ def _bitmap_create(L):
         data, owned = L.m.libc.malloc_(fmt.bpr * fmt.height), True
         L.m.write(data, bytes(fmt.bpr * fmt.height))
     obj = R.alloc(R.host("__CGContext"))
-    c = cg.ContextData(("bitmap", obj))
-    c.bitmap = Bitmap(R, fmt, data, owned)
-    R.state[obj] = c
+    R.state[obj] = Bitmap(R, fmt, data, owned).context()
     L.ret(obj)
 
 
@@ -487,30 +516,31 @@ def _bitmap_image(L):
 
 # ======================================================================= drawing images
 
-def draw_cg_image(R: Runtime, c, rect, image: int, tiled: bool = False) -> None:
+def mask_alpha(R: Runtime, image: int) -> Optional[Tuple[int, int, bytes]]:
+    """(width, height, how much shows at each pixel) of an image used to clip."""
     px = pixels(R, image)
     if px is None:
-        return
+        return None
     w, h, rgba = px
-    x, y, rw, rh = rect
-    corners = [cg.apply(c.gs.ctm, px_, py_) for px_, py_ in ((x, y), (x + rw, y), (x, y + rh), (x + rw, y + rh))]
-    p, dev = cg.target(R, c)
-    if p is None or not hasattr(p, "image"):
+    alpha = rgba[3::4]
+    if alpha.count(255) == len(alpha):                      # no transparency: a gray image shows where it is light
+        alpha = bytes(rgba[0::4])
+    return w, h, bytes(alpha)
+
+
+def draw_cg_image(R: Runtime, c, rect, image: int, tiled: bool = False) -> None:
+    px = pixels(R, image) if c.painter is not None else None
+    if px is None:
         return
-    pts = [dev(px_, py_) for px_, py_ in corners]
-    xs, ys = [q[0] for q in pts], [q[1] for q in pts]
-    bottom_dev_y = (pts[0][1] + pts[1][1]) / 2      # the rect's y edge (image's last row in Quartz)
-    top_dev_y = (pts[2][1] + pts[3][1]) / 2
-    data = rgba
-    if top_dev_y > bottom_dev_y:                     # drawn upside down (a flipped context): flip rows
-        data = b"".join(rgba[r * w * 4:(r + 1) * w * 4] for r in range(h - 1, -1, -1))
-    if pts[1][0] < pts[0][0]:                        # mirrored horizontally
-        from PIL import Image
-        data = Image.frombytes("RGBA", (w, h), data).transpose(Image.FLIP_LEFT_RIGHT).tobytes()
-    p.image((min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)), w, h, data, c.gs.alpha)
-    b = getattr(c, "bitmap", None)
-    if b is not None:
-        b.touched()
+    x, y, w, h = rect
+    if not tiled or w <= 0 or h <= 0:
+        return c.image(rect, *px)
+    cx, cy, cw, ch = c.user_clip()
+    if cw * ch / (w * h) > 20000:
+        return
+    for j in range(math.floor((cy - y) / h), math.ceil((cy + ch - y) / h)):
+        for i in range(math.floor((cx - x) / w), math.ceil((cx + cw - x) / w)):
+            c.image((x + i * w, y + j * h, w, h), *px)
 
 
 @libc("CGContextDrawImage", "CGContextDrawTiledImage")
@@ -518,13 +548,16 @@ def _draw_image(L):
     R = _R(L)
     c = cg._ctx(R, L.arg(0))
     if c is not None:
-        draw_cg_image(R, c, tuple(R.d(i) for i in range(4)), L.arg(1))
+        draw_cg_image(R, c, tuple(R.d(i) for i in range(4)), L.arg(1), "Tiled" in L.stub_kind)
 
 
 @libc("CGContextBeginTransparencyLayer", "CGContextBeginTransparencyLayerWithRect",
       "CGContextEndTransparencyLayer")
 def _transparency_layer(L):
-    pass
+    """The layer's own state, over what is there: its alpha applies to each thing drawn, not to the whole."""
+    c = cg._ctx(_R(L), L.arg(0))
+    if c is not None:
+        c.restore() if "End" in L.stub_kind else c.save()
 
 
 @libc("CGImageSourceCreateWithData", "CGImageSourceCreateWithURL")

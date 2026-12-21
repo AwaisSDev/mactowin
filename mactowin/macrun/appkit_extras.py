@@ -10,14 +10,14 @@ object is kept, and -x / -isX answer it back (see _property_bag)."""
 from __future__ import annotations
 
 import io
-import math
 import os
+import struct
 import sys
 from typing import List, Optional, Tuple
 
 from . import appkit
 from .appkit import ViewState, app_state, gui, rect_args, view
-from .fonts import font as _font_state, font_face, font_size as _font_size, is_monospaced
+from .fonts import font as _font_state, font_size as _font_size, is_monospaced
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _cls_new, _new
 from .libsystem import libc
@@ -162,6 +162,10 @@ def _decode(data: bytes) -> Optional[Tuple[int, int, bytes, float]]:
 
 def image_rgba(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
     st = _img(R, obj)
+    if st.handler and st.rgba is None:
+        from .appkit_drawing import draw_with_handler
+
+        draw_with_handler(R, st)
     if not st.loaded:
         st.loaded = True
         if st.rendition is not None:
@@ -357,7 +361,7 @@ def _image_symbol(R, cls, sel):
 def _image_with_handler(R, cls, sel):
     st = ImageState("", (R.d(0), R.d(1)))
     st.flipped = bool(R.x(2) & 0xFF)
-    st.handler = R.x(3)
+    st.handler = R.m.call(R.m.stub_for("__Block_copy"), R.x(3))
     R.ret(_new_image(R, st))
 
 
@@ -458,7 +462,7 @@ def _image_copy(R, obj, sel):
     R.ret(_new_image(R, new, R.class_of(obj).name if not R.class_of(obj).guest else "NSImage"))
 
 
-@_new("NSImage", "lockFocus", "unlockFocus", "lockFocusFlipped:", "recache", "setCacheMode:",
+@_new("NSImage", "recache", "setCacheMode:",
       "addRepresentation:", "removeRepresentation:", "setAccessibilityDescription:", "setMatchesOnMultipleResolution:",
       "setResizingMode:", "setCapInsets:", "setAlignmentRect:", "setBackgroundColor:")
 def _image_noop(R, obj, sel):
@@ -550,45 +554,81 @@ def _tinted(rgba: bytes, color) -> bytes:
 
 
 def draw_image(R: Runtime, obj: int, device_rect, painter, alpha: float = 1.0, tint=None) -> None:
+    """Draw an image upright into a rectangle of the painter."""
     if painter is None or not hasattr(painter, "image") or not obj:
         return
-    st = _img(R, obj)
-    if st.handler:
-        return                         # drawn by a block into a context: not rendered yet
     px = image_rgba(R, obj)
     if px is None:
         return
     w, h, data = px
-    if st.template:
+    if _img(R, obj).template:
         data = _tinted(data, tint or (0.0, 0.0, 0.0, 0.85))
     painter.image(device_rect, w, h, data, alpha)
 
 
-def _current_rect(R: Runtime, r) -> tuple:
-    return appkit.device_rect(R, r)
+def _part(px, size, src) -> tuple:
+    """The part src (in points, y up; empty: all) of an image of a size as (width, height, pixels)."""
+    w, h, data = px
+    x, y, sw, sh = src
+    if sw <= 0 or sh <= 0 or size[0] <= 0 or size[1] <= 0:
+        return px
+    kx, ky = w / size[0], h / size[1]
+    x0, x1 = max(0, int(round(x * kx))), min(w, int(round((x + sw) * kx)))
+    y0, y1 = max(0, int(round(h - (y + sh) * ky))), min(h, int(round(h - y * ky)))
+    if (x0, y0, x1, y1) == (0, 0, w, h):
+        return px
+    if x1 <= x0 or y1 <= y0:
+        return 0, 0, b""
+    return x1 - x0, y1 - y0, b"".join(data[(r * w + x0) * 4:(r * w + x1) * 4] for r in range(y0, y1))
+
+
+def draw_in_context(R: Runtime, obj: int, rect, src=(0.0, 0.0, 0.0, 0.0), alpha: float = 1.0,
+                    upright: bool = True, operation: int = 2) -> None:
+    """Draw (a part of) an image into a rectangle of the current context's coordinates.
+    upright: the right way up even in a flipped context."""
+    d = appkit.app_state(R).drawing
+    px = image_rgba(R, obj) if d.ctx.painter is not None else None
+    if px is None or not alpha:
+        return
+    st = _img(R, obj)
+    w, h, data = _part(px, st.size, src)
+    if st.template:
+        data = _tinted(data, (0.0, 0.0, 0.0, 1.0))
+    if operation == 1:                                     # NSCompositingOperationCopy: nothing shows through
+        d.ctx.painter.clear_rect(appkit.device_rect(R, rect))
+    d.ctx.image(rect, w, h, data, alpha, upside_down=upright and d.flipped)
 
 
 @_new("NSImage", "drawInRect:")
 def _image_draw_in(R, obj, sel):
-    draw_image(R, obj, _current_rect(R, rect_args(R)), appkit.painter(R))
+    draw_in_context(R, obj, rect_args(R))
 
 
 @_new("NSImage", "drawInRect:fromRect:operation:fraction:", "drawInRect:fromRect:operation:fraction:respectFlipped:"
-      "hints:")
+      "hints:", "drawAtPoint:fromRect:operation:fraction:")
 def _image_draw_in_from(R, obj, sel):
-    draw_image(R, obj, _current_rect(R, rect_args(R)), appkit.painter(R))
+    """The eight numbers of the rects fill d0-d7 (six for a point), the fraction comes after them."""
+    if sel.startswith("drawAtPoint"):
+        src, fraction = tuple(R.d(i) for i in range(2, 6)), R.d(6)
+        w, h = src[2:] if src[2] > 0 and src[3] > 0 else _img(R, obj).size
+        rect = (R.d(0), R.d(1), w, h)
+    else:
+        rect, src = rect_args(R), rect_args(R, 4)
+        fraction = struct.unpack("<d", R.m.read(R.m.sp, 8))[0]
+    draw_in_context(R, obj, rect, src, max(0.0, min(1.0, fraction)), "respectFlipped" in sel and bool(R.x(3) & 0xFF),
+                    R.x(2))
 
 
-@_new("NSImage", "drawAtPoint:fromRect:operation:fraction:")
-def _image_draw_at(R, obj, sel):
-    w, h = _img(R, obj).size
-    draw_image(R, obj, _current_rect(R, (R.d(0), R.d(1), w, h)), appkit.painter(R), max(0.0, min(1.0, R.d(6))))
-
-
-@_new("NSImage", "compositeToPoint:operation:", "dissolveToPoint:fraction:")
+@_new("NSImage", "compositeToPoint:operation:", "dissolveToPoint:fraction:",
+      "compositeToPoint:operation:fraction:", "compositeToPoint:fromRect:operation:",
+      "compositeToPoint:fromRect:operation:fraction:")
 def _image_composite(R, obj, sel):
-    w, h = _img(R, obj).size
-    draw_image(R, obj, _current_rect(R, (R.d(0), R.d(1), w, h)), appkit.painter(R))
+    """Upright, standing on the point."""
+    src = rect_args(R, 2) if "fromRect" in sel else (0.0, 0.0, 0.0, 0.0)
+    after = 6 if "fromRect" in sel else 2
+    w, h = src[2:] if src[2] > 0 and src[3] > 0 else _img(R, obj).size
+    y = R.d(1) - h if appkit.app_state(R).drawing.flipped else R.d(1)
+    draw_in_context(R, obj, (R.d(0), y, w, h), src, R.d(after) if "fraction" in sel else 1.0)
 
 
 # ---------------------------------------------------------------- image views
@@ -2659,138 +2699,6 @@ def _window_scale(R, obj, sel):
     R.ret_d(1.0)
 
 
-# CoreText at the glyph level
-
-@libc("CTFontGetGlyphsForCharacters")
-def _ct_glyphs(L):
-    # (font, const UniChar *characters, CGGlyph *glyphs, CFIndex count) -> bool
-    import struct
-    import unicodedata
-
-    n = L.arg(3)
-    units = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n)) if n else ()
-    glyphs, all_found = [], True
-    for u in units:
-        # a glyph per UTF-16 unit, numbered by its character; none (0) for controls and unassigned
-        # code points, as a real font has no glyph for them (surrogates keep theirs: a pair is one char)
-        if 0xD800 <= u <= 0xDFFF:
-            glyphs.append(u)
-            continue
-        missing = unicodedata.category(chr(u)) in ("Cc", "Cn", "Co")
-        glyphs.append(0 if missing else u)
-        all_found = all_found and not missing
-    if L.arg(2) and n:
-        L.m.write(L.arg(2), struct.pack(f"<{n}H", *glyphs))
-    L.ret(1 if all_found else 0)
-
-
-@libc("CTFontGetAdvancesForGlyphs")
-def _ct_advances(L):
-    # (font, orientation, const CGGlyph *glyphs, CGSize *advances, CFIndex count) -> double total
-    import struct
-
-    R = L.m.objc
-    n = L.arg(4)
-    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(2), 2 * n)) if n else ()
-    total = 0.0
-    for i, g in enumerate(glyphs):
-        w = glyph_advance(R, L.arg(0), chr(g or 32))
-        total += w
-        if L.arg(3):
-            L.m.write(L.arg(3) + 16 * i, struct.pack("<dd", w, 0.0))
-    L.m.set_d(0, total)
-
-
-@libc("CTFontGetBoundingRectsForGlyphs", "CTFontGetOpticalBoundsForGlyphs")
-def _ct_glyph_rects(L):
-    # (font, orientation, const CGGlyph *glyphs, CGRect *rects, CFIndex count) -> CGRect (d0..d3)
-    import struct
-
-    R = L.m.objc
-    n = L.arg(4)
-    s = _font_size(R, L.arg(0))
-    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(2), 2 * n)) if n else ()
-    width = 0.0
-    for i, g in enumerate(glyphs):
-        w = glyph_advance(R, L.arg(0), chr(g or 32))
-        width = max(width, w)
-        if L.arg(3):
-            L.m.write(L.arg(3) + 32 * i, struct.pack("<4d", 0.0, -0.24 * s, w, 1.19 * s))
-    for i, v in enumerate((0.0, -0.24 * s, width, 1.19 * s)):
-        L.m.set_d(i, v)
-
-
-@libc("CTFontGetBoundingBox")
-def _ct_bbox(L):
-    s = _font_size(L.m.objc, L.arg(0))
-    for i, v in enumerate((-0.3 * s, -0.3 * s, 1.6 * s, 1.3 * s)):
-        L.m.set_d(i, v)
-
-
-@libc("CTFontGetUnitsPerEm")
-def _ct_units(L):
-    L.ret(2048)
-
-
-@libc("CTFontGetUnderlinePosition", "CTFontGetUnderlineThickness", "CTFontGetSlantAngle")
-def _ct_underline(L):
-    s = _font_size(L.m.objc, L.arg(0))
-    L.m.set_d(0, {"CTFontGetUnderlinePosition": -0.12 * s, "CTFontGetUnderlineThickness": 0.05 * s,
-                  "CTFontGetSlantAngle": 0.0}[L.stub_kind])
-
-
-@libc("CTFontGetSymbolicTraits")
-def _ct_traits(L):
-    R = L.m.objc
-    f = font_face(R, L.arg(0))
-    L.ret((2 if f.bold else 0) | (1 if f.italic else 0) | (1 << 10 if f.mono else 0))
-
-
-@libc("CTFontCopyFullName", "CTFontCopyFamilyName", "CTFontCopyPostScriptName", "CTFontCopyDisplayName")
-def _ct_names(L):
-    R = L.m.objc
-    f = font_face(R, L.arg(0))
-    name = {"CTFontCopyFamilyName": f.family, "CTFontCopyPostScriptName": f.name}.get(
-        L.stub_kind, f.family + ("" if f.style == "Regular" else " " + f.style))
-    L.ret(new_string(R, name))
-
-
-@libc("CTFontGetGlyphWithName")
-def _ct_glyph_named(L):
-    R = L.m.objc
-    name = py_str(R, L.arg(1)) if L.arg(1) else ""
-    L.ret(ord(name) if len(name) == 1 else 0)
-
-
-@libc("CTFontDrawGlyphs")
-def _ct_draw_glyphs(L):
-    # (font, const CGGlyph *glyphs, const CGPoint *positions, size_t count, CGContextRef context)
-    import struct
-
-    from .coregraphics import _ctx, _draw_runs
-
-    R = L.m.objc
-    n = L.arg(3)
-    c = _ctx(R, L.arg(4))
-    if not n:
-        return
-    glyphs = struct.unpack(f"<{n}H", L.m.read(L.arg(1), 2 * n))
-    pts = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(n)]
-    size, face = _font_state(R, L.arg(0))
-    if c is None:
-        p = appkit.painter(R)
-        if p is None:
-            return
-        for g, (x, y) in zip(glyphs, pts):
-            dx, dy = appkit.to_device(R, x, y + size * 0.93)
-            p.text(dx, dy, chr(g), size, face, appkit.app_state(R).fill)
-        return
-    font = (size, face)
-    for g, (x, y) in zip(glyphs, pts):
-        if g and g != 32:
-            _draw_runs(R, c, [(chr(g), font, None)], x, y)
-
-
 @libc("CFStringGetNameOfEncoding")
 def _cf_encoding_name(L):
     from . import encodings
@@ -2981,69 +2889,11 @@ def _availability_alias(L):
     L.ret(1)
 
 
-# ======================================================================= rect lists, colors, responders
-
-def _rects(L, ptr: int, count: int):
-    import struct
-
-    return [struct.unpack("<4d", L.m.read(ptr + 32 * i, 32)) for i in range(count)]
-
-
-def _fill(R: Runtime, rect, rgba) -> None:
-    p = appkit.painter(R)
-    if p is not None and rect[2] > 0 and rect[3] > 0:
-        p.fill_rect(appkit.device_rect(R, rect), rgba)
-
+# ======================================================================= colors, responders
 
 def _color_rgba(R: Runtime, color: int):
     st = R.state.get(color)
     return st if isinstance(st, tuple) and len(st) == 4 else (0.0, 0.0, 0.0, 1.0)
-
-
-@libc("NSRectFillList", "NSRectFillListUsingOperation")
-def _rect_fill_list(L):
-    R = L.m.objc
-    for r in _rects(L, L.arg(0), L.arg(1)):
-        _fill(R, r, app_state(R).fill)
-
-
-@libc("NSRectFillListWithColors", "NSRectFillListWithColorsUsingOperation")
-def _rect_fill_list_colors(L):
-    # (const NSRect *rects, NSColor *const *colors, NSInteger count[, op])
-    R = L.m.objc
-    for i, r in enumerate(_rects(L, L.arg(0), L.arg(2))):
-        _fill(R, r, _color_rgba(R, L.m.u64(L.arg(1) + 8 * i)))
-
-
-@libc("NSRectFillListWithGrays")
-def _rect_fill_list_grays(L):
-    import struct
-
-    R = L.m.objc
-    for i, r in enumerate(_rects(L, L.arg(0), L.arg(2))):
-        g = struct.unpack("<d", L.m.read(L.arg(1) + 8 * i, 8))[0]
-        _fill(R, r, (g, g, g, 1.0))
-
-
-@libc("NSFrameRectWithWidth", "NSFrameRectWithWidthUsingOperation")
-def _frame_rect_width(L):
-    R = L.m.objc
-    x, y, w, h = (L.m.d(i) for i in range(4))
-    t = L.m.d(4)
-    c = app_state(R).fill
-    for r in ((x, y, w, t), (x, y + h - t, w, t), (x, y, t, h), (x + w - t, y, t, h)):
-        _fill(R, r, c)
-
-
-@libc("NSDrawWindowBackground")
-def _draw_window_background(L):
-    _fill(L.m.objc, tuple(L.m.d(i) for i in range(4)), (236 / 255, 236 / 255, 236 / 255, 1.0))
-
-
-@libc("NSRectClip", "NSRectClipList", "NSDottedFrameRect", "NSHighlightRect", "NSDrawGrayBezel", "NSDrawGroove",
-      "NSDrawLightBezel", "NSDrawWhiteBezel", "NSDrawButton", "NSDrawBitmap", "NSShowAnimationEffect")
-def _draw_noop(L):
-    pass
 
 
 @classmethod_("NSColor", "alternatingContentBackgroundColors", "controlAlternatingRowBackgroundColors")
@@ -3051,23 +2901,11 @@ def _alternating_colors(R, cls, sel):
     R.ret(new_array(R, [appkit._color(R, (1.0, 1.0, 1.0, 1.0)), appkit._color(R, (0.957, 0.961, 0.961, 1.0))]))
 
 
-@_new("NSFont", "set", "setInContext:")
-def _font_set(R, obj, sel):
-    app_state(R).__dict__["current_font"] = obj
-
-
 @_new("NSWindow", "firstResponder")
 def _window_first(R, obj, sel):
     from .appkit_fields import first_responder
 
     R.ret(first_responder(R, obj) or obj)
-
-
-@libc("CGContextGetTextMatrix")
-def _cg_text_matrix(L):
-    import struct
-
-    L.m.write(L.m.x(8), struct.pack("<6d", 1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
 
 
 @method("NSWindow", "makeFirstResponder:")
@@ -3098,40 +2936,6 @@ def _window_make_first(R, obj, sel):
         if changed and R.is_kind(changed, "NSView"):
             appkit._changed(R, view(R, changed))
     R.ret(1)
-
-
-# -[NSColor set] sets the current CGContext's colors too (AppKit draws through one context)
-
-def _cg_set_colors(R: Runtime, rgba, fill: bool, stroke: bool) -> None:
-    if app_state(R).painter is None:
-        return
-    from .coregraphics import _ctx, current_context
-
-    c = _ctx(R, current_context(R))
-    if c is not None:
-        if fill:
-            c.gs.fill = rgba
-        if stroke:
-            c.gs.stroke = rgba
-
-
-@method("NSColor", "set")
-def _ns_color_set(R, obj, sel):
-    st = app_state(R)
-    st.fill = st.stroke = _color_rgba(R, obj)
-    _cg_set_colors(R, st.fill, True, True)
-
-
-@method("NSColor", "setFill")
-def _ns_color_set_fill(R, obj, sel):
-    app_state(R).fill = _color_rgba(R, obj)
-    _cg_set_colors(R, app_state(R).fill, True, False)
-
-
-@method("NSColor", "setStroke")
-def _ns_color_set_stroke(R, obj, sel):
-    app_state(R).stroke = _color_rgba(R, obj)
-    _cg_set_colors(R, app_state(R).stroke, False, True)
 
 
 # ======================================================================= autoresizing (springs and struts)
@@ -3284,92 +3088,6 @@ def _wrap_window_setter(sel: str) -> None:
 
 for _sel in ("setFrame:display:", "setFrame:display:animate:", "setContentSize:"):
     _wrap_window_setter(_sel)
-
-
-# ======================================================================= CoreGraphics glyph drawing
-
-def _cg_font_for(R: Runtime, c) -> tuple:
-    """The font glyphs are drawn in: the NSFont last -set, else the context's (CGContextSetFontSize)."""
-    current = app_state(R).__dict__.get("current_font")
-    st = R.state.get(current) if current else None
-    if isinstance(st, tuple) and st:
-        return (float(st[0]), bool(st[1]) if len(st) > 1 else False)
-    return c.gs.font
-
-
-def _show_glyphs(L, ctx: int, glyphs, positions) -> None:
-    from .coregraphics import _ctx, _draw_runs
-
-    R = L.m.objc
-    c = _ctx(R, ctx)
-    if c is None:
-        return
-    font = _cg_font_for(R, c)
-    for g, (x, y) in zip(glyphs, positions):
-        if g and g != 32:
-            _draw_runs(R, c, [(chr(g), font, None)], x, y)
-
-
-def _glyph_list(L, ptr: int, count: int):
-    import struct
-
-    return struct.unpack(f"<{count}H", L.m.read(ptr, 2 * count)) if count and ptr else ()
-
-
-@libc("CGContextShowGlyphsWithAdvances")
-def _cg_glyphs_advances(L):
-    # (context, const CGGlyph *glyphs, const CGSize *advances, size_t count)
-    import struct
-
-    from .coregraphics import _ctx
-
-    R = L.m.objc
-    c = _ctx(R, L.arg(0))
-    if c is None:
-        return
-    glyphs = _glyph_list(L, L.arg(1), L.arg(3))
-    x, y = c.gs.text_pos
-    positions = []
-    for i in range(len(glyphs)):
-        positions.append((x, y))
-        dx, dy = struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16))
-        x, y = x + dx, y + dy
-    _show_glyphs(L, L.arg(0), glyphs, positions)
-    c.gs.text_pos = (x, y)
-
-
-@libc("CGContextShowGlyphsAtPositions")
-def _cg_glyphs_positions(L):
-    # (context, const CGGlyph *glyphs, const CGPoint *positions, size_t count)
-    import struct
-
-    glyphs = _glyph_list(L, L.arg(1), L.arg(3))
-    positions = [struct.unpack("<dd", L.m.read(L.arg(2) + 16 * i, 16)) for i in range(len(glyphs))]
-    _show_glyphs(L, L.arg(0), glyphs, positions)
-
-
-@libc("CGContextShowGlyphs", "CGContextShowGlyphsAtPoint")
-def _cg_glyphs_at_point(L):
-    from .coregraphics import _ctx
-
-    R = L.m.objc
-    c = _ctx(R, L.arg(0))
-    if c is None:
-        return
-    if L.stub_kind == "CGContextShowGlyphsAtPoint":
-        c.gs.text_pos = (L.m.d(0), L.m.d(1))
-        glyphs = _glyph_list(L, L.arg(1), L.arg(2))
-    else:
-        glyphs = _glyph_list(L, L.arg(1), L.arg(2))
-    font = _cg_font_for(R, c)
-    x, y = c.gs.text_pos
-    positions = []
-    for g in glyphs:
-        positions.append((x, y))
-        x += glyph_advance(R, app_state(R).__dict__.get("current_font") or 0, chr(g or 32)) \
-            if app_state(R).__dict__.get("current_font") else font[0] * 0.6
-    _show_glyphs(L, L.arg(0), glyphs, positions)
-    c.gs.text_pos = (x, y)
 
 
 # ======================================================================= odds and ends apps touch at launch

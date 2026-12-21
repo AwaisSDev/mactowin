@@ -9,7 +9,6 @@ bag every AppKit object has here.
 
 from __future__ import annotations
 
-import math
 import struct
 
 from . import appkit
@@ -212,11 +211,6 @@ def _shadow_color(R, obj, sel):
     if not st["color"]:
         st["color"] = appkit._color(R, (0.0, 0.0, 0.0, 1 / 3))
     R.ret(st["color"])
-
-
-@_new("NSShadow", "set")
-def _shadow_set(R, obj, sel):
-    pass                                   # shadows are not painted (yet)
 
 
 # ======================================================================= titlebar accessories
@@ -718,30 +712,6 @@ def _window_convert_point(R, obj, sel):
     fx, fy = appkit.window(R, obj).frame[:2]
     s = 1 if sel in ("convertPointToScreen:", "convertBaseToScreen:") else -1
     R.ret_d(R.d(0) + s * fx, R.d(1) + s * fy)
-
-
-@_new("NSBezierPath", "CGPath")
-def _bezier_cgpath(R, obj, sel):
-    from . import coregraphics as cg
-
-    path, data = appkit._path(R, obj), cg.PathData()
-    for part in path.parts:
-        if part[0] == "poly":
-            data.subpaths.append((list(part[1]), bool(part[2])))
-        elif part[0] == "oval":
-            data.subpaths.append((cg._ellipse_points(*part[1]), True))
-        elif part[0] == "round":
-            (x, y, w, h), rx, ry = part[1], min(part[2], part[1][2] / 2), min(part[3], part[1][3] / 2)
-            pts = []
-            for cx, cy, a in ((x + w - rx, y + ry, -90), (x + w - rx, y + h - ry, 0),
-                              (x + rx, y + h - ry, 90), (x + rx, y + ry, 180)):
-                pts += [(cx + rx * math.cos(math.radians(a + 11.25 * i)),
-                         cy + ry * math.sin(math.radians(a + 11.25 * i))) for i in range(9)]
-            data.subpaths.append((pts, True))
-        else:
-            data.subpaths.append((cg._rect_points(*part[1]), True))
-    data.current = list(path.current)
-    R.ret(cg._new_path(R, data))
 
 
 @_cls_new("NSColorPanel", "sharedColorPanel")

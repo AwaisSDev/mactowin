@@ -569,6 +569,203 @@ static NSString *joined(NSArray *list) {
 - (void)back:(id)sender { [self.web goBack]; }
 @end
 
+// ---------------------------------------------------------------- drawing: paths, clips, gradients, text, images
+static NSColor *rgb(CGFloat r, CGFloat g, CGFloat b) { return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1]; }
+static NSAttributedString *text(NSString *s, CGFloat size) {
+    return [[NSAttributedString alloc] initWithString:s attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:size]}];
+}
+static void rainbow(void *info, const CGFloat *in, CGFloat *out) {
+    out[0] = in[0]; out[1] = 1 - in[0]; out[2] = *(CGFloat *)info; out[3] = 1;
+}
+/* the pixel (x, y from the bottom) of a bitmap */
+static NSString *pixel(const unsigned char *data, int width, int height, int x, int y) {
+    const unsigned char *p = data + ((height - 1 - y) * width + x) * 4;
+    return [NSString stringWithFormat:@"%d,%d,%d,%d", p[0] / 16, p[1] / 16, p[2] / 16, p[3] / 16];
+}
+
+@interface Canvas : NSView @end
+@implementation Canvas
+- (void)drawRect:(NSRect)dirty {
+    [[NSColor whiteColor] set];
+    NSRectFill(self.bounds);
+    CGContextRef c = [NSGraphicsContext currentContext].CGContext;
+    NSRect box = CGContextGetClipBoundingBox(c);
+    say(@"flipped %d ctm %g clip %g,%g", [NSGraphicsContext currentContext].isFlipped, CGContextGetCTM(c).d,
+        box.size.width, box.size.height);
+
+    /* curves: a heart, filled and outlined with round joins */
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(60, 200)];
+    [p curveToPoint:NSMakePoint(60, 260) controlPoint1:NSMakePoint(0, 240) controlPoint2:NSMakePoint(30, 290)];
+    [p curveToPoint:NSMakePoint(60, 200) controlPoint1:NSMakePoint(90, 290) controlPoint2:NSMakePoint(120, 240)];
+    [p closePath];
+    [rgb(0.9, 0.2, 0.3) setFill];
+    [rgb(0.4, 0, 0.1) setStroke];
+    p.lineWidth = 4;
+    p.lineJoinStyle = 1;
+    [p fill];
+    [p stroke];
+
+    /* a ring with the even-odd rule, a dashed line with round caps */
+    NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(120, 200, 70, 70)];
+    [ring appendBezierPathWithRect:NSMakeRect(140, 220, 30, 30)];
+    ring.windingRule = 1;
+    [rgb(0.1, 0.5, 0.9) set];
+    [ring fill];
+    NSBezierPath *dash = [NSBezierPath bezierPath];
+    [dash moveToPoint:NSMakePoint(20, 180)];
+    [dash lineToPoint:NSMakePoint(190, 180)];
+    dash.lineWidth = 5;
+    dash.lineCapStyle = 1;
+    [dash setLineDash:(CGFloat[]){1, 10} count:2 phase:0];
+    [dash stroke];
+
+    /* a gradient inside a clip, which ends with the saved state */
+    [NSGraphicsContext saveGraphicsState];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(210, 200, 80, 70) xRadius:20 yRadius:20] addClip];
+    [[[NSGradient alloc] initWithColorsAndLocations:rgb(1, 1, 0), 0.0, rgb(1, 0.4, 0), 0.5, rgb(0.6, 0, 0.6), 1.0, nil]
+        drawInRect:NSMakeRect(210, 200, 80, 70) angle:90];
+    [NSGraphicsContext restoreGraphicsState];
+    [[[NSGradient alloc] initWithStartingColor:rgb(1, 1, 1) endingColor:rgb(0, 0.3, 0.6)]
+        drawInBezierPath:[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(310, 200, 70, 70)]
+        relativeCenterPosition:NSMakePoint(-0.3, 0.3)];
+
+    /* a shadow, and a turned square */
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *shadow = [NSShadow new];
+    shadow.shadowOffset = NSMakeSize(4, -4);
+    shadow.shadowBlurRadius = 6;
+    [shadow set];
+    [rgb(0.3, 0.7, 0.3) set];
+    [NSBezierPath fillRect:NSMakeRect(20, 110, 60, 50)];
+    [NSGraphicsContext restoreGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
+    NSAffineTransform *turn = [NSAffineTransform transform];
+    [turn translateXBy:140 yBy:135];
+    [turn rotateByDegrees:30];
+    [turn concat];
+    [rgb(0.9, 0.6, 0.1) set];
+    NSRectFill(NSMakeRect(-20, -20, 40, 40));
+    [rgb(0, 0, 0) set];
+    NSFrameRectWithWidth(NSMakeRect(-20, -20, 40, 40), 2);
+    [NSGraphicsContext restoreGraphicsState];
+
+    /* images: drawn with the focus locked, by a block, a part of one, through a mask */
+    NSImage *locked = [[NSImage alloc] initWithSize:NSMakeSize(40, 40)];
+    [locked lockFocus];
+    [rgb(0.2, 0.2, 0.8) set];
+    NSRectFill(NSMakeRect(0, 0, 40, 20));
+    [rgb(0.8, 0.8, 0.2) set];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(10, 20, 20, 20)] fill];
+    [locked unlockFocus];
+    [locked drawInRect:NSMakeRect(200, 120, 40, 40)];
+    [locked drawInRect:NSMakeRect(250, 120, 40, 40) fromRect:NSMakeRect(0, 0, 20, 20) operation:2 fraction:0.5];
+    __block int drawn = 0;
+    NSImage *block = [NSImage imageWithSize:NSMakeSize(40, 40) flipped:NO drawingHandler:^BOOL(NSRect r) {
+        drawn++;
+        [rgb(0.8, 0.1, 0.5) set];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:12 yRadius:12] fill];
+        return YES;
+    }];
+    [block drawInRect:NSMakeRect(300, 120, 40, 40)];
+    [block drawInRect:NSMakeRect(350, 120, 40, 40)];
+    say(@"drawn %d", drawn);
+
+    /* CoreText and Quartz's own gradients */
+    CGContextSetTextPosition(c, 20, 80);
+    CTLineDraw(CTLineCreateWithAttributedString(text(@"A line of CoreText", 18)), c);
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, 210, 80);
+    CGContextScaleCTM(c, 1.5, 1.5);
+    [@"One and a half" drawAtPoint:NSMakePoint(0, 0) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12]}];
+    CGContextRestoreGState(c);
+    CTFramesetterRef setter = CTFramesetterCreateWithAttributedString(
+        text(@"A frame of text set in lines as wide as the path it was given, cut off below.", 12));
+    CTFrameRef frame = CTFramesetterCreateFrame(setter, (CFRange){0, 0}, CGPathCreateWithRect(NSMakeRect(20, 10, 150, 48), 0), 0);
+    CTFrameDraw(frame, c);
+    say(@"frame lines %d all %d", (int)CTFrameGetLines(frame).count, CTFrameGetVisibleStringRange(frame).length > 70);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef g = CGGradientCreateWithColorComponents(space, (CGFloat[]){1, 0, 0, 1, 0, 0, 1, 1}, 0, 2);
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, NSMakeRect(200, 15, 50, 50));
+    CGContextDrawLinearGradient(c, g, NSMakePoint(200, 15), NSMakePoint(250, 65), 0);
+    CGContextRestoreGState(c);
+    CGContextDrawRadialGradient(c, g, NSMakePoint(290, 40), 5, NSMakePoint(290, 40), 25, 0);
+    CGFloat blue = 0.5;
+    CGShadingRef s = CGShadingCreateAxial(space, NSMakePoint(330, 0), NSMakePoint(380, 0),
+        CGFunctionCreate(&blue, 1, (CGFloat[]){0, 1}, 4, 0, &(CGFunctionCallbacks){0, rainbow, 0}), NO, NO);
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, NSMakeRect(320, 15, 70, 50));
+    CGContextDrawShading(c, s);
+    CGContextRestoreGState(c);
+}
+@end
+
+@interface Drawing : NSObject @end
+@implementation Drawing
+- (void)start {
+    [root addSubview:[[Canvas alloc] initWithFrame:root.bounds]];
+    /* paths */
+    NSBezierPath *p = [NSBezierPath bezierPath];
+    [p moveToPoint:NSMakePoint(10, 10)];
+    [p relativeLineToPoint:NSMakePoint(20, 0)];
+    [p relativeCurveToPoint:NSMakePoint(0, 40) controlPoint1:NSMakePoint(40, 0) controlPoint2:NSMakePoint(40, 40)];
+    NSRect b = p.bounds, k = p.controlPointBounds;
+    NSPoint at[3];
+    NSUInteger kind = [p elementAtIndex:2 associatedPoints:at];
+    say(@"path %d of %d at %g,%g control %g,%g", (int)kind, (int)p.elementCount, p.currentPoint.x, p.currentPoint.y, at[1].x, at[1].y);
+    say(@"bounds %g %g control %g %g", b.size.width, b.size.height, k.size.width, k.size.height);
+    [p closePath];
+    say(@"inside %d %d", [p containsPoint:NSMakePoint(40, 30)], [p containsPoint:NSMakePoint(65, 30)]);
+    [p.bezierPathByReversingPath elementAtIndex:0 associatedPoints:at];
+    say(@"reversed from %g,%g", at[0].x, at[0].y);
+    /* pixels */
+    static unsigned char data[40 * 30 * 4];
+    CGContextRef c = CGBitmapContextCreate(data, 40, 30, 8, 160, CGColorSpaceCreateDeviceRGB(), 1);
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+    CGContextSaveGState(c);
+    CGContextAddRect(c, NSMakeRect(0, 0, 40, 30));
+    CGContextAddEllipseInRect(c, NSMakeRect(10, 5, 20, 20));
+    CGContextEOFillPath(c);
+    CGContextAddEllipseInRect(c, NSMakeRect(10, 5, 20, 20));
+    CGContextClip(c);
+    CGContextSetRGBFillColor(c, 0, 0, 1, 1);
+    CGContextFillRect(c, NSMakeRect(0, 0, 40, 15));
+    CGContextRestoreGState(c);
+    say(@"corner %@ clipped %@ empty %@", pixel(data, 40, 30, 1, 1), pixel(data, 40, 30, 20, 8), pixel(data, 40, 30, 20, 20));
+    CGContextFillRect(c, NSMakeRect(18, 18, 4, 4));
+    say(@"color back %@", pixel(data, 40, 30, 20, 20));
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]];
+    [rgb(0, 1, 0) set];
+    NSRectFill(NSMakeRect(0, 25, 5, 5));
+    [NSGraphicsContext restoreGraphicsState];
+    say(@"appkit %@ context %d", pixel(data, 40, 30, 2, 27), [NSGraphicsContext currentContext] != nil);
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    static unsigned char other[20 * 20 * 4];
+    c = CGBitmapContextCreate(other, 20, 20, 8, 80, CGColorSpaceCreateDeviceRGB(), 1);
+    CGContextTranslateCTM(c, 0, 20);
+    CGContextScaleCTM(c, 1, -1);
+    CGContextDrawImage(c, NSMakeRect(0, 0, 40, 30), image);
+    say(@"turned over %@ %@", pixel(other, 20, 20, 1, 1), pixel(other, 20, 20, 1, 18));
+    /* text */
+    NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:@"Hello wide world" attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:14]}];
+    [a addAttribute:NSFontAttributeName value:[NSFont boldSystemFontOfSize:14] range:NSMakeRange(6, 4)];
+    CTLineRef line = CTLineCreateWithAttributedString(a);
+    CGFloat up, down, x6 = CTLineGetOffsetForStringIndex(line, 6, 0);
+    double width = CTLineGetTypographicBounds(line, &up, &down, 0);
+    NSArray *runs = CTLineGetGlyphRuns(line);
+    CTRunRef run = (__bridge CTRunRef)[runs objectAtIndex:1];
+    long indices[4];
+    CTRunGetStringIndices(run, (CFRange){0, 0}, indices);
+    say(@"runs %d glyphs %d at %d last %d", (int)runs.count, (int)CTRunGetGlyphCount(run), (int)CTRunGetStringRange(run).location, (int)indices[3]);
+    say(@"index %d %d in order %d", (int)CTLineGetStringIndexForPosition(line, NSMakePoint(x6 + 1, 0)),
+        (int)CTLineGetStringIndexForPosition(line, NSMakePoint(9999, 0)), x6 > 0 && x6 < width && up > down);
+    CTTypesetterRef t = CTTypesetterCreateWithAttributedString(a);
+    say(@"break %d", (int)CTTypesetterSuggestLineBreak(t, 0, x6 + 5));
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end
