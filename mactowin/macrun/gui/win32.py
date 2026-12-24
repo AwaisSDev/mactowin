@@ -87,6 +87,10 @@ _sig(user32.PeekMessageW, W.BOOL, ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT,
 _sig(user32.TranslateMessage, W.BOOL, ctypes.POINTER(W.MSG))
 _sig(user32.DispatchMessageW, LRESULT, ctypes.POINTER(W.MSG))
 _sig(user32.SetTimer, ctypes.c_size_t, W.HWND, ctypes.c_size_t, W.UINT, W.LPVOID)
+_sig(user32.RegisterHotKey, W.BOOL, W.HWND, ctypes.c_int, W.UINT, W.UINT)
+_sig(user32.UnregisterHotKey, W.BOOL, W.HWND, ctypes.c_int)
+_sig(user32.VkKeyScanW, ctypes.c_short, W.WCHAR)
+_sig(user32.GetAsyncKeyState, ctypes.c_short, ctypes.c_int)
 _sig(user32.KillTimer, W.BOOL, W.HWND, ctypes.c_size_t)
 _sig(user32.BeginPaint, W.HDC, W.HWND, ctypes.POINTER(PAINTSTRUCT))
 _sig(user32.EndPaint, W.BOOL, W.HWND, ctypes.POINTER(PAINTSTRUCT))
@@ -189,6 +193,25 @@ BG_RGB = (236, 236, 236)
 VK = {0x0D: "return", 0x09: "tab", 0x08: "delete", 0x1B: "escape", 0x2E: "forwarddelete", 0x24: "home", 0x23: "end",
       0x21: "pageup", 0x22: "pagedown", 0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down",
       **{0x70 + i: f"f{i + 1}" for i in range(12)}}
+
+
+def hot_key(code: int, modifiers: int):
+    """(MOD_ flags, virtual key) of Windows for a Mac key code with Carbon's modifiers; None: no such key here.
+    The modifiers are those of the menus: Ctrl for Command, Alt for Option, the Windows key for Control."""
+    from ..appkit_events import _LETTERS, KEYS
+
+    names = {c: n for n, (c, _ch) in KEYS.items()}
+    keys = {n: vk for vk, n in VK.items()}
+    if code == 49:
+        vk = 0x20
+    elif code in names:
+        vk = keys.get(names[code], 0)
+    else:
+        ch = next((n for n, c in _LETTERS.items() if c == code), "")
+        vk = user32.VkKeyScanW(ch) & 0xFF if ch else 0
+    if vk in (0, 0xFF):
+        return None
+    return sum(m for bit, m in ((0x800, 1), (0x100, 2), (0x200, 4), (0x1000, 8)) if modifiers & bit), vk
 
 
 def _rgb(c, over=BG_RGB) -> int:
@@ -1154,6 +1177,13 @@ class Win32Backend(Backend):
                             self.error = e
                             break
                     continue
+                if msg.message == 0x312 and not msg.hWnd:             # WM_HOTKEY
+                    try:
+                        guarded(self.R, lambda number=msg.wParam: self._hot_key_pressed(number))
+                    except BaseException as e:   # noqa: BLE001
+                        self.error = e
+                        break
+                    continue
                 if msg.message == WM_KEYDOWN and self._control_key(msg):
                     continue
                 user32.TranslateMessage(ctypes.byref(msg))
@@ -1165,6 +1195,40 @@ class Win32Backend(Backend):
         if self.error is not None:
             err, self.error = self.error, None
             raise err
+
+    # ---------------------------------------------------------------- keys from anywhere
+    def listen_for_key(self, ref, code, modifiers, used) -> bool:
+        there = hot_key(code, modifiers)
+        ids = self.__dict__.setdefault("hot_key_ids", {})
+        number = max(ids.values(), default=0) + 1
+        if there is not None:
+            flags, vk = there
+            if not user32.RegisterHotKey(None, number, flags | 0x4000, vk):     # MOD_NOREPEAT
+                return False
+            ids[ref] = number
+            self.__dict__.setdefault("hot_key_vks", {})[number] = (vk, ref)
+        return super().listen_for_key(ref, code, modifiers, used)
+
+    def stop_listening(self, ref) -> None:
+        number = self.__dict__.setdefault("hot_key_ids", {}).pop(ref, None)
+        if number is not None:
+            user32.UnregisterHotKey(None, number)
+            self.hot_key_vks.pop(number, None)
+        super().stop_listening(ref)
+
+    def _hot_key_pressed(self, number: int) -> None:
+        vk, ref = self.__dict__.get("hot_key_vks", {}).get(number, (0, 0))
+        _code, _mods, used = self.__dict__.get("hot_keys", {}).get(ref, (0, 0, None))
+        if used is None:
+            return
+
+        def look():                                       # Windows does not tell when it is let go
+            if user32.GetAsyncKeyState(vk) < 0:
+                self.after(0.03, look)
+            else:
+                used(up=True)
+        used()
+        self.after(0.03, look)
 
     def quit(self) -> None:
         self.quitting = True

@@ -502,3 +502,16 @@ def _tile_display(R, obj, sel):
 @method("NSDockTile", "size")
 def _tile_size(R, obj, sel):
     R.ret_d(128.0, 128.0)
+
+
+@method("NSViewController", "representedObject")
+def _represented(R, obj, sel):
+    R.ret(R.state.get(("represented", obj), 0))
+
+
+@method("NSViewController", "setRepresentedObject:")
+def _set_represented(R, obj, sel):
+    value, key = R.x(2), new_string(R, "representedObject")
+    R.send(obj, "willChangeValueForKey:", key)
+    R.state[("represented", obj)] = value
+    R.send(obj, "didChangeValueForKey:", key)

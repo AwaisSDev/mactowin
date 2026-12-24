@@ -2103,44 +2103,7 @@ def _nsun_list(R, obj, sel):
     R.ret(new_array(R, []))
 
 
-# ======================================================================= Carbon events, hot keys, disks
-
-@libc("GetApplicationEventTarget", "GetEventDispatcherTarget", "GetEventMonitorTarget", "GetUserFocusEventTarget")
-def _event_target(L):
-    L.ret(0x1000)
-
-
-@libc("InstallEventHandler")
-def _install_event_handler(L):
-    if L.arg(5):
-        L.m.put_u64(L.arg(5), 0x2000)
-    L.ret(0)
-
-
-@libc("RegisterEventHotKey")
-def _register_hot_key(L):
-    if L.arg(5):
-        L.m.put_u64(L.arg(5), 0x3000 + (L.arg(0) & 0xFFFF))
-    sys.stderr.write(f"[appkit] global hot key {L.arg(0)} (modifiers {L.arg(1):#x}) not registered on this host\n") \
-        if os.environ.get("MACTOWIN_TRACE") else None
-    L.ret(0)
-
-
-@libc("UnregisterEventHotKey", "RemoveEventHandler", "GetEventParameter", "CallNextEventHandler",
-      "SendEventToEventTarget", "ReleaseEvent")
-def _carbon_noop(L):
-    L.ret(0)
-
-
-@libc("GetEventClass", "GetEventKind")
-def _event_kind(L):
-    L.ret(0)
-
-
-@libc("GetCurrentEventKeyModifiers", "GetCurrentKeyModifiers")
-def _key_modifiers(L):
-    L.ret(0)
-
+# ======================================================================= disks
 
 @libc("DASessionCreate", "DAApprovalSessionCreate")
 def _da_session(L):

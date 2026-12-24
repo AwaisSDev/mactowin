@@ -352,3 +352,17 @@ def test_encoding_what_fits():
     assert encoded("a\u00e9b", "utf-8", 0, 2) == (b"a", 1)  # never half a character
     assert encoded("a\u00e9b", "ascii", 0, None) == (b"a", 1) and encoded("a\u00e9b", "ascii", ord("?"), None) == (b"a?b", 3)
     assert _sub16("abcdef", 2, 3) == "cde" and _sub16("a\U0001f600b", 3, 1) == "b"
+
+
+def test_the_machine_has_what_is_called():
+    """R.m.something() fails only when that line runs: look at all of them."""
+    import re
+
+    import mactowin.macrun as package
+    from mactowin.macrun.runtime import Machine
+
+    root = Path(package.__file__).parent
+    have = set(dir(Machine)) | {"signals", "carbon"}        # (these two are made when first needed)
+    have |= set(re.findall(r"self\.(\w+)(?:: [^=\n]+)? = ", (root / "runtime.py").read_text("utf-8")))
+    called = {(m.group(1), f.name) for f in root.rglob("*.py") for m in re.finditer(r"\b[RL]\.m\.(\w+)", f.read_text("utf-8"))}
+    assert not sorted(c for c in called if c[0] not in have)

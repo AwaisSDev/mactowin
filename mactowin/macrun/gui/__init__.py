@@ -83,6 +83,28 @@ class Backend:
         sys.stderr.write("[gui] status menu: " + " | ".join(
             appkit._item(self.R, i).title for i in appkit._menu(self.R, menu).items) + "\n")
 
+    # ---------------------------------------------------------------- keys for this program whoever is in front
+    def listen_for_key(self, ref: int, code: int, modifiers: int, used: Callable) -> bool:
+        """used(up=False) is called for each press of a Mac key code with Carbon's modifiers, used(up=True) for the
+        release. False: another program has that key. Here only a script presses them (hotkey:cmd+space)."""
+        self.__dict__.setdefault("hot_keys", {})[ref] = (code, modifiers, used)
+        return True
+
+    def stop_listening(self, ref: int) -> None:
+        self.__dict__.setdefault("hot_keys", {}).pop(ref, None)
+
+    def press_hot_key(self, text: str) -> None:
+        from ..appkit_events import _LETTERS, KEYS
+
+        *mods, name = text.split("+")
+        code = KEYS[name][0] if name in KEYS else _LETTERS[name]
+        wanted = sum({"cmd": 0x100, "shift": 0x200, "alt": 0x800, "ctrl": 0x1000}[m] for m in mods)
+        hit = next((used for c, m, used in self.__dict__.get("hot_keys", {}).values() if (c, m) == (code, wanted)), None)
+        if hit is None:
+            raise RuntimeError(f"GUI script: no hot key {text} (there are {[(c, hex(m)) for c, m, _u in self.__dict__.get('hot_keys', {}).values()]})")
+        hit()
+        hit(up=True)
+
     def layout_soon(self) -> None:
         """Constraints changed: lay the visible windows out again (once, soon)."""
         if getattr(self, "_layout_pending", False):
@@ -272,6 +294,8 @@ class Backend:
             flags = sum({"cmd": ev.COMMAND, "shift": ev.SHIFT, "alt": ev.OPTION, "ctrl": ev.CONTROL}[m] for m in mods)
             ev.key(R, self.front_window(), name, flags)
             ev.events(R).flags = 0           # and lets go of them
+        elif cmd == "hotkey":       # hotkey:cmd+space  a key the program asked to hear of from anywhere
+            self.press_hot_key(arg)
         elif cmd == "keys":         # types text through key events
             from .. import appkit_events as ev
 

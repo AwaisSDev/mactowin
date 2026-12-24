@@ -226,16 +226,24 @@ def _bundle_id(R, obj, sel):
     R.ret(new_string(R, v) if v else 0)
 
 
+def info_dictionary(R: Runtime, obj: int) -> int:
+    """A bundle's one info dictionary. What is in it can be changed, as on a Mac, and programs do."""
+    from .foundation_plist import from_plist
+
+    key = ("info-dictionary", obj)
+    if key not in R.state:
+        R.state[key] = from_plist(R, _bundle_info(R, obj), mutable=True)
+    return R.state[key]
+
+
 @method("NSBundle", "infoDictionary", "localizedInfoDictionary")
 def _bundle_info_dict(R, obj, sel):
-    R.ret(from_python(R, {k: v for k, v in _bundle_info(R, obj).items()
-                          if isinstance(v, (str, int, float, bool, list, dict))}))
+    R.ret(info_dictionary(R, obj))
 
 
 @method("NSBundle", "objectForInfoDictionaryKey:")
 def _bundle_info_key(R, obj, sel):
-    v = _bundle_info(R, obj).get(py_str(R, R.x(2)))
-    R.ret(from_python(R, v) if isinstance(v, (str, int, float, bool, list, dict)) else 0)
+    R.ret(R.send(info_dictionary(R, obj), "objectForKey:", R.x(2)) if R.x(2) else 0)
 
 
 def _preferred_lprojs(root: str) -> List[str]:
