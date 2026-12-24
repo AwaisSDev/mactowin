@@ -1131,3 +1131,30 @@ def test_gui_web_view():
     assert out == ["decide https://exam type -1", "finished One back 0", "script  WKErrorDomain 4",
                    "decide data:text/ht type 0", "finished Two back 1",
                    "decide https://exam type 2", "finished One back 0", "script  WKErrorDomain 4"]
+
+
+@needs_unicorn
+def test_directory_walks_and_names(tmp_path):
+    for folder in ("a/deep", "skipped", "empty"):
+        (tmp_path / folder).mkdir(parents=True)
+    for name in ("a/one", "a/deep/two", "skipped/no", "z"):
+        (tmp_path / name).write_text("x")
+    r = run_mac(DATA / "filetest", str(tmp_path))
+    assert r.returncode == 0, r.stderr.decode()
+    # info (1 a folder, 6 leaving it, 8 a file), level, name, what the program noted when it came in
+    assert r.stdout.decode().splitlines() == [
+        "1 0 root 0", "1 1 a 0", "1 2 deep 0", "8 3 two 0", "6 2 deep 9", "8 2 one 0", "6 1 a 8", "1 1 empty 0",
+        "6 1 empty 8", "1 1 skipped 0", "6 1 skipped 8", "8 1 z 0", "6 0 root 7",
+        "sorted: z skipped no empty a one deep two", "children: a empty skipped z", "tcp TCP 6", "http 80 tcp", "9 1",
+        "124-1-29 13:5:9 [ rest]", "a448017aaf21d8525fc10ae87aa6729d 1152921504606846976", "0 lo0 loopback"]
+
+
+@needs_unicorn
+def test_streams_messages_events_and_launch_services(tmp_path):
+    r = run_mac(DATA / "servicestest", str(tmp_path))
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "open 1 wrote 13", "5 hello, then 8, then 0", "client one event 1", "client one read 13", "client one event 16",
+        "complete 0 1 206 7 [HTTP/1.1 206 Partial Content]", "list 2: 0 1 17 4, missing -1701, coerced 0 1",
+        "2 3 4 5 6 7 1", "info 0 1 txt, Plain Text Document"]
+    assert (tmp_path / "note.txt").read_bytes() == b"hello streams"

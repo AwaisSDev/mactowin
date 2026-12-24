@@ -9,7 +9,7 @@ import hmac
 import zlib
 from typing import Dict, List, Optional
 
-from .foundation import fill_error, new_string, py_str
+from .foundation import new_string, py_str, set_error
 from .libsystem import libc
 from .objc import KNOWN_STRING_CONSTANTS, Runtime, host_class
 
@@ -55,7 +55,7 @@ def _coding(L):
     kind = py_str(R, L.arg(0)) if L.arg(0) else ""
     if kind not in ("base64", "base32", "zlib"):
         if L.arg(1):
-            fill_error(R, L.arg(1), "Internal CSSM error", 1, "Unknown encoding")
+            set_error(R, L.arg(1), "Internal CSSM error", 1, "Unknown encoding")
         return L.ret(0)
     L.ret(_new(R, Transform("encode" if "Encode" in L.stub_kind else "decode", coding=kind)))
 
@@ -192,7 +192,7 @@ def _execute(L):
         L.ret(new_data(R, run(R, t)))
     except (ValueError, zlib.error, OSError) as e:
         if L.arg(1):
-            fill_error(R, L.arg(1), "com.apple.security.transforms.error", 1, str(e))
+            set_error(R, L.arg(1), "com.apple.security.transforms.error", 1, str(e))
         L.ret(0)
 
 

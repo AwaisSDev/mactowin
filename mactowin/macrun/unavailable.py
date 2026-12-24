@@ -69,7 +69,7 @@ _answers(0, "SecKeyCreateDecryptedData", "SecKeyCreateEncryptedData", "SecAccess
 _answers(0, "xar_open", "xar_file_first", "xar_file_next", "xar_iter_new", "xar_get_path", "xar_get_safe_path",
          "xar_subdoc_first", "xar_subdoc_next", "xar_subdoc_name", "xar_prop_next", "xar_prop_first")
 _answers(-1, "xar_close", "xar_extract_tofile", "xar_extract", "xar_prop_get", "xar_subdoc_prop_get", "xar_verify")
-_answers(-600, "AESendMessage", "AESend", "GetProcessForPID", "LSOpenFromURLSpec")        # procNotFound: no Mac program there
+_answers(-600, "AESendMessage", "AESend")        # procNotFound: no Mac program there
 _answers(-1700, "CreateObjSpecifier", "CreateRangeDescriptor", "CreateCompDescriptor")    # errAECoercionFail
 _answers(0, "AESetInteractionAllowed", "PushSymbolicHotKeyMode", "PopSymbolicHotKeyMode", "CGSMainConnectionID",
          "CGSEventIsAppUnresponsive", "CSBackupSetItemExcluded", "ReleaseIconRef", "GetIconRefFromFileInfo", "GetIconRef",

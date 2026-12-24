@@ -302,10 +302,10 @@ def _coerce(R, obj, sel):
 
 @method("NSAppleEventDescriptor", "sendEventWithOptions:timeout:error:")
 def _send(R, obj, sel):
-    from .foundation import fill_error
+    from .foundation import set_error
 
     if R.x(3):
-        fill_error(R, R.x(3), "NSOSStatusErrorDomain", NO_TARGET, "Application isn’t running.")
+        set_error(R, R.x(3), "NSOSStatusErrorDomain", NO_TARGET, "Application isn’t running.")
     R.ret(0)
 
 

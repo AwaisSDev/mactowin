@@ -1700,6 +1700,16 @@ def fill_error(R: Runtime, obj: int, domain: int, code: int, info: int) -> int:
     return obj
 
 
+def set_error(R: Runtime, cell: int, domain: str, code: int, text: str) -> None:
+    """Answer an NSError ** (or a CFErrorRef *) with an error that says `text`; nothing if there is none."""
+    if not cell:
+        return
+    from .foundation_collections import new_dictionary
+
+    info = new_dictionary(R, [(new_string(R, "NSLocalizedDescription"), new_string(R, text))])
+    R.m.put_u64(cell, fill_error(R, R.alloc(R.host("NSError")), new_string(R, domain), code, info))
+
+
 def error_fields(R: Runtime, obj: int) -> tuple:
     """An NSError's (domain, code, userInfo). The Swift runtime's own subclass (__SwiftNativeNSError, a
     Swift error seen as an NSError) keeps them in the object, laid out as in a CFError."""
