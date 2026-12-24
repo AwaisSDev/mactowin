@@ -17,7 +17,7 @@ from .libsystem import libc
 EINTR, ESRCH, EPERM, EINVAL = 4, 3, 1, 22
 HUP, INT, ABRT, KILL, ALRM, TERM, CHLD, WINCH = 1, 2, 6, 9, 14, 15, 20, 28
 IGNORED_BY_DEFAULT = {16, 17, 18, 19, 20, 21, 22, 23, 28, 29}      # urgent data, stops, child, continue, i/o, window, info
-SIGINFO, RESETHAND, NODEFER = 0x40, 0x4, 0x10
+SIGINFO, RESETHAND, NODEFER, ONSTACK = 0x40, 0x4, 0x10, 0x1
 # what the host can tell us of, by Darwin's number
 FROM_HOST = {n: getattr(host_signal, name) for n, name in (
     (HUP, "SIGHUP"), (INT, "SIGINT"), (TERM, "SIGTERM"), (WINCH, "SIGWINCH")) if hasattr(host_signal, name)}
@@ -29,6 +29,7 @@ class Signals:
         self.handlers: Dict[int, Tuple[int, int, int]] = {}          # signal -> (handler, mask, flags)
         self.mask = 0
         self.pending: List[int] = []                                 # arrived, not yet handled
+        self.stacks: Dict[int, Tuple[int, int, int]] = {}            # a thread's own stack for handlers
         self.timer = None
         self.timer_ends = 0.0
 
@@ -74,15 +75,53 @@ class Signals:
             self.handlers[sig] = (0, 0, 0)
         before, self.mask = self.mask, self.mask | mask | (0 if flags & NODEFER else 1 << (sig - 1))
         saved = self.m.uc.context_save()
-        info = 0
+        info, context, state = 0, 0, b""
         if flags & SIGINFO:
-            info = L.malloc_(104 + 64)
-            self.m.write(info, struct.pack("<iiiiIi", sig, 0, 0, os.getpid(), 501, 0) + bytes(144))
-        self.m.call(handler, sig, info, info + 104 if info else 0)
+            info = L.malloc_(104 + 64 + 816)
+            context = info + 104
+            state = self.interrupted_state()
+            self.m.write(info, struct.pack("<iiiiIi", sig, 0, 0, os.getpid(), 501, 0) + bytes(80))
+            base, size, off = self.stacks.get(id(self.m.sched.current), (0, 0, 4))
+            self.m.write(context, struct.pack("<iIQQi4xQQQQ", 0, before, base, size, off, 0, 816, context + 64, 0) + state)
+        base, size, off = self.stacks.get(id(self.m.sched.current), (0, 0, 4))
+        if flags & ONSTACK and not off & 4 and not base <= self.m.sp < base + size:
+            from unicorn.arm64_const import UC_ARM64_REG_SP
+
+            self.m.uc.reg_write(UC_ARM64_REG_SP, base + size & ~15)
+        self.m.call(handler, sig, info, context)
+        after = bytes(self.m.read(context + 64, 816)) if info else b""
         if info:
             L.free_(info)
         self.m.uc.context_restore(saved)
+        if after != state and not self.m.call_depth:
+            self.go_on_with(after)                        # the handler changed where and how the program goes on
         self.mask = before
+
+    def interrupted_state(self) -> bytes:
+        """The registers where the program was interrupted, as a mcontext64: the fault (none), x0 to x28, fp,
+        lr, sp, pc, flags, then v0 to v31."""
+        import unicorn.arm64_const as A
+
+        uc = self.m.uc
+        x = [uc.reg_read(getattr(A, f"UC_ARM64_REG_X{i}")) for i in range(31)]
+        pc = self.m.resume_pc if self.m.resume_pc is not None else x[30]
+        v = [uc.reg_read(getattr(A, f"UC_ARM64_REG_Q{i}")) for i in range(32)]
+        return bytes(16) + struct.pack("<33QI4x", *x, uc.reg_read(A.UC_ARM64_REG_SP), pc, uc.reg_read(A.UC_ARM64_REG_NZCV)) \
+            + b"".join(n.to_bytes(16, "little") for n in v) + bytes(16)
+
+    def go_on_with(self, state: bytes) -> None:
+        import unicorn.arm64_const as A
+
+        uc = self.m.uc
+        *x, sp, pc, flags = struct.unpack("<33QI", state[16:284])
+        for i, n in enumerate(x):
+            uc.reg_write(getattr(A, f"UC_ARM64_REG_X{i}"), n)
+        uc.reg_write(A.UC_ARM64_REG_SP, sp)
+        uc.reg_write(A.UC_ARM64_REG_NZCV, flags & 0xF0000000)
+        for i in range(32):
+            uc.reg_write(getattr(A, f"UC_ARM64_REG_Q{i}"), int.from_bytes(state[288 + 16 * i:304 + 16 * i], "little"))
+        self.m.resume_pc = pc
+        uc.emu_stop()
 
     # ---------------------------------------------------------------- from the host
     def listen(self, sig: int) -> None:
@@ -167,11 +206,23 @@ def _sigaction(L):
     L.ret(0)
 
 
-@libc("raise", "pthread_kill")
+@libc("raise")
 def _raise(L):
-    s, sig = signals(L), L.iarg(1 if L.stub_kind == "pthread_kill" else 0)
+    s, sig = signals(L), L.iarg(0)
     L.ret(0)
     if sig:
+        s.arrived(sig)
+        s.deliver_all()
+
+
+@libc("pthread_kill")
+def _raise_in(L):
+    """To one thread. A handler has to run on that very thread; one that is not running now is left alone
+    (those who do that, like Go's scheduler, only mean to hurry it)."""
+    s, sig, me = signals(L), L.iarg(1), L.m.call(L.m.stub_for("_pthread_self"))
+    to = L.arg(0)
+    L.ret(0)
+    if sig and (to == me or s.handlers.get(sig, (0,))[0] == 0):
         s.arrived(sig)
         s.deliver_all()
 
@@ -209,7 +260,20 @@ def _pending(L):
     L.ret(0)
 
 
-@libc("sigaltstack", "siginterrupt")
+@libc("sigaltstack")
+def _other_stack(L):
+    # ({address, size, flags: 4 none} *new, *old), for each thread
+    stacks, t = signals(L).stacks, L.m.sched.current
+    new, old = L.arg(0), L.arg(1)
+    before = stacks.get(id(t), (0, 0, 4))
+    if new:
+        stacks[id(t)] = struct.unpack("<QQi", L.m.read(new, 20))
+    if old:
+        L.m.write(old, struct.pack("<QQi", *before))
+    L.ret(0)
+
+
+@libc("siginterrupt")
 def _accepted(L):
     L.ret(0)
 
