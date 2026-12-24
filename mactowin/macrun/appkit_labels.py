@@ -35,6 +35,19 @@ def text_mode(R: Runtime, v) -> Tuple[bool, int, int]:
     return wraps and not single and lines != 1, mode, lines
 
 
+def frame_style(R: Runtime, v) -> Tuple[bool, bool]:
+    """(whether a field has a bezel or border, whether it draws its background)."""
+    bezel, back = getattr(v, "frame_style", None) or (True, True)
+    if v.kind == "search":
+        return True, True
+    bag = R.state.get(("props", v.obj)) or {}
+    if "bezeled" in bag or "bordered" in bag:
+        bezel = any(bag.get(k, (0, 0.0))[0] & 0xFF for k in ("bezeled", "bordered"))
+    if "drawsBackground" in bag:
+        back = bool(bag["drawsBackground"][0] & 0xFF)
+    return bezel, back
+
+
 def label_size(R: Runtime, v, width: float) -> Tuple[float, float]:
     """The size of a label's text when it may be no wider than this."""
     from .appkit import gui

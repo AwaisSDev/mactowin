@@ -571,6 +571,14 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         return text_w + 42, 25.0
     if v.kind == "slider":
         return NO_INTRINSIC, 21.0
+    if v.kind == "segmented":
+        from .appkit import gui
+        from .appkit_controls import segment_titles
+
+        backend, wide = gui(R), 0.0
+        for label, image, width, _on in segment_titles(R, v.obj):
+            wide += width or (backend.text_width(label, v.font) if label else 0.0) + (image[0][0] + 2 if image else 0.0) + 14.0
+        return (wide + 4.0, 24.0) if wide else (NO_INTRINSIC, 24.0)
     if v.kind == "box" and R.send(v.obj, "boxType") == 2:            # a separator line
         return (NO_INTRINSIC, 5.0) if v.frame[2] >= v.frame[3] else (5.0, NO_INTRINSIC)
     return NO_INTRINSIC, NO_INTRINSIC

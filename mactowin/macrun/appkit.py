@@ -73,6 +73,7 @@ class ViewState:
         self.above = 0.0                    # a root view that lies above the content (a toolbar): its height
         self.trailing = 0.0                 # room at a field's end for a button (a combo box)
         self.text_mode: Optional[tuple] = None  # (wraps, line break mode) as made (see appkit_labels)
+        self.frame_style: Optional[tuple] = None  # a field's: (has a bezel or border, draws its background)
         self.placed = False                 # its superview says where it is (a pane of a split view)
 
 

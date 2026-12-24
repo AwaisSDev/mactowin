@@ -1,0 +1,141 @@
+"""The displays, as CoreGraphics' display services see them; how long the user has been idle; the list of
+windows on screen (the program's own)."""
+
+from __future__ import annotations
+
+import os
+import struct
+
+from . import appkit
+from .foundation import new_array, new_number, new_string
+from .foundation_collections import new_dictionary
+from .libsystem import libc
+from .objc import Runtime
+
+MAIN = 1                                                  # the display's number (also in NSScreen's description)
+
+
+def _R(L) -> Runtime:
+    return L.m.objc
+
+
+@libc("CGMainDisplayID", "CGDisplayPrimaryDisplay", "CGDisplayUnitNumber")
+def _main(L):
+    L.ret(MAIN)
+
+
+@libc("CGGetActiveDisplayList", "CGGetOnlineDisplayList")
+def _list(L):
+    most, ids, count = L.arg(0) & 0xFFFFFFFF, L.arg(1), L.arg(2)
+    if ids and most:
+        L.m.write(ids, struct.pack("<I", MAIN))
+    if count:
+        L.m.write(count, struct.pack("<I", 1))
+    L.ret(0)
+
+
+@libc("CGGetDisplaysWithPoint", "CGGetDisplaysWithRect")
+def _with_point(L):
+    most, ids, count = L.arg(0) & 0xFFFFFFFF, L.arg(1), L.arg(2)
+    if ids and most:
+        L.m.write(ids, struct.pack("<I", MAIN))
+    if count:
+        L.m.write(count, struct.pack("<I", 1))
+    L.ret(0)
+
+
+@libc("CGDisplayIsMain", "CGDisplayIsActive", "CGDisplayIsOnline", "CGDisplayIsBuiltin", "CGDisplayUsesOpenGLAcceleration")
+def _yes(L):
+    L.ret(1)
+
+
+@libc("CGDisplayMirrorsDisplay", "CGDisplayIsAsleep", "CGDisplayIsStereo", "CGDisplayIsInMirrorSet", "CGDisplayVendorNumber",
+      "CGDisplayModelNumber", "CGDisplaySerialNumber", "CGDisplayIOServicePort", "CGDisplayIsAlwaysInMirrorSet")
+def _no(L):
+    L.ret(0)
+
+
+@libc("CGDisplayRotation")
+def _rotation(L):
+    _R(L).ret_d(0.0)
+
+
+@libc("CGDisplayBounds")
+def _bounds(L):
+    _R(L).ret_d(0.0, 0.0, *appkit.SCREEN[2:])
+
+
+@libc("CGDisplayPixelsWide", "CGDisplayPixelsHigh")
+def _pixels(L):
+    L.ret(int(appkit.SCREEN[2 if L.stub_kind.endswith("Wide") else 3]))
+
+
+@libc("CGDisplayScreenSize")
+def _millimetres(L):
+    _R(L).ret_d(appkit.SCREEN[2] / 72.0 * 25.4, appkit.SCREEN[3] / 72.0 * 25.4)     # as points are measured: 72 an inch
+
+
+@libc("CGCaptureAllDisplays", "CGReleaseAllDisplays", "CGDisplayCapture", "CGDisplayRelease", "CGDisplayHideCursor",
+      "CGDisplayShowCursor", "CGDisplayRegisterReconfigurationCallback", "CGDisplayRemoveReconfigurationCallback")
+def _done(L):
+    L.ret(0)
+
+
+# ======================================================================= the user
+
+def idle_seconds() -> float:
+    """Since the last key or movement of the mouse."""
+    if os.name != "nt":
+        return 0.0
+    import ctypes
+
+    class Last(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint), ("time", ctypes.c_uint)]
+    last = Last(ctypes.sizeof(Last), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+        return 0.0
+    return (ctypes.windll.kernel32.GetTickCount() - last.time & 0xFFFFFFFF) / 1000.0
+
+
+@libc("CGEventSourceSecondsSinceLastEventType")
+def _idle(L):
+    _R(L).ret_d(idle_seconds())
+
+
+@libc("CGEventSourceCounterForEventType")
+def _counter(L):
+    L.ret(0)
+
+
+# ======================================================================= windows
+
+@libc("CGWindowListCopyWindowInfo", "CGWindowListCreateDescriptionFromArray")
+def _window_info(L):
+    """The program's own windows, in front first: others are Windows programs."""
+    R = _R(L)
+    out = []
+    for w in reversed(appkit.app_state(R).windows):
+        ws = appkit.window(R, w)
+        if not ws.visible or ws.closed:
+            continue
+        x, y, width, height = ws.frame
+        bounds = {"X": x, "Y": appkit.SCREEN[3] - y - height, "Width": width, "Height": height}
+        facts = {"kCGWindowNumber": new_number(R, R.send(w, "windowNumber") & 0xFFFFFFFF),
+                 "kCGWindowOwnerPID": new_number(R, os.getpid()), "kCGWindowLayer": new_number(R, 0),
+                 "kCGWindowAlpha": new_number(R, 1.0, "d"), "kCGWindowIsOnscreen": new_number(R, True),
+                 "kCGWindowName": R.send(w, "title") or new_string(R, ""),
+                 "kCGWindowOwnerName": R.send(R.send(R.host("NSProcessInfo").addr, "processInfo"), "processName"),
+                 "kCGWindowBounds": new_dictionary(R, [(new_string(R, k), new_number(R, v, "d")) for k, v in bounds.items()])}
+        out.append(new_dictionary(R, [(new_string(R, k), v) for k, v in facts.items()]))
+    L.ret(new_array(R, out))
+
+
+@libc("CGWindowListCreate")
+def _window_list(L):
+    R = _R(L)
+    L.ret(new_array(R, []))
+
+
+@libc("CGWindowListCreateImage", "CGWindowListCreateImageFromArray", "CGDisplayCreateImage", "CGDisplayCreateImageForRect")
+def _window_image(L):
+    L.ret(0)                                              # (as when the user does not allow recording the screen)

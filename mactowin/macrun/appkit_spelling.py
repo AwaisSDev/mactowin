@@ -203,11 +203,6 @@ def _ordered_documents(R, obj, sel):
     R.ret(new_array(R, out))
 
 
-@classmethod_("NSSharingService", "sharingServicesForItems:")
-def _sharing_for(R, cls, sel):
-    R.ret(new_array(R, []))
-
-
 @method("NSMenu", "propertiesToUpdate")
 def _properties_to_update(R, obj, sel):
     R.ret(0x3F)                                           # NSMenuProperty...: title, keys, image, all of it

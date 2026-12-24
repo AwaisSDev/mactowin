@@ -671,6 +671,10 @@ def _key_values(R, obj, sel):
 
 # ======================================================================= drawing
 
+def _fill(ctx, path: PathData, rgba) -> None:
+    ctx.fill_path(path.transformed(ctx.gs.ctm), rgba=rgba)
+
+
 def _stroke(ctx, path: PathData, rgba, b: Optional[Border]) -> None:
     width = b.width if b is not None else 1.0
     if width <= 0:
@@ -679,7 +683,7 @@ def _stroke(ctx, path: PathData, rgba, b: Optional[Border]) -> None:
     if b is not None and b.style == DASHED and b.dash and before is not None:
         ctx.gs.dash = (0.0, list(b.dash))
     try:
-        ctx.stroke_path(path, rgba, width)
+        ctx.stroke_path(path.transformed(ctx.gs.ctm), rgba, width)
     finally:
         if before is not None:
             ctx.gs.dash = before
@@ -702,7 +706,7 @@ def _line_end(ctx, style: int, at, toward, rgba, fill, b) -> None:
         wings = [(at[0] - 3 * size * math.cos(angle + s * 0.52), at[1] - 3 * size * math.sin(angle + s * 0.52)) for s in (1, -1)]
         path.polygon([wings[0], at, wings[1]], closed=style == CLOSED_ARROW)
     if fill and style != OPEN_ARROW:
-        ctx.fill_path(path, rgba=fill)
+        _fill(ctx, path, rgba=fill)
     _stroke(ctx, path, rgba, Border(b.width if b else 1.0))
 
 
@@ -727,18 +731,18 @@ def paint(R: Runtime, a: Annotation, ctx) -> None:
             path = PathData()
             if a.kind == "Highlight":
                 path.polygon([tl, tr, br, bl])
-                ctx.fill_path(path, rgba=(*rgba[:3], rgba[3] * 0.4))
+                _fill(ctx, path, rgba=(*rgba[:3], rgba[3] * 0.4))
                 continue
             k = 0.12 if a.kind == "Underline" else 0.45
             path.move((bl[0] + (tl[0] - bl[0]) * k, bl[1] + (tl[1] - bl[1]) * k))
             path.line((br[0] + (tr[0] - br[0]) * k, br[1] + (tr[1] - br[1]) * k))
-            ctx.stroke_path(path, rgba, max(0.75, abs(tl[1] - bl[1]) * 0.06))
+            ctx.stroke_path(path.transformed(ctx.gs.ctm), rgba, max(0.75, abs(tl[1] - bl[1]) * 0.06))
         return
     if a.kind in ("Square", "Circle"):
         path, inset = PathData(), (b.width if b else 1.0) / 2
         (path.rect if a.kind == "Square" else path.ellipse)(x + inset, y + inset, w - 2 * inset, h - 2 * inset)
         if a.interior:
-            ctx.fill_path(path, rgba=a.interior)
+            _fill(ctx, path, rgba=a.interior)
         _stroke(ctx, path, rgba, b)
     elif a.kind == "Line":
         one, two = ((x + p[0], y + p[1]) for p in a.points)
@@ -757,18 +761,18 @@ def paint(R: Runtime, a: Annotation, ctx) -> None:
     elif a.kind == "Text":
         path = PathData()
         path.rounded(x, y, w or 16.0, h or 16.0, 2.0, 2.0)
-        ctx.fill_path(path, rgba=rgba)
-        ctx.stroke_path(path, (0.0, 0.0, 0.0, 0.6), 0.75)
+        _fill(ctx, path, rgba=rgba)
+        ctx.stroke_path(path.transformed(ctx.gs.ctm), (0.0, 0.0, 0.0, 0.6), 0.75)
         lines = PathData()
         for k in (0.3, 0.5, 0.7):
             lines.move((x + w * 0.2, y + h * k))
             lines.line((x + w * 0.8, y + h * k))
-        ctx.stroke_path(lines, (0.0, 0.0, 0.0, 0.5), 0.75)
+        ctx.stroke_path(lines.transformed(ctx.gs.ctm), (0.0, 0.0, 0.0, 0.5), 0.75)
     elif a.kind == "FreeText":
         path = PathData()
         path.rect(x, y, w, h)
         if a.color:
-            ctx.fill_path(path, rgba=a.color)
+            _fill(ctx, path, rgba=a.color)
         if b is not None and b.width > 0:
             _stroke(ctx, path, (0.0, 0.0, 0.0, 1.0), b)
         if a.contents:

@@ -125,11 +125,21 @@ def _locale_case(R, obj, sel):
 
 @_new("NSString", "stringByApplyingTransform:reverse:")
 def _transform(R, obj, sel):
-    text, name = py_str(R, obj), _arg_text(R, 2)
-    if name in ("NSStringTransformStripDiacritics", "NSStringTransformStripCombiningMarks", "Any-Latin; Latin-ASCII"):
+    text, name, back = py_str(R, obj), _arg_text(R, 2), bool(R.x(3) & 0xFF)
+    kind = name.replace("kCFStringTransform", "").replace("NSStringTransform", "")
+    if kind in ("StripDiacritics", "StripCombiningMarks", "Any-Latin; Latin-ASCII", "ToLatin", "Latin-ASCII", "Any-Latin"):
+        # (other scripts stay as they are: their romanization needs tables mactowin does not have)
         return R.ret(new_string(R, _folded(text, DIACRITIC)[0]))
-    if name in ("NSStringTransformFullwidthToHalfwidth",) and not R.x(3) & 0xFF:
-        return R.ret(new_string(R, unicodedata.normalize("NFKC", text)))
+    if kind == "FullwidthToHalfwidth" or kind == "FullwidthHalfwidth":
+        if not back:
+            return R.ret(new_string(R, unicodedata.normalize("NFKC", text)))
+        return R.ret(new_string(R, "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else "\u3000" if c == " " else c
+                                           for c in text)))
+    if kind in ("ToXMLHex", "Any-Hex/XML"):
+        import html
+
+        return R.ret(new_string(R, html.unescape(text) if back else "".join(
+            c if ord(c) < 128 else f"&#x{ord(c):X};" for c in text)))
     R.ret(0)                                 # a transform mactowin doesn't have: nil, as for an unknown one
 
 

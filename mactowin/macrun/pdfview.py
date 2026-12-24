@@ -625,7 +625,7 @@ def _draw_pages(R: Runtime, v, painter) -> None:
         ctx.save()
         edge = PathData()
         edge.rect(x, y, w, h)
-        ctx.clip_path(edge)
+        ctx.clip_path(edge.transformed(ctx.gs.ctm))
         ctx.gs.ctm = concat((s.scale, 0.0, 0.0, s.scale, x, y), ctx.gs.ctm)
         R.data_cells["pdf-on-white"] = True
         try:

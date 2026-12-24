@@ -1,4 +1,4 @@
-"""NSMapTable, NSHashTable and NSPointerFunctions: tables whose keys may be objects compared as equal, bare
+"""NSMapTable, NSHashTable, NSPointerArray and NSPointerFunctions: tables whose keys may be objects compared as equal, bare
 pointers, integers, C strings, or anything the program brings its own hash and comparison for; and their C
 functions (NSMapGet, NSMapInsert, NSHashGet...)."""
 
@@ -10,7 +10,7 @@ from .foundation import fast_enumerate, new_array, new_enumerator, new_string, p
 from .libsystem import libc
 from .objc import Runtime, classmethod_, host_class, method
 
-for _name in ("NSMapTable", "NSHashTable", "NSPointerFunctions"):
+for _name in ("NSMapTable", "NSHashTable", "NSPointerFunctions", "NSPointerArray"):
     host_class(_name, "NSObject")
 
 OBJECT, OPAQUE, OBJECT_POINTER, C_STRING, STRUCT, INTEGER = (n << 8 for n in range(6))    # personalities
@@ -39,6 +39,26 @@ class Functions:
         if kind == C_STRING:
             return ("c", R.m.cstr(p))
         return ("p", p)
+
+
+    def take(self, R: Runtime, p: int) -> int:
+        """What is kept of a pointer that is put in: itself, or a copy when the options ask for one."""
+        if not p:
+            return 0
+        copies = bool(self.options & COPY_IN)
+        if self.acquire:
+            return R.m.call(self.acquire, p, self.size, int(copies))
+        if not copies:
+            return p
+        kind = self.options & PERSONALITY
+        if kind in (OBJECT, OBJECT_POINTER):
+            return R.send(p, "copy")
+        n = R.m.call(self.size, p) if self.size else len(R.m.cstr(p)) + 1 if kind == C_STRING else 0
+        if not n:
+            return p
+        new = R.m.libc.malloc_(n)
+        R.m.write(new, bytes(R.m.read(p, n)))
+        return new
 
 
 class Custom:
@@ -150,9 +170,10 @@ def put(R: Runtime, obj: int, key: int, value: int) -> None:
     t = table(R, obj)
     k = t.keys.key(R, key)
     before = t.held.get(k)
-    if before is None and t.keys.options & COPY_IN and t.keys.objects:
-        key = R.send(key, "copy")
-    t.held[k] = (before[0] if before else key, value)
+    if before is None:
+        key = t.keys.take(R, key)
+        k = t.keys.key(R, key)                            # (a program's own comparison looks at what is kept)
+    t.held[k] = (before[0] if before else key, t.values.take(R, value) if value != key else value)
 
 
 def drop(R: Runtime, obj: int, key: int) -> None:
@@ -378,3 +399,120 @@ def _c_all(L):
 @method("NSHashTable", "description")
 def _description(R, obj, sel):
     R.ret(new_string(R, f"{R.class_of(obj).name} {{{len(table(R, obj).held)} entries}}"))
+
+
+# ======================================================================= NSPointerArray
+
+class Pointers:
+    def __init__(self, functions: Optional[Functions] = None):
+        self.f = functions or Functions()
+        self.held: List[int] = []
+
+
+def pointers(R: Runtime, obj: int) -> Pointers:
+    p = R.state.get(obj)
+    if not isinstance(p, Pointers):
+        p = R.state[obj] = Pointers()
+    return p
+
+
+@classmethod_("NSPointerArray", "weakObjectsPointerArray", "strongObjectsPointerArray", "pointerArrayWithOptions:",
+              "pointerArrayWithPointerFunctions:", "pointerArrayWithWeakObjects", "pointerArrayWithStrongObjects")
+def _p_new(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = Pointers(Functions(R.x(2)) if sel.endswith("Options:") else _functions(R, R.x(2)) if sel.endswith("Functions:")
+                            else Functions(5 if "eak" in sel else 0))
+    R.ret(obj)
+
+
+@method("NSPointerArray", "init", "initWithOptions:", "initWithPointerFunctions:")
+def _p_init(R, obj, sel):
+    R.state[obj] = Pointers(None if sel == "init" else Functions(R.x(2)) if "Options" in sel else _functions(R, R.x(2)))
+    R.ret(obj)
+
+
+@method("NSPointerArray", "count")
+def _p_count(R, obj, sel):
+    R.ret(len(pointers(R, obj).held))
+
+
+@method("NSPointerArray", "setCount:")
+def _p_set_count(R, obj, sel):
+    held, n = pointers(R, obj).held, R.x(2)
+    del held[n:]
+    held += [0] * (n - len(held))
+
+
+@method("NSPointerArray", "addPointer:")
+def _p_add(R, obj, sel):
+    p = pointers(R, obj)
+    p.held.append(p.f.take(R, R.x(2)))
+
+
+def _in_range(R: Runtime, obj: int, sel: str, i: int, n: int) -> bool:
+    if i < n:
+        return True
+    from .foundation_collections import _raise
+
+    _raise(R, "NSRangeException", f"*** -[NSConcretePointerArray {sel}]: attempt to access pointer at index {i} beyond "
+                                  f"bounds {n}")
+    return False
+
+
+@method("NSPointerArray", "pointerAtIndex:")
+def _p_at(R, obj, sel):
+    held, i = pointers(R, obj).held, R.x(2)
+    if _in_range(R, obj, sel, i, len(held)):
+        R.ret(held[i])
+
+
+@method("NSPointerArray", "insertPointer:atIndex:")
+def _p_insert(R, obj, sel):
+    p, value, i = pointers(R, obj), R.x(2), R.x(3)
+    if _in_range(R, obj, sel, i, len(p.held) + 1):
+        p.held.insert(i, p.f.take(R, value))
+
+
+@method("NSPointerArray", "removePointerAtIndex:")
+def _p_remove(R, obj, sel):
+    held, i = pointers(R, obj).held, R.x(2)
+    if _in_range(R, obj, sel, i, len(held)):
+        del held[i]
+
+
+@method("NSPointerArray", "replacePointerAtIndex:withPointer:")
+def _p_replace(R, obj, sel):
+    p, i, value = pointers(R, obj), R.x(2), R.x(3)
+    if _in_range(R, obj, sel, i, len(p.held)):
+        p.held[i] = p.f.take(R, value)
+
+
+@method("NSPointerArray", "compact")
+def _p_compact(R, obj, sel):
+    p = pointers(R, obj)
+    p.held = [i for i in p.held if i]
+
+
+@method("NSPointerArray", "allObjects")
+def _p_all(R, obj, sel):
+    R.ret(new_array(R, [i for i in pointers(R, obj).held if i]))
+
+
+@method("NSPointerArray", "copy", "copyWithZone:")
+def _p_copy(R, obj, sel):
+    old, new = pointers(R, obj), R.alloc(R.class_of(obj))
+    p = R.state[new] = Pointers(old.f)
+    p.held = list(old.held)
+    R.ret(new)
+
+
+@method("NSPointerArray", "pointerFunctions")
+def _p_functions(R, obj, sel):
+    new = R.alloc(R.host("NSPointerFunctions"))
+    R.state[new] = pointers(R, obj).f
+    R.ret(new)
+
+
+@method("NSPointerArray", "countByEnumeratingWithState:objects:count:")
+def _p_fast(R, obj, sel):
+    fast_enumerate(R, pointers(R, obj).held, R.x(2), R.x(3), R.x(4))

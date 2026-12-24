@@ -920,3 +920,20 @@ def _cf_as_editing(L):
     _R(L).send(L.arg(0), "beginEditing" if "Begin" in L.stub_kind else "endEditing")
 
 
+def looks(R: Runtime, obj: int) -> List[tuple]:
+    """[(text, font state or None, colour or None)] of an attributed string's runs, for drawing in one line."""
+    held = R.state.get(obj)
+    if not isinstance(held, AttributedText):
+        held = R.state.get(R.send(obj, "copy"))
+    out = []
+    for start, end, attrs in held.runs if isinstance(held, AttributedText) else []:
+        font = color = None
+        d = R.state.get(attrs) if attrs else None
+        for (_kind, key), (_k, value) in d.items() if isinstance(d, dict) else []:
+            got = R.state.get(value)
+            if key == "NSFont" and isinstance(got, tuple) and len(got) == 2:
+                font = got
+            elif key == "NSColor" and isinstance(got, tuple) and len(got) == 4:
+                color = got
+        out.append((held.text[start:end], font, color))
+    return out

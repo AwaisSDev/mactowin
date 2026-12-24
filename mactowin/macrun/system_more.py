@@ -557,3 +557,55 @@ def _accessibility_unignored(L):
 
         return L.ret(new_array(L.m.objc, [L.arg(0)]))
     L.ret(L.arg(0))
+
+
+@libc("AEDeterminePermissionToAutomateTarget")
+def _may_automate(L):
+    L.ret(-600 & 0xFFFFFFFF)                               # procNotFound: no Mac program to steer runs here
+
+
+@libc("NSAccessibilityRoleDescription", "NSAccessibilityRoleDescriptionForUIElement", "NSAccessibilityActionDescription")
+def _accessibility_description(L):
+    """AXButton -> "button", AXShowMenu -> "show menu"."""
+    import re
+
+    from .foundation import new_string, py_str
+
+    R = L.m.objc
+    name = L.arg(0) if L.arg(0) and R.is_kind(L.arg(0), "NSString") else 0
+    text = py_str(R, name) if name else ""
+    L.ret(new_string(R, " ".join(w.lower() for w in re.findall(r"[A-Z][a-z]*", text.removeprefix("AX"))) or text))
+
+
+@libc("NSHomeDirectoryForUser")
+def _home_for(L):
+    from .foundation import new_string, py_str
+
+    R, me = L.m.objc, L.m.env.get("USER", "user")
+    L.ret(new_string(R, L.m.env.get("HOME", "/Users/user")) if not L.arg(0) or py_str(R, L.arg(0)) == me else 0)
+
+
+@libc("SCDynamicStoreCopyConsoleUser")
+def _console_user(L):
+    import struct
+
+    from .foundation import new_string
+
+    for at, v in ((L.arg(1), 501), (L.arg(2), 20)):
+        if at:
+            L.m.write(at, struct.pack("<I", v))
+    L.ret(new_string(L.m.objc, L.m.env.get("USER", "user")))
+
+
+@libc("IOPMCopyAssertionsByProcess", "IOPMCopyAssertionsStatus")
+def _power_assertions(L):
+    from .foundation_collections import new_dictionary
+
+    if L.arg(0):
+        L.m.put_u64(L.arg(0), new_dictionary(L.m.objc, []))
+    L.ret(0)
+
+
+@libc("CGPSConverterCreate", "CGPSConverterConvert", "CGPSConverterAbort", "DADissenterGetStatus")
+def _no_postscript(L):
+    L.ret(0)                                              # (macOS itself no longer converts PostScript)

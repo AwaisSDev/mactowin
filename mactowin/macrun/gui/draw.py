@@ -256,7 +256,7 @@ def checkbox(b, p, rect, title: str, font: Font, state: int, color=TEXT, enabled
 
 
 def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align=0, background=WHITE,
-          bezeled=True, selection=None) -> None:
+          bezeled=True, selection=None, ellipsis=False) -> None:
     """selection: (start, end) of a field being edited, or None."""
     x, y, w, h = rect
     if background:
@@ -270,8 +270,9 @@ def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align
         inner = (x + 4 - max(0.0, z - (w - 9)), y, max(0.0, w - 8), h)      # the end being edited stays in view
         p.fill_rect((inner[0] + a, y + (h - lh) / 2, max(1.0, z - a), lh), SELECTION if z > a else TEXT)
     if text or placeholder:
-        text_in(b, p, inner, text or placeholder, font, color if text else DIMMED, align,
-                wraps=h > 2.2 * line_height(font), middle=h <= 2.2 * line_height(font))
+        many = h > 2.2 * line_height(font)
+        text_in(b, p, inner, text or placeholder, font, color if text else DIMMED, align, wraps=many, middle=not many,
+                ellipsis=ellipsis and not many)
 
 
 def popup(b, p, rect, title: str, font: Font, enabled=True, color=TEXT) -> None:
@@ -419,10 +420,21 @@ def draw_control(b, R, v, p) -> None:
     elif v.kind == "field":
         text = "•" * len(v.text) if R.is_kind(v.obj, "NSSecureTextField") else v.text
         from ..appkit_fields import field_session
+        from ..appkit_labels import frame_style
 
         s = field_session(R, v.obj)
-        field(b, p, rect, text, v.placeholder, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
-              v.background or WHITE, selection=(s.start, s.end) if s else None)
+        bezel, back = frame_style(R, v)
+        if s is not None:                                 # what is being edited is always on its own white
+            back = True
+        elif v.on_dark and not back:
+            color = WHITE
+        p.push(0.0, 0.0, rect)                            # (nothing of it shows beside it)
+        try:
+            field(b, p, rect, text, v.placeholder, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
+                  (v.background or WHITE) if back else None, bezeled=bezel or s is not None,
+                  selection=(s.start, s.end) if s else None, ellipsis=s is None)
+        finally:
+            p.pop()
         if v.trailing:                                    # a combo box's arrow
             x = w - v.trailing
             p.fill_rect((x, 0.5, v.trailing - 0.5, h - 1), (0.94, 0.94, 0.94, 1.0))

@@ -491,6 +491,10 @@ class Win32Backend(Backend):
         """Whether Windows has a control for this view; mactowin draws the others."""
         if v.custom_draw or v.kind not in ("button", "checkbox", "field"):
             return False
+        if v.kind == "field":                             # one without a bezel lies in a list: drawn
+            from ..appkit_labels import frame_style
+
+            return frame_style(self.R, v)[0]
         if v.kind == "button":
             from .. import appkit_extras
             from .draw import DISCLOSURE, HELP, ROUNDED_DISCLOSURE

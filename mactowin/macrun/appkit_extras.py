@@ -2361,12 +2361,10 @@ def _color_named(R, cls, sel):
 # ======================================================================= glyph metrics
 
 def glyph_advance(R: Runtime, font: int, ch: str) -> float:
-    from .coregraphics import _measure
-
-    f = _font_state(R, font)
+    f, backend = _font_state(R, font), appkit.gui(R)
     if is_monospaced(R, font):                    # what the screen shows: columns of text line up with it
-        return _measure(R, "0" * 40, f) / 40
-    return _measure(R, ch, f)
+        return backend.text_width("0" * 40, f) / 40
+    return backend.text_width(ch, f)
 
 
 @_new("NSFont", "advancementForGlyph:", "advancementForCGGlyph:")

@@ -268,3 +268,26 @@ def test_layout_priorities_rank():
     assert x.value() == 0
     assert STAY_NEAR < _strength(kiwi, 1.0) < _strength(kiwi, 250.0) < _strength(kiwi, 251.0)
     assert _strength(kiwi, 1000.0) == "required"
+
+
+def test_every_import_inside_the_package_exists():
+    """Imports made inside functions fail only when that function runs: check them all."""
+    import ast
+
+    import mactowin.macrun as package
+    import mactowin.macrun.libsystem  # noqa: F401 - all modules, in their order
+
+    root, stale = Path(package.__file__).parent, []
+    for f in sorted(root.rglob("*.py")):
+        home = ["mactowin", "macrun"] + (["gui"] if f.parent.name == "gui" else [])
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if not isinstance(n, ast.ImportFrom) or not n.level:
+                continue
+            name = ".".join(home[:len(home) - n.level + 1] + ([n.module] if n.module else []))
+            if name.endswith("win32") or name.endswith("win32_tray"):       # (Windows only)
+                continue
+            module = importlib.import_module(name)
+            for a in n.names:
+                if a.name != "win32" and not hasattr(module, a.name) and importlib.util.find_spec(f"{name}.{a.name}") is None:
+                    stale.append(f"{f.name}:{n.lineno} {name}.{a.name}")
+    assert not stale

@@ -558,37 +558,3 @@ def _transparency_layer(L):
     c = cg._ctx(_R(L), L.arg(0))
     if c is not None:
         c.restore() if "End" in L.stub_kind else c.save()
-
-
-@libc("CGImageSourceCreateWithData", "CGImageSourceCreateWithURL")
-def _image_source(L):
-    from .foundation_extras import data_bytes
-    R = _R(L)
-    if L.stub_kind.endswith("URL"):
-        from .libsystem import guest_path_str
-        path = py_str(R, R.send(L.arg(0), "path")) if L.arg(0) else ""
-        try:
-            with open(guest_path_str(path), "rb") as f:
-                raw = f.read()
-        except OSError:
-            return L.ret(0)
-    else:
-        raw = data_bytes(R, L.arg(0)) if L.arg(0) else b""
-    L.ret(new_provider(R, raw) if raw else 0)
-
-
-@libc("CGImageSourceGetCount")
-def _image_source_count(L):
-    L.ret(1 if _provider_bytes(_R(L), L.arg(0)) else 0)
-
-
-@libc("CGImageSourceCreateImageAtIndex", "CGImageSourceCreateThumbnailAtIndex")
-def _image_source_image(L):
-    R = _R(L)
-    raw = _provider_bytes(R, L.arg(0))
-    decoded = _decode(raw) if raw else None
-    if not decoded:
-        return L.ret(0)
-    w, h, rgba = decoded[:3]
-    L.ret(new_image(R, w, h, rgba))
-

@@ -517,9 +517,9 @@ def draw_text(R: Runtime, obj: int, p, rect, value: int, font, ink, lit) -> None
     b = gui(R)
     x, y, w, h = rect
     if value and R.is_kind(value, "NSAttributedString"):
-        from .coregraphics import _runs
+        from .attributed import looks
 
-        runs = [(t, f or font, c) for t, f, c in _runs(R, value)]
+        runs = [(t, f or font, c) for t, f, c in looks(R, value)]
         if len(runs) > 1 and not any("\n" in t for t, _f, _c in runs):
             at, high = x + 2, max((draw.line_height(f) for _t, f, _c in runs), default=0.0)
             for text, f, color in runs:                      # one line, each piece in its own look

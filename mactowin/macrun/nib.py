@@ -615,6 +615,8 @@ def _apply_cell(R: Runtime, v, cell: int) -> None:
         v.kind = cs["kind"]
     if "text_mode" in cs:
         v.text_mode = cs["text_mode"]
+    if "frame_style" in cs:
+        v.frame_style = cs["frame_style"]
     v.editable = cs.get("editable", v.editable)
     v.state = cs.get("state", v.state)
     v.alignment = cs.get("alignment", v.alignment)
@@ -696,6 +698,7 @@ def _cell_init_coder(R, obj, sel):
     if name == "NSTextFieldCell" or R.is_kind(obj, "NSTextFieldCell"):
         editable = bool(flags & 0x10000000)
         cs["kind"] = "field" if editable else "label"
+        cs["frame_style"] = (bool(flags & 0xC00000), bool(a.get("NSDrawsBackground")))      # bezel or border, back
         cs["text_mode"] = nib_mode(int(flags), int(a.get("NSCellFlags2") or 0))
         cs["editable"] = editable
     elif name == "NSPopUpButtonCell" or R.is_kind(obj, "NSPopUpButtonCell"):

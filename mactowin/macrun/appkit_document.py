@@ -660,3 +660,14 @@ def open_at_launch(R: Runtime) -> None:
     if os.environ.get("MACTOWIN_TRACE"):
         sys.stderr.write("[appkit] opening an untitled document\n")
     R.send(_controller(R), "openUntitledDocumentAndDisplay:error:", 1, 0)
+
+
+@_new("NSDocument", "validateUserInterfaceItem:", "validateMenuItem:")
+def _doc_validate(R, obj, sel):
+    action = R.send(R.x(2), "action") if R.x(2) else 0
+    name = R.sel_name(action) if action else ""
+    if name in ("revertDocumentToSaved:", "browseDocumentVersions:"):
+        return R.ret(int(bool(R.send(obj, "fileURL")) and bool(R.send(obj, "isDocumentEdited") & 0xFF)))
+    if name in ("moveDocument:", "renameDocument:", "duplicateDocument:"):
+        return R.ret(int(bool(R.send(obj, "fileURL"))))
+    R.ret(1)

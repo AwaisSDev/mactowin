@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from . import appkit
 from .appkit import _item, _menu, gui, view
-from .appkit_extras import bag_value
+from .appkit_extras import APPKIT_MODULES, bag_value
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _items
-from .objc import Runtime, classmethod_, method
+from .objc import Runtime, classmethod_, host_class, method
 
-NONE = 0xFFFFFFFFFFFFFFFF
+APPKIT_MODULES.add("appkit_small")
+host_class("NSAccessibilityElement", "NSObject")
 
 
 def _bag(R: Runtime, obj: int) -> dict:
@@ -420,3 +421,59 @@ def _localized_path(R, obj, sel):
     base = f"{py_str(R, where)}/" if where else ""
     lproj = new_string(R, f"{base}{py_str(R, language)}.lproj") if language else where
     R.ret(R.send(obj, "pathForResource:ofType:inDirectory:", name, kind, lproj))
+
+
+# ======================================================================= getters of what programs only set
+
+@method("NSTableView", "selectionHighlightStyle")
+def _highlight_style(R, obj, sel):
+    R.ret(bag_value(R, obj, "selectionHighlightStyle"))
+
+
+@method("NSColorPanel", "accessoryView")
+def _color_accessory(R, obj, sel):
+    R.ret(bag_value(R, obj, "accessoryView"))
+
+
+@method("NSView", "accessibilityChildren", "accessibilityParent", "accessibilityLabel", "accessibilityValue")
+def _accessibility(R, obj, sel):
+    v = view(R, obj)
+    if sel == "accessibilityChildren":
+        if R.is_kind(obj, "NSSegmentedControl"):          # one element for each segment
+            made = R.state.setdefault(("segment-elements", obj), [])
+            while len(made) < R.send(obj, "segmentCount"):
+                made.append(R.send(R.send(R.host("NSAccessibilityElement").addr, "alloc"), "init"))
+            return R.ret(new_array(R, list(made)))
+        return R.ret(new_array(R, list(v.subviews)))
+    if sel == "accessibilityParent":
+        return R.ret(v.superview or v.window)
+    R.ret(bag_value(R, obj, sel) or (new_string(R, v.text) if v.text else 0))
+
+
+_ELEMENT = ("accessibilityLabel", "accessibilityRole", "accessibilityParent", "accessibilityChildren", "accessibilityValue",
+            "accessibilityTitle", "accessibilityHelp", "accessibilityIdentifier", "accessibilityRoleDescription",
+            "accessibilityWindow", "accessibilityTopLevelUIElement", "isAccessibilityElement", "isAccessibilityEnabled",
+            "isAccessibilityFocused", "accessibilitySubrole")
+
+
+@method("NSAccessibilityElement", *_ELEMENT)
+def _element_get(R, obj, sel):
+    R.ret(bag_value(R, obj, sel[2].lower() + sel[3:] if sel.startswith("is") else sel, int(sel.startswith("is"))))
+
+
+@method("NSAccessibilityElement", "accessibilityFrame", "accessibilityFrameInParentSpace")
+def _element_frame(R, obj, sel):
+    R.ret_d(*R.state.get(("accessibility-frame", obj), (0.0,) * 4))
+
+
+@method("NSAccessibilityElement", "setAccessibilityFrame:", "setAccessibilityFrameInParentSpace:")
+def _element_set_frame(R, obj, sel):
+    R.state[("accessibility-frame", obj)] = tuple(R.d(i) for i in range(4))
+
+
+@classmethod_("NSAccessibilityElement", "accessibilityElementWithRole:frame:label:parent:")
+def _element_with(R, cls, sel):
+    obj, frame = R.alloc(R.by_addr[cls]), tuple(R.d(i) for i in range(4))
+    R.state[("accessibility-frame", obj)] = frame
+    _bag(R, obj).update(accessibilityRole=(R.x(2), 0.0), accessibilityLabel=(R.x(3), 0.0), accessibilityParent=(R.x(4), 0.0))
+    R.ret(obj)

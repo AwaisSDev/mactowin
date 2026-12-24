@@ -445,10 +445,7 @@ def _segmented_cell_init_coder(R, obj, sel):
     loader, a = st.loader, st.arch
     segs = {}
     items = a.get("NSSegmentImages")
-    refs = []
-    if isinstance(items, ObjectRef):
-        arr = loader.a.objects[items.index]
-        refs = arr.get("NS.objects") or []
+    refs = loader.raw_items(items) if isinstance(items, ObjectRef) else []
     for i, ref in enumerate(refs):
         if not isinstance(ref, ObjectRef):
             continue
@@ -458,15 +455,17 @@ def _segmented_cell_init_coder(R, obj, sel):
         if isinstance(label, ObjectRef):
             seg["LabelText"] = loader.text(label)
         if isinstance(item.get("NSSegmentItemImage"), ObjectRef):
-            seg["Image"] = loader.decode(item["NSSegmentItemImage"].index)
+            seg["Image"] = loader.decode(item.get("NSSegmentItemImage").index)
         if isinstance(item.get("NSSegmentItemWidth"), (int, float)):
-            seg["Width"] = float(item["NSSegmentItemWidth"])
+            seg["Width"] = float(item.get("NSSegmentItemWidth"))
         if item.get("NSSegmentItemSelected"):
             seg["Selected"] = 1
         if isinstance(item.get("NSSegmentItemTag"), int):
-            seg["Tag"] = item["NSSegmentItemTag"]
+            seg["Tag"] = item.get("NSSegmentItemTag")
         if item.get("NSSegmentItemDisabled"):
             seg["Enabled"] = 0
+        if isinstance(item.get("NSSegmentItemTooltip"), ObjectRef):
+            seg["ToolTip"] = new_string(R, loader.text(item.get("NSSegmentItemTooltip")))
         segs[i] = seg
     R.state[("segments", obj)] = segs
     R.state[("segment-count", obj)] = len(refs)

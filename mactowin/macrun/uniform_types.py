@@ -356,7 +356,7 @@ def _localized(R, obj, sel):
 
 @method("UTType", "tags")
 def _tags(R, obj, sel):
-    from .foundation import new_dictionary
+    from .foundation_collections import new_dictionary
 
     ident = identifier(R, obj)
     R.ret(new_dictionary(R, [(new_string(R, k), new_array(R, [new_string(R, x) for x in v])) for k, v in (

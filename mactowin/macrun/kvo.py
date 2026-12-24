@@ -219,27 +219,55 @@ def did_change(R: Runtime, obj: int, key: str, change: Optional[Change] = None) 
 
 
 def wrap_setter(R: Runtime, obj: int, key: str) -> None:
-    """Automatic notification: an observed key's setter (the program's own, usually synthesized) is
-    wrapped so a plain `obj.key = v` sends will/didChangeValueForKey: as Foundation's isa-swizzled
-    subclass would. Unobserved instances pass straight through."""
-    setter = "set" + key[:1].upper() + key[1:] + ":"
-    c = R.class_of(obj)
-    orig = R.lookup(c, setter)
-    if orig is None or getattr(orig[1], "kvo_wrapper", False):
+    """Automatic notification: an observed key's setter, and the methods that change its collection (the
+    program's own), are wrapped so that a plain `obj.key = v` or -insertObject:in<Key>AtIndex: is announced
+    as Foundation's isa-swizzled subclass would. Unobserved instances pass straight through."""
+    c, name = R.class_of(obj), key[:1].upper() + key[1:]
+    calls = [f"set{name}:", f"insertObject:in{name}AtIndex:", f"insert{name}:atIndexes:", f"removeObjectFrom{name}AtIndex:",
+             f"remove{name}AtIndexes:", f"replaceObjectIn{name}AtIndex:withObject:", f"replace{name}AtIndexes:with{name}:",
+             f"add{name}Object:", f"remove{name}Object:", f"add{name}:", f"remove{name}:", f"intersect{name}:"]
+    found = [(sel, R.lookup(c, sel)) for sel in calls]
+    found = [(sel, orig) for sel, orig in found if orig is not None and not getattr(orig[1], "kvo_wrapper", False)]
+    if not found or not R.send(c.addr, "automaticallyNotifiesObserversForKey:", new_string(R, key)) & 0xFF:
         return
-    if not R.send(c.addr, "automaticallyNotifiesObserversForKey:", new_string(R, key)) & 0xFF:
-        return
+    for sel, orig in found:
+        _wrap(R, c, sel, orig, key)
+    R.cache.clear()
 
+
+def _announcement(R: Runtime, sel: str, key: str):
+    """(kind, indexes) of what a collection method is about to do, None for a plain change of the value."""
+    if sel.startswith("insertObject:in"):
+        return INSERTION, [R.x(3)]
+    if sel.startswith("removeObjectFrom") and sel.endswith("AtIndex:"):
+        return REMOVAL, [R.x(2)]
+    if sel.startswith("replaceObjectIn"):
+        return REPLACEMENT, [R.x(2)]
+    if sel.startswith("insert"):
+        return INSERTION, _indexes(R, R.x(3))
+    if sel.endswith("AtIndexes:"):
+        return REMOVAL, _indexes(R, R.x(2))
+    if "AtIndexes:with" in sel:
+        return REPLACEMENT, _indexes(R, R.x(2))
+    return None
+
+
+def _wrap(R: Runtime, c, sel: str, orig, key: str) -> None:
     def wrapper(R, obj, sel, orig=orig, key=key):
         m = R.m
-        if not observed(R, obj, key):
-            if orig[0] == "guest":
+        if not observed(R, obj, key) or not sel.startswith("set") and _pending(R).get((obj, key)):
+            if orig[0] == "guest":                        # (or it is being announced already)
                 m.call_with_floats(orig[1], tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8)))
             else:
                 orig[1](R, obj, sel)
             return
         xs, ds = tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8))
-        R.send(obj, "willChangeValueForKey:", new_string(R, key))
+        what = _announcement(R, sel, key)
+        where = new_index_set(R, what[1]) if what else 0
+        if what:
+            R.send(obj, "willChange:valuesAtIndexes:forKey:", what[0], where, new_string(R, key))
+        else:
+            R.send(obj, "willChangeValueForKey:", new_string(R, key))
         if orig[0] == "guest":
             m.call_with_floats(orig[1], xs, ds)
         else:
@@ -248,11 +276,13 @@ def wrap_setter(R: Runtime, obj: int, key: str) -> None:
             for i, d in enumerate(ds):
                 m.set_d(i, d)
             orig[1](R, obj, sel)
-        R.send(obj, "didChangeValueForKey:", new_string(R, key))
+        if what:
+            R.send(obj, "didChange:valuesAtIndexes:forKey:", what[0], where, new_string(R, key))
+        else:
+            R.send(obj, "didChangeValueForKey:", new_string(R, key))
 
     wrapper.kvo_wrapper, wrapper.wrapped = True, orig
-    c.methods[setter] = ("host", wrapper)
-    R.cache.clear()
+    c.methods[sel] = ("host", wrapper)
 
 
 @method("NSObject", "willChangeValueForKey:")

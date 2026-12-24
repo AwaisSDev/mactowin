@@ -832,7 +832,8 @@ def _s_range_count(R, obj, sel):
 def _s_range(R, obj, sel):
     mine = [(a, z) for p, a, z in selection(R, obj).parts if p == R.x(3)]
     a, z = mine[R.x(2)] if R.x(2) < len(mine) else (NOT_FOUND, NOT_FOUND)
-    R.ret(a, z - a)
+    R.ret(a)
+    R.m.set_x(1, z - a)
 
 
 def draw_selection(R: Runtime, obj: int, page_obj: int, which: int, c, active: bool = True) -> None:
@@ -851,7 +852,7 @@ def draw_selection(R: Runtime, obj: int, page_obj: int, which: int, c, active: b
             if b:
                 path = PathData()
                 path.rect(*b)
-                c.fill_path(path, rgba=tuple(color[:3]) + (min(color[3], 0.5),))
+                c.fill_path(path.transformed(c.gs.ctm), rgba=tuple(color[:3]) + (min(color[3], 0.5),))
     c.restore()
 
 
