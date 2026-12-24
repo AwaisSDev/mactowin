@@ -236,7 +236,6 @@ def _win_set_cvc(R, obj, sel):
         size = R.state.get(("preferred-size", vc)) or view_state(R, v).frame[2:]
         if size[0] >= 1 and size[1] >= 1:                     # the window takes the view's size
             w.frame = (x, y + oh - size[1], size[0], size[1])
-        view_state(R, v).frame = (0.0, 0.0, w.frame[2], w.frame[3])
         R.send(obj, "setContentView:", v)
         if w.native is not None:
             from .appkit import gui
@@ -245,6 +244,10 @@ def _win_set_cvc(R, obj, sel):
     title = _vc(R, vc).get("title")
     if title:
         R.send(obj, "setTitle:", new_string(R, title))
+    if R.is_kind(vc, "NSTabViewController"):
+        from .appkit_containers import tabs_in_toolbar
+
+        tabs_in_toolbar(R, vc, obj)
 
 
 @method("NSWindow", "contentViewController")

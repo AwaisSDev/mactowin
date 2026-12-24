@@ -781,6 +781,8 @@ def _item_view(R: Runtime, item: int) -> int:
     it = tab_item(R, item)
     if not it.view and it.controller:
         it.view = R.send(it.controller, "view")
+        if it.view:
+            R.state[("tab-drawn", it.view)] = view(R, it.view).frame[2:]      # the size it was drawn at
     return it.view
 
 
@@ -1056,7 +1058,7 @@ def _ti_coder(R, obj, sel):
     a, load = _coder(R, R.x(2))
     it = tab_item(R, obj)
     for key, attr in (("NSIdentifier", "identifier"), ("NSLabel", "label"), ("NSView", "view"), ("NSColor", "color"),
-                      ("NSTabViewItemImage", "image"), ("NSToolTip", "tool_tip")):
+                      ("NSTabViewItemImage", "image"), ("NSImage", "image"), ("NSToolTip", "tool_tip")):
         if isinstance(a.get(key), ObjectRef):
             setattr(it, attr, load.value(a.get(key)))
     if it.view:
@@ -1078,8 +1080,9 @@ for _key, _attr in (("identifier", "identifier"), ("label", "label"), ("view", "
                     ("image", "image"), ("toolTip", "tool_tip"), ("initialFirstResponder", "first_responder"),
                     ("color", "color")):
     def _ti_get(R, obj, sel, _a=_attr):
-        if _a == "label" and not tab_item(R, obj).label:
-            return R.ret(new_string(R, ""))
+        if _a == "label" and not tab_item(R, obj).label:      # a controller's title stands in
+            controller = tab_item(R, obj).controller
+            return R.ret((R.send(controller, "title") if controller else 0) or new_string(R, ""))
         R.ret(_item_view(R, obj) if _a == "view" else getattr(tab_item(R, obj), _a))
 
     def _ti_set(R, obj, sel, _a=_attr):
@@ -1125,9 +1128,117 @@ def _tvc_set_tabs(R, obj, sel):
     R.state[("tabs-of", obj)] = R.x(2)
 
 
+@method("NSTabViewController", "initWithCoder:")
+def _tvc_coder(R, obj, sel):
+    a, load = _coder(R, R.x(2))
+    obj = R.send(obj, "initWithCoder:", R.x(2), cls=R.host("NSViewController")) or obj
+    if isinstance(a.get("NSTabView"), ObjectRef):
+        tv = load.value(a.get("NSTabView"))
+        R.state[("tabs-of", obj)] = tv
+        if not tabs(R, tv).delegate:
+            tabs(R, tv).delegate = obj
+    R.state.setdefault(("props", obj), {})["tabStyle"] = (int(a.get("NSViewControllerTabStyle") or 0), 0.0)
+    # the tabs get their controllers when the nib's connections are made: they join the tab view later
+    held = a.get("privateRelationshipSegueTrackingItems")
+    R.state[("waiting-tabs", obj)] = [i for i in load.items(held) if i] if held is not None else []
+    R.ret(obj)
+
+
+def _tabs_ready(R: Runtime, obj: int) -> None:
+    waiting = R.state.pop(("waiting-tabs", obj), None)
+    if waiting:
+        R.send(obj, "setTabStyle:", bag_value(R, obj, "tabStyle"))
+        for item in waiting:                              # (a connection of the nib may have added them)
+            if item not in tabs(R, R.send(obj, "tabView")).items:
+                R.send(obj, "addTabViewItem:", item)
+
+
 @method("NSTabViewController", "loadView")
 def _tvc_load(R, obj, sel):
+    _tabs_ready(R, obj)
     R.send(obj, "setView:", R.send(obj, "tabView"))
+    chosen = tabs(R, R.send(obj, "tabView")).selected
+    if chosen:                                            # its size is the controller's, for the window
+        show_tab(R, R.send(obj, "tabView"))
+        _tab_shown(R, obj, chosen)
+
+
+def _tab_shown(R: Runtime, obj: int, item: int) -> None:
+    """The window is named after the tab, and with the tabs in the toolbar takes the size of what it shows."""
+    it = tab_item(R, item)
+    if it.controller and bag_value(R, obj, "canPropagateSelectedChildViewControllerTitle", 1) & 0xFF:
+        title = R.send(it.controller, "title")            # (the window's title is often bound to this)
+        if title:
+            R.send(obj, "setTitle:", title)
+    if bag_value(R, obj, "tabStyle") != 2:
+        return
+    tv = R.send(obj, "tabView")
+    label = R.send(item, "label")
+    size = R.state.get(("preferred-size", it.controller)) if it.controller else None
+    if size is None and it.view:
+        from .autolayout import allowed_size
+
+        size = allowed_size(R, it.view, *R.state.get(("tab-drawn", it.view), view(R, it.view).frame[2:]))
+    win = view(R, tv).window
+    if size and size[0] >= 1 and size[1] >= 1:
+        if win:
+            x, y, _w, h = appkit.window(R, win).frame
+            R.send(win, "setFrame:display:", 1, fargs=(x, y + h - size[1], *size))
+        else:
+            R.state[("preferred-size", obj)] = size
+    if win and label:
+        R.send(win, "setTitle:", label)
+        bar = R.send(win, "toolbar")
+        if bar and it.identifier:
+            R.send(bar, "setSelectedItemIdentifier:", _tab_ident(R, item))
+
+
+def _tab_ident(R: Runtime, item: int) -> int:
+    ident = tab_item(R, item).identifier
+    return ident if ident and R.is_kind(ident, "NSString") and py_str(R, ident) else new_string(R, f"tab-{item:x}")
+
+
+def tabs_in_toolbar(R: Runtime, obj: int, win: int) -> None:
+    """The window of a tab view controller whose tabs are toolbar items."""
+    if bag_value(R, obj, "tabStyle") != 2 or R.send(win, "toolbar"):
+        return
+    bar = R.send(R.send(R.host("NSToolbar").addr, "alloc"), "initWithIdentifier:", new_string(R, "tabs"))
+    R.send(bar, "setDelegate:", obj)
+    R.send(bar, "setDisplayMode:", 1)
+    R.send(win, "setToolbar:", bar)
+    chosen = tabs(R, R.send(obj, "tabView")).selected
+    if chosen:
+        R.send(bar, "setSelectedItemIdentifier:", _tab_ident(R, chosen))
+        R.send(win, "setTitle:", R.send(chosen, "label"))
+
+
+@method("NSTabViewController", "toolbarDefaultItemIdentifiers:", "toolbarAllowedItemIdentifiers:",
+        "toolbarSelectableItemIdentifiers:")
+def _tvc_idents(R, obj, sel):
+    R.ret(new_array(R, [_tab_ident(R, i) for i in tabs(R, R.send(obj, "tabView")).items]))
+
+
+@method("NSTabViewController", "toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:")
+def _tvc_tool(R, obj, sel):
+    wanted = py_str(R, R.x(3))
+    for i in tabs(R, R.send(obj, "tabView")).items:
+        if py_str(R, _tab_ident(R, i)) == wanted:
+            item = R.send(R.send(R.host("NSToolbarItem").addr, "alloc"), "initWithItemIdentifier:", _tab_ident(R, i))
+            R.send(item, "setLabel:", R.send(i, "label"))
+            R.send(item, "setImage:", tab_item(R, i).image)
+            R.send(item, "setTarget:", obj)
+            R.send(item, "setAction:", R.sel("chooseTab:"))
+            return R.ret(item)
+    R.ret(0)
+
+
+@method("NSTabViewController", "chooseTab:")
+def _tvc_choose(R, obj, sel):
+    wanted = py_str(R, R.send(R.x(2), "itemIdentifier"))
+    tv = R.send(obj, "tabView")
+    for i in tabs(R, tv).items:
+        if py_str(R, _tab_ident(R, i)) == wanted:
+            select_tab(R, tv, i)
 
 
 @method("NSTabViewController", "tabViewItems", "selectedTabViewItemIndex", "tabStyle")
@@ -1144,8 +1255,8 @@ def _tvc_get(R, obj, sel):
 def _tvc_set_style(R, obj, sel):
     style = R.x(2)
     R.state.setdefault(("props", obj), {})["tabStyle"] = (style, 0.0)
-    # 0: segments on top, 1: at the bottom, 2: in the toolbar (drawn as tabs on top here), -1: none
-    R.send(R.send(obj, "tabView"), "setTabViewType:", {0: TOP, 1: BOTTOM, 2: TOP}.get(style, NOTHING))
+    # 0: segments on top, 1: at the bottom, 2: in the toolbar, -1: none
+    R.send(R.send(obj, "tabView"), "setTabViewType:", {0: TOP, 1: BOTTOM}.get(style, NOTHING))
 
 
 @method("NSTabViewController", "setSelectedTabViewItemIndex:")
@@ -1179,7 +1290,8 @@ def _tvc_item_for(R, obj, sel):
 
 @method("NSTabViewController", "tabView:willSelectTabViewItem:", "tabView:didSelectTabViewItem:")
 def _tvc_told(R, obj, sel):
-    pass
+    if sel == "tabView:didSelectTabViewItem:" and R.x(3) and view(R, R.x(2)).window:
+        _tab_shown(R, obj, R.x(3))
 
 
 @method("NSTabViewController", "tabView:shouldSelectTabViewItem:")

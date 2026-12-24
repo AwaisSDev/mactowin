@@ -99,7 +99,7 @@ def wrap(b, text: str, font: Font, width: float) -> List[str]:
     """text broken into lines no wider than width, at spaces when it can."""
     out: List[str] = []
     for para in text.split("\n"):
-        if width <= 0 or b.text_width(para, font) <= width:
+        if width <= 0 or b.text_width(para, font) <= width + 0.5:
             out.append(para)
             continue
         line = ""
@@ -121,11 +121,19 @@ def wrap(b, text: str, font: Font, width: float) -> List[str]:
     return out
 
 
-def truncated(b, text: str, font: Font, width: float) -> str:
-    """text, ending in an ellipsis when it is wider than width."""
-    if b.text_width(text, font) <= width:
+def truncated(b, text: str, font: Font, width: float, mode: int = 4) -> str:
+    """text with an ellipsis when it is wider than width: at its end, or (NSLineBreakMode) 3 start, 5 middle."""
+    if b.text_width(text, font) <= width + 0.5:              # (frames are rounded)
         return text
     lo, hi = 0, len(text)
+    if mode in (3, 5):
+        def kept(n: int) -> str:
+            tail = n if mode == 3 else n // 2
+            return text[:n - tail] + "…" + (text[len(text) - tail:] if tail else "")
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if b.text_width(kept(mid), font) <= width else (lo, mid - 1)
+        return kept(lo)
     while lo < hi:
         mid = (lo + hi + 1) // 2
         if b.text_width(text[:mid] + "…", font) <= width:
@@ -136,13 +144,16 @@ def truncated(b, text: str, font: Font, width: float) -> str:
 
 
 def text_in(b, p, rect, text: str, font: Font, color=TEXT, align: int = 0, middle: bool = True,
-            ellipsis: bool = False, wraps: bool = False) -> None:
-    """Draw text in rect. align: 0 left, 1 center, 2 right."""
+            ellipsis: bool = False, wraps: bool = False, cut: int = 4, most: int = 0) -> None:
+    """Draw text in rect. align: 0 left, 1 center, 2 right; cut: where a line that is too long loses text;
+    most: how many lines at most, 0 for any number."""
     x, y, w, h = rect
     lh = line_height(font)
     lines = wrap(b, text, font, w) if wraps else text.split("\n")
+    if most and len(lines) > most:
+        lines = lines[:most - 1] + [truncated(b, lines[most - 1] + "…", font, w)]
     if ellipsis:
-        lines = [truncated(b, line, font, w) for line in lines[:max(1, int(h / lh))]]
+        lines = [truncated(b, line, font, w, cut) for line in lines[:max(1, int(h / lh))]]
     top = y + max(0.0, (h - lh * len(lines)) / 2) if middle else y
     for i, line in enumerate(lines):
         if not line:
@@ -156,6 +167,14 @@ def text_in(b, p, rect, text: str, font: Font, color=TEXT, align: int = 0, middl
 
 # ======================================================================= controls
 
+def bezel(rect):
+    """Where a push button's face is in its frame: as on macOS some points inside, more so below."""
+    x, y, w, h = rect
+    if h >= 27 and w >= 24:
+        return x + 5, y + 4, w - 10, h - 10
+    return x + 1, y + 1, w - 2, h - 2
+
+
 def button(b, p, rect, title: str, font: Font, color=TEXT, image=None, enabled=True, state=0,
            bordered=True, position=2, align=1) -> None:
     """A push button. image: (size, draw function taking a rect and a painter); position: NSCellImagePosition."""
@@ -166,8 +185,9 @@ def button(b, p, rect, title: str, font: Font, color=TEXT, image=None, enabled=T
         title = ""
     if bordered:
         face = (0.85, 0.85, 0.85, 1.0) if state else WHITE
-        p.round_rect((x + 1, y + 3, w - 2, h - 6), 6, 6, face, True, 1)
-        p.round_rect((x + 1, y + 3, w - 2, h - 6), 6, 6, BORDER, False, 1)
+        x, y, w, h = rect = bezel(rect)
+        p.round_rect(rect, 6, 6, face, True, 1)
+        p.round_rect(rect, 6, 6, BORDER, False, 1)
     ink = color if enabled else DIMMED
     if image:
         (iw, ih), draw = image
@@ -191,6 +211,7 @@ def button(b, p, rect, title: str, font: Font, color=TEXT, image=None, enabled=T
 def checkbox(b, p, rect, title: str, font: Font, state: int, color=TEXT, enabled=True, radio=False) -> None:
     x, y, w, h = rect
     top = y + max(0.0, (h - 16) / 2)
+    x += 1 if font[0] < 12 else 2                         # where its alignment rectangle starts
     box = (x, top + 1, 14, 14)
     face = ACCENT if state and enabled else WHITE
     if radio:
@@ -206,7 +227,7 @@ def checkbox(b, p, rect, title: str, font: Font, state: int, color=TEXT, enabled
         elif state:
             p.polyline([(x + 3, top + 8), (x + 11, top + 8)], WHITE, 2, False)
     if title:
-        text_in(b, p, (x + 20, y, w - 20, h), title, font, color if enabled else DIMMED, middle="\n" not in title)
+        text_in(b, p, (x + 18, y, w - 20, h), title, font, color if enabled else DIMMED, middle="\n" not in title)
 
 
 def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align=0, background=WHITE,
@@ -230,8 +251,10 @@ def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align
 
 def popup(b, p, rect, title: str, font: Font, enabled=True, color=TEXT) -> None:
     x, y, w, h = rect
-    p.round_rect((x, y + 1, w, h - 2), 5, 5, WHITE, True, 1)
-    p.round_rect((x, y + 1, w, h - 2), 5, 5, BORDER, False, 1)
+    if h >= 24:
+        x, y, w, h = x + 2, y + 1, w - 5, h - 4
+    p.round_rect((x, y, w, h), 5, 5, WHITE, True, 1)
+    p.round_rect((x, y, w, h), 5, 5, BORDER, False, 1)
     text_in(b, p, (x + 8, y, max(0.0, w - 26), h), title, font, color if enabled else DIMMED, ellipsis=True)
     p.polygon([(x + w - 16, y + h / 2 - 2), (x + w - 8, y + h / 2 - 2), (x + w - 12, y + h / 2 + 3)],
               (0.35, 0.35, 0.35, 1))
@@ -381,9 +404,12 @@ def draw_control(b, R, v, p) -> None:
     elif v.kind == "label":
         if v.background:
             p.fill_rect(rect, v.background)
-        many = "\n" in v.text or h > 2.2 * line_height(v.font)
-        text_in(b, p, rect, v.text, v.font, color, v.alignment if v.alignment in (1, 2) else 0,
-                middle=not many, wraps=many, ellipsis=not many)
+        from ..appkit_labels import text_mode
+
+        wraps, mode, most = text_mode(R, v)
+        many = "\n" in v.text or wraps and h > 1.8 * line_height(v.font)
+        text_in(b, p, (2.0, 0.0, max(0.0, w - 4), h), v.text, v.font, color, v.alignment if v.alignment in (1, 2) else 0,
+                middle=not many, wraps=many and wraps, ellipsis=not many, cut=mode, most=most)
     elif v.kind == "popup":
         popup(b, p, rect, v.text, v.font, v.enabled, color)
     elif v.kind == "segmented":

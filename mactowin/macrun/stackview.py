@@ -124,11 +124,11 @@ def stack_constraints(R: Runtime, kiwi, solver, var, sv) -> None:
         elif st.alignment in (2, 4, 6):
             add(side(vv) + breadth(vv) == side(me) + breadth(me) - far, "required")
         elif st.alignment in (11, 12) and not st.vertical:                # baselines
-            base = vars_[0]
-            if vv is base:
+            line = "last" if st.alignment == 11 else "first"
+            if vv is vars_[0]:
                 add(side(vv) >= side(me) + near, 999.0)
             else:
-                add(side(vv) + breadth(vv) * 0.8 == side(base) + breadth(base) * 0.8, "required")
+                add(getattr(vv, line) == getattr(vars_[0], line), "required")
         else:
             add(side(vv) == side(me) + near, "required")
         add(side(vv) >= side(me) + near, st.clipping[cross])

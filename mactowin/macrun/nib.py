@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .foundation import bundle_dir, info_plist, new_array, new_number, new_string, py_str
+from .appkit_labels import nib_mode
 from .nibarchive import ArchivedObject, NibArchive, ObjectRef, load_nib_file
 from .objc import _HOST_CLASSES, Runtime, classmethod_, host_class, method
 
@@ -53,7 +54,7 @@ class CoderState:
 
 # Interface Builder's private stand-ins for framework classes (storyboards use them)
 _IB_ALIASES = {"IBNSWindowController": "NSWindowController", "IBNSViewController": "NSViewController",
-               "IBNSTabViewController": "NSViewController", "IBNSSplitViewController": "NSViewController"}
+               "IBNSTabViewController": "NSTabViewController", "IBNSSplitViewController": "NSSplitViewController"}
 
 
 class NibLoader:
@@ -588,6 +589,8 @@ def decode_view(R: Runtime, obj: int, loader: NibLoader, a: ArchivedObject) -> N
         if len(nums) == 2:
             setattr(v, attr + "_h", float(nums[0]))
             setattr(v, attr + "_v", float(nums[1]))
+    if a.get("NSPreferredMaxLayoutWidth"):
+        R.state[("max-layout-width", v.obj)] = float(a.get("NSPreferredMaxLayoutWidth"))
     _detect_custom(R, v)
     for sub in loader.items(a.get("NSSubviews")):
         if sub:
@@ -610,6 +613,8 @@ def _apply_cell(R: Runtime, v, cell: int) -> None:
         v.action = cs["action"]
     if cs.get("kind"):
         v.kind = cs["kind"]
+    if "text_mode" in cs:
+        v.text_mode = cs["text_mode"]
     v.editable = cs.get("editable", v.editable)
     v.state = cs.get("state", v.state)
     v.alignment = cs.get("alignment", v.alignment)
@@ -691,6 +696,7 @@ def _cell_init_coder(R, obj, sel):
     if name == "NSTextFieldCell" or R.is_kind(obj, "NSTextFieldCell"):
         editable = bool(flags & 0x10000000)
         cs["kind"] = "field" if editable else "label"
+        cs["text_mode"] = nib_mode(int(flags), int(a.get("NSCellFlags2") or 0))
         cs["editable"] = editable
     elif name == "NSPopUpButtonCell" or R.is_kind(obj, "NSPopUpButtonCell"):
         cs["kind"] = "popup"

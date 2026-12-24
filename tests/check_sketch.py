@@ -5,6 +5,8 @@ import sys
 BOARD = (20, 26, 41)          # Board's background (0.08, 0.10, 0.16)
 DOTS = [(51, 204, 102), (140, 140, 102), (230, 77, 102)]   # the three marks' colors
 
+from alignment import aligned
+
 
 def close(a, b, tol=40):
     return all(abs(x - y) <= tol for x, y in zip(a, b))
@@ -18,20 +20,24 @@ def check(log_path, shot_path):
     def frame(text):
         return tuple(float(n) for n in rows[text].split("(")[1].split(")")[0].split(","))
 
+    def near(a, b):
+        return abs(a - b) < 0.02
+
     checks = {
         "applicationDidFinishLaunching(_:) ran": "Sketch (Swift) is running with 4 subviews" in log,
         "#selector actions update the label": "3 marks" in rows,
     }
     if "3 marks" in rows and "Add mark" in rows and "Clear" in rows:
-        add, clear, label = frame("Add mark"), frame("Clear"), frame("3 marks")
+        add, clear, label = (aligned(rows[t]) for t in ("Add mark", "Clear", "3 marks"))
         checks["anchors: button below the board"] = add[:2] == (16.0, 248.0)
-        checks["anchors: buttons side by side"] = clear[0] == add[0] + add[2] + 10 and clear[1] == add[1]
-        checks["anchors: label after the buttons"] = label[0] == clear[0] + clear[2] + 16
+        checks["anchors: buttons side by side"] = near(clear[0], add[0] + add[2] + 10) and clear[1] == add[1]
+        checks["anchors: label after the buttons"] = near(label[0], clear[0] + clear[2] + 16)
         for text, line in rows.items():   # Win32: the native controls where the solver put them
             if " native=(" in line:
                 nx, ny = (int(n) for n in line.split("native=(")[1].split(")")[0].split(","))
                 fx, fy = frame(text)[:2]
-                checks[f"native {text!r} placed"] = abs(nx - fx) <= 1 and abs(ny - fy - (2 if "button" in line else 0)) <= 1
+                dx, dy = (5, 4) if "button" in line else (0, 0)          # (a push button's face is inside its frame)
+                checks[f"native {text!r} placed"] = abs(nx - fx - dx) <= 1 and abs(ny - fy - dy) <= 1
     from PIL import Image
 
     img = Image.open(shot_path).convert("RGB")

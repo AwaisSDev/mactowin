@@ -543,7 +543,9 @@ class Win32Backend(Backend):
         """Where a control's window goes (client coordinates)."""
         x, y, vw, vh = (int(round(c)) for c in self._client_rect(v))
         if v.kind == "button":
-            return x, y + 2, vw, vh - 4
+            from .draw import bezel
+
+            return tuple(int(round(c)) for c in bezel((x, y, vw, vh)))
         vw -= int(v.trailing)                        # (the button there is drawn)
         return x, y, vw, vh
 

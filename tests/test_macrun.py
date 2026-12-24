@@ -321,17 +321,21 @@ def test_storyboard_app_with_auto_layout(tmp_path):
     rows = {line.split("'")[1]: line for line in err.splitlines() if line.startswith(("  label", "  popup", "  button"))}
     assert "3 items" in rows                                      # button action + nil-targeted menu action
 
+    sys.path.insert(0, str(Path(__file__).parent))
+    from alignment import aligned
+
     def frame(text):
-        return tuple(float(n) for n in rows[text].split("(")[1].split(")")[0].split(","))
+        return aligned(rows[text])
+    near = pytest.approx
     heading, item1, item3, footer = frame("3 items"), frame("Item number 1"), frame("Item number 3"), frame(
         "Laid out by a storyboard and Auto Layout")
     button, popup = frame("Add item"), frame("Newest first")
     assert heading[:2] == (24.0, 20.0)                            # nib constraints: top 20, leading 24
-    assert popup[0] == button[0] + button[2] + 12                 # popup.leading = button.trailing + 12
-    assert popup[1] + popup[3] / 2 == button[1] + button[3] / 2   # centerY aligned
-    assert item3[0] == 24.0 and item3[1] == heading[1] + heading[3] + 56    # anchors; newest first
+    assert popup[0] == near(button[0] + button[2] + 12, abs=0.02)                 # popup.leading = button.trailing + 12
+    assert popup[1] + popup[3] / 2 == near(button[1] + button[3] / 2, abs=0.02)   # centerY aligned
+    assert item3[0] == 24.0 and item3[1] == near(heading[1] + heading[3] + 56, abs=0.02)    # anchors; newest first
     assert item1[1] > item3[1]                                    # stacked vertically, inserted at the top
-    assert footer[0] == 24.0 and footer[1] + footer[3] == 300 - 16          # VFL "V:[footer]-16-|"
+    assert footer[0] == 24.0 and footer[1] + footer[3] == near(300 - 16, abs=0.02)          # VFL "V:[footer]-16-|"
     assert shot.exists()
 
 

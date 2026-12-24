@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import struct
 import sys
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .foundation import new_array, py_str
 from .objc import Runtime, classmethod_, host_class, method
@@ -422,6 +422,16 @@ def layout_alone(R: Runtime, obj: int) -> None:
     view(R, obj).frame = frame
 
 
+def allowed_size(R: Runtime, obj: int, width: float, height: float) -> Tuple[float, float]:
+    """A size for a view close to the given one, as its constraints allow: larger where its content needs it."""
+    from .appkit import WindowState, view
+
+    update_constraints(R, view(R, obj))
+    alone = WindowState(0, (0.0, 0.0, width, height), 0)
+    alone.content = obj
+    return _solve(R, alone, fit=True, near=True) or (width, height)
+
+
 def fitting_size(R: Runtime, obj: int) -> Tuple[float, float]:
     """The smallest size a view's constraints allow it."""
     from .appkit import WindowState, view
@@ -442,8 +452,10 @@ def fitting_size(R: Runtime, obj: int) -> Tuple[float, float]:
 def _intrinsic(R, obj, sel):
     from .appkit import view
 
-    w, h = intrinsic_size(R, view(R, obj), ask_program=False)
-    R.ret_d(w, h)
+    v = view(R, obj)
+    w, h = intrinsic_size(R, v, ask_program=False)
+    left, top, right, bottom = alignment_insets(R, v)     # (it speaks of the alignment rectangle)
+    R.ret_d(w - left - right if w >= 0 else w, h - top - bottom if h >= 0 else h)
 
 
 @method("NSView", "safeAreaLayoutGuide", "layoutMarginsGuide")
@@ -460,13 +472,65 @@ def _guide(R, obj, sel):
 NO_INTRINSIC = -1.0
 
 
+def alignment_insets(R: Runtime, v) -> Tuple[float, float, float, float]:
+    """(left, top, right, bottom): how far inside a view's frame what one sees of it lies. Constraints, stacks
+    and grids place that, not the frame. The numbers are those the nibs of real programs agree on."""
+    found = R.lookup(R.class_of(v.obj), "alignmentRectInsets")
+    if found and found[0] == "guest":                        # (an NSEdgeInsets: top, left, bottom, right)
+        top, left, bottom, right = R.send(v.obj, "alignmentRectInsets", full=True)[2][:4]
+        return left, top, right, bottom
+    small = v.font[0] < 12
+    if v.kind == "label":
+        return 2.0, 0.0, 2.0, 0.0
+    if v.kind == "button":
+        from .appkit_extras import bag_value
+
+        if not bag_value(R, v.obj, "bordered", 1) & 0xFF or bag_value(R, v.obj, "bezelStyle", 1) not in (0, 1):
+            return 0.0, 0.0, 0.0, 0.0
+        return (5.0, 4.0, 5.0, 6.0) if small else (6.0, 5.0, 6.0, 7.0)
+    if v.kind in ("checkbox", "radio"):
+        return (1.0, 1.0, 2.0, 1.0) if small else (2.0, 2.0, 2.0, 2.0)
+    if v.kind == "popup":
+        return 3.0, 1.0, 4.0, 4.0
+    if v.kind == "slider":
+        return 2.0, 0.0, 2.0, 0.0
+    if v.kind == "box":
+        style = R.send(v.obj, "boxType")
+        if style == 2:                                        # a separator: one line in a frame of 5
+            return (0.0, 2.0, 0.0, 2.0) if v.frame[2] >= v.frame[3] else (2.0, 0.0, 2.0, 0.0)
+        if style == 0:
+            return 3.0, 0.0, 3.0, 4.0
+    return 0.0, 0.0, 0.0, 0.0
+
+
+@method("NSView", "alignmentRectInsets")
+def _alignment_insets(R, obj, sel):
+    from .appkit import view
+
+    left, top, right, bottom = alignment_insets(R, view(R, obj))
+    R.ret_d(top, left, bottom, right)
+
+
+@method("NSView", "alignmentRectForFrame:", "frameForAlignmentRect:")
+def _alignment_rect(R, obj, sel):
+    from .appkit import view
+
+    x, y, w, h = (R.d(i) for i in range(4))
+    left, top, right, bottom = alignment_insets(R, view(R, obj))
+    low = top if view(R, view(R, obj).superview).flipped else bottom
+    way = 1 if sel.startswith("alignment") else -1
+    R.ret_d(x + way * left, y + way * low, w - way * (left + right), h - way * (top + bottom))
+
+
 def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, float]:
-    """A control's natural size (text and font), or the program's -intrinsicContentSize."""
+    """The frame size a control wants (text and font), or what the program's -intrinsicContentSize makes of it."""
     if ask_program:
         found = R.lookup(R.class_of(v.obj), "intrinsicContentSize")
         if found and found[0] == "guest":
             R.send(v.obj, "intrinsicContentSize", float_result=True)
-            return R.d(0), R.d(1)
+            w, h = R.d(0), R.d(1)
+            left, top, right, bottom = alignment_insets(R, v)
+            return w + left + right if w >= 0 else w, h + top + bottom if h >= 0 else h
     size = v.font[0]
     measured = None
     if v.kind in ("button", "checkbox", "radio", "label", "field", "popup"):
@@ -485,15 +549,21 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         text_w = max(len(line) for line in v.text.split("\n")) * size * 0.56
         text_h = lines * size * 1.25
     if v.kind == "button":
-        return max(text_w + 28, 60.0), max(32.0 if size >= 13 else 28.0, text_h + 14)
+        return max(text_w + 32, 60.0), max(32.0 if size >= 13 else 28.0, text_h + 14)
     if v.kind in ("checkbox", "radio"):
         return text_w + 22, max(18.0, text_h)
     if v.kind == "label":
+        from .appkit_labels import label_size, preferred_width, text_mode
+
+        limit = preferred_width(R, v)
+        if limit and text_w + 4 > limit and text_mode(R, v)[0]:
+            return label_size(R, v, limit)
         return text_w + 4, text_h + 2
     if v.kind == "field":
-        return max(text_w + 8, 96.0), text_h + 8
+        # one that is edited has no width of its own; without any other hint it gets a usable one
+        return (NO_INTRINSIC if v.editable and v.frame[2] > 0 else max(text_w + 8, 96.0)), text_h + 8
     if v.kind == "popup":
-        return text_w + 36, 25.0
+        return text_w + 42, 25.0
     if v.kind == "slider":
         return NO_INTRINSIC, 21.0
     if v.kind == "box" and R.send(v.obj, "boxType") == 2:            # a separator line
@@ -509,6 +579,23 @@ class _Vars:
         self.top = kiwi.Variable(name + ".t")
         self.width = kiwi.Variable(name + ".w")
         self.height = kiwi.Variable(name + ".h")
+
+
+class _Aligned:
+    """The same for a view's alignment rectangle, and where its text stands."""
+
+    def __init__(self, R: Runtime, v, vv: _Vars):
+        left, top, right, bottom = alignment_insets(R, v)
+        self.left, self.top = vv.left + left, vv.top + top
+        self.width, self.height = vv.width - (left + right), vv.height - (top + bottom)
+        size = v.font[0]
+        if v.kind in ("label", "field", "button", "checkbox", "radio", "popup", "combo"):
+            # a line of text is centred in its control; the baseline lies about a third of its size below
+            self.first = self.last = self.top + self.height / 2 + 0.36 * size
+            if v.kind == "label" and (v.frame[3] > 2.0 * size * 1.25 or "\n" in v.text):
+                self.first, self.last = self.top + size, self.top + self.height - 0.3 * size
+        else:
+            self.first = self.last = self.top + self.height
 
 
 WINDOW_STAY_PUT = 500.0
@@ -528,7 +615,13 @@ def _resize_window_to_content(R: Runtime, w, width: float, height: float) -> Non
 def _strength(kiwi, priority: float):
     if priority >= REQUIRED:
         return "required"
-    return kiwi.strength.create(0.0, max(1.0, min(999.0, priority)), 0.0)
+    # A higher priority wins over any reasonable number of points at a lower one, as on macOS; kiwi only
+    # weighs them, so the weights grow fast: 50 -> 24, 250 -> 750, 500 -> 56 000, 750 -> 4.2 million.
+    return 10.0 ** (1.0 + 0.0075 * max(1.0, min(999.0, priority)))
+
+
+STAY_NEAR = 0.01                                            # weaker than any priority
+FRAME_PRIORITY = 990.0                                      # what holds a view that is placed by its frame
 
 
 def layout_window(R: Runtime, w) -> bool:
@@ -559,9 +652,29 @@ def layout_window(R: Runtime, w) -> bool:
     return done
 
 
-def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
+def _wrapped_heights(R: Runtime, views, var, used: Dict[int, float]) -> Dict[int, float]:
+    """How high the wrapping labels must be at the widths they got; what was assumed when all are right."""
+    from .appkit_labels import label_size, preferred_width, text_mode
+
+    out, off = dict(used), False
+    for v in views:
+        if v.kind != "label" or not v.text or preferred_width(R, v) or not text_mode(R, v)[0]:
+            continue
+        natural, high = intrinsic_size(R, v)
+        width = var[v.obj].width.value()
+        if width < 1:
+            continue
+        need = label_size(R, v, width + 0.5)[1] if natural > width + 0.5 else high
+        if abs(need - used.get(v.obj, high)) > 0.5:
+            out[v.obj], off = need, True
+    return out if off else used
+
+
+def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = False,
+           heights: Optional[Dict[int, float]] = None, passes: int = 3):
     """Solve the window's constraints and update view frames. False if there was nothing to do.
-    With fit, only say how small the content could be: (width, height)."""
+    With fit, only say how small the content could be: (width, height); with near too, the size closest to
+    the window's."""
     from .appkit import ViewState, view, window_rect
 
     from .appkit_grid import absent, grid_constraints, in_grid
@@ -621,7 +734,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
         solver.addConstraint(e | "required")
     # the window's size holds at NSLayoutPriorityWindowSizeStayPut (500): content constraints of higher
     # priority resize the window, as they do on macOS
-    stay = _strength(kiwi, 50.0 if fit else WINDOW_STAY_PUT)         # (NSLayoutPriorityFittingSizeCompression)
+    stay = _strength(kiwi, 50.0 if fit and not near else WINDOW_STAY_PUT)         # (NSLayoutPriorityFittingSizeCompression)
     for e in (rv.width == W, rv.height == H):
         solver.addConstraint(e | stay)
     solver.addConstraint((rv.width >= 0) | "required")
@@ -646,9 +759,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
             px, py, _pw, _ph = abs_frame[v.superview]
             for e in (vv.left == parent.left + (x - px), vv.top == parent.top + (y - py), vv.width == fw,
                       vv.height == fh):
-                solver.addConstraint(e | "strong")
+                solver.addConstraint(e | _strength(kiwi, FRAME_PRIORITY))
             continue
         iw, ih = intrinsic_size(R, v)
+        if heights and v.obj in heights:
+            ih = heights[v.obj]
         for dim, size, axis in ((vv.width, iw, "h"), (vv.height, ih, "v")):
             if size >= 0:
                 hug = getattr(v, f"hug_{axis}", None)
@@ -659,16 +774,17 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
                 solver.addConstraint((dim >= size) | _strength(kiwi, resist))
         # stay near the current frame when underdetermined
         for e in (vv.left == x, vv.top == y, vv.width == fw, vv.height == fh):
-            solver.addConstraint(e | "weak")
+            solver.addConstraint(e | STAY_NEAR)
+    seen = {v.obj: _Aligned(R, v, var[v.obj]) for v in views}
     for v in stacks:
-        stack_constraints(R, kiwi, solver, var, v)
+        stack_constraints(R, kiwi, solver, seen, v)
     for v in grids:
-        grid_constraints(R, kiwi, solver, var, v)
+        grid_constraints(R, kiwi, solver, seen, v)
 
     def expr(item, attr):
         g = guides.get(item)
         inset = g["inset"] if g else 0.0
-        vv = var[g["owner"] if g else item]
+        vv = seen[g["owner"] if g else item]
         if attr in (LEFT, LEADING):
             return vv.left + inset
         if attr in (RIGHT, TRAILING):
@@ -686,9 +802,9 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
         if attr == CENTER_Y:
             return vv.top + vv.height / 2
         if attr == FIRST_BASELINE:
-            return vv.top + vv.height * 0.8
+            return vv.first
         if attr == LAST_BASELINE:
-            return vv.top + vv.height * 0.8
+            return vv.last
         return None
 
     broken = 0
@@ -706,7 +822,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
             rhs = other * c.multiplier + c.constant
             if c.multiplier != 1.0 and c.a1 not in (WIDTH, HEIGHT) and c.a2 not in (WIDTH, HEIGHT):
                 # places are measured from the corner of the nearest view that holds both
-                base = var[_common_ancestor(R, *(guides[i]["owner"] if i in guides else i for i in (c.first, c.second)))]
+                base = seen[_common_ancestor(R, *(guides[i]["owner"] if i in guides else i for i in (c.first, c.second)))]
                 origin = base.left if c.a1 in (LEFT, RIGHT, LEADING, TRAILING, CENTER_X) else base.top
                 rhs = (other - origin) * c.multiplier + c.constant + origin
         cons_expr = (lhs == rhs) if c.relation == 0 else (lhs >= rhs) if c.relation == 1 else (lhs <= rhs)
@@ -719,6 +835,10 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
         sys.stderr.write(f"[layout] Unable to simultaneously satisfy constraints: broke {broken}\n")
     solver.updateVariables()
     nw, nh = rv.width.value(), rv.height.value()
+    if passes:                                           # labels that wrap: their height follows their width
+        needed = _wrapped_heights(R, views, var, heights or {})
+        if needed != (heights or {}):
+            return _solve(R, w, again, fit, near, needed, passes - 1)
     if fit:
         return nw, nh
     if abs(nw - W) > 0.5 or abs(nh - H) > 0.5:

@@ -163,7 +163,7 @@ def grid_constraints(R: Runtime, kiwi, solver, var, gv) -> None:
         py = c.y or track(R, r).placement or g.y
         line = c.alignment or track(R, r).alignment or g.alignment
         if line in (FIRST_BASELINE, LAST_BASELINE) and c.spans[0] == 1 and view(R, c.view).kind != "view":
-            base = v.top + v.height / 2                   # one line of text, centered in its control
+            base = v.first if line == FIRST_BASELINE else v.last
             if r in baselines:
                 add(base == baselines[r], 900.0)
             else:

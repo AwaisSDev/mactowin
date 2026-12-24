@@ -72,6 +72,7 @@ class ViewState:
         self.needs_layout = True            # -layout is due
         self.above = 0.0                    # a root view that lies above the content (a toolbar): its height
         self.trailing = 0.0                 # room at a field's end for a button (a combo box)
+        self.text_mode: Optional[tuple] = None  # (wraps, line break mode) as made (see appkit_labels)
         self.placed = False                 # its superview says where it is (a pane of a split view)
 
 
@@ -527,7 +528,11 @@ def _window_set_content(R, obj, sel):
     w.content = R.x(2)
     v = view(R, w.content)
     v.window = obj
-    v.frame = (0.0, 0.0, w.frame[2], w.frame[3])
+    old, v.frame = v.frame, (0.0, 0.0, w.frame[2], w.frame[3])
+    if w.content and old[2:] != v.frame[2:]:
+        from .appkit_extras import resize_subviews
+
+        resize_subviews(R, w.content, old[2:])
     _set_window_recursive(R, v, obj)
     if w.native is not None:
         gui(R).rebuild(w)
@@ -1043,7 +1048,9 @@ def _make_control(R: Runtime, cls: int, kind: str, text: str, frame: Rect = (0, 
 
 @classmethod_("NSTextField", "labelWithString:", "wrappingLabelWithString:")
 def _label(R, cls, sel):
-    R.ret(_make_control(R, cls, "label", py_str(R, R.x(2))).obj)
+    v = _make_control(R, cls, "label", py_str(R, R.x(2)))
+    v.text_mode = (True, 0) if sel.startswith("wrapping") else (False, 2)         # by words, or clipped
+    R.ret(v.obj)
 
 
 @classmethod_("NSTextField", "textFieldWithString:")

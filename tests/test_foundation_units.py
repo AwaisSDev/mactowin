@@ -1,6 +1,7 @@
 """Unit tests for pieces of the macOS layer that are plain Python: JSON5 reading, NSDecimal's memory layout,
 the text-encoding table and CoreGraphics pixel-format conversion (no emulated program needed)."""
 
+import importlib.util
 import datetime as dt
 import struct
 from decimal import Decimal
@@ -231,3 +232,39 @@ def test_windows_clipboard_formats():
     clip = c.html_clip("<b>\u00e9t\u00e9</b>")
     assert clip.startswith(b"Version:0.9") and c.html_fragment(clip) == "<b>\u00e9t\u00e9</b>"
     assert c.dropped_files(c.drop_files(["C:\\a b.txt", "D:\\c"])) == ["C:\\a b.txt", "D:\\c"]
+
+
+def test_label_line_breaks():
+    """Wrapping, and where a text that is too long loses letters (NSLineBreakMode)."""
+    from mactowin.macrun.appkit_labels import nib_mode
+    from mactowin.macrun.gui.draw import truncated, wrap
+
+    class Ten:                                            # every letter is ten wide
+        def text_width(self, text, font):
+            return 10.0 * len(text)
+    font = (13.0, False)
+    assert wrap(Ten(), "one two three", font, 80.0) == ["one two", "three"]
+    assert truncated(Ten(), "abcdefgh", font, 50.0) == "abcd…"
+    assert truncated(Ten(), "abcdefgh", font, 50.0, 3) == "…efgh"
+    assert truncated(Ten(), "abcdefgh", font, 50.0, 5) == "ab…gh"
+    # flags of cells in real nibs: a caption, a description that wraps, an old one that does not
+    assert nib_mode(0x04200001, 0x10000000) == (True, 0)
+    assert nib_mode(0x04000040, 0x10000400) == (False, 2)
+    assert nib_mode(0x04000000, 0x00400000) == (True, 0)
+
+
+@pytest.mark.skipif(importlib.util.find_spec("kiwisolver") is None, reason="needs kiwisolver")
+def test_layout_priorities_rank():
+    """A higher priority wins over many points of a lower one, and required ones over all."""
+    import kiwisolver as kiwi
+
+    from mactowin.macrun.autolayout import STAY_NEAR, _strength
+
+    solver, x = kiwi.Solver(), kiwi.Variable("x")
+    solver.addConstraint((x == 0) | _strength(kiwi, 750.0))
+    for _ in range(40):
+        solver.addConstraint((x == 1000) | _strength(kiwi, 500.0))
+    solver.updateVariables()
+    assert x.value() == 0
+    assert STAY_NEAR < _strength(kiwi, 1.0) < _strength(kiwi, 250.0) < _strength(kiwi, 251.0)
+    assert _strength(kiwi, 1000.0) == "required"
