@@ -547,3 +547,13 @@ def _contacts_access(R, obj, sel):
     error = R.alloc(R.host("NSError"))
     fill_error(R, error, new_string(R, "CNErrorDomain"), 100, 0)              # CNErrorCodeAuthorizationDenied
     later(R, 0.0, lambda: call_block(R, block, 0, error))
+
+
+@libc("NSAccessibilityUnignoredDescendant", "NSAccessibilityUnignoredAncestor", "NSAccessibilityUnignoredChildrenForOnlyChild",
+      "NSAccessibilityUnignoredChildren")
+def _accessibility_unignored(L):
+    if L.stub_kind.endswith("OnlyChild"):
+        from .foundation import new_array
+
+        return L.ret(new_array(L.m.objc, [L.arg(0)]))
+    L.ret(L.arg(0))

@@ -383,6 +383,13 @@ def _apps_for_url(R, obj, sel):
     R.ret(new_array(R, [R.send(R.send(R.host("NSBundle").addr, "mainBundle"), "bundleURL")] if mine else []))
 
 
+@method("NSWorkspace", "type:conformsToType:")
+def _conforms(R, obj, sel):
+    from .uniform_types import conforms
+
+    R.ret(int(bool(R.x(2) and R.x(3) and conforms(py_str(R, R.x(2)), py_str(R, R.x(3))))))
+
+
 @method("NSBundle", "executableURL")
 def _executable_url(R, obj, sel):
     from .foundation_extras import file_url, new_url

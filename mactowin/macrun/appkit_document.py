@@ -24,7 +24,8 @@ def document_types(R: Runtime) -> List[dict]:
 
 
 def _type_name(t: dict) -> str:
-    return t.get("CFBundleTypeName") or (t.get("LSItemContentTypes") or [""])[0]
+    """A document type's name: the first content type it declares, or for programs of old its label."""
+    return (t.get("LSItemContentTypes") or [""])[0] or t.get("CFBundleTypeName") or ""
 
 
 def default_type(R: Runtime) -> Optional[str]:
@@ -35,25 +36,42 @@ def default_type(R: Runtime) -> Optional[str]:
     return _type_name(types[0]) if types else None
 
 
-def class_for_type(R: Runtime, type_name: str) -> int:
+def declared(R: Runtime, name: str) -> Optional[dict]:
+    """The document type of a name: the one that has it, else the closest one its content type conforms to."""
+    from .uniform_types import conforms
+
+    best, found = "", None
     for t in document_types(R):
-        if _type_name(t) == type_name or type_name in (t.get("LSItemContentTypes") or []):
-            c = R.by_name.get(t.get("NSDocumentClass", ""))
-            if c is not None:
-                return c.addr
-    return 0
+        kinds = t.get("LSItemContentTypes") or []
+        if name in kinds or name == t.get("CFBundleTypeName"):
+            return t
+        for kind in kinds:
+            if conforms(name, kind) and (not best or conforms(kind, best)):
+                best, found = kind, t
+    return found
+
+
+def class_for_type(R: Runtime, type_name: str) -> int:
+    t = declared(R, type_name)
+    c = R.by_name.get(t.get("NSDocumentClass", "")) if t else None
+    return c.addr if c is not None else 0
 
 
 def type_for_path(R: Runtime, path: str) -> Optional[str]:
+    from .uniform_types import for_extension
+
     ext = os.path.splitext(path)[1].lstrip(".").lower()
     fallback = None
     for t in document_types(R):
         exts = [e.lower() for e in (t.get("CFBundleTypeExtensions") or [])]
-        if ext and ext in exts:
+        if ext and ext in exts and not t.get("LSItemContentTypes"):
             return _type_name(t)
         if "*" in exts or "public.data" in (t.get("LSItemContentTypes") or []) or \
                 "public.item" in (t.get("LSItemContentTypes") or []):
             fallback = fallback or _type_name(t)
+    kind = for_extension(R, ext) if ext else ""
+    if kind and declared(R, kind) is not None:
+        return _type_name(declared(R, kind)) if kind.startswith("dyn.") else kind
     return fallback or default_type(R)
 
 
@@ -90,7 +108,9 @@ def _dc_class_names(R, obj, sel):
 
 @_new("NSDocumentController", "displayNameForType:")
 def _dc_display_name(R, obj, sel):
-    R.ret(R.x(2))
+    t = declared(R, py_str(R, R.x(2))) if R.x(2) else None
+    label = t.get("CFBundleTypeName") if t else None
+    R.ret(new_string(R, label) if label else R.x(2))
 
 
 @_new("NSDocumentController", "typeForContentsOfURL:error:")
@@ -578,7 +598,7 @@ for _sel, _v in (("autosavesInPlace", 0), ("autosavesDrafts", 0), ("preservesVer
 
 @_cls_new("NSDocument", "readableTypes", "writableTypes")
 def _doc_types(R, cls, sel):
-    R.ret(new_array(R, [new_string(R, _type_name(t)) for t in document_types(R)]))
+    R.ret(new_array(R, [new_string(R, n) for t in document_types(R) for n in t.get("LSItemContentTypes") or [_type_name(t)]]))
 
 
 # ======================================================================= window controllers of documents

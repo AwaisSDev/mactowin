@@ -18,8 +18,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .foundation import (_dict, bundle_dir, fast_enumerate, fill_error, from_python, info_plist, new_array,
-                         new_enumerator, new_number, new_string, py_str, py_value)
+from .foundation import (_dict, bundle_dir, fill_error, from_python, info_plist, new_array,
+                         new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
 from ..util import MacToWinError
@@ -1718,135 +1718,6 @@ def _value_eq(R, obj, sel):
 @method("NSValue", "hash")
 def _value_hash(R, obj, sel):
     R.ret(hash(R.state.get(obj)) & 0x7FFFFFFFFFFFFFFF)
-
-
-# ======================================================================= NSMapTable, NSHashTable
-
-def _table_new(R: Runtime, cls) -> int:
-    obj = R.alloc(cls)
-    R.state[obj] = {}
-    return obj
-
-
-@classmethod_("NSMapTable", "strongToStrongObjectsMapTable", "weakToStrongObjectsMapTable",
-              "strongToWeakObjectsMapTable", "weakToWeakObjectsMapTable", "mapTableWithKeyOptions:valueOptions:",
-              "mapTableWithStrongToStrongObjects", "mapTableWithWeakToStrongObjects", "mapTableWithStrongToWeakObjects")
-def _map_new(R, cls, sel):
-    R.ret(_table_new(R, R.by_addr[cls]))
-
-
-@method("NSMapTable", "initWithKeyOptions:valueOptions:capacity:", "init")
-def _map_init(R, obj, sel):
-    R.state[obj] = {}
-    R.ret(obj)
-
-
-@method("NSMapTable", "objectForKey:")
-def _map_get(R, obj, sel):
-    hit = _dict(R, obj).get(py_value(R, R.x(2)))
-    R.ret(hit[1] if hit else 0)
-
-
-@method("NSMapTable", "setObject:forKey:")
-def _map_set(R, obj, sel):
-    if R.x(3):
-        if R.x(2):
-            _dict(R, obj)[py_value(R, R.x(3))] = (R.x(3), R.x(2))
-        else:
-            _dict(R, obj).pop(py_value(R, R.x(3)), None)
-
-
-@method("NSMapTable", "removeObjectForKey:")
-def _map_remove(R, obj, sel):
-    _dict(R, obj).pop(py_value(R, R.x(2)), None)
-
-
-@method("NSMapTable", "removeAllObjects")
-def _map_clear(R, obj, sel):
-    _dict(R, obj).clear()
-
-
-@method("NSMapTable", "count")
-def _map_count(R, obj, sel):
-    R.ret(len(_dict(R, obj)))
-
-
-@method("NSMapTable", "keyEnumerator")
-def _map_keys(R, obj, sel):
-    R.ret(new_enumerator(R, [k for k, _v in _dict(R, obj).values()]))
-
-
-@method("NSMapTable", "objectEnumerator")
-def _map_values(R, obj, sel):
-    R.ret(new_enumerator(R, [v for _k, v in _dict(R, obj).values()]))
-
-
-@method("NSMapTable", "dictionaryRepresentation")
-def _map_dict(R, obj, sel):
-    d = R.alloc(R.host("NSDictionary"))
-    R.state[d] = dict(_dict(R, obj))
-    R.ret(d)
-
-
-@method("NSMapTable", "countByEnumeratingWithState:objects:count:")
-def _map_fast(R, obj, sel):
-    fast_enumerate(R, [k for k, _v in _dict(R, obj).values()], R.x(2), R.x(3), R.x(4))
-
-
-@classmethod_("NSHashTable", "weakObjectsHashTable", "hashTableWithOptions:", "hashTableWithWeakObjects")
-def _hash_new(R, cls, sel):
-    R.ret(_table_new(R, R.by_addr[cls]))
-
-
-@method("NSHashTable", "initWithOptions:capacity:", "init")
-def _hash_init(R, obj, sel):
-    R.state[obj] = {}
-    R.ret(obj)
-
-
-@method("NSHashTable", "addObject:")
-def _hash_add(R, obj, sel):
-    if R.x(2):
-        _dict(R, obj)[py_value(R, R.x(2))] = (R.x(2), R.x(2))
-
-
-@method("NSHashTable", "removeObject:")
-def _hash_remove(R, obj, sel):
-    _dict(R, obj).pop(py_value(R, R.x(2)), None)
-
-
-@method("NSHashTable", "containsObject:", "member:")
-def _hash_contains(R, obj, sel):
-    hit = _dict(R, obj).get(py_value(R, R.x(2)))
-    R.ret((1 if sel == "containsObject:" else hit[0]) if hit else 0)
-
-
-@method("NSHashTable", "allObjects")
-def _hash_all(R, obj, sel):
-    R.ret(new_array(R, [k for k, _v in _dict(R, obj).values()]))
-
-
-@method("NSHashTable", "anyObject")
-def _hash_any(R, obj, sel):
-    R.ret(next((k for k, _v in _dict(R, obj).values()), 0))
-
-
-@method("NSHashTable", "count")
-def _hash_count(R, obj, sel):
-    R.ret(len(_dict(R, obj)))
-
-
-@method("NSHashTable", "removeAllObjects")
-def _hash_clear(R, obj, sel):
-    _dict(R, obj).clear()
-
-
-@method("NSHashTable", "countByEnumeratingWithState:objects:count:", "objectEnumerator")
-def _hash_fast(R, obj, sel):
-    items = [k for k, _v in _dict(R, obj).values()]
-    if sel == "objectEnumerator":
-        return R.ret(new_enumerator(R, items))
-    fast_enumerate(R, items, R.x(2), R.x(3), R.x(4))
 
 
 # ======================================================================= key-value coding and observing
