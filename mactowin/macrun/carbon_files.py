@@ -217,7 +217,7 @@ def _find_folder(L):
         return _err(L, NOT_FOUND)
     path = _FOLDERS[kind]
     if not path.startswith("/"):
-        path = os.path.join(L.m.env.get("HOME", "/Users/user"), path).rstrip("/")
+        path = f"{L.m.env.get('HOME', '/Users/user')}/{path}".rstrip("/")
     host = _host(R, path)
     if not os.path.isdir(host):
         if not L.arg(2) & 0xFF or path.startswith("/Applications"):

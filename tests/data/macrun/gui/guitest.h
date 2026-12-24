@@ -710,3 +710,39 @@ extern NSString *const NSViewAnimationTargetKey, *const NSViewAnimationEndFrameK
 - (NSData *)dataWithPDFInsideRect:(NSRect)r;
 @end
 extern NSString *const NSCalibratedRGBColorSpace;
+
+// ---------------------------------------------------------------- documents
+@class NSError;
+@interface NSUndoManager (Targets)
+- (id)prepareWithInvocationTarget:(id)t;
+@end
+@interface NSWindowController (Windows)
+- (instancetype)initWithWindow:(NSWindow *)w;
+@end
+@interface NSDocument : NSObject
+- (instancetype)initWithContentsOfURL:(NSURL *)u ofType:(NSString *)t error:(NSError **)e;
+- (void)addWindowController:(NSWindowController *)c;
+- (void)saveDocument:(id)s;
+- (BOOL)writeSafelyToURL:(NSURL *)u ofType:(NSString *)t forSaveOperation:(NSUInteger)o error:(NSError **)e;
+@property (readonly) BOOL isDocumentEdited;
+@property (strong) NSUndoManager *undoManager;
+@end
+@interface NSDocumentController : NSObject
++ (instancetype)sharedDocumentController;
+- (void)addDocument:(NSDocument *)d;
+@end
+@interface NSString (Files)
+- (NSData *)dataUsingEncoding:(NSUInteger)e;
+- (instancetype)initWithData:(NSData *)d encoding:(NSUInteger)e;
+- (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a encoding:(NSUInteger)e error:(NSError **)r;
++ (instancetype)stringWithContentsOfFile:(NSString *)p encoding:(NSUInteger)e error:(NSError **)r;
+@end
+@interface NSObject (Delays)
+- (void)performSelector:(SEL)s withObject:(id)o afterDelay:(double)d;
+@end
+@interface NSWindow (Closing)
+- (void)performClose:(id)s;
+@property (readonly) BOOL isVisible;
+@end
+extern int setxattr(const char *, const char *, const void *, unsigned long, unsigned int, int);
+extern long getxattr(const char *, const char *, void *, unsigned long, unsigned int, int);

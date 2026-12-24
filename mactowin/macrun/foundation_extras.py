@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import posixpath
 import plistlib
 import re
 import shutil
@@ -513,7 +514,7 @@ def url_path(R: Runtime, obj: int) -> str:
 def _url_file(R, cls, sel):
     path = py_str(R, R.x(2))
     if not path.startswith("/"):
-        path = os.path.join(_guest(os.getcwd()), path)
+        path = posixpath.join(_guest(os.getcwd()), path)
     is_dir = bool(R.x(3) & 0xFF) if sel.endswith("isDirectory:") else os.path.isdir(_host(R, path))
     R.ret(new_url(R, file_url(path, is_dir)))
 
@@ -522,7 +523,7 @@ def _url_file(R, cls, sel):
 def _url_init_file(R, obj, sel):
     path = py_str(R, R.x(2))
     if not path.startswith("/"):
-        path = os.path.join(_guest(os.getcwd()), path)
+        path = posixpath.join(_guest(os.getcwd()), path)
     is_dir = bool(R.x(3) & 0xFF) if sel.endswith("isDirectory:") else os.path.isdir(_host(R, path))
     R.state[obj] = ("url", file_url(path, is_dir))
     R.ret(obj)

@@ -571,9 +571,16 @@ def _fcntl(L):
         f = L.fds.get(L.iarg(0))
         if f is None:
             return _fail(L, EBADF)
-        L.m.write(_va(L, 0), guest_path(os.path.abspath(f.name))[:1023] + b"\0")
+        L.m.write(_va(L, 0), guest_path(fd_path(L, L.iarg(0)) or "")[:1023] + b"\0")
         return L.ret(0)
     L.ret(0)
+
+
+def fd_path(L, fd: int):
+    """The host's path of an open file."""
+    f = L.fds.get(fd)
+    name = getattr(f, "name", None)
+    return os.path.abspath(name) if isinstance(name, str) else None
 
 
 # ======================================================================= file metadata and directories
@@ -846,8 +853,7 @@ def _getfsstat(L):
     L.ret(1)
 
 
-@libc("getattrlist", "fgetattrlist", "getxattr", "fgetxattr", "listxattr", "flistxattr", "setxattr",
-      "removexattr", "fsetxattr", "fremovexattr", "fcopyfile", "copyfile", "clonefile", "sendfile",
+@libc("getattrlist", "fgetattrlist", "sendfile",
       "execl", "execlp", "fork", "vfork",
       "chroot", "mkfifo", "mknod", "socketpair", "sendmsg", "recvmsg")
 def _unsupported(L):

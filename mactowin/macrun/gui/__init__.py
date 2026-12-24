@@ -167,8 +167,12 @@ class Backend:
         return v.text
 
     def message_box(self, message: str, info: str, buttons: List[str]) -> int:
-        sys.stderr.write(f"[alert] {message}\n{info}\n")
-        return 0
+        """The number of the button chosen; a script's answer:<title> chooses, else it is the first."""
+        chosen = 0
+        if self.answers and len(self.answers[0]) == 1 and self.answers[0][0] in buttons:
+            chosen = buttons.index(self.answers.pop(0)[0])
+        sys.stderr.write(f"[alert] {message}\n{info}\n" + (f"-> {buttons[chosen]}\n" if len(buttons) > 1 else ""))
+        return chosen
 
     def notify(self, title: str, text: str) -> None:
         """A notification banner."""
@@ -295,7 +299,7 @@ class Backend:
         elif cmd == "answer":       # what the next open or save panel answers; nothing: cancelled
             self.answers.append([p for p in arg.split("|") if p])
         elif cmd == "quit":
-            appkit.terminate(R)
+            appkit.terminate(R, quietly=True)
         elif cmd == "dump":
             self.dump()
         elif cmd == "status":       # status:<n> clicks the n-th status item (from 1), status: the first

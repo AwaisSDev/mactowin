@@ -417,6 +417,41 @@ def _font(size: float, bold):
     return f
 
 
+class _TaskButton(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("id", ctypes.c_int), ("text", W.LPCWSTR)]
+
+
+class _TaskDialog(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("size", W.UINT), ("owner", W.HWND), ("instance", W.HINSTANCE), ("flags", ctypes.c_int),
+                ("common", ctypes.c_int), ("title", W.LPCWSTR), ("main_icon", ctypes.c_void_p), ("main", W.LPCWSTR),
+                ("content", W.LPCWSTR), ("count", W.UINT), ("buttons", ctypes.POINTER(_TaskButton)), ("default", ctypes.c_int),
+                ("radio_count", W.UINT), ("radios", ctypes.c_void_p), ("default_radio", ctypes.c_int),
+                ("check", W.LPCWSTR), ("expanded", W.LPCWSTR), ("expanded_label", W.LPCWSTR), ("collapsed_label", W.LPCWSTR),
+                ("footer_icon", ctypes.c_void_p), ("footer", W.LPCWSTR), ("callback", ctypes.c_void_p),
+                ("data", ctypes.c_void_p), ("width", W.UINT)]
+
+
+def _task_dialog(owner, message: str, info: str, buttons: List[str]) -> Optional[int]:
+    """The index of the button pressed; None: this Windows (or its manifest) has no task dialogs."""
+    try:
+        show = ctypes.WinDLL("comctl32").TaskDialogIndirect
+    except (AttributeError, OSError):
+        return None
+    given = (_TaskButton * len(buttons))(*[_TaskButton(100 + i, b.replace("&", "&&")) for i, b in enumerate(buttons)])
+    d, pressed = _TaskDialog(), ctypes.c_int(0)
+    d.size, d.owner, d.title, d.main, d.content = ctypes.sizeof(_TaskDialog), owner, "", message or None, info or None
+    d.flags = 0x8 | 0x1000                                # may be cancelled; over its window
+    d.count, d.buttons, d.default = len(buttons), given, 100
+    if show(ctypes.byref(d), ctypes.byref(pressed), None, None) != 0:
+        return None
+    if pressed.value >= 100:
+        return pressed.value - 100
+    cancel = [i for i, b in enumerate(buttons) if b.lower() == "cancel"]
+    return cancel[0] if cancel else len(buttons) - 1
+
+
 class Win32Backend(Backend):
     def __init__(self, R):
         super().__init__(R)
@@ -776,15 +811,21 @@ class Win32Backend(Backend):
             user32.DrawMenuBar(hwnd)
 
     def message_box(self, message: str, info: str, buttons: List[str]) -> int:
-        owner = next(iter(self.windows_by_hwnd), None)
-        if len(buttons) >= 2:
-            r = user32.MessageBoxW(owner, f"{message}\n\n{info}".strip(), "", 1)   # MB_OKCANCEL
-            return 0 if r == 1 else 1
-        user32.MessageBoxW(owner, f"{message}\n\n{info}".strip(), "", 0)
+        """An alert: Windows' task dialog, which has buttons with the program's own titles."""
+        if self.script:
+            return super().message_box(message, info, buttons)
+        owner = user32.GetActiveWindow() or next(iter(self.windows_by_hwnd), None)
+        chosen = _task_dialog(owner, message, info, buttons)
+        if chosen is not None:
+            return chosen
+        text = f"{message}\n\n{info}".strip()
+        if len(buttons) == 2:
+            return 0 if user32.MessageBoxW(owner, text, "", 0x1) == 1 else 1                # OK, Cancel
+        if len(buttons) > 2:                              # yes, no and cancel stand for them, as the text says
+            text += f"\n\nYes: {buttons[0]}\nNo: {buttons[2]}\nCancel: {buttons[1]}"
+            return {6: 0, 7: 2}.get(user32.MessageBoxW(owner, text, "", 0x3), 1)
+        user32.MessageBoxW(owner, text, "", 0)
         return 0
-
-    # ---------------------------------------------------------------- file dialogs
-    has_dialogs = True
 
     def color_dialog(self, rgba):
         class CHOOSECOLORW(ctypes.Structure):

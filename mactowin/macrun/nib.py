@@ -893,6 +893,8 @@ def _wc_init_nib(R, obj, sel):
 def _wc_init_window(R, obj, sel):
     st = _wc(R, obj)
     st["window"], st["loaded"] = R.x(2), bool(R.x(2))
+    if R.x(2):
+        R.state[("window-controller", R.x(2))] = obj
     R.ret(obj)
 
 
@@ -936,6 +938,7 @@ def _wc_set_window(R, obj, sel):
     st["window"] = R.x(2)
     if R.x(2):
         st["loaded"] = True                      # (an outlet of a nib that holds the controller itself)
+        R.state[("window-controller", st["window"])] = obj
         if st.get("content_vc") and R.state.get(("content-vc", st["window"]), 0) != st["content_vc"]:
             R.send(st["window"], "setContentViewController:", st["content_vc"])
 

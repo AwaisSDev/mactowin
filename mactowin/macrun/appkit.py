@@ -348,13 +348,19 @@ def _app_run(R, obj, sel):
     terminate(R)
 
 
-def terminate(R: Runtime) -> None:
+def terminate(R: Runtime, quietly: bool = False) -> None:
     from .runtime import GuestExit
 
     st = app_state(R)
     if st.terminating:
         raise GuestExit(0)
     st.terminating = True
+    if st.running and not quietly:
+        from .appkit_saving import review_all
+
+        if not review_all(R):                             # unsaved changes, and the user stays
+            st.terminating = False
+            return
     if st.delegate and R.responds(st.delegate, "applicationShouldTerminate:"):
         if R.send(st.delegate, "applicationShouldTerminate:", st.app) == 0:   # NSTerminateCancel
             st.terminating = False
@@ -572,7 +578,12 @@ def _window_close(R, obj, sel):
 def window_should_close(R: Runtime, obj: int) -> bool:
     w = window(R, obj)
     if w.delegate and R.responds(w.delegate, "windowShouldClose:"):
-        return bool(R.send(w.delegate, "windowShouldClose:", obj) & 0xFF)
+        if not R.send(w.delegate, "windowShouldClose:", obj) & 0xFF:
+            return False
+    if R.data_cells.get("open_documents"):
+        from .appkit_saving import ask_document
+
+        return ask_document(R, obj)
     return True
 
 

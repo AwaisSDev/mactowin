@@ -1197,6 +1197,71 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 }
 @end
 
+// ---------------------------------------------------------------- letters: documents, saving, attributes of files
+@interface Letter : NSDocument
+@property (strong) NSString *text;
+@end
+@implementation Letter
+- (NSData *)dataOfType:(NSString *)t error:(NSError **)e { say(@"data of %@", t); return [self.text dataUsingEncoding:4]; }
+- (BOOL)readFromData:(NSData *)d ofType:(NSString *)t error:(NSError **)e {
+    self.text = [[NSString alloc] initWithData:d encoding:4];
+    return YES;
+}
+- (BOOL)writeSafelyToURL:(NSURL *)u ofType:(NSString *)t forSaveOperation:(NSUInteger)o error:(NSError **)e {
+    BOOL ok = [super writeSafelyToURL:u ofType:t forSaveOperation:o error:e];
+    say(@"written %@ %d", u.lastPathComponent, ok);
+    return ok;
+}
+- (NSArray *)writableTypesForSaveOperation:(NSUInteger)o { return @[@"public.plain-text"]; }
+- (void)write:(NSString *)t {
+    [[self.undoManager prepareWithInvocationTarget:self] write:self.text];
+    self.text = t;
+}
+@end
+@interface Letters : NSObject <NSApplicationDelegate>
+@property (strong) Letter *letter;
+@end
+@implementation Letters
+- (void)state:(NSString *)when { say(@"%@: '%@' edited %d", when, self.letter.text, self.letter.isDocumentEdited); }
+- (void)start {
+    [[NSString stringWithFormat:@"one"] writeToFile:@"letter.txt" atomically:YES encoding:4 error:NULL];
+    setxattr("letter.txt", "org.example.mark", "kept", 4, 0, 0);
+    NSURL *url = [NSURL fileURLWithPath:@"letter.txt"];
+    self.letter = [[Letter alloc] initWithContentsOfURL:url ofType:@"public.plain-text" error:NULL];
+    NSWindowController *wc = [[NSWindowController alloc] initWithWindow:win];
+    [self.letter addWindowController:wc];
+    [[NSDocumentController sharedDocumentController] addDocument:self.letter];
+    [self state:@"opened"];
+}
+- (void)applicationDidFinishLaunching:(id)n {
+    [self.letter write:@"two"];
+    [self performSelector:@selector(next) withObject:nil afterDelay:0.05];
+}
+- (void)next {
+    [self state:@"changed"];
+    [self.letter.undoManager undo];
+    [self state:@"undone"];
+    [self.letter.undoManager redo];
+    [self state:@"redone"];
+    [self.letter saveDocument:nil];
+    [self state:@"saved"];
+    char value[8] = {0};
+    say(@"file has '%@', attribute %ld '%s', missing %ld",
+        [NSString stringWithContentsOfFile:@"letter.txt" encoding:4 error:NULL],
+        getxattr("letter.txt", "org.example.mark", value, 7, 0, 0), value, getxattr("letter.txt", "nothing", NULL, 0, 0, 0));
+    [self.letter write:@"three"];
+    [self performSelector:@selector(last) withObject:nil afterDelay:0.8];
+}
+- (void)last {
+    [self state:@"changed again"];
+    [win performClose:nil];
+    say(@"visible %d", win.isVisible);
+    [win performClose:nil];
+    say(@"visible %d, file has '%@'", win.isVisible,
+        [NSString stringWithContentsOfFile:@"letter.txt" encoding:4 error:NULL]);
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

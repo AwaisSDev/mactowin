@@ -469,25 +469,6 @@ def _doc_has_undo(R, obj, sel):
     R.ret(1 if _doc(R, obj)["has_undo"] else 0)
 
 
-@method("NSDocument", "updateChangeCount:")
-def _doc_update_count(R, obj, sel):
-    st = _doc(R, obj)
-    kind = R.x(2)
-    if kind == 0:                                    # NSChangeDone
-        st["changes"] += 1
-    elif kind == 1:                                  # NSChangeUndone
-        st["changes"] -= 1
-    elif kind == 2:                                  # NSChangeCleared
-        st["changes"] = 0
-    elif kind == 5:                                  # NSChangeRedone
-        st["changes"] += 1
-
-
-@method("NSDocument", "isDocumentEdited", "hasUnautosavedChanges")
-def _doc_edited(R, obj, sel):
-    R.ret(1 if _doc(R, obj)["changes"] else 0)
-
-
 @method("NSDocument", "fileModificationDate")
 def _doc_mod_date(R, obj, sel):
     from .foundation_extras import url_path
@@ -514,55 +495,7 @@ def _doc_close(R, obj, sel):
     R.send(_controller(R), "removeDocument:", obj)
 
 
-def save_to(R: Runtime, obj: int, url: int) -> bool:
-    from .foundation_extras import data_bytes, url_path
-
-    type_ = _doc(R, obj)["type"]
-    found = R.lookup(R.class_of(obj), "writeToURL:ofType:error:")
-    if found and found[0] == "guest":
-        return bool(R.send(obj, "writeToURL:ofType:error:", url, type_, 0) & 0xFF)
-    data = R.send(obj, "dataOfType:error:", type_, 0) if R.responds(obj, "dataOfType:error:") else 0
-    if not data and R.responds(obj, "dataRepresentationOfType:"):
-        data = R.send(obj, "dataRepresentationOfType:", type_)
-    if not data:
-        return False
-    try:
-        with open(R.m.map_path(url_path(R, url)), "wb") as f:
-            f.write(data_bytes(R, data))
-    except OSError:
-        return False
-    return True
-
-
-@method("NSDocument", "saveDocument:")
-def _doc_save(R, obj, sel):
-    st = _doc(R, obj)
-    if not st["url"]:
-        return R.send(obj, "saveDocumentAs:", R.x(2))
-    if save_to(R, obj, st["url"]):
-        st["changes"] = 0
-
-
-@method("NSDocument", "saveDocumentAs:", "saveDocumentTo:")
-def _doc_save_as(R, obj, sel):
-    backend = appkit.gui(R)
-    path = backend.choose_save_file(display_name(R, obj)) if hasattr(backend, "choose_save_file") else None
-    if not path:
-        return
-    from .foundation_extras import _guest, file_url, new_url
-
-    url = new_url(R, file_url(_guest(path)))
-    if save_to(R, obj, url) and sel == "saveDocumentAs:":
-        R.send(obj, "setFileURL:", url)
-        _doc(R, obj)["changes"] = 0
-
-
-@method("NSDocument", "writeToURL:ofType:error:")
-def _doc_write_url(R, obj, sel):
-    R.ret(1 if save_to(R, obj, R.x(2)) else 0)
-
-
-@method("NSDocument", "revertDocumentToSaved:", "runPageLayout:", "printDocument:", "duplicateDocument:",
+@method("NSDocument", "runPageLayout:", "printDocument:", "duplicateDocument:",
         "browseDocumentVersions:", "renameDocument:", "moveDocument:", "lockDocument:", "unlockDocument:")
 def _doc_menu_noop(R, obj, sel):
     pass
@@ -571,12 +504,6 @@ def _doc_menu_noop(R, obj, sel):
 @method("NSDocument", "performClose:")
 def _doc_perform_close(R, obj, sel):
     R.send(obj, "close")
-
-
-@method("NSDocument", "canCloseDocumentWithDelegate:shouldCloseSelector:contextInfo:")
-def _doc_can_close(R, obj, sel):
-    if R.x(2) and R.x(3):
-        R.send(R.x(2), R.sel_name(R.x(3)), obj, 1, R.x(4))
 
 
 @method("NSDocument", "printInfo")

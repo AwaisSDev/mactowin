@@ -1920,6 +1920,14 @@ def _register(R: Runtime, obj: int, action) -> None:
         st.redo.clear()
 
 
+def _document_heard(R: Runtime, obj: int, kind: int) -> None:
+    """The undo manager of a document keeps count of its changes (kind: NSDocumentChangeType)."""
+    if R.data_cells.get("open_documents"):
+        from .appkit_saving import undo_event
+
+        undo_event(R, obj, kind)
+
+
 def _close_group(R: Runtime, obj: int, st: UndoState) -> None:
     group, st.open = st.open, None
     if not group:
@@ -1931,6 +1939,8 @@ def _close_group(R: Runtime, obj: int, st: UndoState) -> None:
     if st.levels and len(st.undo) > st.levels:
         del st.undo[0]
     post_notification(R, "NSUndoManagerDidCloseUndoGroupNotification", obj)
+    if not st.undoing and not st.redoing:
+        _document_heard(R, obj, 0)
 
 
 @_new("NSUndoManager", "init")
@@ -1993,6 +2003,7 @@ def _um_undo(R, obj, sel):
         _close_group(R, obj, st)
         st.undoing = False
     post_notification(R, "NSUndoManagerDidUndoChangeNotification", obj)
+    _document_heard(R, obj, 1)
 
 
 @_new("NSUndoManager", "redo")
@@ -2014,6 +2025,7 @@ def _um_redo(R, obj, sel):
             st.action_names[id(g)] = name
         st.redoing = False
     post_notification(R, "NSUndoManagerDidRedoChangeNotification", obj)
+    _document_heard(R, obj, 5)
 
 
 @_new("NSUndoManager", "canUndo", "canRedo")

@@ -18,10 +18,10 @@ HAVE_UNICORN = importlib.util.find_spec("unicorn") is not None
 needs_unicorn = pytest.mark.skipif(not HAVE_UNICORN, reason="needs the unicorn package (pip install unicorn)")
 
 
-def run_mac(*args, env=None, stdin=None, timeout=600):
+def run_mac(*args, env=None, stdin=None, timeout=600, cwd=None):
     e = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", **(env or {}))
     return subprocess.run([sys.executable, "-m", "mactowin.macrun", *map(str, args)], capture_output=True,
-                          input=stdin, env=e, timeout=timeout)
+                          input=stdin, env=e, timeout=timeout, cwd=cwd)
 
 
 # ---------------------------------------------------------------------------- loader (no emulator needed)
@@ -809,11 +809,11 @@ def test_system_services(tmp_path):
 
 # ---------------------------------------------------------------------------- GUI behaviour
 
-def gui_test(name: str, script: str, shot=None) -> list:
+def gui_test(name: str, script: str, shot=None, cwd=None) -> list:
     """Run one of guitest's windows with a GUI script; the lines the program printed."""
     if shot is not None:
         script += f";shot:{shot}"
-    r = run_mac(DATA / "gui" / "guitest", name, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script + ";quit"})
+    r = run_mac(DATA / "gui" / "guitest", name, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script + ";quit"}, cwd=cwd)
     assert r.returncode == 0, r.stderr.decode()
     return r.stdout.decode().splitlines()
 
@@ -992,6 +992,20 @@ def test_gui_bitmaps():
         "image has 1, as tiff 255 0 0 255",
         "view 20 x 20: 0 255 0 255 and 0 0 0 0",
         "pdf 20 x 20, green on the left 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_documents(tmp_path):
+    """NSDocument: the undo manager marks it as edited, AppKit's chain of messages saves it, attributes of the
+    file stay, and closing asks about unsaved changes."""
+    out = gui_test("letters", "answer:Cancel;answer:Save;wait:1500", cwd=tmp_path)
+    kept = "4 'kept'" if sys.platform.startswith(("linux", "win")) else out[7].split("attribute ")[1].split(",")[0]
+    assert out == [
+        "opened: 'one' edited 0", "changed: 'two' edited 1", "undone: 'one' edited 0", "redone: 'two' edited 1",
+        "data of public.plain-text", "written letter.txt 1", "saved: 'two' edited 0",
+        f"file has 'two', attribute {kept}, missing -1", "changed again: 'three' edited 1",
+        "visible 1",                                       # Cancel
+        "data of public.plain-text", "written letter.txt 1", "visible 0, file has 'three'"]
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
