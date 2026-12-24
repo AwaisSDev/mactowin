@@ -250,7 +250,7 @@ def wrap_setter(R: Runtime, obj: int, key: str) -> None:
             orig[1](R, obj, sel)
         R.send(obj, "didChangeValueForKey:", new_string(R, key))
 
-    wrapper.kvo_wrapper = True
+    wrapper.kvo_wrapper, wrapper.wrapped = True, orig
     c.methods[setter] = ("host", wrapper)
     R.cache.clear()
 

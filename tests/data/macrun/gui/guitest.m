@@ -766,6 +766,119 @@ static NSString *pixel(const unsigned char *data, int width, int height, int x, 
 }
 @end
 
+// ---------------------------------------------------------------- bound: key-value observing, controllers, bindings
+@interface Member : NSObject
+@property (copy) NSString *first, *last;
+@property BOOL member;
+@property (readonly) NSString *full;
+@property (strong) Member *boss;
+@end
+@implementation Member
++ (NSSet *)keyPathsForValuesAffectingFull { return [NSSet setWithObjects:@"first", @"last", nil]; }
+- (NSString *)full { return [NSString stringWithFormat:@"%2$@, %1$@", self.first, self.last]; }
+@end
+static Member *person(NSString *first, NSString *last, BOOL member) {
+    Member *p = [Member new];
+    p.first = first; p.last = last; p.member = member;
+    return p;
+}
+
+@interface Bound : NSObject <NSApplicationDelegate> {
+    NSMutableArray *_people;
+}
+@property (strong) NSArrayController *list;
+@property (strong) NSTableView *table;
+@property (strong) NSTextField *name, *whole, *pref;
+@property (strong) NSButton *check;
+@end
+@implementation Bound
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    id new = c[@"new"], old = c[@"old"];
+    if (c[@"indexes"]) say(@"%@ kind %@ at %lu", k, c[@"kind"], [c[@"indexes"] firstIndex]);
+    else say(@"%@ kind %@ %@ -> %@", k, c[@"kind"], old, new);
+}
+- (void)show:(NSString *)what {
+    say(@"%@: rows %ld selected %ld name '%@' (%@) whole '%@' check %ld %d", what, self.table.numberOfRows, self.table.selectedRow,
+        self.name.stringValue, self.name.placeholderString, self.whole.stringValue, self.check.state, self.check.enabled);
+}
+- (void)start {
+    /* observing: dependent keys, key paths, collections */
+    Member *ann = person(@"Ann", @"Zed", YES), *bob = person(@"Bob", @"Young", NO), *cat = person(@"Cat", @"Xi", YES);
+    [ann addObserver:self forKeyPath:@"full" options:3 context:0];
+    ann.first = @"Anna";
+    [ann removeObserver:self forKeyPath:@"full"];
+    ann.first = @"Ann";
+    [cat addObserver:self forKeyPath:@"boss.last" options:3 context:0];
+    cat.boss = ann;
+    ann.last = @"Zeta";
+    cat.boss = bob;
+    ann.last = @"Zed";
+    bob.last = @"Yo";
+    [cat removeObserver:self forKeyPath:@"boss.last"];
+    _people = [NSMutableArray arrayWithArray:@[ann, bob]];
+    [self addObserver:self forKeyPath:@"people" options:0 context:0];
+    [[self mutableArrayValueForKey:@"people"] addObject:cat];
+    [[self mutableArrayValueForKey:@"people"] removeObjectAtIndex:1];
+    say(@"people %lu, last %@", _people.count, [_people.lastObject full]);
+    [self removeObserver:self forKeyPath:@"people"];
+    /* a table, a field, a label and a checkbox that follow an array controller */
+    self.list = [NSArrayController new];
+    self.list.objectClass = [Member class];
+    [self.list bind:@"contentArray" toObject:self withKeyPath:@"people" options:nil];
+    self.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 360, 100)];
+    for (NSString *key in @[@"first", @"full"]) {
+        NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:key];
+        c.width = 150;
+        [self.table addTableColumn:c];
+        [c bind:@"value" toObject:self.list withKeyPath:[NSString stringWithFormat:@"arrangedObjects.%@", key] options:nil];
+    }
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 180, 360, 100)];
+    scroll.documentView = self.table;
+    [root addSubview:scroll];
+    self.name = field(140, @"", nil);
+    [self.name bind:@"value" toObject:self.list withKeyPath:@"selection.first" options:nil];
+    self.whole = field(110, @"", nil);
+    self.whole.editable = NO;
+    [self.whole bind:@"value" toObject:self.list withKeyPath:@"selection.full" options:nil];
+    self.check = [NSButton checkboxWithTitle:@"Member" target:nil action:0];
+    self.check.frame = NSMakeRect(20, 80, 100, 18);
+    [root addSubview:self.check];
+    [self.check bind:@"value" toObject:self.list withKeyPath:@"selection.member" options:nil];
+    [self show:@"start"];
+    self.table.allowsMultipleSelection = YES;
+    [self.list setSelectionIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, 2)]];
+    [self show:@"two"];
+    [self.list addObject:bob];
+    [self show:@"added"];
+    self.list.filterPredicate = [NSPredicate predicateWithFormat:@"first BEGINSWITH 'C'"];
+    [self show:@"filtered"];
+    self.list.filterPredicate = nil;
+    [self.list removeObject:cat];
+    [self show:@"removed"];
+    /* the user defaults */
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"pref"];
+    self.pref = field(50, @"", nil);
+    [self.pref bind:@"value" toObject:[NSUserDefaultsController sharedUserDefaultsController] withKeyPath:@"values.pref"
+        options:@{@"NSNullPlaceholder": @"none"}];
+    say(@"pref '%@' %@", self.pref.stringValue, self.pref.placeholderString);
+    [[NSUserDefaults standardUserDefaults] setObject:@"set" forKey:@"pref"];
+    say(@"pref '%@'", self.pref.stringValue);
+    /* a stack that shares its room out */
+    NSView *a = [NSView new], *b = [NSView new], *c = [NSView new];
+    NSStackView *stack = [NSStackView stackViewWithViews:@[a, b, c]];
+    stack.frame = NSMakeRect(20, 5, 320, 30);
+    stack.spacing = 10;
+    stack.distribution = 1;
+    [root addSubview:stack];
+    [root layoutSubtreeIfNeeded];
+    say(@"stack %g %g %g", a.frame.size.width, b.frame.origin.x, c.frame.origin.x);
+    b.hidden = YES;
+    [root layoutSubtreeIfNeeded];
+    say(@"stack %g %g", a.frame.size.width, c.frame.origin.x);
+}
+- (void)about:(id)s { [self show:@"now"]; say(@"model %@ %d", [_people[0] full], [_people[0] member]); }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

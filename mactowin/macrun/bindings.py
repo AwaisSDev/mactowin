@@ -164,8 +164,7 @@ def push(R: Runtime, b: Binding) -> None:
 
 def _own_accessor(R: Runtime, c, name: str) -> bool:
     """Whether the program's class takes this binding itself (its own -setValue: for "value")."""
-    found = R.lookup(c, f"set{name[:1].upper()}{name[1:]}:")
-    return bool(found) and found[0] == "guest"
+    return R.program_method(c, f"set{name[:1].upper()}{name[1:]}:") is not None
 
 
 def _true(R: Runtime, value: int, placeholder: int = 0) -> bool:

@@ -123,6 +123,18 @@ def _is(R: Runtime, obj: int, name: str) -> bool:
     return bool(R.is_kind(obj, name))
 
 
+def commit(R: Runtime, obj: int) -> None:
+    """A field being edited that is bound to this controller hands its text over before things move."""
+    from .appkit import app_state
+    from .appkit_fields import session
+    from .bindings import bindings
+
+    for w in list(app_state(R).windows):
+        s = session(R, w)
+        if s is not None and any(b.observed == obj for (target, _n), b in list(bindings(R).items()) if target == s.v.obj):
+            R.send(w, "makeFirstResponder:", 0)
+
+
 def selected_objects(R: Runtime, obj: int) -> List[int]:
     c = controller(R, obj)
     if _is(R, obj, "NSArrayController"):
@@ -405,6 +417,7 @@ def select_indexes(R: Runtime, obj: int, indexes) -> bool:
     before = c.indexes
     if new == before:
         return False
+    commit(R, obj)
 
     def change():
         c.indexes = new
@@ -452,7 +465,9 @@ def _array_order(R, obj, sel):
 
 @method("NSArrayController", "setFilterPredicate:")
 def _set_filter(R, obj, sel):
-    controller(R, obj).filter = R.x(2)
+    new = R.x(2)
+    commit(R, obj)
+    controller(R, obj).filter = new
     rearrange(R, obj)
 
 
@@ -463,6 +478,7 @@ def _set_sort(R, obj, sel):
     c, new = controller(R, obj), R.x(2)
     if _equal(R, c.sort, new) if c.sort and new else c.sort == new:
         return
+    commit(R, obj)
     c.sort = new
     rearrange(R, obj)
     if (obj, "sortDescriptors") in bindings(R):
@@ -548,6 +564,7 @@ def insert_objects(R: Runtime, obj: int, new: List[int], at: Optional[int] = Non
     c = controller(R, obj)
     if c.flags["clearsFilterPredicateOnInsertion"] and c.filter:
         c.filter = 0
+    commit(R, obj)
     before = selected_objects(R, obj)
     where = None                                          # behind the object it is to stand after
     if at is not None and at < len(c.arranged):

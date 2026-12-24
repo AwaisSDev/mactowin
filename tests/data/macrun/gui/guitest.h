@@ -133,6 +133,7 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 @end
 @interface NSMutableArray (More)
 + (instancetype)arrayWithArray:(NSArray *)a;
+- (void)removeObjectAtIndex:(NSUInteger)i;
 - (void)sortUsingDescriptors:(NSArray *)d;
 - (void)setObject:(id)o atIndexedSubscript:(NSUInteger)i;
 @end
@@ -457,3 +458,54 @@ CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef f, CFRange r, CGPathRef p, 
 NSArray *CTFrameGetLines(CTFrameRef f);
 CFRange CTFrameGetVisibleStringRange(CTFrameRef f);
 void CTFrameDraw(CTFrameRef f, CGContextRef c);
+
+// ---------------------------------------------------------------- key-value observing, controllers, stacks
+@interface NSObject (Observing)
+- (void)addObserver:(id)o forKeyPath:(NSString *)k options:(NSUInteger)opts context:(void *)c;
+- (void)removeObserver:(id)o forKeyPath:(NSString *)k;
+- (NSMutableArray *)mutableArrayValueForKey:(NSString *)k;
+- (id)valueForKeyPath:(NSString *)k;
+- (void)setValue:(id)v forKeyPath:(NSString *)k;
+- (NSDictionary *)infoForBinding:(NSString *)b;
+@end
+@interface NSSet : NSObject
++ (instancetype)setWithObjects:(id)o, ...;
+@end
+@interface NSPredicate : NSObject
++ (NSPredicate *)predicateWithFormat:(NSString *)f, ...;
+@end
+@interface NSObjectController : NSObject
+@property (strong) id content;
+@property (readonly) id selection;
+@property (readonly) NSArray *selectedObjects;
+@property (strong) Class objectClass;
+@end
+@interface NSArrayController : NSObjectController
+@property (readonly) id arrangedObjects;
+@property (strong) NSPredicate *filterPredicate;
+@property NSUInteger selectionIndex;
+- (BOOL)setSelectionIndexes:(NSIndexSet *)i;
+- (void)addObject:(id)o;
+- (void)removeObject:(id)o;
+@end
+@interface NSUserDefaultsController : NSObject
++ (instancetype)sharedUserDefaultsController;
+@end
+@interface NSUserDefaults : NSObject
++ (NSUserDefaults *)standardUserDefaults;
+- (void)setObject:(id)o forKey:(NSString *)k;
+- (void)removeObjectForKey:(NSString *)k;
+@end
+@interface NSStackView (More)
++ (instancetype)stackViewWithViews:(NSArray *)v;
+- (NSArray *)arrangedSubviews;
+- (void)removeArrangedSubview:(NSView *)v;
+@property NSInteger distribution;
+@property NSInteger orientation;
+@property CGFloat spacing;
+@end
+@interface NSView (Layout)
+@property BOOL translatesAutoresizingMaskIntoConstraints;
+@property (getter=isHidden) BOOL hidden;
+- (void)layoutSubtreeIfNeeded;
+@end

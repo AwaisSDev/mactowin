@@ -796,10 +796,16 @@ class Runtime:
         self.cache[key] = found
         return found
 
+    def program_method(self, c: ObjCClass, sel: str) -> Optional[Tuple[str, object]]:
+        """The program's own implementation of a method, seen through key-value observing's wrapper."""
+        found = self.lookup(c, sel)
+        found = getattr(found[1], "wrapped", found) if found else None
+        return found if found and found[0] == "guest" else None
+
     def method_types(self, c: ObjCClass, sel: str) -> Optional[str]:
         """A method's Objective-C type encoding ("q16@0:8"), when the program compiled it."""
-        found = self.lookup(c, sel)
-        if found is None or found[0] != "guest":
+        found = self.program_method(c, sel)
+        if found is None:
             return None
         p = self.imp_type_ptrs.get(found[1])
         return self.m.cstr(p).decode("latin-1") if p else None

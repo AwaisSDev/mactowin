@@ -846,6 +846,39 @@ def test_gui_fonts():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_bindings():
+    """Observing (dependent keys, key paths, collections), an array controller with a table, a field and a
+    checkbox bound to it, the user defaults, and a stack view's equal sizes."""
+    assert gui_test("bound", "wait:200;clickat:100,149;keys:Bo;clickat:28,211;key:cmd+i;clickat:80,33;wait:50;key:cmd+i;"
+                             "clickat:80,33;wait:50;key:cmd+i;clickat:80,80;wait:50;key:cmd+i") == [
+        "full kind 1 Zed, Ann -> Zed, Anna",
+        "boss.last kind 1 <null> -> Zed",
+        "boss.last kind 1 Zed -> Zeta",
+        "boss.last kind 1 Zeta -> Young",
+        "boss.last kind 1 Young -> Yo",
+        "people kind 2 at 2",
+        "people kind 3 at 1",
+        "people 2, last Xi, Cat",
+        "start: rows 2 selected 0 name 'Ann' () whole 'Zed, Ann' check 1 1",
+        "two: rows 2 selected 1 name '' (Multiple Values) whole 'Multiple Values' check 1 1",
+        "added: rows 3 selected 2 name 'Bob' () whole 'Yo, Bob' check 0 1",
+        "filtered: rows 1 selected 0 name 'Cat' () whole 'Xi, Cat' check 1 1",
+        "removed: rows 2 selected 1 name 'Bob' () whole 'Yo, Bob' check 0 1",
+        "pref '' none",
+        "pref 'set'",
+        "stack 100 110 220",
+        "stack 155 165",
+        "now: rows 2 selected 1 name 'BobBo' () whole 'Yo, Bob' check 1 1",
+        "model Zed, Ann 1",
+        "now: rows 2 selected 1 name 'BobBo' () whole 'Yo, BobBo' check 1 1",
+        "model Zed, Ann 1",
+        "now: rows 2 selected 0 name 'BobBo' () whole 'Yo, BobBo' check 1 1",
+        "model Zed, Ann 1",
+        "now: rows 2 selected 1 name 'Ann' () whole 'Zed, Ann' check 1 1",
+        "model Zed, Ann 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_drawing(tmp_path):
     """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
     from PIL import Image

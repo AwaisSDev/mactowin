@@ -720,6 +720,11 @@ def _dcf_interval(R, obj, sel):
     R.ret(new_string(R, ("-" if secs < 0 else "") + text))
 
 
+@method("NSNull", "description")
+def _null_description(R, obj, sel):
+    R.ret(new_string(R, "<null>"))
+
+
 # ======================================================================= NSValueTransformer
 
 _BUILTIN_TRANSFORMERS = ("NSNegateBoolean", "NSIsNil", "NSIsNotNil", "NSUnarchiveFromData",
