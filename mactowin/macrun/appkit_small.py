@@ -515,3 +515,11 @@ def _set_represented(R, obj, sel):
     R.send(obj, "willChangeValueForKey:", key)
     R.state[("represented", obj)] = value
     R.send(obj, "didChangeValueForKey:", key)
+
+
+@classmethod_("NSColor", "colorWithCatalogName:colorName:")
+def _catalog_color(R, cls, sel):
+    """The system's colours by name: each is also a method of NSColor."""
+    name = py_str(R, R.x(3)) if R.x(3) else ""
+    known = name.isidentifier() and name.endswith("Color") and R.responds(cls, name)
+    R.ret(R.send(cls, name) if known and py_str(R, R.x(2)) == "System" else 0)

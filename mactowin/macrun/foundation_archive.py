@@ -585,6 +585,11 @@ def _new_decoder(R: Runtime, data: bytes) -> int:
 
 
 def unarchive(R: Runtime, data: bytes) -> int:
+    from .typedstream import is_typedstream
+    from .typedstream import unarchive as from_stream
+
+    if is_typedstream(data):                              # what NSArchiver wrote, before there were keyed archives
+        return from_stream(R, data)
     coder = _new_decoder(R, data)
     if not coder:
         return 0

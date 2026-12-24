@@ -339,18 +339,20 @@ class ImageBackend(Backend):
         layout_window(R, w)
         bar = int(w.bar)
         width, height = int(w.frame[2]), int(w.frame[3]) + bar
+        top = TITLE_BAR if w.style & 1 else 0             # (a borderless window has none)
         # an RGB canvas: Pillow blends translucent shapes only into RGB images (on RGBA it overwrites)
-        img = Image.new("RGB", (width, height + TITLE_BAR), BG[:3])
+        img = Image.new("RGB", (width, height + top), BG[:3])
         d = ImageDraw.Draw(img, "RGBA")
-        d.rectangle([0, 0, width, TITLE_BAR - 1], fill=(225, 225, 225, 255))
-        for i, col in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
-            d.ellipse([10 + 20 * i, 8, 22 + 20 * i, 20], fill=col + (255,))
-        title_font = _font(12, True)
-        tw = d.textlength(w.title, font=title_font)
-        d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
+        if top:
+            d.rectangle([0, 0, width, top - 1], fill=(225, 225, 225, 255))
+            for i, col in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
+                d.ellipse([10 + 20 * i, 8, 22 + 20 * i, 20], fill=col + (255,))
+            title_font = _font(12, True)
+            tw = d.textlength(w.title, font=title_font)
+            d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
         if w.background:
-            d.rectangle([0, TITLE_BAR + bar, width, height + TITLE_BAR], fill=_rgba(w.background))
-        self.compose(w, PilPainter(d, 0, TITLE_BAR + bar))
+            d.rectangle([0, top + bar, width, height + top], fill=_rgba(w.background))
+        self.compose(w, PilPainter(d, 0, top + bar))
         return img
 
     def screenshot(self, w, path: str) -> None:

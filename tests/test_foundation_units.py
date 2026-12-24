@@ -366,3 +366,30 @@ def test_the_machine_has_what_is_called():
     have |= set(re.findall(r"self\.(\w+)(?:: [^=\n]+)? = ", (root / "runtime.py").read_text("utf-8")))
     called = {(m.group(1), f.name) for f in root.rglob("*.py") for m in re.finditer(r"\b[RL]\.m\.(\w+)", f.read_text("utf-8"))}
     assert not sorted(c for c in called if c[0] not in have)
+
+
+def test_typed_streams():
+    """What NSArchiver wrote; the first two from a real program's preferences, in either byte order."""
+    from mactowin.macrun.typedstream import is_typedstream, read, split_types
+
+    little = (b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x07NSColor\x00\x84\x84\x08NSObject\x00\x85\x84\x01c\x01"
+              b"\x84\x04ffff\x83@p|?\x83Rn|?\x83jo|?\x01\x86")
+    big = (b"\x04\x0btypedstream\x81\x03\xe8\x84\x01@\x84\x84\x84\x07NSColor\x00\x84\x84\x08NSObject\x00\x85\x84\x01c\x01"
+           b"\x84\x04ffff\x01\x01\x01\x83>\x99\x99\x9a\x86")
+    a, b = read(little)[0], read(big)[0]
+    assert a.classes == [("NSColor", 0), ("NSObject", 0)] and [round(v, 3) for v in a.values()] == [1, 0.986, 0.986, 0.986, 1.0]
+    assert [round(v, 3) for v in b.values()] == [1, 1.0, 1.0, 1.0, 0.3]
+    # an array with the same string twice: the second one, its class and its type are references
+    array = (b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x07NSArray\x00\x84\x84\x08NSObject\x00\x85\x84\x01i\x03\x92"
+             b"\x84\x84\x84\x08NSString\x01\x94\x84\x01+\x02hi\x86\x92\x95\x92\x84\x96\x97\x03you\x86\x86")
+    items = read(array)[0].values()
+    assert items[0] == 3 and items[1] is items[2]
+    assert [i.values()[0] for i in items[1:]] == [b"hi", b"hi", b"you"] and items[3].classes[1][0] == "NSObject"
+    assert split_types("ffi[4c]{p=f@}@") == ["f", "f", "i", "[4c]", "{p=f@}", "@"]
+    assert is_typedstream(little) and not is_typedstream(b"bplist00")
+    for cut in (5, 20, 40, len(little) - 1):
+        try:
+            read(little[:cut])
+        except ValueError:
+            continue
+        raise AssertionError(cut)
