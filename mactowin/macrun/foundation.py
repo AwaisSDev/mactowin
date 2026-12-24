@@ -649,7 +649,7 @@ def _string_ext(R, obj, sel):
 def _string_tilde(R, obj, sel):
     s = py_str(R, obj)
     home = R.m.env.get("HOME", "/Users/user")
-    R.ret(new_string(R, home + s[1:] if s.startswith("~") else s))
+    R.ret(new_string(R, home + s[1:] if s == "~" or s.startswith("~/") else s))
 
 
 @method("NSString", "uppercaseString", "lowercaseString", "capitalizedString")

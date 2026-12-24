@@ -335,32 +335,14 @@ def open_url(R: Runtime, url: str) -> bool:
     handler = R.state.get(("ae-handlers", mgr), {}).get((0x4755524C, 0x4755524C))
     if not handler:
         return False
-    event = R.alloc(R.host("NSAppleEventDescriptor"))
-    R.state[event] = {"direct": url}
+    from .apple_events import EVENT, Desc, code, new_desc, text_desc
+
+    what = Desc(EVENT)
+    what.event, what.keys = (code("GURL"), code("GURL")), {code("----"): text_desc(url)}
+    event = new_desc(R, what)
     target, selector = handler
     R.send(target, R.sel_name(selector), event, 0)
     return True
-
-
-@_new("NSAppleEventDescriptor", "paramDescriptorForKeyword:", "descriptorForKeyword:", "attributeDescriptorForKeyword:")
-def _ae_param(R, obj, sel):
-    st = R.state.get(obj)
-    if isinstance(st, dict) and "direct" in st and (R.x(2) & 0xFFFFFFFF) == 0x2D2D2D2D:   # keyDirectObject '----'
-        d = R.alloc(R.host("NSAppleEventDescriptor"))
-        R.state[d] = {"string": st["direct"]}
-        return R.ret(d)
-    R.ret(0)
-
-
-@_new("NSAppleEventDescriptor", "stringValue")
-def _ae_string(R, obj, sel):
-    st = R.state.get(obj)
-    R.ret(new_string(R, st["string"]) if isinstance(st, dict) and "string" in st else 0)
-
-
-@_new("NSAppleEventDescriptor", "eventClass", "eventID", "descriptorType", "numberOfItems", "int32Value")
-def _ae_zero(R, obj, sel):
-    R.ret(0)
 
 
 # ======================================================================= NSBackgroundActivityScheduler

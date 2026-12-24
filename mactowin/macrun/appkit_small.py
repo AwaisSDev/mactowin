@@ -127,7 +127,7 @@ def _remove_quietly(R, obj, sel):
     R.send(obj, "removeFromSuperview")
 
 
-@method("NSView", "isInFullScreenMode")
+@method("NSView", "isInFullScreenMode", "enclosingMenuItem")
 def _full_screen(R, obj, sel):
     R.ret(0)
 
@@ -477,3 +477,17 @@ def _element_with(R, cls, sel):
     R.state[("accessibility-frame", obj)] = frame
     _bag(R, obj).update(accessibilityRole=(R.x(2), 0.0), accessibilityLabel=(R.x(3), 0.0), accessibilityParent=(R.x(4), 0.0))
     R.ret(obj)
+
+
+# ======================================================================= the dock tile
+
+@method("NSDockTile", "contentView", "badgeLabel", "owner", "showsApplicationBadge")
+def _tile_get(R, obj, sel):
+    if sel == "owner":
+        return R.ret(appkit.app_state(R).app)
+    R.ret(bag_value(R, obj, sel, int(sel == "showsApplicationBadge")))
+
+
+@method("NSDockTile", "size")
+def _tile_size(R, obj, sel):
+    R.ret_d(128.0, 128.0)

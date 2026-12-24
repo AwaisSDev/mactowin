@@ -1222,8 +1222,14 @@ def _view_draw(R, obj, sel):
     """[super drawRect:] in a subclass of a view mactowin draws: draw it."""
     st = app_state(R)
     v = view(R, obj)
-    if st.paint_view is v and st.painter is not None and v.kind in HOST_DRAW:
+    if st.paint_view is not v or st.painter is None:
+        return
+    if v.kind in HOST_DRAW:
         HOST_DRAW[v.kind](R, v, st.painter)
+    else:                                                # a button, a label, a field...
+        from .gui.draw import draw_control
+
+        draw_control(gui(R), R, v, st.painter)
 
 
 # ---------------------------------------------------------------- text drawing

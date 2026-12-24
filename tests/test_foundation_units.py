@@ -291,3 +291,14 @@ def test_every_import_inside_the_package_exists():
                 if a.name != "win32" and not hasattr(module, a.name) and importlib.util.find_spec(f"{name}.{a.name}") is None:
                     stale.append(f"{f.name}:{n.lineno} {name}.{a.name}")
     assert not stale
+
+
+def test_standard_paths():
+    from mactowin.macrun.foundation_extras import standard_path
+
+    home = "/Users/ada"
+    assert standard_path("~/.config//x/", home) == "/Users/ada/.config/x"
+    assert standard_path("~", home) == home and standard_path("~bob/x", home) == "~bob/x"
+    assert standard_path("/a/./b/../c", home) == "/a/c" and standard_path("/../..", home) == "/"
+    assert standard_path("a/../b", home) == "a/../b"       # relative: where ".." leads is not known
+    assert standard_path("", home) == ""

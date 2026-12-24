@@ -1340,17 +1340,33 @@ def _fm_symlink(R, obj, sel):
         R.ret(0)
 
 
+def standard_path(path: str, home: str) -> str:
+    """A path without its tilde, empty components and dots; ".." goes too where it starts at the root."""
+    if path == "~" or path.startswith("~/"):
+        path = home.rstrip("/") + path[1:]
+    if not path:
+        return path
+    out: List[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == ".." and path.startswith("/"):
+            out[-1:] = []
+        else:
+            out.append(part)
+    return ("/" if path.startswith("/") else "") + "/".join(out) or "."
+
+
 @method("NSString", "stringByResolvingSymlinksInPath", "stringByStandardizingPath")
 def _string_resolve(R, obj, sel):
-    p = py_str(R, obj)
-    parts = []
-    for c in p.split("/"):
-        if c == "..":
-            if parts and parts[-1]:
-                parts.pop()
-        elif c != ".":
-            parts.append(c)
-    R.ret(new_string(R, "/".join(parts) or "/"))
+    path = standard_path(py_str(R, obj), R.m.env.get("HOME", "/Users/user"))
+    if sel.startswith("stringByResolving") and path.startswith("/"):
+        host = _host(R, path)
+        if os.path.exists(host):
+            path = _guest(os.path.realpath(host))
+    if path.startswith("/private/") and os.path.lexists(_host(R, path[8:])):
+        path = path[8:]
+    R.ret(new_string(R, path))
 
 
 @method("NSString", "pathComponents")

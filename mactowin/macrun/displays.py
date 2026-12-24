@@ -139,3 +139,38 @@ def _window_list(L):
 @libc("CGWindowListCreateImage", "CGWindowListCreateImageFromArray", "CGDisplayCreateImage", "CGDisplayCreateImageForRect")
 def _window_image(L):
     L.ret(0)                                              # (as when the user does not allow recording the screen)
+
+
+# CGWindowLevelKey, in order: base, minimum, desktop, backstop, normal, floating, torn off menu, dock, main menu,
+# status, modal panel, pop-up menu, dragging, screen saver, maximum, overlay, help, utility, desktop icon, cursor, assistive
+_LEVELS = [-0x80000000, -0x7FFFFFFF, -0x7FFFFFEC, -20, 0, 3, 3, 20, 24, 25, 8, 101, 500, 1000, 0x7FFFFFFF, 102, 200, 19,
+           -0x7FFFFFD8, 0x7FFFFFEE, 1500]
+
+
+@libc("CGWindowLevelForKey")
+def _level(L):
+    key = L.arg(0) & 0xFFFFFFFF
+    L.ret(_LEVELS[key] & 0xFFFFFFFF if key < len(_LEVELS) else 0)
+
+
+@libc("CGDisplayGammaTableCapacity")
+def _gamma_capacity(L):
+    L.ret(256)
+
+
+@libc("CGGetDisplayTransferByTable")
+def _gamma_get(L):
+    # (display, capacity, float *red, *green, *blue, uint32_t *count)
+    n = min(L.arg(1) & 0xFFFFFFFF, 256)
+    straight = struct.pack(f"<{n}f", *(i / max(1, n - 1) for i in range(n)))
+    for at in (L.arg(2), L.arg(3), L.arg(4)):
+        if at and n:
+            L.m.write(at, straight)
+    if L.arg(5):
+        L.m.write(L.arg(5), struct.pack("<I", n))
+    L.ret(0)
+
+
+@libc("CGSetDisplayTransferByTable", "CGSetDisplayTransferByFormula", "CGDisplayRestoreColorSyncSettings")
+def _gamma_set(L):
+    L.ret(0)                                              # (the colours of the screen stay as Windows has them)
