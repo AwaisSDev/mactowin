@@ -10,7 +10,7 @@ from .foundation import Timer, error_fields, new_string, py_str
 from .foundation_collections import _new
 from .foundation_time import date_value, new_date
 from .libsystem import libc
-from .objc import Runtime
+from .objc import Runtime, method
 
 
 # ======================================================================= NSTimer
@@ -148,3 +148,21 @@ def _sec_code_info(L):
 def _sec_check(L):
     L.ret(ERR_SEC_CS_UNSIGNED)
 
+
+# ======================================================================= names from before macOS 10.9
+
+@method("NSData", "initWithBase64Encoding:")
+def _data_old_base64(R, obj, sel):
+    R.ret(R.send(obj, "initWithBase64EncodedString:options:", R.x(2), 1))
+
+
+@method("NSData", "base64Encoding")
+def _data_old_base64_text(R, obj, sel):
+    R.ret(R.send(obj, "base64EncodedStringWithOptions:", 0))
+
+
+# -allowEvaluation: a securely decoded descriptor or predicate may be used (none is held back here)
+for _cls in ("NSSortDescriptor", "NSPredicate", "NSExpression"):
+    @method(_cls, "allowEvaluation")
+    def _allow_evaluation(R, obj, sel):
+        pass

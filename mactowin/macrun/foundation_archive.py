@@ -163,14 +163,14 @@ def encode_object(R: Runtime, enc: Encoder, obj: int) -> UID:
         d["NSSize"] = float(st[0]) if isinstance(st, tuple) else 12.0
         d["NSfFlags"] = 16
     else:
-        saved = enc.current
-        enc.current = d
+        saved = enc.current, enc.unkeyed
+        enc.current, enc.unkeyed = d, 0                   # (values without keys are numbered in each object)
         try:
             if R.responds(obj, "encodeWithCoder:"):
                 coder = R.data_cells["active_encoder"]
                 R.send(obj, "encodeWithCoder:", coder)
         finally:
-            enc.current = saved
+            enc.current, enc.unkeyed = saved
     d["$class"] = _class_uid(enc, classes)
     return UID(idx)
 
@@ -272,11 +272,58 @@ def _ka_encode_object(R, obj, sel):
 
 @method("NSKeyedArchiver", "encodeObject:", "encodeRootObject:")
 def _ka_encode_unkeyed(R, obj, sel):
-    enc = _enc(R, obj)
-    uid = encode_object(R, enc, R.x(2))
-    key = "$" + str(enc.unkeyed)
+    _append_unkeyed(R, obj, _encoded(R, obj, R.x(2)))
+
+
+def _encoded(R: Runtime, coder: int, obj: int) -> UID:
+    previous = R.data_cells.get("active_encoder")
+    R.data_cells["active_encoder"] = coder
+    try:
+        return encode_object(R, _enc(R, coder), obj)
+    finally:
+        R.data_cells["active_encoder"] = previous
+
+
+def _append_unkeyed(R: Runtime, coder: int, value) -> None:
+    enc = _enc(R, coder)
+    _target(R, coder)["$" + str(enc.unkeyed)] = value
     enc.unkeyed += 1
-    _target(R, obj)[key] = uid
+
+
+_GEOMETRY = {"CGPoint": 2, "CGSize": 2, "CGRect": 4, "NSPoint": 2, "NSSize": 2, "NSRect": 4}
+_FORMATS = {"c": "b", "C": "B", "B": "?", "s": "h", "S": "H", "i": "i", "I": "I", "l": "q", "L": "Q", "q": "q",
+            "Q": "Q", "f": "f", "d": "d"}
+
+
+def _struct_name(kind: str) -> str:
+    return kind[1:].partition("=")[0].rstrip("}").lstrip("_") if kind.startswith("{") else ""
+
+
+@method("NSKeyedArchiver", "encodeValueOfObjCType:at:")
+def _ka_encode_value_of_type(R, obj, sel):
+    """The old way to archive, without keys: a C value of a type, numbered like the objects."""
+    kind, at = R.m.cstr(R.x(2)).decode("latin-1"), R.x(3)
+    if kind in _FORMATS:
+        size = struct.calcsize(_FORMATS[kind])
+        value = struct.unpack("<" + _FORMATS[kind], R.m.read(at, size))[0]
+    elif kind.startswith("@"):
+        value = _encoded(R, obj, R.m.u64(at))
+    elif kind in ("*", ":", "#"):
+        p = R.m.u64(at)
+        text = "" if not p else R.m.cstr(p).decode("utf-8", "replace") if kind == "*" else R.sel_name(p) if kind == ":" \
+            else R.by_addr[p].name
+        value = _encoded(R, obj, new_string(R, text) if p else 0)
+    elif _struct_name(kind) in _GEOMETRY:
+        n = _GEOMETRY[_struct_name(kind)]
+        nums = [f"{x:.17g}" for x in struct.unpack(f"<{n}d", R.m.read(at, 8 * n))]
+        text = "{" + ", ".join(nums) + "}" if n == 2 else "{{%s, %s}, {%s, %s}}" % tuple(nums)
+        value = _encoded(R, obj, new_string(R, text))
+    else:
+        from .exceptions import throw
+
+        throw(R, "NSInvalidArgumentException", f"-[NSKeyedArchiver {sel}]: this archiver cannot encode type {kind}")
+        return
+    _append_unkeyed(R, obj, value)
 
 
 @method("NSKeyedArchiver", "encodeInteger:forKey:", "encodeInt:forKey:", "encodeInt32:forKey:", "encodeInt64:forKey:")
@@ -505,12 +552,12 @@ def _decode_dict(R: Runtime, coder: int, dec: Decoder, idx: int, d: dict) -> int
         return 0
     obj = R.send(cls, "alloc")
     dec.memo[idx] = obj
-    saved = dec.current
-    dec.current = d
+    saved = dec.current, dec.unkeyed
+    dec.current, dec.unkeyed = d, 0
     try:
         result = R.send(obj, "initWithCoder:", coder) if R.responds(obj, "initWithCoder:") else R.send(obj, "init")
     finally:
-        dec.current = saved
+        dec.current, dec.unkeyed = saved
     if result and result != obj:
         dec.memo[idx] = result
     if result and R.responds(result, "awakeAfterUsingCoder:") and R.lookup(R.class_of(result),
@@ -629,10 +676,50 @@ for _sel in ("decodeObjectForKey:", "decodeObjectOfClass:forKey:", "decodeObject
 @_data_or_nib("decodeObject")
 def _ku_decode_unkeyed(R, obj, sel):
     dec = _dec(R, obj)
-    v = _source(R, obj).get("$" + str(dec.unkeyed))
-    dec.unkeyed += 1
-    idx = _ref(v)
+    idx = _ref(_next_unkeyed(R, obj))
     R.ret(decode_ref(R, obj, dec, idx) if idx is not None else 0)
+
+
+def _next_unkeyed(R: Runtime, coder: int):
+    dec = _dec(R, coder)
+    v = _source(R, coder).get("$" + str(dec.unkeyed))
+    dec.unkeyed += 1
+    return v
+
+
+@_data_or_nib("decodeValueOfObjCType:at:size:")
+@_data_or_nib("decodeValueOfObjCType:at:")
+def _ku_decode_value_of_type(R, obj, sel):
+    from .nib import parse_rect
+
+    kind, at, dec = R.m.cstr(R.x(2)).decode("latin-1"), R.x(3), _dec(R, obj)
+    v = _next_unkeyed(R, obj)
+    if kind in _FORMATS:
+        code = _FORMATS[kind]
+        if code in "fd?":
+            R.m.write(at, struct.pack("<" + code, v or 0))
+        else:
+            size = struct.calcsize(code)
+            R.m.write(at, (int(v or 0) & (1 << 8 * size) - 1).to_bytes(size, "little"))
+        return
+    idx = _ref(v)
+    found = decode_ref(R, obj, dec, idx) if idx is not None else 0
+    if kind.startswith("@"):
+        R.m.put_u64(at, found)
+    elif _struct_name(kind) in _GEOMETRY:
+        n = _GEOMETRY[_struct_name(kind)]
+        R.m.write(at, struct.pack(f"<{n}d", *parse_rect(py_str(R, found) if found else "")[4 - n:]))
+    elif found and kind in ("*", ":", "#"):
+        text = py_str(R, found)
+        if kind == "*":
+            raw = text.encode("utf-8") + b"\0"
+            p = R.m.libc.malloc_(len(raw))
+            R.m.write(p, raw)
+        else:
+            p = R.sel(text) if kind == ":" else R.by_name[text].addr if text in R.by_name else 0
+        R.m.put_u64(at, p)
+    else:
+        R.m.put_u64(at, 0)
 
 
 @_data_or_nib("containsValueForKey:")

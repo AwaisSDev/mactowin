@@ -859,7 +859,9 @@ def _as_init_coder(R, obj, sel):
         for length, which in zip(numbers[::2], numbers[1::2]):
             runs.append((a.index(at), a.index(at + length), known[which] if which < len(known) else 0))
             at += length
-        a.runs = _merged(runs)
+        if a.index(at) < len(a.text):                     # (lengths may stop short of the end)
+            runs.append((a.index(at), len(a.text), runs[-1][2] if runs else 0))
+        a.runs = _merged([r for r in runs if r[1] > r[0]])
     _initial(R, obj, a)
 
 

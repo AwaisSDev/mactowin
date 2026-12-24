@@ -631,6 +631,11 @@ class Runtime:
             return c
         m = self.m
         isa, sup_addr, _cache, _vt, data = struct.unpack("<QQQQQ", m.read(addr, 40))
+        if data & 3 == 1 and not m.u32(addr + 40) & 1:
+            # a Swift class marked as those of before Swift 5 so that older systems take it: as macOS does,
+            # give it the mark it should have (Swift asks for it to tell its own classes)
+            data = data & ~1 | 2
+            m.put_u64(addr + 32, data)
         ro = data & 0x00007FFFFFFFFFF8
         name = m.cstr(m.u64(ro + 24)).decode("utf-8", "replace")
         sup = self._class_at(sup_addr) if sup_addr else None
