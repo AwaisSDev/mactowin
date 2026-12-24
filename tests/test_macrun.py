@@ -1271,3 +1271,10 @@ command -v defaults >/dev/null && [ -x /usr/bin/open ] && echo "a Mac's"
 """, newline="\n")
     r = run_mac("brew:bash", str(script), timeout=300, cwd=str(tmp_path), env={"MACTOWIN_UNIX": "own"})
     assert r.stdout.decode().splitlines() == ["on Darwin 15.0", "PEAR:3", "APPLE:10", "list.txt", "a Mac's"], r.stderr.decode()
+
+
+@needs_unicorn
+def test_threads_that_wait_inside_callbacks():
+    """A round of the scheduler inside another one must not end that: the thread it ran would lose its place."""
+    r = run_mac(DATA / "nestedwait", timeout=120)
+    assert (r.returncode, r.stdout) == (0, b"steps 40 wrong 0\n"), r.stderr.decode()

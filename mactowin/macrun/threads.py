@@ -266,6 +266,8 @@ class Scheduler:
             self.base_ctx = m.uc.context_save()
         saved_ctx = m.uc.context_save()
         saved = (m.call_depth, m.resume_pc, m.slice_armed, m.redirect_pc, m.current_stub)
+        # how the round we may be part of stands: this one must not be taken for its end
+        round_ = (self.nothing_runnable, self.slice_over, self.slice_deadline)
         self.parked.add(me)
         self.in_run_others += 1
         m.nested_calls += 1                 # the stub hook we are in must restart its emulation afterwards
@@ -302,6 +304,7 @@ class Scheduler:
             self.current = me
             m.uc.context_restore(saved_ctx)
             m.call_depth, m.resume_pc, m.slice_armed, m.redirect_pc, m.current_stub = saved
+            self.nothing_runnable, self.slice_over, self.slice_deadline = round_
 
     def _run_slice(self, pc: int) -> None:
         """Run the current thread (and any it switches to) for one time slice."""

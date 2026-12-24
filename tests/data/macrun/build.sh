@@ -52,3 +52,4 @@ build servicestest.c servicestest
 build unixtest.c unixtest
 build forktest.c forktest
 build signaltest.c signaltest
+build nestedwait.c nestedwait
