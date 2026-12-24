@@ -130,3 +130,49 @@ def _operation(R, obj, sel):
     if tag:
         R.m.write(tag, (0 if ok else 0xFFFFFFFF).to_bytes(4, "little"))
     R.ret(int(ok))
+
+
+# ======================================================================= volumes
+
+def volumes() -> list:
+    """Where the volumes of this computer are, as Mac paths: the root, and on Windows each drive."""
+    drives = []
+    if os.name == "nt":
+        import ctypes
+
+        there = ctypes.windll.kernel32.GetLogicalDrives()          # type: ignore[attr-defined]
+        drives = [f"/{chr(97 + i)}" for i in range(26) if there >> i & 1]
+    return ["/"] + drives
+
+
+def _removable(path: str) -> bool:
+    if os.name != "nt" or len(path) < 2:
+        return False
+    import ctypes
+
+    return ctypes.windll.kernel32.GetDriveTypeW(f"{path[1].upper()}:\\") in (2, 5)     # type: ignore[attr-defined]
+
+
+@method("NSWorkspace", "mountedLocalVolumePaths", "mountedRemovableMedia", "mountNewRemovableMedia")
+def _volumes(R, obj, sel):
+    from .foundation import new_array, new_string
+
+    paths = [] if sel.startswith("mountNew") else [p for p in volumes() if sel == "mountedLocalVolumePaths" or _removable(p)]
+    R.ret(new_array(R, [new_string(R, p) for p in paths]))
+
+
+@method("NSWorkspace", "getFileSystemInfoForPath:isRemovable:isWritable:isUnmountable:description:type:")
+def _file_system(R, obj, sel):
+    from .foundation import new_string
+
+    path = py_str(R, R.x(2)) if R.x(2) else ""
+    host = R.m.map_path(path)
+    removable, there = _removable(path), os.path.isdir(host)
+    for at, on in ((R.x(3), removable), (R.x(4), os.access(host, os.W_OK)), (R.x(5), removable)):
+        if at:
+            R.m.write(at, bytes([int(on)]))
+    description, kind = R.x(6), R.x(7)
+    for at, text in ((description, "local"), (kind, "apfs")):
+        if at:
+            R.m.put_u64(at, new_string(R, text))
+    R.ret(int(there))
