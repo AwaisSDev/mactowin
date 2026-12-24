@@ -40,6 +40,13 @@ SYSTEM_SUBSTITUTES: Dict[str, Tuple[str, str]] = {
     "/usr/lib/liblzma.5.dylib": ("xz", "lib/liblzma.5.dylib"),
     "/usr/lib/libpcre2-8.0.dylib": ("pcre2", "lib/libpcre2-8.0.dylib"),
     "/usr/lib/libcurl.4.dylib": ("curl", "lib/libcurl.4.dylib"),
+    "/usr/lib/libxslt.1.dylib": ("libxslt", "lib/libxslt.1.dylib"),
+    "/usr/lib/libexslt.0.dylib": ("libxslt", "lib/libexslt.0.dylib"),
+    "/usr/lib/libarchive.2.dylib": ("libarchive", "lib/libarchive.13.dylib"),
+    "/usr/lib/libpcap.A.dylib": ("libpcap", "lib/libpcap.A.dylib"),
+    # Apple's Tcl 8.5 (its own libraries of scripts come with it: see path_map)
+    "/System/Library/Frameworks/Tcl.framework/Versions/8.5/Tcl": ("tcl-tk@8", "lib/libtcl8.6.dylib"),
+    "/System/Library/Frameworks/Tcl.framework/Tcl": ("tcl-tk@8", "lib/libtcl8.6.dylib"),
 }
 
 _OPT_RE = re.compile(r"^(?:(?:/opt/homebrew|/usr/local|@@HOMEBREW_PREFIX@@)/opt/([^/]+)"
