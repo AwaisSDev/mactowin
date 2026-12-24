@@ -213,17 +213,6 @@ def _properties_to_update(R, obj, sel):
     R.ret(0x3F)                                           # NSMenuProperty...: title, keys, image, all of it
 
 
-@method("NSPasteboard", "canReadItemWithDataConformingToTypes:")
-def _can_read_types(R, obj, sel):
-    have = _items(R, R.send(obj, "types") or 0)
-    for wanted in _items(R, R.x(2)):
-        for kind in have:
-            a, b = (R.send(R.host("UTType").addr, "typeWithIdentifier:", k) for k in (kind, wanted))
-            if py_str(R, kind) == py_str(R, wanted) or a and b and R.send(a, "conformsToType:", b) & 0xFF:
-                return R.ret(1)
-    R.ret(0)
-
-
 # ======================================================================= four-letter file types ('TEXT')
 
 @libc("NSFileTypeForHFSTypeCode")

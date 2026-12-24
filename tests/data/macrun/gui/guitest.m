@@ -458,10 +458,6 @@ static NSData *bytes(const char *s) { return [[NSString stringWithUTF8String:s] 
 // ---------------------------------------------------------------- open and save panels
 extern SEL NSSelectorFromString(NSString *);
 extern Class NSClassFromString(NSString *);
-@interface NSURL : NSObject
-+ (NSURL *)URLWithString:(NSString *)s;
-@property (readonly) NSString *path, *absoluteString;
-@end
 @interface NSURLRequest : NSObject
 @property (readonly) NSURL *URL;
 @end
@@ -979,6 +975,86 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
     [self.bar insertItemWithItemIdentifier:@"add" atIndex:1];
     self.bar.visible = !self.bar.visible;
     say(@"visible %d first %@", self.bar.visible, [self.bar.items[0] itemIdentifier]);
+}
+@end
+
+// ---------------------------------------------------------------- drops: pasteboards, dragging views, files and rows
+@interface Card : NSView @end
+@implementation Card
+- (void)drawRect:(NSRect)r { [[NSColor colorWithCalibratedRed:1 green:0 blue:0 alpha:1] set]; NSRectFill(self.bounds); }
+- (void)mouseDown:(NSEvent *)e {}
+- (void)mouseDragged:(NSEvent *)e {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    [item setString:@"a card" forType:NSPasteboardTypeString];
+    NSDraggingItem *d = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
+    [d setDraggingFrame:self.bounds contents:nil];
+    [self beginDraggingSessionWithItems:@[d] event:e source:self];
+}
+- (NSUInteger)draggingSession:(id)s sourceOperationMaskForDraggingContext:(NSInteger)c { return 1 | 16; }
+- (void)draggingSession:(id)s endedAtPoint:(NSPoint)p operation:(NSUInteger)o { say(@"ended with %lu", o); }
+@end
+@interface Slot : NSView @end
+@implementation Slot
+- (void)drawRect:(NSRect)r { [[NSColor colorWithCalibratedRed:0 green:0 blue:1 alpha:1] set]; NSRectFill(self.bounds); }
+- (NSUInteger)draggingEntered:(id)i { say(@"entered, mask %lu, mine %d", [i draggingSourceOperationMask], [i draggingSource] != nil); return 1; }
+- (void)draggingExited:(id)i { say(@"exited"); }
+- (BOOL)performDragOperation:(id)i {
+    NSPasteboard *pb = [i draggingPasteboard];
+    NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:nil];
+    if (urls.count) say(@"dropped %lu files, first %@, old names %lu", urls.count, [urls[0] lastPathComponent],
+                        [[pb propertyListForType:NSFilenamesPboardType] count]);
+    else say(@"dropped '%@'", [pb stringForType:NSPasteboardTypeString]);
+    return YES;
+}
+@end
+@interface Drops : NSObject <NSApplicationDelegate>
+@property (strong) NSMutableArray *names;
+@property (strong) NSTableView *table;
+@end
+@implementation Drops
+- (void)pasteboard:(NSPasteboard *)pb provideDataForType:(NSString *)t { [pb setString:@"promised" forType:t]; }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return self.names.count; }
+- (id)tableView:(NSTableView *)t objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)r { return self.names[r]; }
+- (id)tableView:(NSTableView *)t pasteboardWriterForRow:(NSInteger)r { return self.names[r]; }
+- (NSUInteger)tableView:(NSTableView *)t validateDrop:(id)i proposedRow:(NSInteger)r proposedDropOperation:(NSUInteger)o {
+    return o == 1 && [i draggingSource] == t ? 16 : 0;
+}
+- (BOOL)tableView:(NSTableView *)t acceptDrop:(id)i row:(NSInteger)r dropOperation:(NSUInteger)o {
+    NSString *name = [[i draggingPasteboard] stringForType:NSPasteboardTypeString];
+    NSInteger from = 0;
+    while (![self.names[from] isEqualToString:name]) from++;
+    [self.names removeObjectAtIndex:from];
+    [self.names insertObject:name atIndex:r > from ? r - 1 : r];
+    [t reloadData];
+    say(@"row %ld to %ld: %@", from, r, [self.names componentsJoinedByString:@" "]);
+    return YES;
+}
+- (void)start {
+    NSPasteboard *pb = [NSPasteboard pasteboardWithName:@"mine"];
+    [pb clearContents];
+    [pb writeObjects:@[@"one", [NSURL fileURLWithPath:@"/tmp/two.txt"]]];
+    say(@"items %lu string %@ url %@", [[pb pasteboardItems] count], [pb stringForType:NSStringPboardType],
+        [[pb readObjectsForClasses:@[[NSURL class]] options:nil][0] path]);
+    say(@"available %d %d", [pb availableTypeFromArray:@[@"nothing", NSFilenamesPboardType]] != nil,
+        [pb availableTypeFromArray:@[@"nothing"]] != nil);
+    [pb declareTypes:@[NSStringPboardType] owner:self];
+    say(@"promise %@", [pb stringForType:NSPasteboardTypeString]);
+    Card *card = [[Card alloc] initWithFrame:NSMakeRect(20, 220, 40, 40)];
+    Slot *slot = [[Slot alloc] initWithFrame:NSMakeRect(120, 200, 80, 80)];
+    [slot registerForDraggedTypes:@[NSPasteboardTypeString, NSPasteboardTypeFileURL]];
+    [root addSubview:card];
+    [root addSubview:slot];
+    self.names = [NSMutableArray arrayWithArray:@[@"red", @"green", @"blue"]];
+    self.table = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 160, 100)];
+    NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    c.width = 150;
+    [self.table addTableColumn:c];
+    self.table.headerView = nil;
+    self.table.dataSource = self;
+    [self.table registerForDraggedTypes:@[NSPasteboardTypeString]];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 20, 180, 120)];
+    scroll.documentView = self.table;
+    [root addSubview:scroll];
 }
 @end
 

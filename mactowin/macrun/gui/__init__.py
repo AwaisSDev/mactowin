@@ -158,6 +158,10 @@ class Backend:
                 draw_view(self, self.R, v, p)
             finally:
                 p.pop()
+        if "drag" in self.R.data_cells:
+            from ..appkit_drag import draw_dragged
+
+            draw_dragged(self.R, w, p)
 
     def read_text(self, v) -> str:
         return v.text
@@ -249,6 +253,13 @@ class Backend:
             self.type_text(v, arg)
         elif cmd in ("clickat", "dblclickat", "rightclickat", "drag", "wheel"):    # x,y in the front window
             self.pointer(cmd, [float(n) for n in arg.split(",")])
+        elif cmd == "dropfiles":    # dropfiles:x,y,<path>|<path>  files dropped on the front window
+            from ..appkit_drag import drop_files
+            from ..libsystem import guest_path_str
+
+            x, y, paths = arg.split(",", 2)
+            drop_files(R, self.front_window(), float(x), float(y),
+                       [guest_path_str(os.path.abspath(p)) for p in paths.split("|")])
         elif cmd == "key":          # key:cmd+shift+s, key:return
             from .. import appkit_events as ev
 

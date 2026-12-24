@@ -59,6 +59,8 @@ class TableState:
         self.items: List[tuple] = []                    # (item, level, expandable, parent)
         self.expanded: set = set()
         self.objects: List[int] = []                    # the rows' objects, when bindings give them
+        self.drop: Optional[tuple] = None               # where dragged rows would go: (row, on or above)
+        self.drop_item: tuple = (0, -1)                 # in an outline: (parent, child index)
 
 
 def table(R: Runtime, obj: int) -> TableState:
@@ -595,10 +597,10 @@ def _user_select(R: Runtime, obj: int, rows, lead: int) -> bool:
 def _table_mouse(R, obj, sel):
     from .appkit_events import COMMAND, SHIFT, _info
 
-    t, v = table(R, obj), view(R, obj)
+    t, v, event = table(R, obj), view(R, obj), R.x(2)
     if not v.enabled:
         return
-    e = _info(R, R.x(2))
+    e = _info(R, event)
     x, y = from_window(R, obj, *e.get("location", (0.0, 0.0)))
     row, col = row_at(R, obj, y), column_at(R, obj, x)
     t.clicked = (row, col)
@@ -623,6 +625,11 @@ def _table_mouse(R, obj, sel):
         t.anchor = row
     if row >= 0 and col >= 0 and not view_based(R, t) and _click_cell(R, obj, t, row, col):
         return
+    if row >= 0 and e.get("clicks", 1) == 1:
+        from .appkit_drag import table_drag
+
+        if table_drag(R, obj, t, row, event):
+            return
     if e.get("clicks", 1) == 2:
         double = bag_value(R, obj, "doubleAction")
         if double:
@@ -1915,6 +1922,10 @@ def _draw_table(R, v, p) -> None:
         for _c, cx, cw in cols:
             if cw:
                 p.fill_rect((cx + cw - 1, top, 1.0, height), line)
+    if t.drop is not None:
+        from .appkit_drag import draw_drop
+
+        draw_drop(R, obj, t, p)
 
 
 def _draw_header(R, v, p) -> None:

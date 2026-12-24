@@ -1952,7 +1952,7 @@ def _tracking_init(R, obj, sel):
 
 @_new("NSView", "addTrackingArea:", "removeTrackingArea:", "updateTrackingAreas", "addCursorRect:cursor:",
       "discardCursorRects", "resetCursorRects", "setWantsLayer:", "setLayerContentsRedrawPolicy:",
-      "setCanDrawSubviewsIntoLayer:", "setAppearance:", "registerForDraggedTypes:", "unregisterDraggedTypes",
+      "setCanDrawSubviewsIntoLayer:", "setAppearance:",
       "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
       "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
       "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
@@ -2054,159 +2054,6 @@ def _event_make(R, cls, sel):
     ev = R.alloc(R.by_addr[cls])
     R.state[ev] = {"type": R.x(2)}
     R.ret(ev)
-
-
-# ---------------------------------------------------------------- pasteboard (in this process; the Windows
-# clipboard for plain text)
-
-def _board(R: Runtime, obj: int) -> dict:
-    b = R.state.get(obj)
-    if not isinstance(b, dict):
-        b = R.state[obj] = {"items": {}, "count": 0}
-    return b
-
-
-@_cls_new("NSPasteboard", "generalPasteboard", "pasteboardWithName:", "pasteboardWithUniqueName")
-def _pb_general(R, cls, sel):
-    key = py_str(R, R.x(2)) if sel == "pasteboardWithName:" and R.x(2) else sel
-    boards = R.data_cells.setdefault("pasteboards", {})
-    if key not in boards or sel == "pasteboardWithUniqueName":
-        boards[key] = R.alloc(R.by_addr[cls])
-        _board(R, boards[key])
-    R.ret(boards[key])
-
-
-@_new("NSPasteboard", "clearContents", "declareTypes:owner:")
-def _pb_clear(R, obj, sel):
-    b = _board(R, obj)
-    b["items"] = {}
-    b["count"] += 1
-    R.ret(b["count"])
-
-
-@_new("NSPasteboard", "setString:forType:", "setData:forType:", "setPropertyList:forType:")
-def _pb_set(R, obj, sel):
-    b = _board(R, obj)
-    t = py_str(R, R.x(3)) if R.x(3) else "public.utf8-plain-text"
-    b["items"][t] = R.x(2)
-    if sel == "setString:forType:" and t in ("public.utf8-plain-text", "NSStringPboardType"):
-        _host_clipboard_set(py_str(R, R.x(2)) if R.x(2) else "")
-    R.ret(1)
-
-
-@_new("NSPasteboard", "stringForType:", "dataForType:", "propertyListForType:")
-def _pb_get(R, obj, sel):
-    b = _board(R, obj)
-    t = py_str(R, R.x(2)) if R.x(2) else "public.utf8-plain-text"
-    v = b["items"].get(t, 0)
-    if not v and sel == "stringForType:" and t in ("public.utf8-plain-text", "NSStringPboardType"):
-        text = _host_clipboard_get()
-        v = new_string(R, text) if text is not None else 0
-    R.ret(v)
-
-
-@_new("NSPasteboard", "writeObjects:")
-def _pb_write(R, obj, sel):
-    from .foundation_collections import _items
-
-    b = _board(R, obj)
-    for o in _items(R, R.x(2)):
-        if R.is_kind(o, "NSString"):
-            b["items"]["public.utf8-plain-text"] = o
-            _host_clipboard_set(py_str(R, o))
-        elif R.is_kind(o, "NSURL"):
-            b["items"]["public.url"] = o
-    R.ret(1)
-
-
-@_new("NSPasteboard", "readObjectsForClasses:options:")
-def _pb_read(R, obj, sel):
-    b = _board(R, obj)
-    v = b["items"].get("public.utf8-plain-text") or b["items"].get("public.url")
-    R.ret(new_array(R, [v] if v else []))
-
-
-@_new("NSPasteboard", "types")
-def _pb_types(R, obj, sel):
-    R.ret(new_array(R, [new_string(R, t) for t in _board(R, obj)["items"]]))
-
-
-@_new("NSPasteboard", "availableTypeFromArray:")
-def _pb_available(R, obj, sel):
-    from .foundation_collections import _items
-
-    have = _board(R, obj)["items"]
-    R.ret(next((t for t in _items(R, R.x(2)) if py_str(R, t) in have), 0))
-
-
-@_new("NSPasteboard", "canReadObjectForClasses:options:")
-def _pb_can_read(R, obj, sel):
-    R.ret(1 if _board(R, obj)["items"] else 0)
-
-
-@_new("NSPasteboard", "changeCount")
-def _pb_change_count(R, obj, sel):
-    R.ret(_board(R, obj)["count"])
-
-
-@_new("NSPasteboard", "name")
-def _pb_name(R, obj, sel):
-    R.ret(new_string(R, "Apple CFPasteboard general"))
-
-
-def _host_clipboard_set(text: str) -> None:
-    if os.name != "nt" or os.environ.get("MACTOWIN_GUI") == "image":
-        return
-    try:
-        import ctypes
-
-        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
-        k32.GlobalAlloc.restype = ctypes.c_void_p
-        k32.GlobalLock.restype = ctypes.c_void_p
-        k32.GlobalLock.argtypes = [ctypes.c_void_p]
-        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-        u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
-        data = (text + "\0").encode("utf-16-le")
-        if not u32.OpenClipboard(None):
-            return
-        try:
-            u32.EmptyClipboard()
-            h = k32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
-            p = k32.GlobalLock(h)
-            ctypes.memmove(p, data, len(data))
-            k32.GlobalUnlock(h)
-            u32.SetClipboardData(13, h)                     # CF_UNICODETEXT
-        finally:
-            u32.CloseClipboard()
-    except (OSError, AttributeError):
-        pass
-
-
-def _host_clipboard_get() -> Optional[str]:
-    if os.name != "nt" or os.environ.get("MACTOWIN_GUI") == "image":
-        return None
-    try:
-        import ctypes
-
-        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
-        u32.GetClipboardData.restype = ctypes.c_void_p
-        k32.GlobalLock.restype = ctypes.c_void_p
-        k32.GlobalLock.argtypes = [ctypes.c_void_p]
-        k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
-        if not u32.OpenClipboard(None):
-            return None
-        try:
-            h = u32.GetClipboardData(13)
-            if not h:
-                return None
-            p = k32.GlobalLock(h)
-            text = ctypes.wstring_at(p)
-            k32.GlobalUnlock(h)
-            return text
-        finally:
-            u32.CloseClipboard()
-    except (OSError, AttributeError):
-        return None
 
 
 # ---------------------------------------------------------------- notifications (shown in the log)
@@ -2575,7 +2422,7 @@ def _font_glyph_count(R, obj, sel):
     R.ret(65535)
 
 
-@_new("NSWindow", "registerForDraggedTypes:", "unregisterDraggedTypes", "setRestorable:", "setRestorationClass:",
+@_new("NSWindow", "setRestorable:", "setRestorationClass:",
       "setTabbingMode:", "setTabbingIdentifier:", "setCollectionBehavior:", "setAnimationBehavior:",
       "setFrameAutosaveName:", "setHidesOnDeactivate:", "setReleasedWhenClosed:", "setExcludedFromWindowsMenu:",
       "setPreventsApplicationTerminationWhenModal:", "setAllowsConcurrentViewDrawing:", "setOpaque:",

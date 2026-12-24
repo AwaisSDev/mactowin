@@ -135,6 +135,10 @@ def key(R: Runtime, w, name: str, flags: int = 0, text: Optional[str] = None, up
 
 
 def post(R: Runtime, ev: int) -> None:
+    from .appkit_drag import feed
+
+    if feed(R, ev):                        # (something is being dragged)
+        return
     st = events(R)
     if st.waiting:
         st.queue.append(ev)
@@ -338,6 +342,9 @@ def _win_send_event(R, obj, sel):
     if name is None:
         return
     if kind in (DOWN, RIGHT_DOWN, 25):
+        from .appkit_popover import pressed
+
+        pressed(R, obj)
         hit = hit_view(R, w, e["location"])
         if not hit:
             return

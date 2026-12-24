@@ -26,7 +26,7 @@ from typing import Dict, Optional
 from .foundation import bundle_dir, new_string, py_str
 from .nib import _arch, _vc, _wc, load_nib_at
 from .nibarchive import ObjectRef
-from .objc import Runtime, classmethod_, method
+from .objc import Runtime, classmethod_, host_class, method
 
 
 class StoryboardState:
@@ -70,6 +70,14 @@ def new_storyboard(R: Runtime, path: Path) -> int:
 
 def instantiate(R: Runtime, storyboard: int, identifier: str) -> int:
     st = _sb(R, storyboard)
+    elsewhere = (st.info.get("NSViewControllerIdentifiersToExternalStoryboardReferences") or {}).get(identifier)
+    if elsewhere:                                             # a scene of another storyboard
+        path = find_storyboard(R, elsewhere.get("NSReferencedStoryboardName", ""))
+        if path is None:
+            return 0
+        other = new_storyboard(R, path)
+        wanted = elsewhere.get("NSReferencedControllerIdentifier") or _sb(R, other).entry_point
+        return instantiate(R, other, wanted) if wanted else 0
     nib = st.nibs.get(identifier, identifier)
     path = st.path / f"{nib}.nib"
     if not path.exists():
@@ -137,7 +145,18 @@ def _wc_init_coder(R, obj, sel):
     cvc = a.get("IBWindowTemplateContentViewController")
     if isinstance(cvc, ObjectRef):
         wc["content_vc"] = st.loader.value(cvc)
+    _own_segues(R, obj, st)
     R.ret(obj)
+
+
+def _own_segues(R: Runtime, obj: int, st) -> None:
+    held = st.arch.get("NSStoryboardSegueTemplates")
+    if held is not None:
+        templates = [t for t in st.loader.items(held) if t]
+        R.state[("segue-templates", obj)] = templates
+        for t in templates:
+            if ("segue", t) in R.state:
+                R.state[("segue", t)]["source"] = obj
 
 
 @method("NSViewController", "initWithCoder:")
@@ -156,6 +175,7 @@ def _vc_init_coder(R, obj, sel):
         for key, (_k, val) in (R.state.get(d) or {}).items():
             externals[str(key)] = val
     vc["externals"] = externals
+    _own_segues(R, obj, st)
     R.ret(obj)
 
 
@@ -212,8 +232,16 @@ def _win_set_cvc(R, obj, sel):
     v = R.send(vc, "view")
     if v:
         w = window_state(R, obj)
+        x, y, ow, oh = w.frame
+        size = R.state.get(("preferred-size", vc)) or view_state(R, v).frame[2:]
+        if size[0] >= 1 and size[1] >= 1:                     # the window takes the view's size
+            w.frame = (x, y + oh - size[1], size[0], size[1])
         view_state(R, v).frame = (0.0, 0.0, w.frame[2], w.frame[3])
         R.send(obj, "setContentView:", v)
+        if w.native is not None:
+            from .appkit import gui
+
+            gui(R).update_window(w)
     title = _vc(R, vc).get("title")
     if title:
         R.send(obj, "setTitle:", new_string(R, title))
@@ -245,6 +273,125 @@ def _win_with_vc(R, cls, sel):
                  fargs=(200.0, 200.0, max(frame[2], 100.0), max(frame[3], 60.0)))
     R.send(win, "setContentViewController:", vc)
     R.ret(win)
+
+
+# ======================================================================= segues
+
+for _kind in ("Show", "Modal", "Sheet", "Popover", "Embed", "Custom"):
+    host_class(f"NSStoryboard{_kind}SegueTemplate", "NSObject")
+
+    @method(f"NSStoryboard{_kind}SegueTemplate", "initWithCoder:")
+    def _segue_coder(R, obj, sel, _k=_kind):
+        st = _arch(R, R.x(2))
+        a, load = st.arch, st.loader
+
+        def text(key):
+            return load.text(a.get(key)) if isinstance(a.get(key), ObjectRef) else ""
+        externals = getattr(load, "externals", None) or {}
+        R.state[("segue", obj)] = {
+            "kind": _k, "identifier": text("NSIdentifier"), "to": text("NSDestinationControllerIdentifier"),
+            "class": text("NSStoryboardSegueClassName"), "storyboard": externals.get("NSStoryboardPlaceholder", 0),
+            "edge": int(a.get("NSPreferredEdge") or 1), "behavior": int(a.get("NSPopoverBehavior") or 1),
+            "anchor": load.value(a.get("NSAnchorView")) if isinstance(a.get("NSAnchorView"), ObjectRef) else 0,
+            "source": 0, "made": 0}
+        R.ret(obj)
+
+    @method(f"NSStoryboard{_kind}SegueTemplate", "perform:")
+    def _segue_perform(R, obj, sel):
+        perform_segue(R, obj, R.x(2))
+
+host_class("NSStoryboardSegue", "NSObject")
+
+
+def _segue_source(R: Runtime, sender: int) -> int:
+    """The controller whose scene the sender is in."""
+    from .appkit import view as view_state
+
+    cur = sender if sender and R.is_kind(sender, "NSView") else 0
+    while cur:
+        owner = R.data_cells.get(("controller-of", cur), 0)
+        if owner:
+            return owner
+        cur = view_state(R, cur).superview or 0
+    return 0
+
+
+def perform_segue(R: Runtime, template: int, sender: int, source: int = 0) -> None:
+    from .appkit import view as view_state
+
+    t = R.state[("segue", template)]
+    source = source or t["source"] or _segue_source(R, sender)
+    name = new_string(R, t["identifier"]) if t["identifier"] else 0
+    if source and R.responds(source, "shouldPerformSegueWithIdentifier:sender:") and \
+            not R.send(source, "shouldPerformSegueWithIdentifier:sender:", name, sender) & 0xFF:
+        return
+    to = t["made"]                                            # a window that is there already comes to the front
+    if not to or t["kind"] != "Show" or not R.is_kind(to, "NSWindowController"):
+        to = instantiate(R, t["storyboard"], t["to"]) if t["storyboard"] else 0
+    if not to:
+        return
+    t["made"] = to
+    cls = R.by_name.get(t["class"]) if t["class"] else None
+    segue = R.send(R.send(cls.addr if cls else R.host("NSStoryboardSegue").addr, "alloc"),
+                   "initWithIdentifier:source:destination:", name, source, to)
+    if source and R.responds(source, "prepareForSegue:sender:"):
+        R.send(source, "prepareForSegue:sender:", segue, sender)
+    if cls is not None:
+        return R.send(segue, "perform")
+    if R.is_kind(to, "NSWindowController"):
+        R.send(to, "showWindow:", sender)
+        if t["kind"] == "Modal":
+            app = R.send(R.host("NSApplication").addr, "sharedApplication")
+            R.send(app, "runModalForWindow:", R.send(to, "window"))
+        return
+    if t["kind"] == "Sheet" and source:
+        return R.send(source, "presentViewControllerAsSheet:", to)
+    if t["kind"] == "Popover" and source:
+        anchor = t["anchor"] or (sender if sender and R.is_kind(sender, "NSView") else 0)
+        if anchor:
+            return R.send(source, "presentViewController:asPopoverRelativeToRect:ofView:preferredEdge:behavior:", to, anchor,
+                          t["edge"], t["behavior"], fargs=(0.0, 0.0, *view_state(R, anchor).frame[2:]))
+    if t["kind"] == "Modal" and source:
+        return R.send(source, "presentViewControllerAsModalWindow:", to)
+    win = R.send(R.host("NSWindow").addr, "windowWithContentViewController:", to)
+    R.send(win, "makeKeyAndOrderFront:", sender)
+
+
+@method("NSStoryboardSegue", "initWithIdentifier:source:destination:")
+def _segue_init(R, obj, sel):
+    R.state[("segue-parts", obj)] = (R.x(2), R.x(3), R.x(4))
+    R.ret(obj)
+
+
+@method("NSStoryboardSegue", "identifier", "sourceController", "destinationController")
+def _segue_parts(R, obj, sel):
+    R.ret(R.state[("segue-parts", obj)][("identifier", "sourceController", "destinationController").index(sel)])
+
+
+@method("NSStoryboardSegue", "perform")
+def _segue_default(R, obj, sel):
+    pass
+
+
+@method("NSViewController", "prepareForSegue:sender:")
+@method("NSWindowController", "prepareForSegue:sender:")
+def _prepare(R, obj, sel):
+    pass
+
+
+@method("NSViewController", "shouldPerformSegueWithIdentifier:sender:")
+@method("NSWindowController", "shouldPerformSegueWithIdentifier:sender:")
+def _should_perform(R, obj, sel):
+    R.ret(1)
+
+
+@method("NSViewController", "performSegueWithIdentifier:sender:")
+@method("NSWindowController", "performSegueWithIdentifier:sender:")
+def _perform_named(R, obj, sel):
+    wanted, sender = py_str(R, R.x(2)) if R.x(2) else "", R.x(3)
+    for template in R.state.get(("segue-templates", obj), []):
+        if R.state.get(("segue", template), {}).get("identifier") == wanted:
+            return perform_segue(R, template, sender, obj)
 
 
 # ======================================================================= launching

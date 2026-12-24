@@ -134,6 +134,7 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 @interface NSMutableArray (More)
 + (instancetype)arrayWithArray:(NSArray *)a;
 - (void)removeObjectAtIndex:(NSUInteger)i;
+- (void)insertObject:(id)o atIndex:(NSUInteger)i;
 - (void)sortUsingDescriptors:(NSArray *)d;
 - (void)setObject:(id)o atIndexedSubscript:(NSUInteger)i;
 @end
@@ -569,3 +570,48 @@ void CTFrameDraw(CTFrameRef f, CGContextRef c);
 @interface NSImage (Symbols)
 + (NSImage *)imageWithSystemSymbolName:(NSString *)n accessibilityDescription:(NSString *)d;
 @end
+
+// ---------------------------------------------------------------- pasteboards, drag and drop
+@interface NSPasteboard : NSObject
++ (NSPasteboard *)pasteboardWithName:(NSString *)n;
+- (NSInteger)clearContents;
+- (BOOL)setString:(NSString *)s forType:(NSString *)t;
+- (NSString *)stringForType:(NSString *)t;
+- (id)propertyListForType:(NSString *)t;
+- (NSInteger)declareTypes:(NSArray *)t owner:(id)o;
+- (NSArray *)types;
+- (NSArray *)pasteboardItems;
+- (NSString *)availableTypeFromArray:(NSArray *)a;
+- (BOOL)writeObjects:(NSArray *)o;
+- (NSArray *)readObjectsForClasses:(NSArray *)c options:(NSDictionary *)o;
+@end
+@interface NSPasteboardItem : NSObject
+- (BOOL)setString:(NSString *)s forType:(NSString *)t;
+- (NSString *)stringForType:(NSString *)t;
+@end
+@interface NSDraggingItem : NSObject
+- (instancetype)initWithPasteboardWriter:(id)w;
+- (void)setDraggingFrame:(NSRect)f contents:(id)c;
+@end
+@interface NSURL : NSObject
+@property (readonly) NSString *path, *absoluteString;
++ (NSURL *)URLWithString:(NSString *)s;
++ (NSURL *)fileURLWithPath:(NSString *)p;
+- (NSString *)path;
+- (NSString *)lastPathComponent;
+@end
+@interface NSObject (DraggingInfo)
+- (NSPasteboard *)draggingPasteboard;
+- (NSPoint)draggingLocation;
+- (id)draggingSource;
+- (NSUInteger)draggingSourceOperationMask;
+@end
+@interface NSView (Dragging)
+- (void)registerForDraggedTypes:(NSArray *)t;
+- (id)beginDraggingSessionWithItems:(NSArray *)i event:(NSEvent *)e source:(id)s;
+@end
+@interface NSArray (Joining)
+- (NSString *)componentsJoinedByString:(NSString *)s;
+@end
+extern NSString *const NSPasteboardTypeString, *const NSPasteboardTypeFileURL, *const NSFilenamesPboardType,
+    *const NSStringPboardType, *const NSPasteboardTypeURL;

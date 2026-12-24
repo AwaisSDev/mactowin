@@ -934,6 +934,21 @@ def test_gui_toolbar(tmp_path):
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_drag_and_drop():
+    """Pasteboards with several items, promises and old names; dragging a view's item, files from outside and
+    a table's row."""
+    assert gui_test("drops", "wait:200;drag:40,60,160,60;wait:200;drag:40,60,300,60;wait:200;"
+                             "dropfiles:150,60,/etc/hosts|/etc/passwd;drag:60,170,60,218;wait:200") == [
+        "items 2 string one url /tmp/two.txt",
+        "available 1 0",
+        "promise promised",
+        "entered, mask 17, mine 1", "dropped 'a card'", "ended with 1",
+        "entered, mask 17, mine 1", "exited", "ended with 0",
+        "entered, mask 23, mine 0", "dropped 2 files, first hosts, old names 2",
+        "row 0 to 3: green blue red"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_drawing(tmp_path):
     """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
     from PIL import Image

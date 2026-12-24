@@ -1,0 +1,392 @@
+"""Single methods of AppKit classes: convenience constructors, simple questions, and calls that pass on."""
+
+from __future__ import annotations
+
+from . import appkit
+from .appkit import _item, _menu, gui, view
+from .appkit_extras import bag_value
+from .foundation import new_array, new_string, py_str
+from .foundation_collections import _items
+from .objc import Runtime, classmethod_, method
+
+NONE = 0xFFFFFFFFFFFFFFFF
+
+
+def _bag(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(("props", obj), {})
+
+
+def _make(R: Runtime, cls: int, w: float = 100.0, h: float = 24.0) -> int:
+    return R.send(R.send(cls, "alloc"), "initWithFrame:", fargs=(0.0, 0.0, w, h))
+
+
+def _fit(R: Runtime, obj: int) -> None:
+    from .autolayout import intrinsic_size
+
+    w, h = intrinsic_size(R, view(R, obj))
+    x, y, ow, oh = view(R, obj).frame
+    view(R, obj).frame = (x, y, w if w > 0 else ow, h if h > 0 else oh)
+
+
+# ======================================================================= constructors
+
+@classmethod_("NSButton", "buttonWithImage:target:action:", "buttonWithTitle:image:target:action:")
+def _button_with(R, cls, sel):
+    titled = sel.startswith("buttonWithTitle")
+    title, image, target, action = (R.x(2), R.x(3), R.x(4), R.x(5)) if titled else (0, R.x(2), R.x(3), R.x(4))
+    obj = _make(R, cls)
+    R.send(obj, "setTitle:", title or new_string(R, ""))
+    R.send(obj, "setImage:", image)
+    R.send(obj, "setImagePosition:", 2 if titled else 1)      # image left of the text, or alone
+    R.send(obj, "setTarget:", target)
+    R.send(obj, "setAction:", action)
+    _fit(R, obj)
+    R.ret(obj)
+
+
+@classmethod_("NSSegmentedControl", "segmentedControlWithImages:trackingMode:target:action:",
+              "segmentedControlWithLabels:trackingMode:target:action:")
+def _segmented_with(R, cls, sel):
+    given, mode, target, action = _items(R, R.x(2)), R.x(3), R.x(4), R.x(5)
+    obj = _make(R, cls, 40.0 * max(1, len(given)))
+    R.send(obj, "setSegmentCount:", len(given))
+    for i, what in enumerate(given):
+        R.send(obj, "setImage:forSegment:" if "Images" in sel else "setLabel:forSegment:", what, i)
+    R.send(obj, "setTrackingMode:", mode)
+    R.send(obj, "setTarget:", target)
+    R.send(obj, "setAction:", action)
+    R.ret(obj)
+
+
+@classmethod_("NSSlider", "sliderWithValue:minValue:maxValue:target:action:", "sliderWithTarget:action:")
+def _slider_with(R, cls, sel):
+    values, (target, action) = (R.d(0), R.d(1), R.d(2)), (R.x(2), R.x(3))
+    obj = _make(R, cls, 100.0, 21.0)
+    if sel.startswith("sliderWithValue"):
+        R.send(obj, "setMinValue:", fargs=(values[1],))
+        R.send(obj, "setMaxValue:", fargs=(values[2],))
+        R.send(obj, "setDoubleValue:", fargs=(values[0],))
+    R.send(obj, "setTarget:", target)
+    R.send(obj, "setAction:", action)
+    R.ret(obj)
+
+
+@classmethod_("NSImageView", "imageViewWithImage:")
+def _image_view_with(R, cls, sel):
+    image = R.x(2)
+    size = R.send(image, "size", full=True)[2][:2] if image else (0.0, 0.0)
+    obj = _make(R, cls, *size)
+    R.send(obj, "setImage:", image)
+    R.ret(obj)
+
+
+@classmethod_("NSTextView", "scrollableTextView", "scrollableDocumentContentTextView", "scrollablePlainDocumentContentTextView")
+def _scrollable_text(R, cls, sel):
+    scroll = _make(R, R.host("NSScrollView").addr, 300.0, 200.0)
+    R.send(scroll, "setHasVerticalScroller:", 1)
+    text = _make(R, cls, 285.0, 200.0)
+    R.send(text, "setAutoresizingMask:", 2)
+    R.send(text, "setVerticallyResizable:", 1)
+    R.send(text, "setMaxSize:", fargs=(1e7, 1e7))
+    if "Plain" in sel:
+        R.send(text, "setRichText:", 0)
+    R.send(scroll, "setDocumentView:", text)
+    R.ret(scroll)
+
+
+# ======================================================================= views
+
+@method("NSView", "replaceSubview:with:")
+def _replace(R, obj, sel):
+    old, new = R.x(2), R.x(3)
+    subviews = view(R, obj).subviews
+    if old not in subviews:
+        return
+    at = subviews.index(old)
+    R.send(old, "removeFromSuperview")
+    if not new:
+        return
+    R.send(obj, "addSubview:", new)
+    subviews = view(R, obj).subviews
+    if new in subviews:
+        subviews.remove(new)
+        subviews.insert(at, new)
+
+
+@method("NSView", "isHiddenOrHasHiddenAncestor")
+def _hidden_above(R, obj, sel):
+    v = view(R, obj)
+    while not v.hidden and v.superview:
+        v = view(R, v.superview)
+    R.ret(int(v.hidden))
+
+
+@method("NSView", "removeFromSuperviewWithoutNeedingDisplay")
+def _remove_quietly(R, obj, sel):
+    R.send(obj, "removeFromSuperview")
+
+
+@method("NSView", "isInFullScreenMode")
+def _full_screen(R, obj, sel):
+    R.ret(0)
+
+
+@method("NSView", "safeAreaInsets")
+def _safe_area(R, obj, sel):
+    R.ret_d(0.0, 0.0, 0.0, 0.0)
+
+
+@method("NSView", "addToolTipRect:owner:userData:")
+def _tool_tip_rect(R, obj, sel):
+    tips = R.state.setdefault(("tool-tip-rects", obj), [])
+    tips.append((tuple(R.d(i) for i in range(4)), R.x(2)))
+    R.ret(len(tips))
+
+
+@method("NSView", "removeToolTip:", "removeAllToolTips")
+def _remove_tips(R, obj, sel):
+    R.state.pop(("tool-tip-rects", obj), None)
+
+
+@method("NSView", "addGestureRecognizer:")
+def _add_gesture(R, obj, sel):
+    R.state.setdefault(("gestures", obj), []).append(R.x(2))
+    _bag(R, R.x(2))["view"] = (obj, 0.0)
+
+
+@method("NSView", "removeGestureRecognizer:")
+def _remove_gesture(R, obj, sel):
+    held = R.state.get(("gestures", obj), [])
+    if R.x(2) in held:
+        held.remove(R.x(2))
+
+
+@method("NSView", "gestureRecognizers")
+def _gestures(R, obj, sel):
+    R.ret(new_array(R, list(R.state.get(("gestures", obj), []))))
+
+
+# ======================================================================= segments
+
+@method("NSSegmentedControl", "selectSegmentWithTag:")
+def _segment_with_tag(R, obj, sel):
+    tag = R.x(2)
+    for i in range(R.send(obj, "segmentCount")):
+        if R.send(obj, "tagForSegment:", i) == tag:
+            R.send(obj, "setSelectedSegment:", i)
+            return R.ret(1)
+    R.ret(0)
+
+
+# ======================================================================= windows and their controllers
+
+@method("NSWindow", "animationResizeTime:")
+def _resize_time(R, obj, sel):
+    R.ret_d(0.0)                                          # windows change size at once here
+
+
+@method("NSWindow", "hasShadow", "isOpaque")
+def _window_yes(R, obj, sel):
+    R.ret(bag_value(R, obj, "hasShadow" if sel == "hasShadow" else "opaque", 1) & 0xFF)
+
+
+@method("NSWindow", "initialKeyView")
+def _initial_key(R, obj, sel):
+    R.ret(R.send(obj, "initialFirstResponder"))
+
+
+@method("NSWindow", "defaultButtonCell")
+def _default_button(R, obj, sel):
+    R.ret(R.state.get(("default-button-cell", obj), 0))
+
+
+@method("NSWindowController", "isWindowLoaded")
+def _window_loaded(R, obj, sel):
+    st = R.state.get(("wc", obj), {})
+    R.ret(int(bool(st.get("window"))))
+
+
+@method("NSScreen", "deviceDescription")
+def _device(R, obj, sel):
+    from .foundation import new_number
+    from .foundation_collections import new_dictionary
+
+    size = R.send(R.host("NSValue").addr, "valueWithSize:", fargs=appkit.SCREEN[2:])
+    R.ret(new_dictionary(R, [(new_string(R, "NSScreenNumber"), new_number(R, 1)),
+                             (new_string(R, "NSDeviceSize"), size),
+                             (new_string(R, "NSDeviceIsScreen"), new_string(R, "YES"))]))
+
+
+@classmethod_("NSScreen", "screensHaveSeparateSpaces")
+def _spaces(R, cls, sel):
+    R.ret(0)
+
+
+# ======================================================================= editing that waits to be written back
+
+@method("NSViewController", "commitEditing", "commitEditingAndReturnError:")
+@method("NSView", "commitEditing", "commitEditingAndReturnError:")
+def _commit(R, obj, sel):
+    from .appkit_fields import session
+
+    v = R.send(obj, "view") if R.is_kind(obj, "NSViewController") else obj
+    win = view(R, v).window if v else 0
+    if win and session(R, win) is not None:
+        R.send(win, "makeFirstResponder:", 0)
+    R.ret(1)
+
+
+@method("NSViewController", "discardEditing", "objectDidBeginEditing:", "objectDidEndEditing:")
+@method("NSView", "discardEditing")
+def _discard(R, obj, sel):
+    pass
+
+
+@method("NSViewController", "commitEditingWithDelegate:didCommitSelector:contextInfo:")
+def _commit_told(R, obj, sel):
+    delegate, action, context = R.x(2), R.x(3), R.x(4)
+    ok = R.send(obj, "commitEditing") & 0xFF
+    if delegate and action:
+        R.send(delegate, R.sel_name(action), obj, ok, context)
+
+
+# ======================================================================= errors shown to the user
+
+def show_error(R: Runtime, error: int) -> int:
+    """The index of the recovery option that was chosen."""
+    def text(sel):
+        v = R.send(error, sel) if error and R.responds(error, sel) else 0
+        return py_str(R, v) if v else ""
+    options = R.send(error, "localizedRecoveryOptions") if error else 0
+    return gui(R).message_box(text("localizedDescription"), text("localizedRecoverySuggestion"),
+                              [py_str(R, o) for o in _items(R, options)] if options else ["OK"])
+
+
+@method("NSResponder", "presentError:")
+def _present_error(R, obj, sel):
+    error = R.x(2)
+    if R.responds(obj, "willPresentError:"):
+        error = R.send(obj, "willPresentError:", error) or error
+    app = appkit.app_state(R)
+    if app.delegate and R.responds(app.delegate, "application:willPresentError:"):
+        error = R.send(app.delegate, "application:willPresentError:", app.app, error) or error
+    chosen = show_error(R, error)
+    recovery = R.send(error, "recoveryAttempter") if error and R.responds(error, "recoveryAttempter") else 0
+    R.ret(R.send(recovery, "attemptRecoveryFromError:optionIndex:", error, chosen) & 0xFF if recovery else 0)
+
+
+@method("NSResponder", "presentError:modalForWindow:delegate:didPresentSelector:contextInfo:")
+def _present_error_told(R, obj, sel):
+    error, delegate, action, context = R.x(2), R.x(4), R.x(5), R.x(6)
+    ok = R.send(obj, "presentError:", error) & 0xFF
+    if delegate and action:
+        R.send(delegate, R.sel_name(action), ok, context)
+
+
+@method("NSResponder", "willPresentError:")
+def _will_present(R, obj, sel):
+    R.ret(R.x(2))
+
+
+# ======================================================================= menu items
+
+@method("NSMenuItem", "enclosingMenuItem", "parentItem")
+def _parent_item(R, obj, sel):
+    menu = appkit.menu_of(R, obj)
+    R.ret(next((i for m in R.data_cells.get("menus", []) for i in _menu(R, m).items if menu and _item(R, i).submenu == menu),
+               0))
+
+
+@method("NSMenuItem", "indentationLevel", "isAlternate", "onStateImage", "offStateImage", "mixedStateImage")
+def _item_look(R, obj, sel):
+    R.ret(bag_value(R, obj, "alternate" if sel == "isAlternate" else sel))
+
+
+@method("NSMenuItem", "setIndentationLevel:")
+def _item_indent(R, obj, sel):
+    _bag(R, obj)["indentationLevel"] = (min(15, R.x(2)), 0.0)
+
+
+@classmethod_("NSMenuItem", "sectionHeaderWithTitle:")
+def _section_header(R, cls, sel):
+    item = R.send(R.send(cls, "alloc"), "initWithTitle:action:keyEquivalent:", R.x(2), 0, new_string(R, ""))
+    R.send(item, "setEnabled:", 0)
+    R.ret(item)
+
+
+@method("NSMenu", "isAttached", "minimumWidth", "highlightedItem")
+def _menu_zero(R, obj, sel):
+    R.ret(0)
+    R.ret_d(0.0)
+
+
+# ======================================================================= colours
+
+@method("NSColor", "getWhite:alpha:")
+def _get_white(R, obj, sel):
+    import struct
+
+    r, g, b, a = R.state.get(obj, (0.0, 0.0, 0.0, 1.0))
+    for at, value in ((R.x(2), 0.299 * r + 0.587 * g + 0.114 * b if (r, g) != (g, b) else r), (R.x(3), a)):
+        if at:
+            R.m.write(at, struct.pack("<d", value))
+
+
+@classmethod_("NSColor", "colorWithDeviceCyan:magenta:yellow:black:alpha:", "colorWithGenericGamma22White:alpha:")
+def _device_cmyk(R, cls, sel):
+    if sel.startswith("colorWithGeneric"):
+        w, a = R.d(0), R.d(1)
+        return R.ret(appkit._color(R, (w, w, w, a)))
+    c, m, y, k, a = (R.d(i) for i in range(5))
+    R.ret(appkit._color(R, tuple((1 - x) * (1 - k) for x in (c, m, y)) + (a,)))
+
+
+# ======================================================================= NSFileManager, NSString paths
+
+@method("NSString", "getFileSystemRepresentation:maxLength:")
+def _file_representation(R, obj, sel):
+    out, room = R.x(2), R.x(3)
+    raw = py_str(R, obj).encode("utf-8", "surrogatepass") + b"\0"
+    if len(raw) > room or not out:
+        return R.ret(0)
+    R.m.write(out, raw)
+    R.ret(1)
+
+
+@classmethod_("NSJSONSerialization", "JSONObjectWithStream:options:error:")
+def _json_stream(R, cls, sel):
+    stream, options, error = R.x(2), R.x(3), R.x(4)
+    from .foundation_extras import new_data
+
+    buffer, chunks = R.m.libc.malloc_(65536), []
+    while True:
+        n = R.send(stream, "read:maxLength:", buffer, 65536)
+        if not 0 < n <= 65536:
+            break
+        chunks.append(bytes(R.m.read(buffer, n)))
+    R.m.libc.free_(buffer)
+    R.ret(R.send(cls, "JSONObjectWithData:options:error:", new_data(R, b"".join(chunks)), options, error))
+
+
+@method("NSWorkspace", "URLForApplicationToOpenContentType:", "URLsForApplicationsToOpenContentType:")
+def _app_for_type(R, obj, sel):
+    R.ret(new_array(R, []) if sel.startswith("URLs") else 0)
+
+
+@method("NSWorkspace", "setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:",
+        "setDefaultApplicationAtURL:toOpenContentType:completionHandler:")
+def _set_default_app(R, obj, sel):
+    from .dispatch import later
+    from .objc import call_block
+
+    if R.x(4):                                            # Windows keeps that choice to the user
+        block = R.m.call(R.m.stub_for("__Block_copy"), R.x(4))
+        later(R, 0.0, lambda: call_block(R, block, 0))
+
+
+@method("NSBundle", "pathForResource:ofType:inDirectory:forLocalization:")
+def _localized_path(R, obj, sel):
+    name, kind, where, language = R.x(2), R.x(3), R.x(4), R.x(5)
+    base = f"{py_str(R, where)}/" if where else ""
+    lproj = new_string(R, f"{base}{py_str(R, language)}.lproj") if language else where
+    R.ret(R.send(obj, "pathForResource:ofType:inDirectory:", name, kind, lproj))

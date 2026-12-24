@@ -223,3 +223,11 @@ def test_locale_names():
     assert identifier_name("en_GB") == "English (United Kingdom)"
     assert identifier_name("zh-Hans") == "Chinese, Simplified"
     assert identifier_name("xx") == "xx"
+
+
+def test_windows_clipboard_formats():
+    from mactowin.macrun.gui import clipboard as c
+
+    clip = c.html_clip("<b>\u00e9t\u00e9</b>")
+    assert clip.startswith(b"Version:0.9") and c.html_fragment(clip) == "<b>\u00e9t\u00e9</b>"
+    assert c.dropped_files(c.drop_files(["C:\\a b.txt", "D:\\c"])) == ["C:\\a b.txt", "D:\\c"]

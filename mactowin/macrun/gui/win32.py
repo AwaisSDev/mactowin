@@ -159,6 +159,12 @@ _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.P
      W.DWORD)
 
 
+shell32 = ctypes.WinDLL("shell32")
+_sig(shell32.DragAcceptFiles, None, W.HWND, W.BOOL)
+_sig(shell32.DragQueryFileW, W.UINT, W.HANDLE, W.UINT, W.LPWSTR, W.UINT)
+_sig(shell32.DragQueryPoint, W.BOOL, W.HANDLE, ctypes.POINTER(W.POINT))
+_sig(shell32.DragFinish, None, W.HANDLE)
+WM_DROPFILES = 0x233
 WM_DESTROY, WM_SIZE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND = 0x2, 0x5, 0xF, 0x10, 0x14
 WM_COMMAND, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x113, 0x201, 0x202, 0x200
 WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x204, 0x205, 0x20A, 0x20E
@@ -476,6 +482,7 @@ class Win32Backend(Backend):
                                       self.hinst, None)
         w.native = hwnd
         self.windows_by_hwnd[hwnd] = w
+        shell32.DragAcceptFiles(hwnd, True)
         for root in appkit.roots(w):
             for v in self.walk(root):
                 self._create_view(w, v)
@@ -941,6 +948,19 @@ class Win32Backend(Backend):
             return 0
         if msg == WM_INITMENUPOPUP:
             self._menu_opens(wparam)
+            return 0
+        if msg == WM_DROPFILES and w is not None:
+            from ..appkit_drag import drop_files
+            from ..libsystem import guest_path_str
+
+            pt, paths = W.POINT(), []
+            shell32.DragQueryPoint(wparam, ctypes.byref(pt))
+            for i in range(shell32.DragQueryFileW(wparam, 0xFFFFFFFF, None, 0)):
+                buf = ctypes.create_unicode_buffer(shell32.DragQueryFileW(wparam, i, None, 0) + 1)
+                shell32.DragQueryFileW(wparam, i, buf, len(buf))
+                paths.append(guest_path_str(buf.value))
+            shell32.DragFinish(wparam)
+            drop_files(R, w, float(pt.x), float(pt.y - int(w.bar)), paths)
             return 0
         if msg == WM_COMMAND:
             cid, code = wparam & 0xFFFF, (wparam >> 16) & 0xFFFF
