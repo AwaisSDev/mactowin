@@ -434,7 +434,7 @@ def find_target(R: Runtime, action: str, target: int = 0) -> int:
         for c in _chain(R, win):
             if R.responds(c, action):
                 return c
-    controller = R.data_cells.get("document-controller", 0)
+    controller = R.data_cells.get("document_controller", 0)
     for c in (st.app, st.delegate, controller):
         if c and R.responds(c, action):
             return c
@@ -458,9 +458,13 @@ def item_enabled(R: Runtime, item: int) -> bool:
         return True
     if any((item, name) in bindings(R) for name in ("enabled", "value", "target")):
         return it.enabled
-    if it.separator or not it.action:
+    if it.separator:
         return False
     menu = menu_of(R, item)
+    if menu and ("popup-of-menu", menu) in R.state and not it.action:
+        return it.enabled                                 # a choice: the button acts on it
+    if not it.action:
+        return False
     if menu and not _menu(R, menu).autoenables:
         return it.enabled
     target = find_target(R, it.action, it.target)
@@ -973,164 +977,20 @@ def _control_size_to_fit(R, obj, sel):
     R.send(obj, "setFrameSize:", fargs=(w if w >= 0 else v.frame[2], h if h >= 0 else v.frame[3]))
 
 
-# ======================================================================= NSPopUpButton
-
-def popup_titles(R: Runtime, v: ViewState) -> List[str]:
-    if not v.menu:
-        return []
-    return [_item(R, i).title for i in _menu(R, v.menu).items if not _item(R, i).separator]
-
+# ======================================================================= NSPopUpButton (see appkit_popup.py)
 
 def _popup_items(R: Runtime, v: ViewState) -> List[int]:
-    return [i for i in _menu(R, v.menu).items if not _item(R, i).separator] if v.menu else []
+    return list(_menu(R, v.menu).items) if v.menu else []
+
+
+def popup_titles(R: Runtime, v: ViewState) -> List[str]:
+    return [_item(R, i).title for i in _popup_items(R, v)]
 
 
 def popup_select(R: Runtime, v: ViewState, index: int, send_action: bool = False) -> None:
-    items = _popup_items(R, v)
-    v.selected = index if 0 <= index < len(items) else -1
-    v.text = _item(R, items[v.selected]).title if v.selected >= 0 else ""
-    if v.native is not None and v.window:
-        gui(R).update_view(window(R, v.window), v)
-    if send_action:
-        from .appkit_fields import control_value_changed
+    from .appkit_popup import select
 
-        control_value_changed(R, v)
-        it = _item(R, items[v.selected]) if v.selected >= 0 else None
-        if it is not None and it.action:          # the item's own action, then the popup's
-            perform_action(R, it.action, it.target, items[v.selected])
-        if v.action:
-            perform_action(R, v.action, v.target, v.obj)
-
-
-def _popup_menu(R: Runtime, v: ViewState) -> int:
-    if not v.menu:
-        v.menu = R.send(R.send(R.host("NSMenu").addr, "alloc"), "initWithTitle:", new_string(R, ""))
-    R.state[("popup-of-menu", v.menu)] = v.obj
-    return v.menu
-
-
-@method("NSPopUpButton", "initWithFrame:pullsDown:")
-def _popup_init(R, obj, sel):
-    v = view(R, obj)
-    v.frame, v.kind = rect_args(R), "popup"
-    _popup_menu(R, v)
-    R.ret(obj)
-
-
-@method("NSPopUpButton", "addItemWithTitle:", "addItemsWithTitles:", "insertItemWithTitle:atIndex:")
-def _popup_add(R, obj, sel):
-    v = view(R, obj)
-    v.kind = "popup"
-    menu = _popup_menu(R, v)
-    titles = ([py_str(R, t) for t in R.state.get(R.x(2), [])] if sel == "addItemsWithTitles:"
-              else [py_str(R, R.x(2))])
-    for t in titles:
-        it = R.send(R.send(R.host("NSMenuItem").addr, "alloc"), "initWithTitle:action:keyEquivalent:",
-                    new_string(R, t), 0, new_string(R, ""))
-        if sel.startswith("insert"):
-            _menu(R, menu).items.insert(R.x(3), it)
-        else:
-            _menu(R, menu).items.append(it)
-    if v.selected < 0:
-        popup_select(R, v, 0)
-    elif v.native is not None and v.window:
-        gui(R).update_view(window(R, v.window), v)
-
-
-@method("NSPopUpButton", "removeAllItems")
-def _popup_clear(R, obj, sel):
-    v = view(R, obj)
-    _menu(R, _popup_menu(R, v)).items = []
-    popup_select(R, v, -1)
-
-
-@method("NSPopUpButton", "selectItemAtIndex:")
-def _popup_select_index(R, obj, sel):
-    popup_select(R, view(R, obj), R.x(2))
-
-
-@method("NSPopUpButton", "selectItemWithTitle:")
-def _popup_select_title(R, obj, sel):
-    v = view(R, obj)
-    titles = popup_titles(R, v)
-    t = py_str(R, R.x(2))
-    popup_select(R, v, titles.index(t) if t in titles else -1)
-
-
-@method("NSPopUpButton", "selectItemWithTag:")
-def _popup_select_tag(R, obj, sel):
-    v = view(R, obj)
-    tags = [_item(R, i).tag for i in _popup_items(R, v)]
-    found = R.x(2) in tags
-    popup_select(R, v, tags.index(R.x(2)) if found else -1)
-    R.ret(1 if found else 0)
-
-
-@method("NSPopUpButton", "selectItem:")
-def _popup_select_item(R, obj, sel):
-    v = view(R, obj)
-    items = _popup_items(R, v)
-    popup_select(R, v, items.index(R.x(2)) if R.x(2) in items else -1)
-
-
-@method("NSPopUpButton", "indexOfSelectedItem")
-def _popup_index(R, obj, sel):
-    R.ret(view(R, obj).selected & 0xFFFFFFFFFFFFFFFF)
-
-
-@method("NSPopUpButton", "selectedItem")
-def _popup_selected_item(R, obj, sel):
-    v = view(R, obj)
-    items = _popup_items(R, v)
-    R.ret(items[v.selected] if 0 <= v.selected < len(items) else 0)
-
-
-@method("NSPopUpButton", "titleOfSelectedItem")
-def _popup_selected_title(R, obj, sel):
-    v = view(R, obj)
-    R.ret(new_string(R, v.text) if v.selected >= 0 else 0)
-
-
-@method("NSPopUpButton", "selectedTag")
-def _popup_selected_tag(R, obj, sel):
-    v = view(R, obj)
-    items = _popup_items(R, v)
-    R.ret(_item(R, items[v.selected]).tag & 0xFFFFFFFFFFFFFFFF if 0 <= v.selected < len(items) else -1 & 0xFFFFFFFFFFFFFFFF)
-
-
-@method("NSPopUpButton", "numberOfItems")
-def _popup_count(R, obj, sel):
-    R.ret(len(_popup_items(R, view(R, obj))))
-
-
-@method("NSPopUpButton", "itemTitles")
-def _popup_titles(R, obj, sel):
-    from .foundation import new_array
-
-    R.ret(new_array(R, [new_string(R, t) for t in popup_titles(R, view(R, obj))]))
-
-
-@method("NSPopUpButton", "itemAtIndex:")
-def _popup_item_at(R, obj, sel):
-    items = _popup_items(R, view(R, obj))
-    R.ret(items[R.x(2)] if 0 <= R.x(2) < len(items) else 0)
-
-
-@method("NSPopUpButton", "menu")
-def _popup_get_menu(R, obj, sel):
-    R.ret(_popup_menu(R, view(R, obj)))
-
-
-@method("NSPopUpButton", "setMenu:")
-def _popup_set_menu(R, obj, sel):
-    v = view(R, obj)
-    v.menu = R.x(2)
-    popup_select(R, v, 0 if _popup_items(R, v) else -1)
-
-
-@method("NSPopUpButton", "setPullsDown:", "setAutoenablesItems:", "synchronizeTitleAndSelectedItem")
-def _popup_noop(R, obj, sel):
-    pass
+    select(R, v, index, send_action)
 
 
 def select_radio(R: Runtime, v: ViewState) -> None:
@@ -1431,6 +1291,9 @@ class MenuItemState:
         self.separator = False
         self.tag = 0
         self.enabled = True
+        self.image = 0
+        self.state = 0                      # its check mark: 1 on, -1 mixed
+        self.menu = 0                       # the menu it was last found in
 
 
 def _menu(R: Runtime, obj: int) -> MenuState:

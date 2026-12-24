@@ -163,13 +163,17 @@ class NibLoader:
 
     def _resource(self, arch: ArchivedObject) -> int:
         """An image (or sound) the nib names: from the nib's own bundle, the program's, or the system's."""
-        from .appkit_extras import named_image
+        from .appkit_extras import named_image, system_image
 
         R = self.R
         name, kind = self.text(arch.get("NSResourceName")), self.text(arch.get("NSClassName"))
         if kind != "NSImage":
             return R.send(R.host("NSSound").addr, "soundNamed:", new_string(R, name)) if kind == "NSSound" else 0
         if self.text(arch.get("NSCatalogName")) == "system":
+            own = system_image(R, name) if name != "NSApplicationIcon" else 0
+            if own:
+                return own
+        if self.text(arch.get("NSCatalogName")) == "system" and not name.startswith("NS"):
             return R.send(R.host("NSImage").addr, "imageWithSystemSymbolName:accessibilityDescription:",
                           new_string(R, name), 0)
         if self.bundle_path and str(self.bundle_path) != str(bundle_dir(R) or ""):
@@ -695,6 +699,9 @@ def _cell_init_coder(R, obj, sel):
             cs["menu"] = st.loader.decode(menu.index)
             chosen = a.get("NSMenuItem")             # the selected item
             cs["selected_item"] = st.loader.value(chosen) if isinstance(chosen, ObjectRef) else 0
+        bag = R.state.setdefault(("props", obj), {})
+        bag["pullsDown"] = (int(bool(a.get("NSPullDown"))), 0.0)
+        bag["altersStateOfSelectedItem"] = (int(bool(a.get("NSAltersState"))), 0.0)
     elif R.is_kind(obj, "NSButtonCell"):
         # checkboxes and radio buttons: IB archives their image as an NSButtonImageSource named
         # NSSwitch / NSRadioButton (checked against real nibs)
@@ -916,7 +923,10 @@ def _wc_window(R, obj, sel):
 
 @method("NSWindowController", "setWindow:")
 def _wc_set_window(R, obj, sel):
-    _wc(R, obj)["window"] = R.x(2)
+    st = _wc(R, obj)
+    st["window"] = R.x(2)
+    if R.x(2):
+        st["loaded"] = True                      # (an outlet of a nib that holds the controller itself)
 
 
 @method("NSWindowController", "showWindow:")

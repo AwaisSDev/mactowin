@@ -70,7 +70,7 @@ def _align(v: int, a: int) -> int:
     return (v + a - 1) & ~(a - 1)
 
 
-MAX_CALL_DEPTH = 150
+MAX_CALL_DEPTH = 58                      # Unicorn nests at most 64 runs, and crashes beyond
 
 
 def _called_slots(img) -> set:
@@ -79,10 +79,15 @@ def _called_slots(img) -> set:
     slots = set()
     for seg in img.segments:
         for name, addr, size, offset in seg.sections:
+            if name == "__la_symbol_ptr":                        # bound when first called
+                slots.update(range(addr, addr + size, 8))
             if name not in ("__stubs", "__auth_stubs"):
                 continue
             words = struct.unpack(f"<{size // 4}I", img.data[offset:offset + size // 4 * 4])
-            for i, (a, b) in enumerate(zip(words, words[1:])):
+            for i, (a, b) in enumerate(zip(words, words[1:] + (0,))):
+                if a & 0xFF000000 == 0x58000000:                 # ldr x16, slot (nearby)
+                    words_away = a >> 5 & 0x7FFFF
+                    slots.add(addr + 4 * i + 4 * (words_away - (1 << 19) if words_away >> 18 else words_away))
                 if a & 0x9F000000 != 0x90000000:                 # adrp x16, page
                     continue
                 pages = (a >> 5 & 0x7FFFF) << 2 | a >> 29 & 3
@@ -120,6 +125,7 @@ class Machine:
         self.images: List[MachOImage] = []
         self.slides: Dict[int, int] = {}
         self.exported: Dict[str, int] = {}
+        self.binding_call = False                  # the import being bound is one the program calls
         self.stubs: List[Callable] = []
         self.stub_names: List[str] = []
         self.stub_index: Dict[str, int] = {}
@@ -628,6 +634,7 @@ class Machine:
         missing = set()
         called = _called_slots(img)
         for imp in img.imports:
+            self.binding_call = imp.address in called
             addr = self._resolve(imp)
             if addr is None and not imp.weak and imp.address not in called:
                 addr = self.objc.unknown_constant(imp.symbol)
@@ -638,6 +645,7 @@ class Machine:
                     missing.add(imp.symbol)
                     addr = self._missing_stub(imp.symbol)
             self.put_u64(imp.address + slide, addr + imp.addend)
+        self.binding_call = False
         if missing and self.trace:
             print(f"[macrun] unresolved: {', '.join(sorted(missing))}", file=sys.stderr)
 

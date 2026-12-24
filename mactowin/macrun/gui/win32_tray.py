@@ -128,10 +128,12 @@ class Tray:
         if item is not None:
             self.backend.click_status_item(item)
 
-    def pop_up(self, menu) -> int:
-        """Show a popup menu at the pointer; the chosen command id (0: none)."""
+    def pop_up(self, menu, at=None) -> int:
+        """Show a popup menu at a point of the screen, or the pointer; the chosen command id (0: none)."""
         pt = W.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
+        if at is not None:
+            pt.x, pt.y = at
         user32.SetForegroundWindow(self._window())
         chosen = user32.TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0,
                                        self._window(), None)

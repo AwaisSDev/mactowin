@@ -512,9 +512,19 @@ def _locale_metric(R, obj, sel):
     R.ret(0 if locale_id(R, obj).endswith("_US") else 1)
 
 
-@method("NSLocale", "displayNameForKey:value:", "localizedStringForLanguageCode:", "localizedStringForCountryCode:")
+@method("NSLocale", "displayNameForKey:value:", "localizedStringForLanguageCode:", "localizedStringForCountryCode:",
+        "localizedStringForLocaleIdentifier:", "localizedStringForScriptCode:")
 def _locale_display(R, obj, sel):
-    R.ret(R.x(3) if sel.startswith("displayName") else R.x(2))
+    from .locale_names import LANGUAGES, REGIONS, SCRIPTS, identifier_name
+
+    key = py_str(R, R.x(2)) if sel.startswith("displayName") and R.x(2) else sel
+    value = R.x(3) if sel.startswith("displayName") else R.x(2)
+    code = py_str(R, value) if value else ""
+    name = LANGUAGES.get(code.lower()) if "Language" in key else REGIONS.get(code.upper()) if "Country" in key else \
+        SCRIPTS.get(code.title()) if "Script" in key else identifier_name(code) if "Identifier" in key else None
+    if name is None and "Language" in key and code:
+        name = identifier_name(code)                      # ("en_GB" given as a language)
+    R.ret(new_string(R, name) if name else 0)
 
 
 @method("NSLocale", "copy", "copyWithZone:")

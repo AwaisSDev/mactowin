@@ -580,6 +580,7 @@ class Runtime:
             return self.data_cells[sym]
         if sym in KNOWN_STRING_CONSTANTS or ((_STRING_CONSTANT.match(sym) or _FRAMEWORK_CONSTANT.match(sym))
                                              and sym not in _FUNCTIONS_NAMED_LIKE_CONSTANTS
+                                             and not self.m.binding_call
                                              and self.m.libc.lookup(sym) is None):
             # an extern NSString *const of a framework (a notification name, a dictionary key...):
             # most of Apple's have their own name as their value

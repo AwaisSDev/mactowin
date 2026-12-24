@@ -137,6 +137,22 @@ def _k_1970(R):
     return c
 
 
+# constants that are numbers: (format, value)
+_NUMBERS = {"_NSBlack": ("d", 0.0), "_NSDarkGray": ("d", 1 / 3), "_NSLightGray": ("d", 2 / 3), "_NSWhite": ("d", 1.0),
+            "_NSURLSessionTaskPriorityDefault": ("f", 0.5), "_NSURLSessionTaskPriorityLow": ("f", 0.25),
+            "_NSURLSessionTaskPriorityHigh": ("f", 0.75), "_NSURLSessionTransferSizeUnknown": ("q", -1),
+            "_NSUnderlineByWordMask": ("Q", 0x8000), "_NSSplitViewItemUnspecifiedDimension": ("d", -1.0),
+            "_NSSplitViewControllerAutomaticDimension": ("d", -1.0)}
+
+
+for _name, (_format, _value) in _NUMBERS.items():
+    def _provide(R, _f=_format, _v=_value):
+        c = R.m.alloc_data(8)
+        R.m.write(c, struct.pack("<" + _f, _v))
+        return c
+    data_provider(_name)(_provide)
+
+
 @data_provider("_kCFAbsoluteTimeIntervalSince1904")
 def _k_1904(R):
     c = R.m.alloc_data(8)
@@ -2375,3 +2391,21 @@ def _plist_valid(L):
 
 
 __all__ = ["type_id", "run_loop"]
+
+
+_LOCALE_KEYS = {"kCFLocaleLanguageCodeKey": "language", "kCFLocaleCountryCodeKey": "region",
+                "kCFLocaleIdentifierKey": "identifier", "kCFLocaleIdentifier": "identifier"}
+
+
+@libc("CFLocaleCopyDisplayNameForPropertyValue")
+def _locale_display_name(L):
+    """(displayLocale, key, value): "en" as a language reads "English"."""
+    R = _R(L)
+    locale, key, value = L.arg(0), L.arg(1), L.arg(2)
+    kind = _LOCALE_KEYS.get(py_str(R, key), "") if key else ""
+    if not kind or not value:
+        return L.ret(0)
+    if not locale:
+        locale = R.send(R.host("NSLocale").addr, "currentLocale")
+    L.ret(R.send(locale, {"language": "localizedStringForLanguageCode:", "region": "localizedStringForCountryCode:",
+                          "identifier": "localizedStringForLocaleIdentifier:"}[kind], value))

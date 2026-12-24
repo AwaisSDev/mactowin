@@ -206,6 +206,7 @@ def test_imported_constants_and_functions():
     assert not {"_NSFontAttributeName", "_OBJC_CLASS_$_NSView"} & called
 
 
+
 def test_public_class_names():
     """Programs see a Swift class as Module.Class, unless it is nested in another type."""
     from mactowin.macrun.objc import public_name
@@ -213,3 +214,12 @@ def test_public_class_names():
     assert public_name("_TtC6Vienna10MainWindow") == "Vienna.MainWindow"
     assert public_name("_TtCC6Vienna5Outer5Inner") == "_TtCC6Vienna5Outer5Inner"
     assert public_name("NSWindow") == "NSWindow"
+
+
+def test_locale_names():
+    from mactowin.macrun.locale_names import identifier_name
+
+    assert identifier_name("en") == "English"
+    assert identifier_name("en_GB") == "English (United Kingdom)"
+    assert identifier_name("zh-Hans") == "Chinese, Simplified"
+    assert identifier_name("xx") == "xx"

@@ -742,8 +742,9 @@ def _control_mouse_up(R, obj, sel):
     x, y = from_window(R, obj, *_info(R, R.x(2)).get("location", (0.0, 0.0)))
     if 0 <= x < v.frame[2] and 0 <= y < v.frame[3]:
         if v.kind == "popup":
-            menu = appkit._popup_menu(R, v)
-            gui(R).show_context_menu(menu, v)
+            from .appkit_popup import press
+
+            press(R, v)
         elif v.kind == "segmented":
             from .appkit_controls import segment_clicked
 

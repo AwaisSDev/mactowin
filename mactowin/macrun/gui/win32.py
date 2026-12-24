@@ -153,6 +153,7 @@ _sig(user32.SetFocus, W.HWND, W.HWND)
 _sig(user32.GetFocus, W.HWND)
 _sig(user32.GetKeyState, ctypes.c_short, ctypes.c_int)
 _sig(user32.ScreenToClient, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
+_sig(user32.ClientToScreen, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
 _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
 _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
      W.DWORD)
@@ -171,8 +172,6 @@ EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL = 0x100, 0x300, 0xB0, 0xB1
 WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
 SS_LEFT, ES_AUTOHSCROLL, ES_PASSWORD = 0, 0x80, 0x20
-CBS_DROPDOWNLIST, WS_VSCROLL, CBN_SELCHANGE = 3, 0x200000, 1
-CB_ADDSTRING, CB_RESETCONTENT, CB_GETCURSEL, CB_SETCURSEL = 0x143, 0x14B, 0x147, 0x14E
 MF_STRING, MF_POPUP, MF_SEPARATOR, MF_CHECKED, MF_GRAYED, MF_BYPOSITION = 0, 0x10, 0x800, 0x8, 0x1, 0x400
 WM_INITMENUPOPUP = 0x117
 CS_HREDRAW, CS_VREDRAW = 2, 1
@@ -483,7 +482,7 @@ class Win32Backend(Backend):
 
     def is_native(self, v) -> bool:
         """Whether Windows has a control for this view; mactowin draws the others."""
-        if v.custom_draw or v.kind not in ("button", "checkbox", "field", "popup"):
+        if v.custom_draw or v.kind not in ("button", "checkbox", "field"):
             return False
         if v.kind == "button":
             from .. import appkit_extras
@@ -505,8 +504,7 @@ class Win32Backend(Backend):
         cid = self.next_id
         self.next_id += 1
         make = {"button": (0, "BUTTON", v.text, BS_PUSHBUTTON), "checkbox": (0, "BUTTON", v.text, BS_AUTOCHECKBOX),
-                "field": (WS_EX_CLIENTEDGE, "EDIT", v.text, ES_AUTOHSCROLL),
-                "popup": (0, "COMBOBOX", None, WS_VSCROLL | CBS_DROPDOWNLIST)}[v.kind]
+                "field": (WS_EX_CLIENTEDGE, "EDIT", v.text, ES_AUTOHSCROLL)}[v.kind]
         if v.kind == "field" and self.R.is_kind(v.obj, "NSSecureTextField"):
             style |= ES_PASSWORD
         hwnd = user32.CreateWindowExW(make[0], make[1], make[2], style | make[3], x, y, vw, vh, w.native, cid,
@@ -516,8 +514,6 @@ class Win32Backend(Backend):
         self.views_by_hwnd[hwnd] = v
         if v.kind == "checkbox":
             user32.SendMessageW(hwnd, BM_SETCHECK, 1 if v.state else 0, 0)
-        elif v.kind == "popup":
-            self._fill_popup(v)
         elif v.kind == "field":
             from ..appkit_fields import field_session
 
@@ -541,8 +537,6 @@ class Win32Backend(Backend):
         x, y, vw, vh = (int(round(c)) for c in self._client_rect(v))
         if v.kind == "button":
             return x, y + 2, vw, vh - 4
-        if v.kind == "popup":
-            return x, y + 1, vw, 240                 # the height includes the open list
         return x, y, vw, vh
 
     def _clip(self, v) -> None:
@@ -634,15 +628,6 @@ class Win32Backend(Backend):
             self._drop(sub)
         self._invalidate(w)
 
-    def _fill_popup(self, v) -> None:
-        from .. import appkit
-
-        user32.SendMessageW(v.native, CB_RESETCONTENT, 0, 0)
-        for t in appkit.popup_titles(self.R, v):
-            buf = ctypes.create_unicode_buffer(t)       # LPARAM is an integer: pass the string's address
-            user32.SendMessageW(v.native, CB_ADDSTRING, 0, ctypes.addressof(buf))
-        user32.SendMessageW(v.native, CB_SETCURSEL, v.selected if v.selected >= 0 else 0xFFFFFFFFFFFFFFFF, 0)
-
     def update_view(self, w, v, layout=False) -> None:
         if layout:   # v moved or changed size: so did every control in it
             for sub in self.walk(v.obj):
@@ -662,9 +647,7 @@ class Win32Backend(Backend):
         if not self.is_native(v):
             self._drop(v)
             return self._invalidate(w, v)
-        if v.kind == "popup":
-            self._fill_popup(v)
-        elif v.kind != "field" or self.read_text(v) != v.text:
+        if v.kind != "field" or self.read_text(v) != v.text:
             self.setting = True              # not the user's doing
             try:
                 user32.SetWindowTextW(v.native, v.text)
@@ -760,7 +743,13 @@ class Win32Backend(Backend):
     def show_context_menu(self, menu, v=None) -> None:
         from .. import appkit
 
-        chosen = self.tray.pop_up(self._build_popup(menu))
+        at = None
+        if v is not None and v.kind == "popup" and v.window:     # under the button, as wide as it is
+            x, y, _w, h = self._client_rect(v)
+            pt = W.POINT(int(x), int(y + h))
+            user32.ClientToScreen(appkit.window(self.R, v.window).native, ctypes.byref(pt))
+            at = (pt.x, pt.y)
+        chosen = self.tray.pop_up(self._build_popup(menu), at)
         if chosen in self.menu_items:
             appkit.menu_activated(self.R, self.menu_items[chosen])
 
@@ -945,9 +934,6 @@ class Win32Backend(Backend):
             v = self.controls_by_id.get(cid)
             if v is not None and code == 0 and v.kind == "button":    # BN_CLICKED
                 appkit.activate_control(R, v)
-            elif v is not None and code == CBN_SELCHANGE and v.kind == "popup":
-                index = user32.SendMessageW(v.native, CB_GETCURSEL, 0, 0)
-                appkit.popup_select(R, v, index if index < 0x80000000 else -1, send_action=True)
             elif v is not None and code == 0 and v.kind == "checkbox":
                 v.state = 0 if user32.SendMessageW(v.native, BM_GETCHECK, 0, 0) else 1   # it toggled itself
                 appkit.activate_control(R, v)

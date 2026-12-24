@@ -320,6 +320,24 @@ def _from_catalog(cat, name: str, as_name: str) -> Optional[ImageState]:
     return st
 
 
+def _system_image(name: str) -> Optional[ImageState]:
+    """AppKit's own image of a name (NSAddTemplate...)."""
+    from .symbols import COLORS, NAMED
+
+    if name not in NAMED and name not in SYSTEM_IMAGES:
+        return None
+    w, h = SYSTEM_IMAGES.get(name) or ((16, 16) if "Template" in name or "Menu" in name else (32, 32))
+    st = ImageState(name, (float(max(w, h)), float(max(w, h))))
+    st.symbol = NAMED.get(name, "app")
+    st.template = name not in COLORS
+    return st
+
+
+def system_image(R: Runtime, name: str) -> int:
+    st = _system_image(name)
+    return _new_image(R, st) if st is not None else 0
+
+
 def named_image(R: Runtime, name: str) -> int:
     cache = R.data_cells.setdefault("named_images", {})
     if name in cache:
@@ -327,6 +345,8 @@ def named_image(R: Runtime, name: str) -> int:
     st: Optional[ImageState] = None
     if name == "NSApplicationIcon":
         st = _app_icon(R)
+    elif name.startswith("NS") and name.endswith("Template"):    # the system's, whatever the program's files are called
+        st = _system_image(name)
     if st is None:
         base, ext = os.path.splitext(name)
         candidates = [name] if ext[1:].lower() in _IMAGE_EXTS else []
@@ -345,13 +365,7 @@ def named_image(R: Runtime, name: str) -> int:
             if st is not None:
                 break
     if st is None:
-        from .symbols import COLORS, NAMED
-
-        if name in NAMED or name in SYSTEM_IMAGES:
-            w, h = SYSTEM_IMAGES.get(name) or ((16, 16) if "Template" in name or "Menu" in name else (32, 32))
-            st = ImageState(name, (float(max(w, h)), float(max(w, h))))
-            st.symbol = NAMED.get(name, "app")
-            st.template = name not in COLORS
+        st = _system_image(name)
     obj = _new_image(R, st) if st is not None else 0
     cache[name] = obj
     return obj

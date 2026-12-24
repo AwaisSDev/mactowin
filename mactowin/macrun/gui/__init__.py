@@ -251,6 +251,8 @@ class Backend:
             for ch in arg:
                 ev.key(R, self.front_window(), ch, ev.SHIFT if ch.isupper() else 0)
             ev.events(R).flags = 0
+        elif cmd == "menus":        # lists the menu bar, with what can be chosen now
+            self.list_menu(appkit.app_state(R).main_menu)
         elif cmd == "menu":
             item = self.find_menu_item(arg)
             if item is None:
@@ -334,6 +336,23 @@ class Backend:
                     if pred(v) and not appkit.is_hidden(self.R, v):
                         return v
         return None
+
+    def list_menu(self, menu, depth: int = 0) -> None:
+        from .. import appkit
+        from ..appkit_events import menu_opens
+
+        if not menu or depth > 6:
+            return
+        if depth:
+            menu_opens(self.R, menu)
+        for item in list(appkit._menu(self.R, menu).items):
+            it = appkit._item(self.R, item)
+            if it.separator:
+                continue
+            on = appkit.item_enabled(self.R, item)
+            sys.stderr.write(f"menu {'  ' * depth}{it.title}{'' if on else ' (disabled)'}{' [x]' if it.state else ''}"
+                             f"{' <' + it.action + '>' if it.action and not it.submenu else ''}\n")
+            self.list_menu(it.submenu, depth + 1)
 
     def find_menu_item(self, title: str):
         from .. import appkit
