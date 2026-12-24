@@ -129,3 +129,49 @@ def test_calendar_daylight_saving():
 def test_calendar_first_weekday_follows_the_region():
     assert Calendar("gregorian", "en_US").first_weekday == 1
     assert (Calendar("gregorian", "de_DE").first_weekday, Calendar("gregorian", "de_DE").min_days) == (2, 4)
+
+
+# ---------------------------------------------------------------- XML
+
+RSS = (b'<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle="http://s"><channel>'
+       b'<title>A &amp; B</title> <item id="1"><title>One</title><sparkle:version>10</sparkle:version>'
+       b'<enclosure url="u1" sparkle:os="mac"/></item><item id="2"><title>Two</title>'
+       b'<sparkle:version>20</sparkle:version></item></channel></rss>')
+
+
+def test_xpath():
+    from mactowin.macrun.foundation_xml import parse
+    from mactowin.macrun.xpath import XPathError, evaluate
+
+    doc = parse(RSS)
+
+    def query(text):
+        got = evaluate(doc, text)
+        return [n.text() for n in got] if isinstance(got, list) else got
+    for text, want in {
+            "/rss/channel/item/title": ["One", "Two"], "//item[2]/title": ["Two"], "//item[last()]/@id": ["2"],
+            "//item[sparkle:version>10]/@id": ["2"], "//enclosure/@*": ["u1", "mac"],
+            "//item[not(title='One')][1]/@id": ["2"], "//title/text()": ["A & B", "One", "Two"],
+            "count(//item)": 2.0, "string(/rss/@version)": "2.0", "//enclosure/../title": ["One"],
+            "//item[1]/following-sibling::*/@id": ["2"], "//item[@id=2]/title | //channel/title": ["A & B", "Two"],
+            "substring('hello', 2, 3)": "ell", "5 mod 3 * 2 - 1": 3.0, "//*[local-name()='version']": ["10", "20"],
+            "//nothing": []}.items():
+        assert query(text) == want, text
+    for bad in ("//[", "foo(", "a b", ""):
+        with pytest.raises(XPathError):
+            evaluate(doc, bad)
+
+
+def test_xml_documents():
+    from mactowin.macrun.foundation_xml import COMPACT_EMPTY, KEEP_CDATA, PRETTY, parse, write
+
+    doc = parse(RSS)
+    assert write(parse(write(doc).encode())) == write(doc)
+    assert write(doc.children[0].children[0].children[1], PRETTY | COMPACT_EMPTY) == (
+        '<item id="1">\n    <title>One</title>\n    <sparkle:version>10</sparkle:version>\n'
+        '    <enclosure url="u1" sparkle:os="mac"/>\n</item>')
+    version = doc.children[0].children[0].children[1].children[1]
+    assert (version.prefix(), version.uri()) == ("sparkle", "http://s")
+    text = b"<a><![CDATA[1 < 2]]></a>"
+    assert write(parse(text)) == "<a>1 &lt; 2</a>"
+    assert write(parse(text, KEEP_CDATA)) == text.decode()
