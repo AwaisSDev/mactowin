@@ -472,6 +472,8 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         return text_w + 36, 25.0
     if v.kind == "slider":
         return NO_INTRINSIC, 21.0
+    if v.kind == "box" and R.send(v.obj, "boxType") == 2:            # a separator line
+        return (NO_INTRINSIC, 5.0) if v.frame[2] >= v.frame[3] else (5.0, NO_INTRINSIC)
     return NO_INTRINSIC, NO_INTRINSIC
 
 
@@ -608,7 +610,7 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
         # a view whose autoresizing mask becomes constraints (translatesAutoresizingMaskIntoConstraints,
         # the default for views made in code) keeps its frame even when constraints mention it, e.g. those
         # placing its own subviews; views a nib laid out with constraints archive translates = NO
-        if getattr(v, "translates", True) and not in_stack(R, v) and \
+        if v.placed or getattr(v, "translates", True) and not in_stack(R, v) and \
                 (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]

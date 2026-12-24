@@ -70,6 +70,7 @@ class ViewState:
         self.on_dark = False                # in a selected table row: text shows white
         self.needs_constraints = True       # -updateConstraints is due before the next layout
         self.needs_layout = True            # -layout is due
+        self.placed = False                 # its superview says where it is (a pane of a split view)
 
 
 class WindowState:
@@ -694,12 +695,21 @@ def _view_add(R, obj, sel):
             old.subviews.remove(child.obj)
     parent.subviews.append(child.obj)
     child.superview = obj
+    child.placed = False
     _detect_custom(R, child)
     if parent.window:
         _set_window_recursive(R, child, parent.window)
         w = window(R, parent.window)
         if w.native is not None:
             gui(R).add_view(w, child)
+    told = R.lookup(R.class_of(obj), "didAddSubview:")
+    if told and told[1] is not _view_did_add:
+        R.send(obj, "didAddSubview:", child.obj)
+
+
+@method("NSView", "didAddSubview:", "willRemoveSubview:")
+def _view_did_add(R, obj, sel):
+    pass
 
 
 @method("NSView", "removeFromSuperview")
@@ -1489,6 +1499,11 @@ def _item_separator(R, cls, sel):
 @method("NSMenuItem", "setSubmenu:")
 def _item_set_submenu(R, obj, sel):
     _item(R, obj).submenu = R.x(2)
+
+
+@method("NSMenu", "setSubmenu:forItem:")
+def _menu_set_submenu(R, obj, sel):
+    R.send(R.x(3), "setSubmenu:", R.x(2))
 
 
 @method("NSMenuItem", "submenu")

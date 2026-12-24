@@ -1418,11 +1418,16 @@ def _nc_remove(R, obj, sel):
 NOTIFICATION_HOOKS: List = []
 
 
+def new_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0) -> int:
+    note = R.alloc(R.host("NSNotification"))
+    R.state[note] = (new_string(R, name), sender, user_info)
+    return note
+
+
 def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0) -> None:
     from .objc import call_block
 
-    note = R.alloc(R.host("NSNotification"))
-    R.state[note] = (new_string(R, name), sender, user_info)
+    note = new_notification(R, name, sender, user_info)
     for observer, selector, want, want_obj, block in list(_observers(R)):
         if (want is None or want == name) and (not want_obj or want_obj == sender):
             if block:

@@ -355,6 +355,7 @@ _ARC_ENTRIES = {
     0xac: ("objc_autorelease", "objc_autoreleaseReturnValue", "objc_unsafeClaimAutoreleasedReturnValue",
            "objc_autoreleasePoolPop", "objc_opt_self", "_objc_rootAutorelease"),
     0xb0: ("objc_autoreleasePoolPush",)}
+_COPIES = {"copy", "copyWithZone:", "mutableCopy", "mutableCopyWithZone:"}
 USES_SWIFT_REFCOUNT = 2                              # in a Swift class's flags
 
 
@@ -406,20 +407,25 @@ class Runtime:
     def hold(self, obj: int) -> None:
         """Keep a Swift object that mactowin's own code now refers to (in a container, as a target...):
         those references are not counted, so the object gets one that is never given back."""
-        if obj in self.held or obj not in self.m.libc.alloc_sizes or dict.__contains__(self.state, obj):
-            return                       # (a buffer on the stack is no object, whatever its first word holds)
+        if obj not in self.held and self.count_up(obj):
+            self.held.add(obj)
+
+    def count_up(self, obj: int) -> bool:
+        """One more reference to a Swift object, which the program gives back; False if it is none."""
+        if obj not in self.m.libc.alloc_sizes or dict.__contains__(self.state, obj):
+            return False                 # (a buffer on the stack is no object, whatever its first word holds)
         try:
             isa = self.m.u64(obj) & 0x00007FFFFFFFFFF8
             counted = self.swift_counted.get(isa)
             if counted is None:
                 if isa not in self.by_addr:          # C data; Swift registers every class it makes
-                    return
+                    return False
                 counted = self.swift_counted[isa] = self._is_swift_class(isa)
         except Exception:  # noqa: BLE001 - not an object: a number, a pointer to something else
-            return
+            return False
         if counted:
-            self.held.add(obj)
             self.m.call(self.swift_retain, obj)
+        return counted
 
     def _is_swift_class(self, cls: int) -> bool:
         return bool(self.m.u64(cls + 32) & 2) and bool(self.m.u64(cls + 40) & USES_SWIFT_REFCOUNT)
@@ -889,7 +895,9 @@ class Runtime:
                 if known is not None and not known.is_meta and self.is_kind(arg, "NSString"):
                     from .foundation import py_str
 
+                    x0 = self.m.x(0)
                     text = f" {py_str(self, arg)[:60]!r}"
+                    self.m.set_x(0, x0)          # (a string of the program's own class runs its code)
             except Exception:  # noqa: BLE001 - tracing only
                 pass
             sys.stderr.write(f"[msg] {'+' if c.is_meta else '-'}[{c.name} {sel}] {obj:#x} "
@@ -919,6 +927,8 @@ class Runtime:
                 self._hold_arguments(sel)
             try:
                 target(self, obj, sel)
+                if sel in _COPIES and self.swift_retain and self.m.x(0) == obj:
+                    self.count_up(obj)       # a copy is the caller's to release, even when it is the same object
             except Exception as e:       # a bad pointer read here, not by the program: say in which method
                 if type(e).__name__ != "UcError":
                     raise
@@ -1191,7 +1201,7 @@ def _set_property(L, obj: int, offset: int, value: int, copy: bool) -> None:
     if copy and value:
         value = R.send(value, "copy")
     if R.swift_retain:
-        R.hold(value)
+        R.count_up(value)                # the object gives it back when it goes
     L.m.put_u64(obj + offset, value)
 
 

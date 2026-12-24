@@ -879,6 +879,45 @@ def test_gui_bindings():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_containers(tmp_path):
+    """A split view (resizing, dragging the divider, collapsing), tabs and boxes."""
+    from PIL import Image
+
+    shot = tmp_path / "panes.png"
+    assert gui_test("panes", "wait:200;drag:150,60,200,60;key:cmd+i;drag:200,60,20,60;key:cmd+i;drag:1,60,120,60;"
+                             "clickat:125,146;clickat:160,146", shot) == [
+        "start: left 100 right 101+299 collapsed 0",
+        "resized: left 100 right 101+199 collapsed 0",
+        "resized: left 150 right 151+149 collapsed 0",
+        "resized: left 150 right 151+249 collapsed 0",
+        "tab One, view in it 1",
+        "content 10,33 220x124",
+        "box holds 1",
+        "resized: left 160 right 161+239 collapsed 0",
+        "resized: left 170 right 171+229 collapsed 0",
+        "resized: left 180 right 181+219 collapsed 0",
+        "resized: left 190 right 191+209 collapsed 0",
+        "resized: left 200 right 201+199 collapsed 0",
+        "now: left 200 right 201+199 collapsed 0",
+        "resized: left 164 right 165+235 collapsed 0",
+        "resized: left 128 right 129+271 collapsed 0",
+        "resized: left 92 right 93+307 collapsed 0",
+        "resized: left 80 right 81+319 collapsed 0",
+        "resized: left 80 right 1+399 collapsed 1",
+        "now: left 80 right 1+399 collapsed 1",
+        "resized: left 80 right 1+399 collapsed 1",
+        "resized: left 80 right 81+319 collapsed 0",
+        "resized: left 80 right 81+319 collapsed 0",
+        "resized: left 95.2 right 96.2+303.8 collapsed 0",
+        "resized: left 119 right 120+280 collapsed 0",
+        "tab Two, view in it 1"]
+    im = Image.open(shot).convert("RGB")
+    assert im.getpixel((119, 80))[0] < 225 < im.getpixel((110, 80))[0]             # the divider
+    assert im.getpixel((105, 178))[2] > 200 > im.getpixel((105, 178))[0]           # the chosen tab is blue
+    assert im.getpixel((300, 305))[0] < 225                                        # the separator line
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_drawing(tmp_path):
     """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
     from PIL import Image

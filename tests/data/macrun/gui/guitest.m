@@ -879,6 +879,62 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 - (void)about:(id)s { [self show:@"now"]; say(@"model %@ %d", [_people[0] full], [_people[0] member]); }
 @end
 
+// ---------------------------------------------------------------- panes: split views, tabs, boxes
+@interface Panes : NSObject <NSApplicationDelegate>
+@property (strong) NSSplitView *split;
+@property (strong) NSView *left, *right;
+@property (strong) NSTabView *tabs;
+@end
+@implementation Panes
+- (CGFloat)splitView:(NSSplitView *)v constrainMinCoordinate:(CGFloat)x ofSubviewAt:(NSInteger)i { return 80; }
+- (BOOL)splitView:(NSSplitView *)v canCollapseSubview:(NSView *)s { return s == self.left; }
+- (void)splitViewDidResizeSubviews:(NSNotification *)n { [self show:@"resized"]; }
+- (void)show:(NSString *)what {
+    NSRect l = self.left.frame, r = self.right.frame;
+    say(@"%@: left %g right %g+%g collapsed %d", what, l.size.width, r.origin.x, r.size.width, [self.split isSubviewCollapsed:self.left]);
+}
+- (BOOL)tabView:(NSTabView *)t shouldSelectTabViewItem:(NSTabViewItem *)i { return ![i.identifier isEqual:@"no"]; }
+- (void)tabView:(NSTabView *)t didSelectTabViewItem:(NSTabViewItem *)i {
+    say(@"tab %@, view in it %d", i.label, i.view.superview == t);
+}
+- (void)start {
+    self.split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 180, 400, 120)];
+    self.split.vertical = YES;
+    self.split.dividerStyle = 2;
+    self.left = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 120)];
+    self.right = [[NSView alloc] initWithFrame:NSMakeRect(101, 0, 299, 120)];
+    [self.split addSubview:self.left];
+    [self.split addSubview:self.right];
+    [self.split adjustSubviews];
+    [self show:@"start"];
+    self.split.delegate = self;
+    [root addSubview:self.split];
+    [self.split setHoldingPriority:260 forSubviewAtIndex:0];
+    self.split.frame = NSMakeRect(0, 180, 300, 120);
+    [self.split setPosition:150 ofDividerAtIndex:0];
+    self.split.frame = NSMakeRect(0, 180, 400, 120);
+    self.tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 240, 170)];
+    self.tabs.delegate = self;
+    for (NSString *name in @[@"One", @"Two", @"no"]) {
+        NSTabViewItem *i = [[NSTabViewItem alloc] initWithIdentifier:name];
+        i.label = name;
+        i.view = [NSView new];
+        [self.tabs addTabViewItem:i];
+    }
+    [root addSubview:self.tabs];
+    NSRect c = self.tabs.contentRect;
+    say(@"content %g,%g %gx%g", c.origin.x, c.origin.y, c.size.width, c.size.height);
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(250, 40, 140, 100)];
+    box.title = @"Group";
+    [root addSubview:box];
+    NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(250, 20, 140, 5)];
+    line.boxType = 2;
+    [root addSubview:line];
+    say(@"box holds %d", box.contentView.superview == box);
+}
+- (void)about:(id)s { [self show:@"now"]; }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

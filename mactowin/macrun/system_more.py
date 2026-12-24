@@ -477,13 +477,9 @@ def _random_default(R):
 
 @libc("os_log_create")
 def _log_create(L):
-    """An os_log_t is an Objective-C object; the same names give the same one."""
-    R = _R(L)
-    key = (L.s(0) if L.arg(0) else b"", L.s(1) if L.arg(1) else b"")
-    logs = R.data_cells.setdefault("os_logs", {})
-    if key not in logs:
-        logs[key] = R.alloc(R.host("OS_os_log"))
-    L.ret(logs[key])
+    from .swift_os import log_object
+
+    L.ret(log_object(_R(L), L.s(0) if L.arg(0) else b"", L.s(1) if L.arg(1) else b""))
 
 
 # ======================================================================= permissions macOS asks the user for

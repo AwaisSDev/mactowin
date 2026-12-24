@@ -14,7 +14,7 @@ import re
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import kvo
-from .controllers import controller, marker_name, node_children, tree_root, _node, _node_path
+from .controllers import controller, marker_name, tree_root, _node, _node_path
 from .foundation import new_array, new_number, new_string, py_str
 from .foundation_collections import _equal, _indexes, _items, new_dictionary, new_index_set
 from .objc import Runtime, classmethod_, method

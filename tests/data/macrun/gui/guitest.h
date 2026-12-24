@@ -509,3 +509,34 @@ void CTFrameDraw(CTFrameRef f, CGContextRef c);
 @property (getter=isHidden) BOOL hidden;
 - (void)layoutSubtreeIfNeeded;
 @end
+
+// ---------------------------------------------------------------- containers
+@interface NSSplitView : NSView
+@property (getter=isVertical) BOOL vertical;
+@property NSInteger dividerStyle;
+@property (weak) id delegate;
+@property (readonly) CGFloat dividerThickness;
+- (void)adjustSubviews;
+- (BOOL)isSubviewCollapsed:(NSView *)v;
+- (void)setPosition:(CGFloat)p ofDividerAtIndex:(NSInteger)i;
+- (void)setHoldingPriority:(float)p forSubviewAtIndex:(NSInteger)i;
+@end
+@interface NSTabViewItem : NSObject
+- (instancetype)initWithIdentifier:(id)i;
+@property (copy) NSString *label;
+@property (strong) NSView *view;
+@property (strong) id identifier;
+@end
+@interface NSTabView : NSView
+@property (weak) id delegate;
+@property (readonly) NSTabViewItem *selectedTabViewItem;
+@property (readonly) NSRect contentRect;
+- (void)addTabViewItem:(NSTabViewItem *)i;
+- (void)removeTabViewItem:(NSTabViewItem *)i;
+- (void)selectTabViewItemWithIdentifier:(id)i;
+@end
+@interface NSBox : NSView
+@property (copy) NSString *title;
+@property (strong) NSView *contentView;
+@property NSUInteger boxType;
+@end

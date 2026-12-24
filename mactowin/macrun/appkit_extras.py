@@ -2808,7 +2808,7 @@ def resize_subviews(R: Runtime, obj: int, old_size) -> None:
     if R.state.get(("props", obj), {}).get("autoresizesSubviews", (1, 0.0))[0] == 0:
         return
     found = R.lookup(R.class_of(obj), "resizeSubviewsWithOldSize:")
-    if found and found[0] == "guest":
+    if found and found[1] is not _view_resize_subviews:      # the program's, or a container's
         R.send(obj, "resizeSubviewsWithOldSize:", fargs=tuple(old_size))
         return
     for sub in list(v.subviews):
