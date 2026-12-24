@@ -45,7 +45,7 @@ def _ostr(R: Runtime, v) -> int:
 @_cls_new("NSObject", "className")
 def _class_name(R, obj, sel):
     c = R.by_addr.get(obj) or R.class_of(obj)
-    R.ret(new_string(R, c.name))
+    R.ret(new_string(R, c.public))
 
 
 @_new("NSObject", "methodForSelector:")

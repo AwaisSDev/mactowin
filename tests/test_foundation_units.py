@@ -204,3 +204,12 @@ def test_imported_constants_and_functions():
     called = {i.symbol for i in image.imports if i.address in _called_slots(image)}
     assert {"_objc_msgSend", "_puts", "_CGContextDrawImage"} <= called
     assert not {"_NSFontAttributeName", "_OBJC_CLASS_$_NSView"} & called
+
+
+def test_public_class_names():
+    """Programs see a Swift class as Module.Class, unless it is nested in another type."""
+    from mactowin.macrun.objc import public_name
+
+    assert public_name("_TtC6Vienna10MainWindow") == "Vienna.MainWindow"
+    assert public_name("_TtCC6Vienna5Outer5Inner") == "_TtCC6Vienna5Outer5Inner"
+    assert public_name("NSWindow") == "NSWindow"

@@ -2583,7 +2583,7 @@ def _window_button(R, obj, sel):
 
 @_new("NSWindow", "isRestorable", "isDocumentEdited", "hidesOnDeactivate", "isExcludedFromWindowsMenu",
       "titlebarAppearsTransparent", "isMovableByWindowBackground", "ignoresMouseEvents", "isSheet",
-      "isMiniaturized", "isZoomed", "isOnActiveSpace", "inLiveResize")
+      "isMiniaturized", "isZoomed", "isOnActiveSpace", "inLiveResize", "showsResizeIndicator")
 def _window_flags_more(R, obj, sel):
     R.ret(1 if sel == "isOnActiveSpace" else 0)
 

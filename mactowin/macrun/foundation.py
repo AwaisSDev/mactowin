@@ -312,7 +312,7 @@ def _instances_respond(R, cls, sel):
 
 @classmethod_("NSObject", "description", "className")
 def _class_description(R, cls, sel):
-    R.ret(new_string(R, R.by_addr[cls].name))
+    R.ret(new_string(R, R.by_addr[cls].public))
 
 
 @classmethod_("NSObject", "isSubclassOfClass:")
@@ -368,8 +368,18 @@ def _responds(R, obj, sel):
 
 
 @method("NSObject", "conformsToProtocol:")
+@classmethod_("NSObject", "conformsToProtocol:")
 def _conforms(R, obj, sel):
-    R.ret(1)
+    from .objc import _protocol_name, class_conforms
+
+    if not R.x(2):
+        return R.ret(0)
+    c, name = R.by_addr.get(obj) or R.class_of(obj), _protocol_name(R, R.x(2))
+    # what the framework classes adopt is only partly listed: these two go by what they can do
+    can = {"NSCoding": "encodeWithCoder:", "NSSecureCoding": "encodeWithCoder:", "NSCopying": "copyWithZone:",
+           "NSMutableCopying": "mutableCopyWithZone:", "NSTextInputClient": "insertText:replacementRange:"}.get(name)
+    found = R.lookup(c, can) if can else None
+    R.ret(int(class_conforms(R, c, name) or bool(found) and found[1] is not _init))
 
 
 @method("NSObject", "isEqual:")
@@ -384,7 +394,7 @@ def _hash(R, obj, sel):
 
 @method("NSObject", "description", "debugDescription")
 def _description(R, obj, sel):
-    R.ret(new_string(R, f"<{R.class_of(obj).name}: {obj:#x}>"))
+    R.ret(new_string(R, f"<{R.class_of(obj).public}: {obj:#x}>"))
 
 
 @method("NSObject", "performSelector:", "performSelector:withObject:", "performSelector:withObject:withObject:")
@@ -1805,7 +1815,7 @@ def _log(L, text: str) -> None:
 def _ns_string_from_class(L):
     R = L.m.objc
     c = R.by_addr.get(L.arg(0))
-    L.ret(new_string(R, c.name) if c else 0)
+    L.ret(new_string(R, c.public) if c else 0)
 
 
 @libc("NSStringFromSelector")

@@ -249,6 +249,30 @@ def _sd_init(R, obj, sel):
     R.ret(obj)
 
 
+@_new("NSSortDescriptor", "encodeWithCoder:")
+def _sd_encode(R, obj, sel):
+    d, coder = _sd(R, obj), R.x(2)
+    R.send(coder, "encodeObject:forKey:", new_string(R, d.key) if d.key else 0, new_string(R, "NSKey"))
+    R.send(coder, "encodeBool:forKey:", int(d.ascending), new_string(R, "NSAscending"))
+    R.send(coder, "encodeObject:forKey:", new_string(R, d.selector), new_string(R, "NSSelector"))
+
+
+@_new("NSSortDescriptor", "initWithCoder:")
+def _sd_decode(R, obj, sel):
+    coder = R.x(2)
+    key, selector = (R.send(coder, "decodeObjectForKey:", new_string(R, k)) for k in ("NSKey", "NSSelector"))
+    up = R.send(coder, "decodeBoolForKey:", new_string(R, "NSAscending")) & 0xFF
+    R.state[obj] = SortDescriptor(py_str(R, key) if key else "", bool(up), py_str(R, selector) if selector else "compare:")
+    R.ret(obj)
+
+
+@_new("NSSortDescriptor", "isEqual:")
+def _sd_equal(R, obj, sel):
+    a, other = _sd(R, obj), R.state.get(R.x(2))
+    R.ret(int(isinstance(other, SortDescriptor) and (a.key, a.ascending, a.selector, a.comparator) ==
+              (other.key, other.ascending, other.selector, other.comparator)))
+
+
 @_new("NSSortDescriptor", "key")
 def _sd_key(R, obj, sel):
     d = _sd(R, obj)

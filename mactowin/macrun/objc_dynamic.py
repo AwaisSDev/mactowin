@@ -150,7 +150,7 @@ def _class_get_name(L):
     c = R.class_at(L.arg(0))
     names = R.data_cells.setdefault("class_name_ptrs", {})
     if c.name not in names:
-        names[c.name] = R._cstr(c.name)
+        names[c.name] = R._cstr(c.public)
     L.ret(names[c.name])
 
 

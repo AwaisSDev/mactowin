@@ -952,7 +952,7 @@ def _vc(R: Runtime, obj: int) -> dict:
 @method("NSViewController", "initWithNibName:bundle:")
 def _vc_init_nib(R, obj, sel):
     st = _vc(R, obj)
-    st["nib"] = py_str(R, R.x(2)) if R.x(2) else R.class_of(obj).name
+    st["nib"] = py_str(R, R.x(2)) if R.x(2) else ""
     R.ret(obj)
 
 

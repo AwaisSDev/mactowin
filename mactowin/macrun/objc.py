@@ -318,8 +318,23 @@ _STRING_CONSTANT = re.compile(
 _MSG_TRACE = [t for t in os.environ.get("MACTOWIN_TRACE_MSG", "").split(",") if t]
 
 
+def public_name(name: str) -> str:
+    """What programs see of a class's name: macOS shows a Swift class "_TtC6Vienna10MainWindow" as
+    "Vienna.MainWindow" (one that is not nested in another type)."""
+    m = re.match(r"_TtC(\d+)", name)
+    if m is None:
+        return name
+    n, at = int(m.group(1)), m.end()
+    module, rest = name[at:at + n], name[at + n:]
+    m = re.match(r"(\d+)", rest)
+    if m is None or len(rest) != m.end() + int(m.group(1)):
+        return name
+    return f"{module}.{rest[m.end():]}"
+
+
 class ObjCClass:
     def __init__(self, addr: int, name: str, is_meta: bool):
+        self.public = public_name(name)
         self.addr = addr
         self.name = name
         self.is_meta = is_meta
@@ -530,6 +545,8 @@ class Runtime:
         self.by_addr[c.addr] = c
         if not c.is_meta:
             self.by_name[c.name] = c
+            if c.public != c.name:
+                self.by_name.setdefault(c.public, c)
 
     def data_symbol(self, sym: str) -> Optional[int]:
         if sym.startswith("_OBJC_CLASS_$_"):
@@ -1456,7 +1473,7 @@ def _class_getName(L):
     c = R.by_addr.get(obj) if L.stub_kind == "class_getName" else R.class_of(obj)
     key = "name:" + (c.name if c else "?")
     if key not in R.data_cells:
-        R.data_cells[key] = R._cstr(c.name if c else "?")
+        R.data_cells[key] = R._cstr(c.public if c else "?")
     L.ret(R.data_cells[key])
 
 

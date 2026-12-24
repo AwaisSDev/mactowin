@@ -700,6 +700,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
             # Apple's y axis grows downward for Top/Bottom in this formulation too: bottom constraints
             # with positive constants mean "above", which IB already encodes with signs
             rhs = other * c.multiplier + c.constant
+            if c.multiplier != 1.0 and c.a1 not in (WIDTH, HEIGHT) and c.a2 not in (WIDTH, HEIGHT):
+                # places are measured from the corner of the nearest view that holds both
+                base = var[_common_ancestor(R, *(guides[i]["owner"] if i in guides else i for i in (c.first, c.second)))]
+                origin = base.left if c.a1 in (LEFT, RIGHT, LEADING, TRAILING, CENTER_X) else base.top
+                rhs = (other - origin) * c.multiplier + c.constant + origin
         cons_expr = (lhs == rhs) if c.relation == 0 else (lhs >= rhs) if c.relation == 1 else (lhs <= rhs)
         try:
             solver.addConstraint(cons_expr | _strength(kiwi, c.priority))
@@ -735,6 +740,17 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
     if any(v.frame != before[v.obj] for v in views if v.obj in before):     # scroll views and tables moved things
         _solve(R, w, again=True)
     return True
+
+
+def _common_ancestor(R: Runtime, a: int, b: int) -> int:
+    from .appkit import view
+
+    above = [a]
+    while view(R, above[-1]).superview:
+        above.append(view(R, above[-1]).superview)
+    while b not in above and view(R, b).superview:
+        b = view(R, b).superview
+    return b if b in above else above[-1]
 
 
 def _tell_resized_views(R: Runtime, changed) -> None:

@@ -35,7 +35,7 @@ def _classes_of(R: Runtime, obj: int) -> List[str]:
         if name.startswith("__NSCF") or name.startswith("__NS"):
             k = k.superclass
             continue
-        out.append(name)
+        out.append(k.public)
         k = k.superclass
     return out
 

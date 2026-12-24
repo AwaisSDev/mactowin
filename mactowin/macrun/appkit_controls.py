@@ -47,7 +47,10 @@ def _cell_class(R: Runtime, control: int) -> str:
 def cell_of(R: Runtime, control: int) -> int:
     cell = R.state.get(("cell", control))
     if not cell:
-        cell = R.alloc(R.host(_cell_class(R, control)))
+        own = R.lookup(R.class_of(control).meta, "cellClass")
+        if own and own[0] == "guest":                     # the program's control says what its cell is
+            cell = R.send(R.send(R.send(R.class_of(control).addr, "cellClass"), "alloc"), "init")
+        cell = cell or R.alloc(R.host(_cell_class(R, control)))
         R.state[("cell", control)] = cell
     R.state[("cell-control", cell)] = control
     return cell

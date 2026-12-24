@@ -165,6 +165,10 @@ def _vc_load_view(R, obj, sel):
 
     st = _vc(R, obj)
     nib, where = st["nib"], st.get("nib_dir")
+    c = R.class_of(obj)
+    while not nib and c is not None and c.guest:              # none given: one named like the class, or its superclass
+        nib = next((n for n in (c.public, c.public.rpartition(".")[2]) if find_nib(R, n)), "")
+        c = c.superclass
     if nib and where and (Path(where) / f"{nib}.nib").exists():
         load_nib_at(R, Path(where) / f"{nib}.nib", obj, st.get("externals"))
     elif nib and find_nib(R, nib):
