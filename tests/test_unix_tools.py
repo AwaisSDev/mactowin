@@ -161,6 +161,25 @@ def test_tar_as_programs_call_it(here):
     assert (here / "to" / "top" / "in" / "f.txt").read_text() == "text"
 
 
+def test_tar_in_several_parts(here):
+    """Parallel compressors write one stream after another."""
+    import bz2
+    import gzip
+
+    plain = io.BytesIO()
+    with tarfile.open(fileobj=plain, mode="w") as t:
+        for i in range(40):
+            info = tarfile.TarInfo(f"f{i}")
+            info.size = 1000
+            t.addfile(info, io.BytesIO(bytes([i]) * 1000))
+    data = plain.getvalue()
+    for n, pack in enumerate((bz2.compress, gzip.compress)):
+        (here / str(n)).mkdir()
+        out("tar", "-xC", str(n), stdin=b"".join(pack(data[i:i + 7000]) for i in range(0, len(data), 7000)))
+        assert sorted(int(p.name[1:]) for p in (here / str(n)).iterdir()) == list(range(40))
+        assert (here / str(n) / "f39").read_bytes() == bytes([39]) * 1000
+
+
 def test_tar_stays_in_its_folder(here):
     bad = io.BytesIO()
     with tarfile.open(fileobj=bad, mode="w") as t:

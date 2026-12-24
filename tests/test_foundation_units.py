@@ -342,3 +342,13 @@ def test_file_icons():
         w, h, pixels = draw()
         assert (w, h, len(pixels)) == (256, 256, 256 * 256 * 4)
         assert pixels[3] == 0 and pixels[4 * (128 * 256 + 128) + 3] == 255          # clear corners, solid middle
+
+
+def test_encoding_what_fits():
+    from mactowin.macrun.corefoundation import _sub16, encoded
+
+    assert encoded("abc", "utf-8", 0, None) == (b"abc", 3) and encoded("", "utf-8", 0, 0) == (b"", 0)
+    assert encoded("a\u00e9\U0001f600", "utf-8", 0, None) == ("a\u00e9\U0001f600".encode(), 4)
+    assert encoded("a\u00e9b", "utf-8", 0, 2) == (b"a", 1)  # never half a character
+    assert encoded("a\u00e9b", "ascii", 0, None) == (b"a", 1) and encoded("a\u00e9b", "ascii", ord("?"), None) == (b"a?b", 3)
+    assert _sub16("abcdef", 2, 3) == "cde" and _sub16("a\U0001f600b", 3, 1) == "b"

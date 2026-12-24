@@ -5,6 +5,7 @@ from __future__ import annotations
 import bz2
 import fnmatch
 import gzip
+import io
 import lzma
 import os
 import posixpath
@@ -24,11 +25,11 @@ from .files import copy, remove
 
 def _inside(root: str, name: str) -> Optional[str]:
     """Where a member of an archive goes; None: outside of the folder it is unpacked in."""
-    parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".")]
+    parts = [p for p in name.split("/") if p not in ("", ".")]
     if ".." in parts or not parts:
         return None
     if os.name == "nt":                                   # names Windows does not take
-        parts = ["".join("_" if ch in '<>:"|?*' or ord(ch) < 32 else ch for ch in p).rstrip(" .") or "_" for p in parts]
+        parts = ["".join("_" if ch in '<>:"|?*\\' or ord(ch) < 32 else ch for ch in p).rstrip(" .") or "_" for p in parts]
     path = os.path.join(root, *parts)
     real, top = os.path.realpath(os.path.dirname(path)), os.path.realpath(root)
     return path if real == top or real.startswith(top.rstrip(os.sep) + os.sep) else None      # (no way out by a link)
@@ -131,7 +132,7 @@ def tar(c, argv):
         return _pack(c, archive, folder, args, pack, wanted, verbose)
     stream = c.open(archive)
     try:
-        with tarfile.open(fileobj=stream, mode="r|*") as t:
+        with tarfile.open(fileobj=_unpacked(stream), mode="r|") as t:
             return _unpack(c, t, c.host(folder), args, mode, strip, wanted, keep, verbose, to_stdout)
     except (tarfile.TarError, EOFError, lzma.LZMAError, OSError) as e:
         if isinstance(e, OSError) and e.filename:
@@ -140,6 +141,19 @@ def tar(c, argv):
     finally:
         if archive != "-":
             stream.close()
+
+
+def _unpacked(stream):
+    """What is in a compressed stream (which may have several parts, as parallel compressors write them)."""
+    stream = stream if hasattr(stream, "peek") else io.BufferedReader(stream)
+    head = stream.peek(6)[:6]
+    if head[:2] == b"\x1f\x8b":
+        return gzip.GzipFile(fileobj=stream)
+    if head[:3] == b"BZh":
+        return bz2.BZ2File(stream)
+    if head == b"\xfd7zXZ\0" or head[:3] == b"]\0\0":
+        return lzma.LZMAFile(stream)
+    return stream
 
 
 def _pack(c, archive, folder, args, pack, wanted, verbose) -> int:

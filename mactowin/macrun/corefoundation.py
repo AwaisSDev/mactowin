@@ -13,7 +13,7 @@ import os
 import struct
 import time
 import uuid as pyuuid
-from typing import Optional
+from typing import Optional, Tuple
 
 from . import encodings as _encodings
 from .foundation import (NOTIFICATION_HOOKS, bool_number, fill_error, from_python, new_array, new_number,
@@ -65,6 +65,8 @@ def _from_utf16(b: bytes) -> str:
 
 
 def _sub16(s: str, loc: int, length: int) -> str:
+    if s.isascii():                                       # a unit of UTF-16 is a character
+        return s[loc:loc + length]
     return _from_utf16(_utf16(s)[2 * loc:2 * (loc + length)])
 
 
@@ -427,6 +429,30 @@ def _str_from_fs(L):
     L.ret(new_string(R, L.s(1).decode("utf-8", "replace")) if L.arg(1) else 0)
 
 
+def encoded(s: str, codec: str, loss: int, room: Optional[int]) -> Tuple[bytes, int]:
+    """As much of a string as can be encoded and fits: (the bytes, how many UTF-16 units of the string they are).
+    loss: the byte that stands for what the encoding does not have; 0: stop there. room None: no limit."""
+    try:
+        whole = s.encode(codec)
+        if room is None or len(whole) <= room:
+            return whole, len(s) if s.isascii() else len(_utf16(s)) // 2
+    except (UnicodeEncodeError, LookupError):
+        pass
+    out, units = bytearray(), 0
+    for ch in s:
+        try:
+            piece = ch.encode(codec)
+        except (UnicodeEncodeError, LookupError):
+            if not loss:
+                break
+            piece = bytes([loss])
+        if room is not None and len(out) + len(piece) > room:
+            break
+        out += piece
+        units += 1 if ch < "\U00010000" else 2
+    return bytes(out), units
+
+
 @libc("CFStringGetBytes")
 def _str_get_bytes(L):
     # (string, range loc, range len, encoding, lossByte, isExternal, buffer, maxBufLen, usedBufLen*)
@@ -434,19 +460,8 @@ def _str_get_bytes(L):
     s = _sub16(_str(R, L.arg(0)), L.arg(1), L.arg(2))
     enc = _codec(L.arg(3))
     loss = L.arg(4) & 0xFF
-    out, used_chars = b"", 0
     buf, cap, used_ptr = L.arg(6), L.arg(7), L.m.u64(L.m.sp)
-    for ch in s:
-        try:
-            piece = ch.encode(enc)
-        except (UnicodeEncodeError, LookupError):
-            if not loss:
-                break
-            piece = bytes([loss])
-        if buf and len(out) + len(piece) > cap:
-            break
-        out += piece
-        used_chars += len(_utf16(ch)) // 2
+    out, used_chars = encoded(s, enc, loss, cap if buf else None)
     if buf:
         L.m.write(buf, out)
     if used_ptr:
