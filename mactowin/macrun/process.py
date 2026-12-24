@@ -186,11 +186,11 @@ def _sa_ok(L):
     L.ret(0)
 
 
-def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool):
+def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool, more_files: bool = True):
     host = find_program(L, path_arg, search, env)
     if host is None:
         return None, ENOENT
-    fds = {i: L.fds.get(i) for i in (0, 1, 2)}
+    fds = {0: None, 1: None, 2: None, **L.fds}
     cwd = None
     opened = []
     for act in actions:
@@ -227,17 +227,25 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
     cmd = host_command(host, argv)
     host_env = host_environment(env)
     if cmd[0] == sys.executable:
+        if argv and argv[0] != Path(host).name:
+            host_env["MACTOWIN_ARGV0"] = argv[0]
         # the child emulator is a host Python process: it needs mactowin itself
         root = str(Path(__file__).resolve().parent.parent.parent)
         host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+    from .inherit import hand_over, inherited
+
+    cmd, extra, more_env = hand_over(inherited(L, fds) if more_files else {}, cmd[0] == sys.executable, cmd)
+    host_env.update(more_env)
     try:
-        proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd)
+        proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd, **extra)
     except OSError as e:
         return None, L.errno_from(e)
     finally:
         for fh in opened:
             fh.close()
     _children(L)[proc.pid] = proc
+    if L.m.__dict__.get("signals") is not None:
+        L.m.signals.watch(proc)
     return proc.pid, 0
 
 
@@ -245,11 +253,12 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
 def _posix_spawn(L):
     path = L.s(1).decode("utf-8", "replace")
     acts = _actions(L).get(L.m.u64(L.arg(2)), []) if L.arg(2) else []
+    flags = _attrs(L).get(L.m.u64(L.arg(3)), {}).get("flags", 0) if L.arg(3) else 0
+    # (0x4000: POSIX_SPAWN_CLOEXEC_DEFAULT, only what the actions name is passed on)
     pid, err = spawn(L, path, _argv(L, L.arg(4)), _env_list(L, L.arg(5)), acts,
-                     search=L.stub_kind == "posix_spawnp")
+                     search=L.stub_kind == "posix_spawnp", more_files=not flags & 0x4000)
     if pid is None:
         return L.ret(err)
-    flags = _attrs(L).get(L.m.u64(L.arg(3)), {}).get("flags", 0) if L.arg(3) else 0
     if flags & POSIX_SPAWN_SETEXEC:
         # replaces this program: run the new one to completion and exit with its status
         from .runtime import GuestExit
@@ -281,10 +290,11 @@ def _waitpid(L):
     if not candidates:
         L.set_errno(ECHILD)
         return L.ret(-1)
+    others = L.m.sched.alive > 1 and L.forked is None
     while True:
         for p, proc in candidates:
             code = proc.poll()
-            if code is not None or (not options & WNOHANG and len(candidates) == 1):
+            if code is not None or (not options & WNOHANG and len(candidates) == 1 and not others):
                 if code is None:
                     code = proc.wait()
                 kids.pop(p, None)
@@ -295,6 +305,8 @@ def _waitpid(L):
             return L.ret(0)
         import time
 
+        if others:
+            return L.m.sched.block(time.time() + 0.01)    # (they go on meanwhile; this call is made again)
         time.sleep(0.01)
 
 
@@ -309,10 +321,11 @@ def _waitid(L):
         return L.ret(-1)
     import time
 
+    others = L.m.sched.alive > 1 and L.forked is None
     while True:
         for p, proc in candidates:
             code = proc.poll()
-            if code is None and not options & WNOHANG and len(candidates) == 1:
+            if code is None and not options & WNOHANG and len(candidates) == 1 and not others:
                 code = proc.wait()
             if code is not None:
                 if not options & 0x20:
@@ -327,6 +340,8 @@ def _waitid(L):
             if info:
                 L.m.write(info, bytes(24))
             return L.ret(0)
+        if others:
+            return L.m.sched.block(time.time() + 0.01)
         time.sleep(0.01)
 
 
@@ -340,32 +355,28 @@ def _proc_pid_rusage(L):
     L.ret(0)
 
 
-@libc("kill")
-def _kill(L):
-    pid, sig = L.iarg(0), L.iarg(1)
-    proc = _children(L).get(pid)
-    if proc is not None:
-        if sig:
-            try:
-                proc.kill() if sig == 9 else proc.terminate()
-            except OSError:
-                pass
-        return L.ret(0)
-    from .posix import _kill as own_kill
-
-    own_kill(L)
-
-
-@libc("execvp", "execv", "execve")
-def _exec(L):
-    """exec without fork: run the program, then exit with its status (what the caller sees)."""
+def _exec_program(L, path: str, argv: List[str], env: Dict[str, str], search: bool) -> None:
+    """exec: after a fork, the child becomes the program; without one, run it, then exit with its status
+    (which is what whoever started this program sees)."""
     from .runtime import GuestExit
 
-    path = L.s(0).decode("utf-8", "replace")
-    env = _env_list(L, L.arg(2)) if L.stub_kind == "execve" else dict(L.m.env)
-    pid, err = spawn(L, path, _argv(L, L.arg(1)), env, [], search=L.stub_kind == "execvp")
+    if L.forked is not None:
+        from .forking import exec_child
+
+        exec_child(L, path, argv, env, search)
+        return
+    pid, err = spawn(L, path, argv, env, [], search)
     if pid is None:
         L.set_errno(err)
         return L.ret(-1)
     code = _children(L).pop(pid).wait()
     raise GuestExit(code & 0xFF if code >= 0 else 128 - code)
+
+
+@libc("execvp", "execv", "execve", "execvP")
+def _exec(L):
+    path = L.s(0).decode("utf-8", "replace")
+    argv, env = _argv(L, L.arg(2 if L.stub_kind == "execvP" else 1)), dict(L.m.env)
+    if L.stub_kind == "execve":
+        env = _env_list(L, L.arg(2))
+    _exec_program(L, path, argv, env, L.stub_kind in ("execvp", "execvP"))

@@ -137,6 +137,7 @@ class Machine:
         self.unwound: Optional[Thrown] = None     # the unwinder reached that call()
         self.resume_pc: Optional[int] = None
         self.current_stub = 0
+        self.interrupted = False                          # a signal waits for its handler (see signals)
         self.slice_armed = False   # some active emu_start can stop at the end of a time slice
         self.mmap_next = MMAP_BASE
         self.mmap_free: List[tuple] = []
@@ -340,6 +341,13 @@ class Machine:
                     self.exit_code = e.code
             uc.emu_stop()
             return
+        if self.interrupted and self.resume_pc is None and self.redirect_pc is None and not self.call_depth:
+            try:
+                self.signals.deliver_all()                # a signal came: its handler runs here
+            except GuestExit as e:
+                self.exit_code = e.code
+                uc.emu_stop()
+                return
         if self.resume_pc is not None:
             return  # the host function switched threads or asked to stop
         if self.redirect_pc is not None:
@@ -759,6 +767,9 @@ class Machine:
 
     def run(self) -> int:
         exe = self.load()
+        from .inherit import take_over
+
+        take_over(self.libc)
         argv_ptrs = [self._push_string(a) for a in self.argv]
         env_ptrs = [self._push_string(f"{k}={v}") for k, v in self.env.items()]
         apple_ptrs = [self._push_string(f"executable_path={self.argv[0]}")]

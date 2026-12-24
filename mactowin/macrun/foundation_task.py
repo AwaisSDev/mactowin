@@ -495,7 +495,7 @@ def _launch(R: Runtime, obj: int) -> str:
     if st.cwd:
         actions.append(("chdir", R.m.map_path(st.cwd)))
     argv = [st.path] + [py_str(R, a) for a in _items(R, st.args)]
-    pid, err = spawn(L, st.path, argv, env, actions, search=False)
+    pid, err = spawn(L, st.path, argv, env, actions, search=False, more_files=False)
     if pid is None:
         return "launch path not accessible"
     st.pid, st.proc = pid, _children(L).pop(pid)

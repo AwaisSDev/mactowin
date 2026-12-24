@@ -11,7 +11,8 @@ import socket
 import struct
 from typing import Optional, Tuple
 
-from .libsystem import EBADF, GuestFile, libc
+from .libsystem import EBADF, GuestFile, guest_path, libc
+from .unix_sockets import UnixSocket
 
 AF_UNSPEC, AF_UNIX, AF_INET, AF_INET6 = 0, 1, 2, 30
 SOCK_STREAM, SOCK_DGRAM = 1, 2
@@ -75,10 +76,16 @@ def read_sockaddr(L, addr: int) -> Tuple[int, tuple]:
         ip = socket.inet_ntop(socket.AF_INET6, L.m.read(addr + 8, 16))
         scope = struct.unpack("<I", L.m.read(addr + 24, 4))[0]
         return fam, (ip, port, flow, scope)
+    if fam == AF_UNIX:                                    # {length, family, path...}
+        raw = L.m.read(addr + 2, 104)
+        return fam, L.m.map_path(raw.split(b"\0", 1)[0].decode("utf-8", "surrogateescape"))
     raise OSError(47, "Address family not supported")
 
 
 def sockaddr_bytes(host_fam: int, address) -> bytes:
+    if host_fam == UnixSocket.family:
+        path = guest_path(address)[:103] if address else b""
+        return struct.pack("<BB", len(path) + 3, AF_UNIX) + path + b"\0"
     if host_fam == socket.AF_INET:
         return struct.pack("<BB", 16, AF_INET) + struct.pack(">H", address[1]) + socket.inet_aton(address[0]) + bytes(8)
     if host_fam == socket.AF_INET6:
@@ -119,6 +126,23 @@ def _fail(L, exc: OSError) -> None:
     L.ret(-1)
 
 
+def lets_others_run(L, sock) -> bool:
+    """For a call that would wait for something to arrive: if other threads of the program could go on
+    meanwhile, park this one (it makes its call again a little later) and say so."""
+    import select
+    import time
+
+    if L.m.sched.alive < 2 or sock.gettimeout() == 0.0:
+        return False
+    try:
+        if select.select([sock.fileno()], [], [], 0)[0]:
+            return False
+    except (OSError, ValueError):
+        return False
+    L.m.sched.block(time.time() + 0.005)
+    return True
+
+
 def _new_fd(L, sock: socket.socket) -> int:
     fd = L._next_fd()
     f = GuestFile(SocketFile(sock), "<socket>", True, True, fd)
@@ -130,6 +154,8 @@ def _new_fd(L, sock: socket.socket) -> int:
 @libc("socket")
 def _socket(L):
     fam, typ = _host_family(L.iarg(0)), L.iarg(1) & 0xFFFF
+    if L.iarg(0) == AF_UNIX and typ == SOCK_STREAM:
+        return L.ret(_new_fd(L, UnixSocket()))
     if fam < 0:
         L.set_errno(47)   # EAFNOSUPPORT
         return L.ret(-1)
@@ -184,6 +210,8 @@ def _accept(L):
     s = _sock(L, L.iarg(0))
     if s is None:
         return L.ret(-1)
+    if lets_others_run(L, s):
+        return
     try:
         conn, address = s.accept()
     except OSError as e:
@@ -214,6 +242,8 @@ def _recv(L):
     if s is None:
         return L.ret(-1)
     flags = socket.MSG_PEEK if L.iarg(3) & MSG_PEEK else 0
+    if not L.iarg(3) & 0x80 and lets_others_run(L, s):    # (0x80: MSG_DONTWAIT)
+        return
     try:
         if L.stub_kind == "recvfrom" and L.arg(4):
             data, address = s.recvfrom(L.arg(2), flags)

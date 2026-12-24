@@ -160,7 +160,8 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
         for mac in ("/tmp", "/private/tmp", "/var/tmp"):
             mapping.setdefault(mac, tmp)
     enable_terminal()
-    machine = Machine(exe, [exe.name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
+    name = env.pop("MACTOWIN_ARGV0", "") or exe.name       # (what whoever started it calls it: see process)
+    machine = Machine(exe, [name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
                       homebrew=make_homebrew(exe))
     return machine.run()
 

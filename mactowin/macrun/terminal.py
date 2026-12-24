@@ -142,7 +142,7 @@ def _readable(L, fd: int) -> bool:
     if fd != 0 and not getattr(f, "stream", False):
         return True  # regular files are always ready
     try:
-        if os.name == "nt":
+        if os.name == "nt" and not hasattr(f.fh, "sock"):
             if f.fh.isatty():
                 import msvcrt
 

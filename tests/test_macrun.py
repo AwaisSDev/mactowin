@@ -1158,3 +1158,91 @@ def test_streams_messages_events_and_launch_services(tmp_path):
         "complete 0 1 206 7 [HTTP/1.1 206 Partial Content]", "list 2: 0 1 17 4, missing -1701, coerced 0 1",
         "2 3 4 5 6 7 1", "info 0 1 txt, Plain Text Document"]
     assert (tmp_path / "note.txt").read_bytes() == b"hello streams"
+
+
+@needs_unicorn
+def test_unix_sockets(tmp_path):
+    r = run_mac(DATA / "unixtest", str(tmp_path / "s"), timeout=60)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "connect: errno 2", "bind 0 listen 0 name 0 again -1", "server got hello", "client got Hello, then 0",
+        "server got world", "client got World, then 0", "connect: errno 61", "unlink 0"]
+
+
+def test_unix_sockets_need_their_file(tmp_path):
+    import os
+    import socket
+    import struct
+    import threading
+
+    from mactowin.macrun.unix_sockets import MARK, UnixSocket
+
+    path = str(tmp_path / "service")
+    server = UnixSocket()
+    server.bind(path)
+    server.listen(4)
+    raw = open(path, "rb").read()
+    port = struct.unpack("<H", raw[len(MARK):len(MARK) + 2])[0]
+    if os.name != "nt":
+        assert os.stat(path).st_mode & 0o777 == 0o600
+    got = []
+    t = threading.Thread(target=lambda: got.append(server.accept()[0]), daemon=True)
+    t.start()
+    with socket.create_connection(("127.0.0.1", port)) as stranger:     # knows the port, but not the secret
+        stranger.sendall(b"x" * 16)
+        assert stranger.recv(1) == b""
+    assert not got
+    client = UnixSocket()
+    assert client.connect_ex(path) == 0
+    t.join(5)
+    client.sendall(b"hi")
+    assert got[0].recv(2) == b"hi"
+    for s in (client, got[0], server):
+        s.close()
+    assert UnixSocket().connect_ex(path) != 0 and UnixSocket().connect_ex(str(tmp_path / "none")) != 0
+
+
+@needs_unicorn
+def test_fork_and_exec():
+    r = run_mac(DATA / "forktest", str(DATA / "forktest"), timeout=120)      # (it is also the program it starts)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "vfork: [one][two words]/", "same pid 1 status 5 env kept", "fork: [three][four]/",
+        "same pid 1 status 5 env kept", "no exec: child sees 100", "parent has 1 10 20, status 3, folder kept",
+        "missing 127, again -1"]
+
+
+@needs_unicorn
+def test_signals():
+    import shutil
+
+    sleeper = shutil.which("sleep") or shutil.which("timeout")
+    r = run_mac(DATA / "signaltest", sleeper, timeout=120)
+    lines = r.stdout.decode().splitlines()
+    assert lines[:6] == ["raised 3030", "kept 1 0", "member 1 0", "blocked 0 pending 1, suspended -1 errno 4 seen 3030",
+                         "sleep ended -1 errno 4, rang 1"] + lines[5:6]
+    assert r.returncode == 128 + 31, r.stderr.decode()     # ended by the signal, as its default is
+    if os.name != "nt":
+        assert lines[5:] == ["there 0 ended 0 told 20 wait 1 status 15", "gone -1"]
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_homebrew_bash(tmp_path):
+    script = tmp_path / "t.sh"
+    script.write_text("""echo hello $(echo sub | cat); (cd /; pwd)
+f() { return 3; }; f; echo rc=$?
+cat <<X
+here $((6 * 7)) $(echo deep $(echo deeper))
+X
+arr=(x y z); echo ${#arr[@]} ${arr[1]}
+read -r l < <(echo procsub); echo "got $l"
+exec 7<<<seven; cat <&7
+{ echo one; echo two; } | while read -r w; do echo "w=$w"; done
+trap 'echo bye' EXIT
+bash -c 'echo "$0 $1"' me arg
+""", newline="\n")
+    r = run_mac("brew:bash", str(script), timeout=300)
+    assert r.stdout.decode().splitlines() == [
+        "hello sub", "/", "rc=3", "here 42 deep deeper", "3 y", "got procsub", "seven", "w=one", "w=two", "me arg", "bye"], \
+        r.stderr.decode()

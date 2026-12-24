@@ -476,3 +476,64 @@ def _md4(data: bytes) -> bytes:
                 a, b, c, d = d, rol(a + f(b, c, d) + x[n] + k, shifts[i % 4]), b, c
         state = [(p + q) & 0xFFFFFFFF for p, q in zip(state, (a, b, c, d))]
     return struct.pack("<4I", *state)
+
+
+# ======================================================================= terminals, users one by one, locales
+
+@libc("tcgetpgrp")
+def _tcgetpgrp(L):
+    f = L.fds.get(L.iarg(0))
+    try:
+        if f is not None and f.fh.isatty():
+            return L.ret(L.__dict__.get("foreground", os.getpid()))
+    except (OSError, ValueError, AttributeError):
+        pass
+    L.set_errno(25)                                       # ENOTTY
+    L.ret(-1)
+
+
+@libc("tcsetpgrp")
+def _tcsetpgrp(L):
+    L.__dict__["foreground"] = L.iarg(1)
+    L.ret(0)
+
+
+@libc("getpwent", "getgrent")
+def _entries(L):
+    """The one user (or group) there is here, then no more."""
+    said = L.__dict__.setdefault("entries", set())
+    if L.stub_kind in said:
+        return L.ret(0)
+    said.add(L.stub_kind)
+    L.m.set_x(0, L.m.call(L.m.stub_for("_getpwuid"), L.m.call(L.m.stub_for("_getuid"))) if "pw" in L.stub_kind else
+              L.m.call(L.m.stub_for("_getgrgid"), L.m.call(L.m.stub_for("_getgid"))))
+
+
+@libc("setpwent", "endpwent", "setgrent", "endgrent")
+def _entries_again(L):
+    L.__dict__.setdefault("entries", set()).discard("getpwent" if "pw" in L.stub_kind else "getgrent")
+    L.ret(1)
+
+
+@libc("setservent", "endservent", "getservent", "setprotoent", "endprotoent", "getprotoent")
+def _no_list(L):
+    L.ret(0)
+
+
+@libc("strchrnul")
+def _strchrnul(L):
+    text, c = L.m.cstr(L.arg(0)), L.arg(1) & 0xFF
+    at = text.find(bytes([c])) if c else -1
+    L.ret(L.arg(0) + (at if at >= 0 else len(text)))
+
+
+@libc("tzset", "tzsetwall")
+def _tzset(L):
+    pass
+
+
+@libc("querylocale")
+def _querylocale(L):
+    # (which: one bit, locale)
+    names = L.__dict__.setdefault("locale-name", 0) or L.__dict__.__setitem__("locale-name", _cstr(L, "en_US.UTF-8"))
+    L.ret(names or L.__dict__["locale-name"])

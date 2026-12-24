@@ -49,3 +49,6 @@ objc foundation/attributedtest.m foundation/attributedtest
 build cftest.c cftest
 build filetest.c filetest
 build servicestest.c servicestest
+build unixtest.c unixtest
+build forktest.c forktest
+build signaltest.c signaltest

@@ -376,12 +376,22 @@ def _dup2(L):
         return L.ret(-1)
     n = L.iarg(1)
     old = L.fds.get(n)
-    if old is not None and old is not f and n > 2 and not any(o is old for k, o in L.fds.items() if k != n):
+    if old is not None and old is not f and n > 2 and not any(
+            o is old for k, o in L.fds.items() if k != n) and not L.parent_has(old):
         try:
             old.fh.close()
         except OSError:
             pass
     L.fds[n] = f
+    L.cloexec.discard(n)
+    if n <= 2:                                            # printf and the like follow the descriptor
+        at = L.m.u64(L.data[("___stdinp", "___stdoutp", "___stderrp")[n]])
+        try:
+            if n and L.files.get(at) is not None:
+                L.files[at].fh.flush()
+        except (OSError, ValueError):
+            pass
+        L.files[at] = f
     L.ret(n)
 
 
@@ -391,7 +401,7 @@ def _close(L):
     f = L.fds.pop(n, None)
     if f is None:
         return _fail(L, EBADF)
-    shared = any(o is f for o in L.fds.values()) or any(o is f for o in L.files.values())
+    shared = any(o is f for o in L.fds.values()) or any(o is f for o in L.files.values()) or L.parent_has(f)
     if n > 2 and not shared and f.fh is not None:   # directory fds have no file object
         try:
             f.fh.close()
@@ -551,7 +561,16 @@ def _fcntl(L):
         while n in L.fds:
             n += 1
         L.fds[n] = f
+        (L.cloexec.add if cmd == 67 else L.cloexec.discard)(n)
         return L.ret(n)
+    if cmd in (1, 2):  # F_GETFD, F_SETFD: is it closed when another program starts?
+        fd = L.iarg(0)
+        if fd not in L.fds:
+            return _fail(L, EBADF)
+        if cmd == 1:
+            return L.ret(int(fd in L.cloexec))
+        (L.cloexec.add if _va(L, 0) & 1 else L.cloexec.discard)(fd)
+        return L.ret(0)
     if cmd == 4:  # F_SETFL: O_NONBLOCK switches a socket to non-blocking mode
         from .net import set_nonblocking
 
@@ -854,7 +873,6 @@ def _getfsstat(L):
 
 
 @libc("getattrlist", "fgetattrlist", "sendfile",
-      "execl", "execlp", "fork", "vfork",
       "chroot", "mkfifo", "mknod", "socketpair", "sendmsg", "recvmsg")
 def _unsupported(L):
     L.set_errno(ENOTSUP)
@@ -1058,84 +1076,6 @@ def _vm_page_size(L):
 
 
 # ======================================================================= signals, limits, priorities
-
-@libc("raise")
-def _raise(L):
-    from .runtime import GuestExit
-
-    sig = L.iarg(0)
-    handlers = L.data.get("sig_handlers", {})
-    h = handlers.get(sig, 0)
-    if h > 1:
-        L.m.call(h, sig)
-        return L.ret(0)
-    if h == 1 or sig in (13, 18, 20, 23, 28, 29):  # SIG_IGN, or ignored by default
-        return L.ret(0)
-    L.flush_all()
-    if sig == 6:
-        L.err.write(b"Abort trap: 6\n")
-    raise GuestExit(128 + sig)
-
-
-@libc("signal")
-def _signal(L):
-    handlers = L.data.setdefault("sig_handlers", {})
-    old = handlers.get(L.iarg(0), 0)
-    handlers[L.iarg(0)] = L.arg(1)
-    L.ret(old)
-
-
-@libc("sigaction")
-def _sigaction(L):
-    handlers = L.data.setdefault("sig_handlers", {})
-    sig, new, old = L.iarg(0), L.arg(1), L.arg(2)
-    if old:
-        L.m.write(old, struct.pack("<QII", handlers.get(sig, 0), 0, 0))
-    if new:
-        handlers[sig] = L.m.u64(new)
-    L.ret(0)
-
-
-@libc("sigprocmask", "pthread_sigmask", "sigemptyset", "sigfillset", "sigaddset", "sigdelset",
-      "sigaltstack", "siginterrupt", "sigsuspend")
-def _sigmask(L):
-    if L.stub_kind in ("sigemptyset", "sigfillset") and L.arg(0):
-        L.m.write(L.arg(0), struct.pack("<I", 0 if L.stub_kind == "sigemptyset" else 0xFFFFFFFF))
-    L.ret(0)
-
-
-@libc("sigpending")
-def _sigpending(L):
-    L.m.write(L.arg(0), struct.pack("<I", 0))   # nothing is ever pending
-    L.ret(0)
-
-
-@libc("sigismember")
-def _sigismember(L):
-    L.ret(0)
-
-
-@libc("kill", "killpg")
-def _kill(L):
-    if L.iarg(0) in (0, os.getpid()) or L.iarg(0) == L.data.get("pid"):
-        if L.iarg(1) == 0:
-            return L.ret(0)
-        L.m.set_x(0, L.arg(1))
-        return _raise(L)
-    _fail(L, EPERM)
-
-
-@libc("alarm")
-def _alarm(L):
-    L.ret(0)
-
-
-@libc("pause")
-def _pause(L):
-    from .runtime import GuestExit
-
-    raise GuestExit(0)
-
 
 @libc("getrlimit")
 def _getrlimit(L):

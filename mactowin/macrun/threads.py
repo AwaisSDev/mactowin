@@ -100,7 +100,8 @@ class Scheduler:
     def slice_instructions(self) -> int:
         # never an instruction count inside run_others: Unicorn keeps one count hook, and a nested
         # counted run would delete the outer run's (its slices end at stub calls instead)
-        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 and not self.in_run_others else 0
+        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 and not self.in_run_others \
+            and self.m.libc.forked is None else 0
 
     def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
         t = self._new_thread()
@@ -806,6 +807,19 @@ def _pthread_cond_signal(L):
 
 # ======================================================================= sleeping
 
+def _sleep_alone(L, deadline: float) -> bool:
+    from .signals import interrupts
+
+    while time.time() < deadline:
+        if interrupts(L):                                 # a signal ends the sleep
+            L.set_errno(4)                                # EINTR
+            L.ret(-1)
+            return False
+        left = max(0.0, deadline - time.time())
+        time.sleep(left if L.m.__dict__.get("signals") is None else min(left, 0.02))
+    return True
+
+
 def _sleep_until(L, deadline: float) -> bool:
     """Returns True once the deadline passed; parks the thread otherwise (multi-threaded only)."""
     S = _S(L)
@@ -813,12 +827,21 @@ def _sleep_until(L, deadline: float) -> bool:
     w = _retrying(t, "sleep")
     if w is None:
         if S.alive < 2:
-            time.sleep(max(0.0, deadline - time.time()))
-            return True
+            return _sleep_alone(L, deadline)
         t.wait = w = {"kind": "sleep", "deadline": deadline}
     if time.time() >= w["deadline"]:
         t.wait = None
         return True
+    if L.m.__dict__.get("signals") is not None:           # a signal ends the sleep: look out for one
+        from .signals import interrupts
+
+        if interrupts(L):
+            t.wait = None
+            L.set_errno(4)                                # EINTR
+            L.ret(-1)
+            return False
+        S.block(min(w["deadline"], time.time() + 0.02))
+        return False
     S.block(w["deadline"])
     return False
 

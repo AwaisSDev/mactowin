@@ -143,6 +143,8 @@ class LibSystem:
 
         self.heap_next = HEAP_BASE + 0x1000
         self.data: Dict[str, int] = {}
+        self.cloexec: set = set()                         # descriptors that programs it starts do not get
+        self.forked = None                                # while a forked child runs: its parent (see forking)
         self._setup_data()
 
     @property
@@ -293,6 +295,7 @@ class LibSystem:
         fd = 3
         while fd in self.fds:
             fd += 1
+        self.cloexec.discard(fd)
         return fd
 
     BIG = 1 << 20
@@ -322,7 +325,18 @@ class LibSystem:
         self.alloc_sizes[addr] = size
         return addr
 
+    def parent_has(self, f) -> bool:
+        """Is this open file the waiting parent's too (a child that closes it closes only its own)?"""
+        p = self.forked
+        while p is not None:
+            if any(o is f for o in p.fds.values()) or any(o is f for o in p.files.values()):
+                return True
+            p = p.outer
+        return False
+
     def free_(self, addr: int) -> None:
+        if self.forked is not None:
+            return                                        # the parent gets its memory back: it still uses this
         size = self.alloc_sizes.pop(addr, None)
         if addr in self.big_blocks:
             self.big_blocks.discard(addr)
@@ -645,6 +659,11 @@ def _read(L):
         if not _readable(L, f.fd):
             L.set_errno(35)   # EAGAIN: a non-blocking pipe or socket with nothing to read
             return L.ret(-1)
+    elif f.stream and L.arg(2) and hasattr(f.fh, "sock"):
+        from .net import lets_others_run
+
+        if lets_others_run(L, f.fh.sock):
+            return
     data = _read_bytes(L, f, L.arg(2))
     L.m.write(L.arg(1), data)
     L.ret(len(data))
@@ -727,6 +746,13 @@ def _fopen(L):
     pymode = mode.replace("t", "")
     if "b" not in pymode:
         pymode += "b"
+    if L.s(0).startswith(b"/dev/"):
+        from .inherit import own_descriptor
+
+        own = own_descriptor(L, L.s(0).decode("utf-8", "replace"))
+        if own is not None:
+            fp = L._new_file(own)
+            return L.ret(fp)
     try:
         fh = open(path, pymode)
     except OSError as e:
@@ -843,6 +869,14 @@ def _perror(L):
 def _open(L):
     path, flags = L.path(0), L.iarg(1)
     acc = flags & 3
+    if L.s(0).startswith(b"/dev/"):
+        from .inherit import own_descriptor
+
+        own = own_descriptor(L, L.s(0).decode("utf-8", "replace"))
+        if own is not None:                               # /dev/fd/5: another number for the same open file
+            fd = L._next_fd()
+            L.fds[fd] = own
+            return L.ret(fd)
     if acc == 0 and os.path.isdir(path):
         # a directory opened for reading: used with fstat, fchdir, openat, fdopendir...
         fd = L._next_fd()
@@ -865,18 +899,8 @@ def _open(L):
         return L.ret(-1)
     fd = L._next_fd()
     L.fds[fd] = GuestFile(fh, path, acc != O_WRONLY, acc != 0, fd)
+    (L.cloexec.add if flags & 0x1000000 else L.cloexec.discard)(fd)
     L.ret(fd)
-
-
-@libc("close")
-def _close(L):
-    f = L.fds.pop(L.iarg(0), None)
-    if f is None:
-        L.set_errno(EBADF)
-        return L.ret(-1)
-    if f.fd > 2:
-        f.fh.close()
-    L.ret(0)
 
 
 @libc("lseek")
@@ -1470,8 +1494,13 @@ def _exit(L):
     from .runtime import GuestExit
 
     code = L.arg(0) & 0xFF
-    L.do_exit_handlers()
+    if L.stub_kind == "exit":
+        L.do_exit_handlers()
     L.flush_all()
+    if L.forked is not None:
+        from .forking import exit_child
+
+        return exit_child(L, code)
     raise GuestExit(code)
 
 
@@ -1551,16 +1580,6 @@ def _setlocale(L):
     if "locale:C" not in L.data:
         L.data["locale:C"] = L.new_cstr(b"C")
     L.ret(L.data["locale:C"])
-
-
-@libc("signal")
-def _signal(L):
-    L.ret(0)
-
-
-@libc("sigaction", "sigprocmask", "sigemptyset", "sigaddset")
-def _sigaction(L):
-    L.ret(0)
 
 
 @libc("sysconf")
@@ -2301,7 +2320,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("unavailable", "threads", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
+for _module in ("unavailable", "threads", "forking", "signals", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "stackview", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "metal", "dispatch",
                 "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "displays", "trash", "file_icons", "appkit_small", "webkit", "appkit_document", "commoncrypto", "swift", "swift_os", "appkit_designated"):
     importlib.import_module("." + _module, __package__)
