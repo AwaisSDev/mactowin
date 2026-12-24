@@ -447,3 +447,14 @@ def _c_declared(L):
     _load_declarations(_R(L))
     ident = _text(L, 0)
     L.ret(1 if (ident.startswith("dyn.") if L.stub_kind.endswith("Dynamic") else ident.lower() in TYPES) else 0)
+
+
+@method("NSURL", "URLByAppendingPathComponent:conformingToType:", "URLByAppendingPathExtensionForType:")
+def _url_for_type(R, obj, sel):
+    """A file's URL with the type's file name extension, unless the name has a fitting one."""
+    kind = R.x(3) if sel.startswith("URLByAppendingPathComponent") else R.x(2)
+    url = R.send(obj, "URLByAppendingPathComponent:", R.x(2)) if kind != R.x(2) else obj
+    ext = R.send(kind, "preferredFilenameExtension") if kind else 0
+    if ext and py_str(R, R.send(url, "pathExtension") or new_string(R, "")).lower() != py_str(R, ext).lower():
+        url = R.send(url, "URLByAppendingPathExtension:", ext)
+    R.ret(url)

@@ -540,7 +540,7 @@ class Machine:
                 continue
             if name in BUNDLED and BUNDLED[name].is_file():
                 path = BUNDLED[name]
-            elif name.startswith("/usr/lib/swift/") and swift_runtime_library(name) is not None:
+            elif name.startswith(("/usr/lib/swift/", "/System/Library/Frameworks/")) and swift_runtime_library(name) is not None:
                 path = swift_runtime_library(name)     # the Swift project's runtime (see swift.py)
             elif name.startswith(("/usr/lib/", "/System/")):
                 # libSystem is answered by Python; other system libraries may have a Homebrew build.

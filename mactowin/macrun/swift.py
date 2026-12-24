@@ -100,11 +100,17 @@ FOUNDATION_FRAMEWORK = "/System/Library/Frameworks/Foundation.framework/Versions
 
 def runtime_library(install_name: str) -> Optional[Path]:
     """/usr/lib/swift/libswiftX.dylib -> mactowin's overlay or the Swift project's build of it."""
+    if install_name.startswith("/System/Library/Frameworks/"):      # a framework written in Swift
+        own = OVERLAY_DIR / (Path(install_name).name + ".dylib")
+        return own if own.is_file() and not own.name.startswith("lib") else None
     if not install_name.startswith("/usr/lib/swift/"):
         return None
     own = OVERLAY_DIR / Path(install_name).name
     if own.is_file():
         return own
+    framework = OVERLAY_DIR / Path(install_name).name.replace("libswift", "", 1)     # (libswiftNetwork: Network's part
+    if framework.is_file():                                                          # written in Swift, once apart)
+        return framework
     d = runtime_dir()
     if d is None:
         return None

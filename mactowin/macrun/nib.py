@@ -740,11 +740,19 @@ def _font_init_coder(R, obj, sel):
     R.ret(obj)
 
 
-_CATALOG = {"controlColor": (0.93, 0.93, 0.93, 1), "labelColor": (0, 0, 0, .85), "controlTextColor": (0, 0, 0, .85),
-            "textColor": (0, 0, 0, 1), "textBackgroundColor": (1, 1, 1, 1), "windowBackgroundColor": (.925, .925, .925, 1),
-            "secondaryLabelColor": (0, 0, 0, .5), "disabledControlTextColor": (0, 0, 0, .25),
-            "controlBackgroundColor": (1, 1, 1, 1), "selectedTextBackgroundColor": (.7, .84, 1, 1),
-            "systemBlueColor": (0, .48, 1, 1), "systemRedColor": (1, .23, .19, 1), "gridColor": (.8, .8, .8, 1)}
+def _catalog_color(R: Runtime, st: CoderState, a: ArchivedObject) -> tuple:
+    """A system colour by name: as NSColor gives it, else what the archive keeps as a stand-in."""
+    name = st.loader.text(a.get("NSColorName"))
+    if name == "_sourceListBackgroundColor":
+        return (0.93, 0.93, 0.94, 1.0)
+    cls = R.host("NSColor").addr
+    if name and R.responds(cls, name):
+        rgba = R.state.get(R.send(cls, name))
+        if isinstance(rgba, tuple) and len(rgba) == 4:
+            return rgba
+    kept = a.get("NSColor")
+    rgba = R.state.get(st.loader.decode(kept.index)) if isinstance(kept, ObjectRef) else None
+    return rgba if isinstance(rgba, tuple) and len(rgba) == 4 else (0.0, 0.0, 0.0, 1.0)
 
 
 @method("NSColor", "initWithCoder:")
@@ -761,7 +769,7 @@ def _color_init_coder(R, obj, sel):
             nums = [float(x) for x in bytes(a.get("NSWhite")).rstrip(b"\0").split()]
             rgba = (nums[0], nums[0], nums[0], nums[1] if len(nums) > 1 else 1.0)
         elif space == 6:
-            rgba = _CATALOG.get(st.loader.text(a.get("NSColorName")), (0, 0, 0, 1))
+            rgba = _catalog_color(R, st, a)
         elif a.get("NSComponents") is not None:
             nums = [float(x) for x in bytes(a.get("NSComponents")).rstrip(b"\0").split()]
             rgba = tuple((nums + [1.0, 1.0, 1.0])[:4]) if len(nums) >= 3 else (nums[0], nums[0], nums[0], nums[-1])

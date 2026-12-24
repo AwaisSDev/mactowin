@@ -62,7 +62,12 @@ OVERLAYS = [
                         "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files")]],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
+    # frameworks written in Swift alone
+    ("Network", ["overlays/Network/Path.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
+     ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
+      "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
 ]
+SWIFT_ONLY = {"Network"}
 
 
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
@@ -175,17 +180,20 @@ def link_flags(res: Path):
 
 
 
-def build_overlays(toolchain: Path, res: Path) -> None:
+def build_overlays(toolchain: Path, res: Path, only=()) -> None:
     (BUILD / "modules").mkdir(parents=True, exist_ok=True)
     OUT.mkdir(parents=True, exist_ok=True)
     for module, sources, install, flags in OVERLAYS:
+        if only and module not in only:
+            continue
         obj = BUILD / f"{module}.o"
         run(swiftc(toolchain, res) + flags + [
-            "-module-name", module, "-module-link-name", "swift" + module, "-import-underlying-module", "-parse-as-library", "-enable-library-evolution",
+            "-module-name", module, "-parse-as-library", "-enable-library-evolution",
+            *([] if module in SWIFT_ONLY else ["-module-link-name", "swift" + module, "-import-underlying-module"]),
             "-emit-module", "-emit-module-path", BUILD / "modules" / f"{module}.swiftmodule",
             "-Xfrontend", "-disable-objc-attr-requires-foundation-module", "-O", "-wmo", "-c",
             *[HERE / s for s in sources], "-o", obj])
-        dylib = OUT / Path(install).name
+        dylib = OUT / (Path(install).name + ("" if install.endswith(".dylib") else ".dylib"))
         deps = [OUT / "libswiftObjectiveC.dylib"] if module not in ("ObjectiveC", "Darwin") else []
         if module == "Foundation":
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
@@ -211,6 +219,7 @@ def main() -> None:
     ap.add_argument("--compile", nargs="*", type=Path, help="compile these Swift files into a program")
     ap.add_argument("-o", type=Path, help="program to write (with --compile)")
     ap.add_argument("--lib", action="append", default=[], help="extra .tbd/.dylib to link (with --compile)")
+    ap.add_argument("--only", nargs="*", default=[], help="build only these overlays")
     a = ap.parse_args()
     res = BUILD / "resource-dir"
     if a.macos_pkg:
@@ -221,7 +230,7 @@ def main() -> None:
     if a.compile:
         compile_program(a.toolchain, res, a.compile, a.o, a.lib)
     else:
-        build_overlays(a.toolchain, res)
+        build_overlays(a.toolchain, res, a.only)
 
 
 if __name__ == "__main__":

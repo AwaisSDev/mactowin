@@ -758,7 +758,12 @@ def _drag_slider(R: Runtime, v, ev: int) -> None:
     lo, hi = v.range
     vertical = v.frame[3] > v.frame[2] * 1.5
     t = (y - 8) / max(1.0, v.frame[3] - 16) if vertical else (x - 8) / max(1.0, v.frame[2] - 16)
-    v.value = lo + max(0.0, min(1.0, t)) * (hi - lo)
+    from .appkit_fields import control_value_changed
+    from .appkit_indicators import snapped
+
+    v.value = snapped(R, v, lo + max(0.0, min(1.0, t)) * (hi - lo))
+    v.text = "%g" % v.value
+    control_value_changed(R, v)
     appkit._changed(R, v)
     if v.action:
         perform_action(R, v.action, v.target, v.obj)

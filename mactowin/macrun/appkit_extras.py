@@ -584,6 +584,12 @@ def _rep_pixels(R, obj, sel):
     R.ret((px[0] if sel == "pixelsWide" else px[1]) if px else 0)
 
 
+@_new("NSBitmapImageRep", "bitmapImageRepByConvertingToColorSpace:renderingIntent:",
+      "bitmapImageRepByRetaggingWithColorSpace:")
+def _rep_same(R, obj, sel):
+    R.ret(obj)                             # every picture here is sRGB
+
+
 @_new("NSBitmapImageRep", "size")
 def _rep_size(R, obj, sel):
     img = R.state.get(obj)
