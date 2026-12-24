@@ -399,6 +399,10 @@ def _item_validate(R, obj, sel):
 def _press(R, obj, sel):
     item = R.state[("toolbar-item-of", obj)]
     it = toolbar_item(R, item)
+    if it.autovalidates:                                  # things may have changed since it was last drawn
+        R.send(item, "validate")
+        if not it.enabled:
+            return
     if it.toolbar:
         t = toolbar(R, it.toolbar)
         if t.delegate and R.responds(t.delegate, "toolbarSelectableItemIdentifiers:"):
@@ -407,6 +411,8 @@ def _press(R, obj, sel):
                 t.selected = it.ident
     if it.action:
         appkit.perform_action(R, R.sel_name(it.action), it.target, item)
+    if it.toolbar:
+        validate(R, it.toolbar, force=True)
     if it.toolbar and toolbar(R, it.toolbar).window:
         w = window(R, toolbar(R, it.toolbar).window)
         if w.bar_view:

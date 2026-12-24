@@ -935,6 +935,53 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 - (void)about:(id)s { [self show:@"now"]; }
 @end
 
+// ---------------------------------------------------------------- tools: a toolbar
+@interface Tools : NSObject <NSApplicationDelegate>
+@property BOOL locked;
+@property (strong) NSToolbar *bar;
+@end
+@implementation Tools
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)t {
+    return @[@"add", @"trash", @"NSToolbarFlexibleSpaceItem", @"find"];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)t itemForItemIdentifier:(NSString *)i willBeInsertedIntoToolbar:(BOOL)b {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:i];
+    item.label = i;
+    if ([i isEqualToString:@"find"]) {
+        NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 22)];
+        item.view = f;
+        item.minSize = NSMakeSize(80, 22);
+        item.maxSize = NSMakeSize(120, 22);
+        return item;
+    }
+    item.image = [NSImage imageWithSystemSymbolName:[i isEqualToString:@"add"] ? @"plus" : i accessibilityDescription:nil];
+    item.target = self;
+    item.action = @selector(press:);
+    return item;
+}
+- (BOOL)validateToolbarItem:(NSToolbarItem *)i { return !self.locked || [i.itemIdentifier isEqualToString:@"add"]; }
+- (void)press:(NSToolbarItem *)i { self.locked = YES; say(@"pressed %@", i.itemIdentifier); }
+- (void)start {
+    self.bar = [[NSToolbar alloc] initWithIdentifier:@"bar"];
+    self.bar.delegate = self;
+    self.bar.displayMode = 1;
+    win.toolbar = self.bar;
+    NSButton *b = [NSButton buttonWithTitle:@"Below" target:self action:@selector(below:)];
+    b.frame = NSMakeRect(20, 260, 100, 32);
+    [root addSubview:b];
+}
+- (void)below:(id)s {
+    NSRect r = [[self.bar.items[3] view] frame];
+    say(@"below: content %g items %lu field %g at %g", root.frame.size.height, self.bar.items.count, r.size.width, r.origin.x);
+}
+- (void)about:(id)s {
+    [self.bar removeItemAtIndex:0];
+    [self.bar insertItemWithItemIdentifier:@"add" atIndex:1];
+    self.bar.visible = !self.bar.visible;
+    say(@"visible %d first %@", self.bar.visible, [self.bar.items[0] itemIdentifier]);
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

@@ -918,6 +918,22 @@ def test_gui_containers(tmp_path):
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_toolbar(tmp_path):
+    """A toolbar above the content: its delegate's items, clicks, validation, a field in it, hiding it."""
+    from PIL import Image
+
+    shot = tmp_path / "tools.png"
+    script = "wait:200;clickat:26,-36;clickat:68,-36;clickat:70,24;clickat:330,-36;keys:hey"
+    out = ["pressed add", "below: content 300 items 4 field 120 at 272"]       # (trash is not valid after add)
+    assert gui_test("tools", script, shot) == out
+    im = Image.open(shot).convert("L")
+    assert im.size == (400, 28 + 54 + 300)
+    assert im.getpixel((26, 46)) < 90 < im.getpixel((20, 52))                  # the plus is drawn
+    assert gui_test("tools", script + ";key:cmd+i", shot) == out + ["visible 0 first trash"]
+    assert Image.open(shot).size == (400, 28 + 300)
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_drawing(tmp_path):
     """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
     from PIL import Image

@@ -540,3 +540,32 @@ void CTFrameDraw(CTFrameRef f, CGContextRef c);
 @property (strong) NSView *contentView;
 @property NSUInteger boxType;
 @end
+
+// ---------------------------------------------------------------- toolbars
+@interface NSToolbar : NSObject
+- (instancetype)initWithIdentifier:(NSString *)i;
+@property (weak) id delegate;
+@property (getter=isVisible) BOOL visible;
+@property NSUInteger displayMode;
+@property (readonly) NSArray *items;
+@property (readonly) NSArray *visibleItems;
+- (void)insertItemWithItemIdentifier:(NSString *)i atIndex:(NSInteger)n;
+- (void)removeItemAtIndex:(NSInteger)n;
+@end
+@interface NSToolbarItem : NSObject
+- (instancetype)initWithItemIdentifier:(NSString *)i;
+@property (readonly) NSString *itemIdentifier;
+@property (copy) NSString *label;
+@property (strong) NSImage *image;
+@property (strong) NSView *view;
+@property (weak) id target;
+@property SEL action;
+@property (getter=isEnabled) BOOL enabled;
+@property NSSize minSize, maxSize;
+@end
+@interface NSWindow (Toolbar)
+@property (strong) NSToolbar *toolbar;
+@end
+@interface NSImage (Symbols)
++ (NSImage *)imageWithSystemSymbolName:(NSString *)n accessibilityDescription:(NSString *)d;
+@end
