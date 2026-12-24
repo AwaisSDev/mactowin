@@ -248,7 +248,7 @@ def parse_keyed_archive(data: bytes) -> NibArchive:
 
     def convert(v):
         if isinstance(v, plistlib.UID):
-            return ObjectRef(v.data)
+            return ObjectRef(v.data) if v.data else None        # object 0 is "$null": nil
         if isinstance(v, str):
             return v.encode("utf-8")
         return v

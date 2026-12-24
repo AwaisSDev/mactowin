@@ -1061,12 +1061,12 @@ def _tv_should_change_many(R, obj, sel):
 def _tv_did_change(R, obj, sel):
     e = current(R, obj)
     e.tell("textDidChange:", "NSTextDidChangeNotification")
-    from .appkit_extras import _bindings, binding_value_changed
+    from .bindings import binding_value_changed, bindings
 
-    if any(target == obj for target, _name in _bindings(R)):
+    if any(target == obj for target, _name in bindings(R)):
         binding_value_changed(R, obj, "value", new_string(R, e.text))
         binding_value_changed(R, obj, "attributedString", new_attributed(R, e.content.copy()))
-        if (obj, "data") in _bindings(R):
+        if (obj, "data") in bindings(R):
             binding_value_changed(R, obj, "data", R.send(obj, "RTFFromRange:", 0, e.content.length))
 
 

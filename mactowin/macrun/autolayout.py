@@ -165,6 +165,8 @@ def _set_identifier(R, obj, sel):
 
 def constraint_from_coder(R: Runtime, obj: int, st) -> None:
     """A constraint archived by Interface Builder (NSLayoutConstraint in a nib)."""
+    from .appkit import view
+
     a = st.arch
 
     def item(key):
@@ -179,9 +181,13 @@ def constraint_from_coder(R: Runtime, obj: int, st) -> None:
         return default
     first = item("NSFirstItem")
     second = item("NSSecondItem")
+    constant = num("NSConstantV2", "NSConstant")
+    if a.get("NSSymbolicConstant") is not None and second:      # "NSSpace": the standard distance
+        inside = any(R.is_kind(x, "NSView") and view(R, x).superview == y for x, y in ((first, second), (second, first)))
+        constant = 20.0 if inside else 8.0
     c = Constraint(first, int(num("NSFirstAttributeV2", "NSFirstAttribute")), int(num("NSRelation")),
                    second, int(num("NSSecondAttributeV2", "NSSecondAttribute")),
-                   num("NSMultiplier", default=1.0) or 1.0, num("NSConstantV2", "NSConstant"),
+                   num("NSMultiplier", default=1.0) or 1.0, constant,
                    num("NSPriority", default=REQUIRED))
     R.state[obj] = c
 
@@ -529,13 +535,17 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
     """Solve the window's constraints and update view frames. False if there was nothing to do."""
     from .appkit import ViewState, view, window_rect
 
+    from .stackview import detached, in_stack, stack_constraints
+
     root = view(R, w.content)
     views: List[ViewState] = []
 
     def walk(v):
         views.append(v)
+        gone = detached(R, v) if v.stack is not None else ()
         for s in v.subviews:
-            walk(view(R, s))
+            if s not in gone:
+                walk(view(R, s))
     walk(root)
     members = {v.obj for v in views}
     guides: Dict[int, dict] = {}
@@ -598,7 +608,7 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
         # a view whose autoresizing mask becomes constraints (translatesAutoresizingMaskIntoConstraints,
         # the default for views made in code) keeps its frame even when constraints mention it, e.g. those
         # placing its own subviews; views a nib laid out with constraints archive translates = NO
-        if getattr(v, "translates", True) and not _in_stack(R, v) and \
+        if getattr(v, "translates", True) and not in_stack(R, v) and \
                 (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]
@@ -620,7 +630,7 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
         for e in (vv.left == x, vv.top == y, vv.width == fw, vv.height == fh):
             solver.addConstraint(e | "weak")
     for v in stacks:
-        _stack_constraints(R, kiwi, solver, var, v)
+        stack_constraints(R, kiwi, solver, var, v)
 
     def expr(item, attr):
         g = guides.get(item)
@@ -739,167 +749,6 @@ def _positioned_by_constraints(v, cons) -> bool:
     return False
 
 
-def _in_stack(R: Runtime, v) -> bool:
-    from .appkit import view
-
-    return bool(v.superview) and getattr(view(R, v.superview), "stack", None) is not None
-
-
-# ======================================================================= NSStackView
-
-class StackState:
-    def __init__(self):
-        self.vertical = False
-        self.spacing = 8.0
-        self.alignment = None
-        self.insets = (0.0, 0.0, 0.0, 0.0)   # top, left, bottom, right
-        self.distribution = -1
-
-
-def _stack(R: Runtime, obj: int) -> StackState:
-    from .appkit import view
-
-    v = view(R, obj)
-    if getattr(v, "stack", None) is None:
-        v.stack = StackState()
-        v.translates = getattr(v, "translates", True)
-    return v.stack
-
-
-@classmethod_("NSStackView", "stackViewWithViews:")
-def _stack_with_views(R, cls, sel):
-    obj = R.send(R.send(cls, "alloc"), "initWithFrame:", fargs=(0.0, 0.0, 0.0, 0.0))
-    _stack(R, obj)
-    for v in list(R.state.get(R.x(2), [])):
-        R.send(obj, "addArrangedSubview:", v)
-    R.ret(obj)
-
-
-@method("NSStackView", "initWithFrame:")
-def _stack_init(R, obj, sel):
-    from .appkit import view
-
-    v = view(R, obj)
-    v.frame = tuple(R.d(i) for i in range(4))
-    _stack(R, obj)
-    R.ret(obj)
-
-
-@method("NSStackView", "addArrangedSubview:", "addView:inGravity:")
-def _stack_add(R, obj, sel):
-    from .appkit import view
-
-    _stack(R, obj)
-    R.send(obj, "addSubview:", R.x(2))
-    view(R, R.x(2)).translates = False
-    request_layout(R)
-
-
-@method("NSStackView", "insertArrangedSubview:atIndex:", "insertView:atIndex:inGravity:")
-def _stack_insert(R, obj, sel):
-    from .appkit import view
-
-    _stack(R, obj)
-    child = R.x(2)
-    R.send(obj, "addSubview:", child)
-    subs = view(R, obj).subviews
-    subs.remove(child)
-    subs.insert(max(0, min(R.x(3), len(subs))), child)
-    view(R, child).translates = False
-    request_layout(R)
-
-
-@method("NSStackView", "removeArrangedSubview:", "removeView:")
-def _stack_remove(R, obj, sel):
-    # arranged subviews are the stack's subviews here, so the view leaves the stack entirely
-    R.send(R.x(2), "removeFromSuperview")
-    request_layout(R)
-
-
-@method("NSStackView", "arrangedSubviews", "views")
-def _stack_arranged(R, obj, sel):
-    from .appkit import view
-
-    R.ret(new_array(R, list(view(R, obj).subviews)))
-
-
-@method("NSStackView", "setOrientation:")
-def _stack_orientation(R, obj, sel):
-    _stack(R, obj).vertical = R.x(2) == 1
-    request_layout(R)
-
-
-@method("NSStackView", "setSpacing:")
-def _stack_spacing(R, obj, sel):
-    _stack(R, obj).spacing = R.d(0)
-    request_layout(R)
-
-
-@method("NSStackView", "setAlignment:")
-def _stack_alignment(R, obj, sel):
-    _stack(R, obj).alignment = R.x(2)
-    request_layout(R)
-
-
-@method("NSStackView", "setDistribution:")
-def _stack_distribution(R, obj, sel):
-    _stack(R, obj).distribution = struct.unpack("<q", struct.pack("<Q", R.x(2)))[0]
-
-
-@method("NSStackView", "setEdgeInsets:")
-def _stack_insets(R, obj, sel):
-    _stack(R, obj).insets = (R.d(0), R.d(1), R.d(2), R.d(3))
-    request_layout(R)
-
-
-@method("NSStackView", "setHuggingPriority:forOrientation:", "setClippingResistancePriority:forOrientation:",
-        "setDetachesHiddenViews:")
-def _stack_noop(R, obj, sel):
-    pass
-
-
-def _stack_constraints(R: Runtime, kiwi, solver, var, sv) -> None:
-    from .appkit import view
-
-    st: StackState = sv.stack
-    me = var[sv.obj]
-    items = [view(R, s) for s in sv.subviews if not view(R, s).hidden]
-    top, left, bottom, right = st.insets
-    prev = None
-    for v in items:
-        vv = var[v.obj]
-        if st.vertical:
-            start = (me.top + top) if prev is None else (var[prev.obj].top + var[prev.obj].height + st.spacing)
-            solver.addConstraint((vv.top == start) | "required")
-            # cross axis: leading (default for vertical stacks is centerX; Apple's default: centerX)
-            if st.alignment in (None, 9):
-                solver.addConstraint((vv.left + vv.width / 2 == me.left + me.width / 2) | "required")
-            elif st.alignment in (1, 5):
-                solver.addConstraint((vv.left == me.left + left) | "required")
-            else:
-                solver.addConstraint((vv.left + vv.width == me.left + me.width - right) | "required")
-            solver.addConstraint((vv.left >= me.left + left) | "strong")
-            solver.addConstraint((vv.left + vv.width <= me.left + me.width - right) | "strong")
-        else:
-            start = (me.left + left) if prev is None else (var[prev.obj].left + var[prev.obj].width + st.spacing)
-            solver.addConstraint((vv.left == start) | "required")
-            if st.alignment in (None, 10):
-                solver.addConstraint((vv.top + vv.height / 2 == me.top + me.height / 2) | "required")
-            elif st.alignment == 3:
-                solver.addConstraint((vv.top == me.top + top) | "required")
-            else:
-                solver.addConstraint((vv.top + vv.height == me.top + me.height - bottom) | "required")
-            solver.addConstraint((vv.top >= me.top + top) | "strong")
-            solver.addConstraint((vv.top + vv.height <= me.top + me.height - bottom) | "strong")
-        prev = v
-    if prev is not None:
-        last = var[prev.obj]
-        if st.vertical:
-            solver.addConstraint((me.top + me.height >= last.top + last.height + bottom) | "strong")
-        else:
-            solver.addConstraint((me.left + me.width >= last.left + last.width + right) | "strong")
-
-
 # ======================================================================= visual format language
 
 _VFL_GAP = re.compile(r"-(?:\(([^)]*)\)|([\w.@]+))-")          # -8-, -(>=8,<=20@500)-, -(-1)-
@@ -986,25 +835,3 @@ def parse_visual_format(fmt: str, views: Dict[str, int], metrics: Dict[str, floa
     return out
 
 
-@method("NSStackView", "initWithCoder:")
-def _stack_init_coder(R, obj, sel):
-    """A stack view from a nib: Interface Builder archives its orientation, alignment, spacing, insets
-    and distribution; its subviews (decoded by NSView) are its arranged views, in order."""
-    from .nib import _arch
-
-    st_arch = _arch(R, R.x(2))
-    R.ret(R.send(obj, "initWithCoder:", R.x(2), cls=R.host("NSView")) or obj)
-    a = st_arch.arch
-    st = _stack(R, obj)
-    st.vertical = a.get("NSStackViewOrientation", 0) == 1
-    if isinstance(a.get("NSStackViewSpacing"), (int, float)):
-        st.spacing = float(a.get("NSStackViewSpacing"))
-    if isinstance(a.get("NSStackViewAlignment"), int):
-        st.alignment = a.get("NSStackViewAlignment")
-    if isinstance(a.get("NSStackViewdistribution"), int):
-        st.distribution = a.get("NSStackViewdistribution")
-    st.insets = tuple(float(a.get(f"NSStackViewEdgeInsets.{k}", 0.0) or 0.0) for k in ("top", "left", "bottom", "right"))
-    from .appkit import view
-    for s in view(R, obj).subviews:
-        view(R, s).translates = False
-    request_layout(R)

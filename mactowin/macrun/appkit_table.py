@@ -58,6 +58,7 @@ class TableState:
         self.indent = 16.0
         self.items: List[tuple] = []                    # (item, level, expandable, parent)
         self.expanded: set = set()
+        self.objects: List[int] = []                    # the rows' objects, when bindings give them
 
 
 def table(R: Runtime, obj: int) -> TableState:
@@ -94,6 +95,19 @@ def _key(R: Runtime, t: TableState, item: int) -> int:
 
 def _flatten(R: Runtime, obj: int, t: TableState) -> None:
     t.items = []
+    from .bindings import outline_root
+
+    root = outline_root(R, obj)
+    if root is not None:
+        from .controllers import is_leaf, node_children
+
+        def visit_nodes(parent: int, level: int):
+            for node in node_children(R, parent) if parent else ():
+                opens = not is_leaf(R, node)
+                t.items.append((node, level, opens, 0 if parent == root else parent))
+                if opens and node in t.expanded and level < 60:
+                    visit_nodes(node, level + 1)
+        return visit_nodes(root, 0)
     src = t.source
     if not src or not R.responds(src, "outlineView:numberOfChildrenOfItem:"):
         return
@@ -117,7 +131,13 @@ def count(R: Runtime, obj: int) -> int:
             _flatten(R, obj, t)
             t.rows = len(t.items)
         else:
-            t.rows = max(0, _i(_ask(R, t.source, "numberOfRowsInTableView:", obj)))
+            from .bindings import table_rows
+
+            bound = table_rows(R, obj)
+            if bound is not None:
+                t.objects, t.rows = bound, len(bound)
+            else:
+                t.rows = max(0, _i(_ask(R, t.source, "numberOfRowsInTableView:", obj)))
         t.selection = {r for r in t.selection if r < t.rows}
     return t.rows
 
@@ -269,8 +289,23 @@ def reload(R: Runtime, obj: int) -> None:
 # ======================================================================= rows as views
 
 def view_based(R: Runtime, t: TableState) -> bool:
-    return bool(t.delegate) and R.responds(t.delegate, "outlineView:viewForTableColumn:item:" if t.outline else
-                                           "tableView:viewForTableColumn:row:")
+    if t.delegate and R.responds(t.delegate, "outlineView:viewForTableColumn:item:" if t.outline else
+                                 "tableView:viewForTableColumn:row:"):
+        return True
+    return bool(t.nibs) and any(_column_name(R, c) in t.nibs for c in t.columns)
+
+
+def _column_name(R: Runtime, col: int) -> str:
+    name = R.send(col, "identifier") if col else 0
+    return py_str(R, name) if name else ""
+
+
+def _cell_view(R: Runtime, obj: int, t: TableState, row: int, col: int) -> int:
+    """The view for a cell: the delegate's, or the one made for the column in the nib."""
+    sel = "outlineView:viewForTableColumn:item:" if t.outline else "tableView:viewForTableColumn:row:"
+    if t.delegate and R.responds(t.delegate, sel):
+        return R.send(t.delegate, sel, obj, col, t.items[row][0] if t.outline else row)
+    return R.send(obj, "makeViewWithIdentifier:owner:", R.send(col, "identifier"), t.delegate) if col else 0
 
 
 def _retire(R: Runtime, obj: int, t: TableState, row: int) -> None:
@@ -337,10 +372,9 @@ def _new_row(R: Runtime, obj: int, t: TableState, row: int) -> None:
         if group and i:
             break
         col = 0 if group else c
-        cell = R.send(t.delegate, "outlineView:viewForTableColumn:item:", obj, col, item) if t.outline else \
-            R.send(t.delegate, "tableView:viewForTableColumn:row:", obj, col, row)
+        cell = _cell_view(R, obj, t, row, col)
         if not cell and group:
-            cell = R.send(t.delegate, "outlineView:viewForTableColumn:item:", obj, c, item) if t.outline else 0
+            cell = _cell_view(R, obj, t, row, c) if t.outline else 0
         if not cell:
             continue
         old = R.state.get(("table-row", cell))
@@ -350,7 +384,7 @@ def _new_row(R: Runtime, obj: int, t: TableState, row: int) -> None:
         R.state[("table-row", cell)] = (obj, row, i)
         if R.is_kind(cell, "NSTableCellView"):
             value = _value(R, obj, t, row, c)
-            if value:
+            if value or R.send(cell, "objectValue"):
                 R.send(cell, "setObjectValue:", value)
         cv = view(R, cell)
         x, y, w, h = _cell_rect(R, obj, t, row, i)
@@ -428,14 +462,23 @@ def scrolled(R: Runtime, obj: int) -> None:
 # ======================================================================= values
 
 def _value(R: Runtime, obj: int, t: TableState, row: int, col: int) -> int:
+    from .bindings import cell_value
+
+    found, value = cell_value(R, obj, col, row)
+    if found:
+        return value
     if t.outline:
         return _ask(R, t.source, "outlineView:objectValueForTableColumn:byItem:", obj, col, t.items[row][0])
     return _ask(R, t.source, "tableView:objectValueForTableColumn:row:", obj, col, row)
 
 
 def _set_value(R: Runtime, obj: int, t: TableState, row: int, index: int, value: int) -> None:
+    from .bindings import set_cell_value
+
     col = t.columns[index]
-    if t.outline:
+    if set_cell_value(R, obj, col, row, value):
+        pass
+    elif t.outline:
         _ask(R, t.source, "outlineView:setObjectValue:forTableColumn:byItem:", obj, value, col, t.items[row][0])
     else:
         _ask(R, t.source, "tableView:setObjectValue:forTableColumn:row:", obj, value, col, row)
@@ -444,6 +487,8 @@ def _set_value(R: Runtime, obj: int, t: TableState, row: int, index: int, value:
 
 def prepared_cell(R: Runtime, obj: int, row: int, index: int) -> int:
     """The cell of a cell-based table, holding a row's value and looks."""
+    from .bindings import bindings, cell_state
+
     t = table(R, obj)
     col = t.columns[index]
     cell = _ask(R, t.delegate, "outlineView:dataCellForTableColumn:item:", obj, col, t.items[row][0]) if t.outline else \
@@ -452,7 +497,13 @@ def prepared_cell(R: Runtime, obj: int, row: int, index: int) -> int:
     if not cell:
         return 0
     R.send(cell, "setControlView:", 0)
-    R.send(cell, "setObjectValue:", _value(R, obj, t, row, col))
+    value = _value(R, obj, t, row, col)
+    if R.is_kind(cell, "NSTextFieldCell") or not value or not R.is_kind(value, "NSImage"):
+        R.send(cell, "setObjectValue:", value)
+    else:
+        R.send(cell, "setImage:", value)
+    if any((col, name) in bindings(R) for name in ("enabled", "enabled2")):
+        R.send(cell, "setEnabled:", int(cell_state(R, obj, col, row, "enabled")))
     R.send(cell, "setHighlighted:", 1 if row in t.selection else 0)
     R.send(cell, "setBackgroundStyle:", 1 if row in t.selection else 0)
     if t.outline:
@@ -493,10 +544,13 @@ def _note(R: Runtime, obj: int, t: TableState, what: str, info: int = 0) -> None
 
 
 def _selection_changed(R: Runtime, obj: int) -> None:
+    from .bindings import table_selection_changed
+
     t = table(R, obj)
     for row in t.shown:
         _show_selected(R, obj, t, row)
     appkit._changed(R, view(R, obj))
+    table_selection_changed(R, obj)
     _note(R, obj, t, "SelectionDidChange")
 
 
@@ -963,6 +1017,18 @@ def _table_column_index(R, obj, sel):
     R.ret(_find_column(R, obj, R.x(2)) & NONE)
 
 
+def sort_prototype(R: Runtime, col: int) -> int:
+    """What a click on the column's header sorts by: its prototype, or its binding's key."""
+    from .bindings import column_order
+
+    proto = bag_value(R, col, "sortDescriptorPrototype")
+    if not proto:
+        proto = column_order(R, col)
+        if proto:
+            _bag(R, col)["sortDescriptorPrototype"] = (proto, 0.0)
+    return proto
+
+
 def column_at(R: Runtime, obj: int, x: float) -> int:
     return next((i for i, (_c, cx, cw) in enumerate(columns(R, obj)) if cx <= x < cx + cw), -1)
 
@@ -1147,7 +1213,10 @@ def _table_set_sort(R, obj, sel):
     old = t.sort or new_array(R, [])
     if old == new or R.send(old, "isEqual:", new) & 0xFF:
         return
+    from .bindings import table_order_changed
+
     t.sort = R.send(new, "copy") if new else 0
+    table_order_changed(R, obj, t.sort)
     _ask(R, t.source, "outlineView:sortDescriptorsDidChange:" if t.outline else "tableView:sortDescriptorsDidChange:",
          obj, old)
     if t.header:
@@ -1454,7 +1523,7 @@ def click_header(R: Runtime, obj: int, t: TableState, index: int) -> None:
     c = t.columns[index]
     name = "outlineView" if t.outline else "tableView"
     _ask(R, t.delegate, f"{name}:mouseDownInHeaderOfTableColumn:", obj, c)
-    proto = bag_value(R, c, "sortDescriptorPrototype")
+    proto = sort_prototype(R, c)
     if proto:
         now = R.state.get(t.sort) or [] if t.sort else []
         first = now[0] if now else 0
@@ -1873,7 +1942,7 @@ def _draw_header(R, v, p) -> None:
             align = R.send(cell, "alignment")
             text_in(gui(R), p, (x + 4, 0.0, max(0.0, cw - 10), h - 1), py_str(R, text) if text else "", (11.0, False),
                     TEXT, align=align if align in (1, 2) else 0, ellipsis=True)
-        proto = bag_value(R, c, "sortDescriptorPrototype")
+        proto = sort_prototype(R, c)
         if proto and key is not None and py_str(R, R.send(proto, "key") or 0) == key:
             up = R.send(now[0], "ascending") & 0xFF
             cx, cy = x + cw - 9, h / 2

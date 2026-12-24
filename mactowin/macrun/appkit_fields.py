@@ -13,7 +13,8 @@ from typing import Optional
 
 from . import appkit
 from .appkit import gui, view, window
-from .appkit_extras import APPKIT_MODULES, _color_rgba, bag_value, binding_value_changed
+from .appkit_extras import APPKIT_MODULES, _color_rgba, bag_value
+from .bindings import binding_value_changed, bound, control_changed
 from .foundation import method, new_number, new_string, post_notification, py_str
 from .foundation_collections import _new, new_dictionary
 from .objc import Runtime
@@ -466,40 +467,17 @@ def _reformat(R: Runtime, v) -> None:
 
 
 def _continuous(R: Runtime, obj: int) -> bool:
-    from .appkit_extras import _bindings, _option
-
-    b = _bindings(R).get((obj, "value"))
-    got = _option(R, b.options, "NSContinuouslyUpdatesValue") if b is not None else 0
-    return bool(got and R.send(got, "boolValue") & 0xFF)
+    b = bound(R, obj, "value")
+    return b is not None and b.flag(R, "NSContinuouslyUpdatesValue")
 
 
 def _write_binding(R: Runtime, v) -> None:
-    binding_value_changed(R, v.obj, "value", R.send(v.obj, "objectValue"))
+    binding_value_changed(R, v.obj, "value", R.send(v.obj, "objectValue") if v.text else 0)
 
 
 def control_value_changed(R: Runtime, v) -> None:
     """The user changed a control: write it back to what the control is bound to."""
-    from .appkit_extras import _bindings
-
-    bound = _bindings(R)
-    if not bound:
-        return
-    if (v.obj, "value") in bound:
-        if v.kind in ("checkbox", "radio"):
-            value = new_number(R, 1 if v.state == 1 else 0, "c")
-        elif v.kind in ("slider", "stepper"):
-            value = new_number(R, v.value, "d")
-        else:
-            value = R.send(v.obj, "objectValue")
-        binding_value_changed(R, v.obj, "value", value)
-    if v.kind == "popup":
-        item = R.send(v.obj, "selectedItem")
-        for name, get in (("selectedIndex", lambda: new_number(R, v.selected, "q")),
-                          ("selectedTag", lambda: new_number(R, R.send(item, "tag") if item else 0, "q")),
-                          ("selectedValue", lambda: R.send(item, "title") if item else 0),
-                          ("selectedObject", lambda: R.send(item, "representedObject") if item else 0)):
-            if (v.obj, name) in bound:
-                binding_value_changed(R, v.obj, name, get())
+    control_changed(R, v)
 
 
 @_new("NSControl", "setObjectValue:")

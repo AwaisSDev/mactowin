@@ -442,9 +442,13 @@ def perform_action(R: Runtime, action: str, target: int, sender: int) -> bool:
 
 def item_enabled(R: Runtime, item: int) -> bool:
     """Whether a menu item can be chosen, asking its target as AppKit does before a menu shows."""
+    from .bindings import bindings
+
     it = _item(R, item)
     if it.submenu:
         return True
+    if any((item, name) in bindings(R) for name in ("enabled", "value", "target")):
+        return it.enabled
     if it.separator or not it.action:
         return False
     menu = menu_of(R, item)
@@ -970,6 +974,9 @@ def popup_select(R: Runtime, v: ViewState, index: int, send_action: bool = False
     if v.native is not None and v.window:
         gui(R).update_view(window(R, v.window), v)
     if send_action:
+        from .appkit_fields import control_value_changed
+
+        control_value_changed(R, v)
         it = _item(R, items[v.selected]) if v.selected >= 0 else None
         if it is not None and it.action:          # the item's own action, then the popup's
             perform_action(R, it.action, it.target, items[v.selected])
@@ -1537,6 +1544,10 @@ def menu_activated(R: Runtime, item_obj: int) -> None:
         v = view(R, popup)
         items = _popup_items(R, v)
         return popup_select(R, v, items.index(item_obj) if item_obj in items else -1, send_action=True)
+    from .bindings import bindings, item_chosen
+
+    if bindings(R):
+        item_chosen(R, item_obj)
     if it.action:
         perform_action(R, it.action, it.target, item_obj)
 

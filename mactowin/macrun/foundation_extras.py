@@ -290,8 +290,12 @@ def _bundle_paths_of_type(R, obj, sel):
 
 
 def _strings_table(R: Runtime, obj: int, table: str) -> Dict[str, str]:
+    return strings_table(R, bundle_root(R, obj), table)
+
+
+def strings_table(R: Runtime, root: str, table: str) -> Dict[str, str]:
+    """The texts of a .strings file of a bundle, in the user's language."""
     cache = R.data_cells.setdefault("strings_tables", {})
-    root = bundle_root(R, obj)
     key = (root, table)
     if key not in cache:
         strings: Dict[str, str] = {}
@@ -1913,7 +1917,7 @@ def _is_scalar(t: Optional[str]) -> bool:
 _HOST_TYPES = {name: t for t, names in {
     "Q": "length count hash numberOfItems styleMask autoresizingMask keyEquivalentModifierMask qualityOfService",
     "q": "tag state alignment integerValue longLongValue numberOfRows numberOfColumns selectedRow selectedColumn "
-         "selectedSegment segmentCount indexOfSelectedItem numberOfTabViewItems level code second minute hour day "
+         "selectedSegment selectionIndex segmentCount indexOfSelectedItem numberOfTabViewItems level code second minute hour day "
          "weekday month year weekOfYear",
     "i": "intValue processIdentifier",
     "f": "floatValue opacity shadowOpacity priority",
@@ -2055,133 +2059,6 @@ def _nsobject_values_for_keys(R, obj, sel):
     for key in R.state.get(R.x(2), []):
         R.state[d][py_value(R, key)] = (key, R.send(obj, "valueForKey:", key))
     R.ret(d)
-
-
-def _observers(R: Runtime) -> dict:
-    return R.data_cells.setdefault("kvo", {})
-
-
-def _kvo_wrap_setter(R: Runtime, obj: int, key: str) -> None:
-    """Automatic notification: an observed key's setter (the program's own, usually synthesized) is
-    wrapped so a plain `obj.key = v` sends will/didChangeValueForKey: as Foundation's isa-swizzled
-    subclass would. Unobserved instances pass straight through."""
-    setter = "set" + key[:1].upper() + key[1:] + ":"
-    c = R.class_of(obj)
-    orig = R.lookup(c, setter)
-    if orig is None or getattr(orig[1], "kvo_wrapper", False):
-        return
-    if not R.send(c.addr, "automaticallyNotifiesObserversForKey:", new_string(R, key)):
-        return
-
-    def wrapper(R, obj, sel, orig=orig, key=key):
-        m = R.m
-        xs, ds = tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8))
-        observed = bool(_observers(R).get((obj, key)))
-        if observed:
-            R.send(obj, "willChangeValueForKey:", new_string(R, key))
-        if orig[0] == "guest":
-            m.call_with_floats(orig[1], xs, ds)
-        else:
-            orig[1](R, obj, sel)
-        if observed:
-            R.send(obj, "didChangeValueForKey:", new_string(R, key))
-
-    wrapper.kvo_wrapper = True
-    c.methods[setter] = ("host", wrapper)
-    R.cache.clear()
-
-
-@method("NSObject", "addObserver:forKeyPath:options:context:")
-def _kvo_add(R, obj, sel):
-    key = py_str(R, R.x(3))
-    _observers(R).setdefault((obj, key), []).append((R.x(2), R.x(4), R.x(5)))
-    if "." not in key:
-        _kvo_wrap_setter(R, obj, key)
-    if R.x(4) & 4:                                    # NSKeyValueObservingOptionInitial
-        _kvo_notify(R, obj, key, [(R.x(2), R.x(4), R.x(5))])
-
-
-@method("NSObject", "removeObserver:forKeyPath:", "removeObserver:forKeyPath:context:")
-def _kvo_remove(R, obj, sel):
-    key = py_str(R, R.x(3))
-    lst = _observers(R).get((obj, key), [])
-    _observers(R)[(obj, key)] = [o for o in lst if o[0] != R.x(2)]
-
-
-def _kvo_notify(R: Runtime, obj: int, key: str, observers, old: int = 0) -> None:
-    keyobj = new_string(R, key)
-    for observer, options, context in observers:
-        if not R.responds(observer, "observeValueForKeyPath:ofObject:change:context:"):
-            continue
-        change = R.alloc(R.host("NSDictionary"))
-        R.state[change] = {}
-        kind_key = new_string(R, "kind")
-        R.state[change][py_value(R, kind_key)] = (kind_key, new_number(R, 1))
-        if options & 2:                               # NSKeyValueObservingOptionOld
-            old_key = new_string(R, "old")
-            R.state[change][py_value(R, old_key)] = (old_key, old or R.send(R.host("NSNull").addr, "null"))
-        if options & 1:                               # NSKeyValueObservingOptionNew
-            new_key = new_string(R, "new")
-            value = R.send(obj, "valueForKey:", keyobj) or R.send(R.host("NSNull").addr, "null")
-            R.state[change][py_value(R, new_key)] = (new_key, value)
-        R.send(observer, "observeValueForKeyPath:ofObject:change:context:", keyobj, obj, change, context)
-
-
-def _kvo_pending(R: Runtime) -> dict:
-    return R.data_cells.setdefault("kvo_pending", {})     # (obj, key) -> [depth, old value]
-
-
-@method("NSObject", "willChangeValueForKey:", "willChange:valuesAtIndexes:forKey:")
-def _kvo_will(R, obj, sel):
-    key = py_str(R, R.x(2) if sel == "willChangeValueForKey:" else R.x(4))
-    lst = _observers(R).get((obj, key))
-    if not lst:
-        return
-    pending = _kvo_pending(R)
-    entry = pending.get((obj, key))
-    if entry:
-        entry[0] += 1                                 # nested (setValue:forKey: calling the setter)
-    else:
-        old = _kvc_get(R, obj, key) if any(o[1] & 2 for o in lst) else 0
-        pending[(obj, key)] = [1, old]
-
-
-@method("NSObject", "didChangeValueForKey:", "didChange:valuesAtIndexes:forKey:")
-def _kvo_did(R, obj, sel):
-    key = py_str(R, R.x(2) if sel == "didChangeValueForKey:" else R.x(4))
-    if key in ("isFinished", "finished", "isReady", "ready") and ("op", obj) in R.state:
-        from .foundation_operation import changed
-        changed(R, obj)                            # NSOperationQueue watches its operations this way
-    lst = _observers(R).get((obj, key))
-    pending = _kvo_pending(R)
-    entry = pending.get((obj, key))
-    if entry:
-        entry[0] -= 1
-        if entry[0] > 0:
-            return
-        del pending[(obj, key)]
-    if lst:
-        _kvo_notify(R, obj, key, list(lst), entry[1] if entry else 0)
-
-
-@method("NSObject", "observeValueForKeyPath:ofObject:change:context:")
-def _kvo_default_observe(R, obj, sel):
-    pass
-
-
-@classmethod_("NSObject", "automaticallyNotifiesObserversForKey:")
-def _kvo_auto(R, cls, sel):
-    R.ret(1)
-
-
-@classmethod_("NSObject", "keyPathsForValuesAffectingValueForKey:")
-def _kvo_affecting(R, cls, sel):
-    R.ret(R.send(R.host("NSSet").addr, "set"))
-
-
-@method("NSObject", "mutableArrayValueForKey:", "mutableSetValueForKey:")
-def _kvc_mutable_collection(R, obj, sel):
-    R.ret(R.send(obj, "valueForKey:", R.x(2)))
 
 
 # ======================================================================= threads and performing selectors

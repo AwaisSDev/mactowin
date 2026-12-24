@@ -204,67 +204,68 @@ def from_python(R: Runtime, value) -> int:
     return 0
 
 
-_SPEC = re.compile(r"%([-+ #0']*)(\*|\d+)?(?:\.(\*|\d+)?)?(hh|h|ll|l|j|z|t|L|q)?([@diouxXeEfFgGaAcspC%])")
+_SPEC = re.compile(r"%(\d+\$)?([-+ #0']*)(\*(?:\d+\$)?|\d+)?(?:\.(\*(?:\d+\$)?|\d+)?)?(hh|h|ll|l|j|z|t|L|q)?"
+                   r"([@diouxXDUOeEfFgGaAcCsSp%])")
 
 
 def ns_format(R: Runtime, fmt: str, va: int) -> str:
     """Format like +[NSString stringWithFormat:] (adds %@) with Apple-ABI variadic arguments at va."""
     m = R.m
-    pos = [va]
+    pos = [0]                                    # every argument takes one 8-byte slot
 
     def nxt() -> int:
-        v = m.u64(pos[0])
-        pos[0] += 8
-        return v
+        pos[0] += 1
+        return m.u64(va + 8 * (pos[0] - 1))
 
-    def nxt_f() -> float:
-        v = struct.unpack("<d", m.read(pos[0], 8))[0]
-        pos[0] += 8
-        return v
+    def given(text: Optional[str]) -> Optional[str]:
+        """A width or precision that is itself an argument: "*" or "*2$"."""
+        if text and text[0] == "*":
+            v = m.u64(va + 8 * (int(text[1:-1]) - 1)) if len(text) > 1 else nxt()
+            return str(struct.unpack("<i", struct.pack("<I", v & 0xFFFFFFFF))[0])
+        return text
 
     out: List[str] = []
     last = 0
     for mt in _SPEC.finditer(fmt):
         out.append(fmt[last:mt.start()])
         last = mt.end()
-        flags, width, prec, length, conv = mt.groups()
+        number, flags, width, prec, length, conv = mt.groups()
         if conv == "%":
             out.append("%")
             continue
-        if width == "*":
-            width = str(struct.unpack("<i", struct.pack("<I", nxt() & 0xFFFFFFFF))[0])
-        if prec == "*":
-            prec = str(struct.unpack("<i", struct.pack("<I", nxt() & 0xFFFFFFFF))[0])
+        width, prec = given(width), given(prec)
+        if width and width[0] == "-":
+            flags, width = (flags or "") + "-", width[1:]
+        if prec and prec[0] == "-":
+            prec = None                          # (a negative precision is none)
         flags = (flags or "").replace("'", "")
         spec = "%" + flags + (width or "") + (("." + prec) if prec is not None else "")
+        v = m.u64(va + 8 * (int(number[:-1]) - 1)) if number else nxt()
         if conv == "@":
-            text = py_str(R, nxt())
-            out.append((("%" + flags.replace("0", "") + (width or "") + "s") % text))
-        elif conv in "di":
-            v = nxt()
-            bits = 64 if length in ("l", "ll", "q", "j", "z", "t") else 16 if length == "h" else 8 if length == "hh" \
-                else 32
+            out.append((("%" + flags.replace("0", "") + (width or "") + "s") % py_str(R, v)))
+        elif conv in "diouxXDUO":
+            bits = 64 if length in ("l", "ll", "q", "j", "z", "t") or conv in "DUO" else 16 if length == "h" else \
+                8 if length == "hh" else 32
             v &= (1 << bits) - 1
-            if v >> (bits - 1):
+            if conv in "diD" and v >> (bits - 1):
                 v -= 1 << bits
-            out.append((spec + "d") % v)
-        elif conv in "ouxX":
-            v = nxt()
-            bits = 64 if length in ("l", "ll", "q", "j", "z", "t") else 16 if length == "h" else 8 if length == "hh" \
-                else 32
-            v &= (1 << bits) - 1
-            out.append((spec + ("d" if conv == "u" else conv)) % v)
+            text = (spec + ("d" if conv in "diuDU" else conv.lower() if conv == "O" else conv)) % v
+            out.append(text.replace("0o", "0", 1) if conv in "oO" else text)
         elif conv in "eEfFgGaA":
-            v = nxt_f()
-            out.append(float.hex(v) if conv in "aA" else (spec + conv) % v)
+            f = struct.unpack("<d", struct.pack("<Q", v))[0]
+            out.append(float.hex(f) if conv in "aA" else (spec + conv) % f)
         elif conv in "cC":
-            out.append(chr(nxt() & 0x1FFFFF))
+            out.append(chr(v & 0x1FFFFF))
         elif conv == "s":
-            p = nxt()
-            s = m.cstr(p).decode("utf-8", "replace") if p else "(null)"
-            out.append(((spec + "s") % s))
+            s = m.cstr(v).decode("utf-8", "replace") if v else "(null)"
+            out.append((spec + "s") % s)
+        elif conv == "S":
+            units = []
+            while v and m.u16(v + 2 * len(units)):
+                units.append(m.u16(v + 2 * len(units)))
+            out.append(struct.pack(f"<{len(units)}H", *units).decode("utf-16-le", "replace") if v else "(null)")
         elif conv == "p":
-            out.append("0x%x" % nxt())
+            out.append("0x%x" % v)
     out.append(fmt[last:])
     return "".join(out)
 
@@ -1026,12 +1027,13 @@ def _marray_remove_last(R, obj, sel):
 @method("NSMutableArray", "removeObject:")
 def _marray_remove(R, obj, sel):
     target = py_value(R, R.x(2))
-    R.state[obj] = [o for o in R.state.setdefault(obj, []) if py_value(R, o) != target]
+    items = R.state.setdefault(obj, [])
+    items[:] = [o for o in items if py_value(R, o) != target]
 
 
 @method("NSMutableArray", "removeAllObjects")
 def _marray_clear(R, obj, sel):
-    R.state[obj] = []
+    R.state.setdefault(obj, []).clear()
 
 
 @method("NSMutableArray", "addObjectsFromArray:")
