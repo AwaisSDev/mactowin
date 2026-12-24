@@ -1262,6 +1262,52 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 }
 @end
 
+// ---------------------------------------------------------------- margin: a scroll view as wide as what is in it wants
+@interface MarginView : NSView
+@property (nonatomic) CGFloat wide;
+@end
+@implementation MarginView
+- (NSSize)intrinsicContentSize { return NSMakeSize(self.wide, 900); }
+- (void)setWide:(CGFloat)w { _wide = w; [self invalidateIntrinsicContentSize]; }
+@end
+
+static void tie(NSView *a, NSInteger x, NSView *b, NSInteger y, CGFloat c) {
+    [[NSLayoutConstraint constraintWithItem:a attribute:x relatedBy:0 toItem:b attribute:y multiplier:1 constant:c] setActive:YES];
+}
+
+@interface Margin : NSObject @end
+@implementation Margin {
+    NSScrollView *left, *right;
+    MarginView *margin;
+}
+- (void)start {
+    left = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    right = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    margin = [[MarginView alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    for (NSView *v in @[left, right, margin]) v.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:left];
+    [root addSubview:right];
+    left.documentView = margin;
+    NSView *clip = [margin superview];
+    enum { Left = 1, Right, Top, Bottom, Width = 7 };
+    tie(margin, Left, clip, Left, 0), tie(margin, Right, clip, Right, 0), tie(margin, Top, clip, Top, 0);
+    tie(left, Width, margin, Width, 0);
+    for (NSView *v in @[left, right]) tie(v, Top, root, Top, 0), tie(v, Bottom, root, Bottom, 0);
+    tie(left, Left, root, Left, 0), tie(right, Left, left, Right, 1), tie(right, Right, root, Right, 0);
+    margin.wide = 42;
+    [self performSelector:@selector(more) withObject:nil afterDelay:0.2];
+}
+- (void)say {
+    say(@"margin %g clip %g left %g right %g+%g", margin.frame.size.width, [margin superview].frame.size.width,
+        left.frame.size.width, right.frame.origin.x, right.frame.size.width);
+}
+- (void)more {
+    [self say];
+    margin.wide = 60;                                      // later: nobody asks for a layout
+    [self performSelector:@selector(say) withObject:nil afterDelay:0.2];
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

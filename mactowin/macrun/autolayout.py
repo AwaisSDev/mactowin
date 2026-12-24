@@ -775,9 +775,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
                 (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]
-            px, py, _pw, _ph = abs_frame[v.superview]
-            for e in (vv.left == parent.left + (x - px), vv.top == parent.top + (y - py), vv.width == fw,
-                      vv.height == fh):
+            px, py, pw, ph = abs_frame[v.superview]
+            wide, high = vv.width == fw, vv.height == fh
+            if v.kind == "clip":                          # a scroll view's: it grows and shrinks with that
+                wide, high = vv.width == parent.width - (pw - fw), vv.height == parent.height - (ph - fh)
+            for e in (vv.left == parent.left + (x - px), vv.top == parent.top + (y - py), wide, high):
                 solver.addConstraint(e | _strength(kiwi, FRAME_PRIORITY))
             continue
         iw, ih = intrinsic_size(R, v)

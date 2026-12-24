@@ -966,6 +966,13 @@ def test_gui_views_popovers_animations():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_scroll_view_as_wide_as_its_contents():
+    """TextMate's margin of line numbers: the clip view follows its scroll view, a new intrinsic size is laid out."""
+    pytest.importorskip("kiwisolver")
+    assert gui_test("margin", "wait:900") == ["margin 42 clip 42 left 42 right 43+357", "margin 60 clip 60 left 60 right 61+339"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_predicate_editor():
     """Rows from a predicate, menus merged from several templates, typing a number, adding and removing."""
     assert gui_test("predicates", "wait:200;select:genre;wait:100;select:jazz;wait:100;select:is not;wait:100;"

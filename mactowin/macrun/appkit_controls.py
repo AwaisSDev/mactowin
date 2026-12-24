@@ -535,6 +535,9 @@ def _view_invalidate_intrinsic(R, obj, sel):
     w = v.window
     if w:
         R.state[("needs-layout", w)] = True
+        from .autolayout import request_layout
+
+        request_layout(R)
 
 
 @_new("NSButton", "keyEquivalent")

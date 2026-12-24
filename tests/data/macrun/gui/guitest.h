@@ -711,6 +711,17 @@ extern NSString *const NSViewAnimationTargetKey, *const NSViewAnimationEndFrameK
 @end
 extern NSString *const NSCalibratedRGBColorSpace;
 
+// ---------------------------------------------------------------- constraints
+@interface NSLayoutConstraint (Making)
++ (NSLayoutConstraint *)constraintWithItem:(id)a attribute:(NSInteger)x relatedBy:(NSInteger)r toItem:(id)b
+                                 attribute:(NSInteger)y multiplier:(CGFloat)m constant:(CGFloat)c;
+- (void)setActive:(BOOL)on;
+@end
+@interface NSView (Sizes)
+@property (readonly) NSSize intrinsicContentSize;
+- (void)invalidateIntrinsicContentSize;
+@end
+
 // ---------------------------------------------------------------- documents
 @class NSError;
 @interface NSUndoManager (Targets)
