@@ -55,6 +55,7 @@ class Backend:
 
     def show_context_menu(self, menu, v=None) -> None:
         """Pop a menu up at the pointer (or over view v). Without a screen: list it for the script."""
+        self.popped_up = menu
         self.show_status_menu(0, menu)
 
     def run_until(self, ready: Callable[[], bool], until: Optional[float]) -> None:
@@ -396,7 +397,8 @@ class Backend:
                     if hit:
                         return hit
             return None
-        found = search(st.main_menu) if st.main_menu else None
+        shown = getattr(self, "popped_up", 0)              # one that popped up last is in front
+        found = (search(shown) if shown else None) or (search(st.main_menu) if st.main_menu else None)
         if found is None:
             from .. import appkit_extras
 

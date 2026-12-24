@@ -8,7 +8,7 @@ import locale as pylocale
 import os
 import re
 import time
-from typing import Optional
+from typing import Dict, Optional
 
 from .foundation import new_array, new_number, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
@@ -724,7 +724,7 @@ def _df_init(R, obj, sel):
     R.ret(obj)
 
 
-@method("NSDateFormatter", "setDateFormat:", "setLocalizedDateFormatFromTemplate:")
+@method("NSDateFormatter", "setDateFormat:")
 def _df_set_format(R, obj, sel):
     _fmt(R, obj).pattern = py_str(R, R.x(2)) if R.x(2) else ""
 
@@ -826,13 +826,59 @@ def _df_localized(R, cls, sel):
     R.ret(new_string(R, format_date(R, f, date_value(R, R.x(2)))))
 
 
+def pattern_from_template(template: str) -> str:
+    """The American order of the fields a template asks for: "yMMMd" is "MMM d, y", "jm" is "h:mm a"."""
+    fields: Dict[str, str] = {}
+    for run in re.finditer(r"([A-Za-z])\1*", template):
+        fields.setdefault(run.group(1), run.group(0))
+
+    def pick(letters: str) -> str:
+        return next((fields[c] for c in letters if c in fields), "")
+    era, year, month, day, weekday = pick("G"), pick("yYu"), pick("ML"), pick("d"), pick("Eec")
+    quarter = pick("Qq")
+    if len(month) in (1, 2):                              # all in numbers
+        date = "/".join(p for p in (month, day, year) if p)
+        date = f"{weekday}, {date}" if weekday and date else weekday or date
+    else:
+        date = " ".join(p for p in (month, day) if p)
+        date = f"{weekday}, {date}" if weekday and month else f"{day} {weekday}" if weekday and day else weekday or date
+        if year:
+            date = f"{date}, {year}" if day or weekday else f"{date} {year}" if date else year
+    date = f"{quarter} {date}".strip() if quarter else date
+    date = f"{date} {era}".strip() if era else date
+    hour = pick("jJCHkhK")
+    half = bool(hour) and hour[0] in "jChK"               # (the United States count to twelve)
+    letter = "h" if hour[:1] in ("j", "C") else "h" if hour[:1] == "J" else hour[:1]
+    minute, second = pick("m"), pick("s")
+    if hour:
+        clock = [letter * (min(len(hour), 2) if hour[0] not in "Hk" or len(hour) > 1 else 2)]
+        clock += ["mm"] if minute else []
+        clock += ["ss"] if second else []
+        clock_text = ":".join(clock) + (" a" if half else "")
+    else:
+        clock_text = "mm:ss" if minute and second else minute or second
+    if second and pick("S"):
+        clock_text = clock_text.replace("ss", "ss." + pick("S"))
+    zone = pick("zZvVOXx")
+    clock_text = f"{clock_text} {zone}".strip() if zone else clock_text
+    return ", ".join(p for p in (date, clock_text) if p)
+
+
 @classmethod_("NSDateFormatter", "dateFormatFromTemplate:options:locale:")
 def _df_template(R, cls, sel):
-    R.ret(R.x(2))
+    R.ret(new_string(R, pattern_from_template(py_str(R, R.x(2)))) if R.x(2) else 0)
 
 
-@method("NSDateFormatter", "shortWeekdaySymbols", "weekdaySymbols", "veryShortWeekdaySymbols", "monthSymbols",
-        "shortMonthSymbols", "standaloneMonthSymbols", "shortStandaloneWeekdaySymbols")
+@method("NSDateFormatter", "setLocalizedDateFormatFromTemplate:")
+def _df_set_template(R, obj, sel):
+    R.send(obj, "setDateFormat:", new_string(R, pattern_from_template(py_str(R, R.x(2)))) if R.x(2) else 0)
+
+
+@method("NSDateFormatter", "weekdaySymbols", "shortWeekdaySymbols", "veryShortWeekdaySymbols", "standaloneWeekdaySymbols",
+        "shortStandaloneWeekdaySymbols", "veryShortStandaloneWeekdaySymbols", "monthSymbols", "shortMonthSymbols",
+        "veryShortMonthSymbols", "standaloneMonthSymbols", "shortStandaloneMonthSymbols", "veryShortStandaloneMonthSymbols",
+        "quarterSymbols", "shortQuarterSymbols", "standaloneQuarterSymbols", "shortStandaloneQuarterSymbols", "eraSymbols",
+        "longEraSymbols")
 def _df_symbols(R, obj, sel):
     from .foundation_calendar import new_calendar
 

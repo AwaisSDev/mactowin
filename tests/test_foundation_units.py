@@ -302,3 +302,43 @@ def test_standard_paths():
     assert standard_path("/a/./b/../c", home) == "/a/c" and standard_path("/../..", home) == "/"
     assert standard_path("a/../b", home) == "a/../b"       # relative: where ".." leads is not known
     assert standard_path("", home) == ""
+
+
+def test_date_patterns_from_templates():
+    from mactowin.macrun.foundation_time import pattern_from_template as p
+
+    assert [p(t) for t in ("yMMMd", "MMMd", "MMMMEEEEd", "yMd", "MEd", "yMMMM", "d", "Ed", "yMMMEd")] == [
+        "MMM d, y", "MMM d", "EEEE, MMMM d", "M/d/y", "E, M/d", "MMMM y", "d", "d E", "E, MMM d, y"]
+    assert [p(t) for t in ("j", "jm", "jmm", "Hm", "hms", "ms", "jmz", "J")] == [
+        "h a", "h:mm a", "h:mm a", "HH:mm", "h:mm:ss a", "mm:ss", "h:mm a z", "h"]
+    assert p("yMMMdjm") == "MMM d, y, h:mm a" and p("") == ""
+
+
+def test_trash_keeps_what_it_is_given(tmp_path):
+    import os
+
+    import pytest
+
+    if os.name == "nt":
+        pytest.skip("Windows has the Recycle Bin")
+    from mactowin.macrun.trash import to_trash
+
+    class R:
+        class m:
+            env = {"HOME": str(tmp_path)}
+            map_path = staticmethod(lambda p: p)
+    for n in range(3):
+        (tmp_path / "a.txt").write_text(str(n))
+        to_trash(R, str(tmp_path / "a.txt"))
+    assert {p.name: p.read_text() for p in (tmp_path / ".Trash").iterdir()} == {"a.txt": "0", "a 2.txt": "1", "a 3.txt": "2"}
+    with pytest.raises(OSError):
+        to_trash(R, str(tmp_path / "a.txt"))
+
+
+def test_file_icons():
+    from mactowin.macrun import file_icons
+
+    for draw in (file_icons.folder, file_icons.page, file_icons.program, file_icons.command, file_icons.drive):
+        w, h, pixels = draw()
+        assert (w, h, len(pixels)) == (256, 256, 256 * 256 * 4)
+        assert pixels[3] == 0 and pixels[4 * (128 * 256 + 128) + 3] == 255          # clear corners, solid middle

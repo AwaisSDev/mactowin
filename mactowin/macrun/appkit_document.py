@@ -561,6 +561,25 @@ def after_window_nib(R: Runtime, wc: int, owner: int) -> None:
 
 # ======================================================================= at launch
 
+def open_files(R: Runtime, files) -> None:
+    """Hand files to the program, by Mac path: through the first of its delegate's methods for that, or to its
+    documents."""
+    from .foundation_extras import file_url, new_url
+
+    st = appkit.app_state(R)
+    delegate = st.delegate
+    if delegate and R.responds(delegate, "application:openURLs:"):
+        R.send(delegate, "application:openURLs:", st.app, new_array(R, [new_url(R, file_url(f)) for f in files]))
+    elif delegate and R.responds(delegate, "application:openFiles:"):
+        R.send(delegate, "application:openFiles:", st.app, new_array(R, [new_string(R, f) for f in files]))
+    else:
+        for f in files:
+            if delegate and R.responds(delegate, "application:openFile:"):
+                R.send(delegate, "application:openFile:", st.app, new_string(R, f))
+            elif document_types(R):
+                open_url(R, new_url(R, file_url(f)))
+
+
 def open_at_launch(R: Runtime) -> None:
     """What AppKit does just before it says the app finished launching: open the files it was given, or else an
     untitled document (unless the delegate says otherwise or the app has no document types)."""
@@ -568,13 +587,7 @@ def open_at_launch(R: Runtime) -> None:
     delegate = st.delegate
     files = [a for a in R.m.argv[1:] if not a.startswith("-") and os.path.exists(R.m.map_path(a))]
     if files:
-        for f in files:
-            if delegate and R.responds(delegate, "application:openFile:"):
-                R.send(delegate, "application:openFile:", st.app, new_string(R, f))
-            elif document_types(R):
-                from .foundation_extras import file_url, new_url
-
-                open_url(R, new_url(R, file_url(f)))
+        open_files(R, files)
         return
     if not document_types(R) and not (delegate and R.responds(delegate, "applicationOpenUntitledFile:")):
         return

@@ -436,29 +436,38 @@ def _arr_index_sorted(R, obj, sel):
     R.ret(NOT_FOUND)
 
 
-@_new("NSArray", "indexOfObjectPassingTest:", "indexOfObjectWithOptions:passingTest:")
-def _arr_index_passing(R, obj, sel):
-    block = R.x(3) if "Options" in sel else R.x(2)
-    stop = _stop_cell(R)
-    for i, o in enumerate(_items(R, obj)):
-        if call_block(R, block, o, i, stop) & 0xFF:
-            return R.ret(i)
-        if _stopped(R, stop):
-            break
-    R.ret(NOT_FOUND)
-
-
-@_new("NSArray", "indexesOfObjectsPassingTest:", "indexesOfObjectsWithOptions:passingTest:")
-def _arr_indexes_passing(R, obj, sel):
-    block = R.x(3) if "Options" in sel else R.x(2)
-    stop = _stop_cell(R)
-    hits = []
-    for i, o in enumerate(_items(R, obj)):
-        if call_block(R, block, o, i, stop) & 0xFF:
+def _passing(R: Runtime, obj: int, sel: str, first_only: bool) -> List[int]:
+    """The indexes of the objects a block says yes to; the arguments are [indexes,] [options,] block."""
+    items, at = _items(R, obj), 2
+    order = range(len(items))
+    if "AtIndexes" in sel:
+        order = [i for i in _indexes(R, R.x(at)) if i < len(items)]
+        at += 1
+    if "ptions:" in sel:
+        order = reversed(order) if R.x(at) & 2 else order         # NSEnumerationReverse
+        at += 1
+    block, stop, hits = R.x(at), _stop_cell(R), []
+    for i in order:
+        if call_block(R, block, items[i], i, stop) & 0xFF:
             hits.append(i)
+            if first_only:
+                break
         if _stopped(R, stop):
             break
-    R.ret(new_index_set(R, hits))
+    return hits
+
+
+@_new("NSArray", "indexOfObjectPassingTest:", "indexOfObjectWithOptions:passingTest:",
+      "indexOfObjectAtIndexes:options:passingTest:")
+def _arr_index_passing(R, obj, sel):
+    hits = _passing(R, obj, sel, True)
+    R.ret(hits[0] if hits else NOT_FOUND)
+
+
+@_new("NSArray", "indexesOfObjectsPassingTest:", "indexesOfObjectsWithOptions:passingTest:",
+      "indexesOfObjectsAtIndexes:options:passingTest:")
+def _arr_indexes_passing(R, obj, sel):
+    R.ret(new_index_set(R, sorted(_passing(R, obj, sel, False))))
 
 
 @_new("NSArray", "enumerateObjectsWithOptions:usingBlock:")

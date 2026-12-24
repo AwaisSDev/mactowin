@@ -1195,10 +1195,10 @@ def _fm_contents(R, obj, sel):
     R.ret(new_data(R, data) if data is not None else 0)
 
 
-@method("NSFileManager", "removeItemAtPath:error:", "removeItemAtURL:error:", "trashItemAtURL:resultingItemURL:error:")
+@method("NSFileManager", "removeItemAtPath:error:", "removeItemAtURL:error:")
 def _fm_remove(R, obj, sel):
     host = _host(R, _path_arg(R, R.x(2)))
-    err_ptr = R.x(4) if sel.startswith("trash") else R.x(3)
+    err_ptr = R.x(3)
     try:
         if os.path.isdir(host) and not os.path.islink(host):
             shutil.rmtree(host)

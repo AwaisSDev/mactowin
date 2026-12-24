@@ -153,6 +153,12 @@ def _first_item(R, obj, sel):
     R.ret(_c(R, obj).first)
 
 
+@method("NSLayoutConstraint", "firstAttribute", "secondAttribute", "relation")
+def _parts(R, obj, sel):
+    c = _c(R, obj)
+    R.ret({"firstAttribute": c.a1, "secondAttribute": c.a2}.get(sel, c.relation) & 0xFFFFFFFFFFFFFFFF)
+
+
 @method("NSLayoutConstraint", "secondItem")
 def _second_item(R, obj, sel):
     R.ret(_c(R, obj).second)

@@ -1569,12 +1569,6 @@ def _ws_app_url(R, obj, sel):
     R.ret(0)
 
 
-@_new("NSWorkspace", "iconForFile:", "iconForFileType:", "iconForFiles:", "iconForContentType:")
-def _ws_icon(R, obj, sel):
-    st = ImageState("NSFolder", (32.0, 32.0))
-    R.ret(_new_image(R, st))
-
-
 @_new("NSWorkspace", "frontmostApplication", "menuBarOwningApplication")
 def _ws_front(R, obj, sel):
     R.ret(_current_app(R))
@@ -1591,13 +1585,11 @@ def _ws_is_package(R, obj, sel):
     R.ret(1 if os.path.splitext(p)[1].lower() in (".app", ".bundle", ".framework", ".plugin", ".rtfd") else 0)
 
 
-@_new("NSWorkspace", "setIcon:forFile:options:", "recycleURLs:completionHandler:",
+@_new("NSWorkspace", "setIcon:forFile:options:",
       "accessibilityDisplayShouldReduceMotion", "accessibilityDisplayShouldIncreaseContrast",
       "accessibilityDisplayShouldReduceTransparency", "accessibilityDisplayShouldDifferentiateWithoutColor",
       "isSwitchControlEnabled", "isVoiceOverEnabled", "noteFileSystemChanged:", "showSearchResultsForQueryString:")
 def _ws_misc(R, obj, sel):
-    if sel == "recycleURLs:completionHandler:" and R.x(3):
-        call_block(R, R.x(3), 0, 0)
     R.ret(0)
 
 
