@@ -136,6 +136,9 @@ def guest_environment(env: Dict[str, str]) -> Dict[str, str]:
         if v and all(_WIN_ABS.match(p) for p in parts if p):
             env[k] = ":".join(guest_path_str(p) for p in parts if p)
     env.setdefault("HOME", guest_path_str(os.path.expanduser("~")))
+    # a Mac's own folders first: Windows has other programs named sort and find
+    system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    env["PATH"] = ":".join(system + [p for p in env.get("PATH", "").split(":") if p and p not in system])
     env.setdefault("TMPDIR", guest_path_str(tempfile.gettempdir()))
     env.setdefault("USER", os.environ.get("USERNAME", "user"))
     env.setdefault("SHELL", "/bin/sh")
@@ -159,6 +162,10 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
         tmp = tempfile.gettempdir()
         for mac in ("/tmp", "/private/tmp", "/var/tmp"):
             mapping.setdefault(mac, tmp)
+    from .process import unix_map
+
+    for mac, host in unix_map().items():
+        mapping.setdefault(mac, host)
     enable_terminal()
     name = env.pop("MACTOWIN_ARGV0", "") or exe.name       # (what whoever started it calls it: see process)
     machine = Machine(exe, [name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,

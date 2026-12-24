@@ -279,7 +279,7 @@ def test_every_import_inside_the_package_exists():
 
     root, stale = Path(package.__file__).parent, []
     for f in sorted(root.rglob("*.py")):
-        home = ["mactowin", "macrun"] + (["gui"] if f.parent.name == "gui" else [])
+        home = ["mactowin", "macrun", *f.parent.relative_to(root).parts]
         for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             if not isinstance(n, ast.ImportFrom) or not n.level:
                 continue

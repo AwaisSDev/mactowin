@@ -894,7 +894,10 @@ def _system(L):
         L.out.write(b"\x1b[2J\x1b[H")
         return L.ret(0)
     try:
-        rc = subprocess.call(cmd, shell=True)
+        from .process import shell_command
+
+        line, env = shell_command(L, cmd)
+        rc = subprocess.call(line, env=env)
     except OSError:
         return L.ret(127 << 8)
     L.ret((rc & 0xFF) << 8)
@@ -905,11 +908,14 @@ def _popen(L):
     cmd, mode = L.s(0).decode("utf-8", "replace"), L.s(1)
     L.flush_all()
     try:
+        from .process import shell_command
+
+        line, env = shell_command(L, cmd)
         if mode.startswith(b"r"):
-            proc = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE)
+            proc = subprocess.Popen(line, env=env, stdout=subprocess.PIPE)
             f = GuestFile(proc.stdout, "<popen>", True, False, L._next_fd())
         else:
-            proc = subprocess.Popen(cmd, shell=True, stdin=subprocess.PIPE)
+            proc = subprocess.Popen(line, env=env, stdin=subprocess.PIPE)
             f = GuestFile(proc.stdin, "<popen>", False, True, L._next_fd())
     except OSError as e:
         L.errno_from(e)
@@ -1096,9 +1102,22 @@ def _get_zero(L):
     L.ret(0 if L.stub_kind == "getpriority" else os.getpid())
 
 
+def parent_pid() -> int:
+    if os.name != "nt":
+        return os.getppid()
+    import ctypes
+
+    info = (ctypes.c_void_p * 6)()                        # PROCESS_BASIC_INFORMATION: the last one is the parent
+    windll = ctypes.windll                                # type: ignore[attr-defined]
+    windll.kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    windll.ntdll.NtQueryInformationProcess(ctypes.c_void_p(windll.kernel32.GetCurrentProcess()), 0, ctypes.byref(info),
+                                           ctypes.sizeof(info), None)
+    return int(info[5] or 1) & 0x7FFFFFFF
+
+
 @libc("getppid")
 def _getppid(L):
-    L.ret(os.getppid() if hasattr(os, "getppid") else 1)
+    L.ret(parent_pid())
 
 
 @libc("getgroups")

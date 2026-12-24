@@ -959,7 +959,14 @@ def _mkdir(L):
 
 @libc("access")
 def _access(L):
-    L.ret(0 if os.path.exists(L.path(0)) else (L.set_errno(ENOENT) or -1))
+    path, mode = L.path(0), L.iarg(1) & 7
+    if not os.path.exists(path):
+        L.set_errno(ENOENT)
+    elif mode and not (os.access(path, mode & 6) if os.name == "nt" else os.access(path, mode)):
+        L.set_errno(13)                                   # EACCES
+    else:
+        return L.ret(0)
+    L.ret(-1)
 
 
 def _write_stat(L, addr: int, st: os.stat_result) -> None:

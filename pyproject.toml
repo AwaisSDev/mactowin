@@ -38,7 +38,7 @@ Homepage = "https://github.com/AwaisSDev/mactowin"
 Issues = "https://github.com/AwaisSDev/mactowin/issues"
 
 [tool.setuptools]
-packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun", "mactowin.macrun.gui"]
+packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun", "mactowin.macrun.gui", "mactowin.macrun.tools"]
 
 [tool.setuptools.package-data]
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",

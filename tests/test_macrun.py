@@ -1246,3 +1246,21 @@ bash -c 'echo "$0 $1"' me arg
     assert r.stdout.decode().splitlines() == [
         "hello sub", "/", "rc=3", "here 42 deep deeper", "3 y", "got procsub", "seven", "w=one", "w=two", "me arg", "bye"], \
         r.stderr.decode()
+
+
+@needs_unicorn
+@pytest.mark.network
+def test_scripts_without_a_unix(tmp_path):
+    """Nothing of the host's: the shell is a Mac's, the tools are mactowin's (as it is on Windows)."""
+    script = tmp_path / "job.sh"
+    script.write_text("""#!/bin/sh
+set -e
+echo "on $(uname) $(sw_vers -productVersion)"
+printf 'pear 3\\napple 10\\n' > list.txt
+sort -k2n list.txt | sed 's/ /:/' | tr a-z A-Z
+tar -czf x.tgz list.txt; mkdir out; tar -xzf x.tgz -C out
+find out -type f | while read -r f; do basename "$f"; done
+command -v defaults >/dev/null && [ -x /usr/bin/open ] && echo "a Mac's"
+""", newline="\n")
+    r = run_mac("brew:bash", str(script), timeout=300, cwd=str(tmp_path), env={"MACTOWIN_UNIX": "own"})
+    assert r.stdout.decode().splitlines() == ["on Darwin 15.0", "PEAR:3", "APPLE:10", "list.txt", "a Mac's"], r.stderr.decode()

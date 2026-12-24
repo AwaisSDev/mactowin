@@ -45,32 +45,157 @@ def _argv(L, argv: int) -> List[str]:
     return out
 
 
-def find_program(L, name: str, search: bool, env: Dict[str, str]) -> Optional[str]:
-    """A macOS path or PATH lookup -> a host file (mapped through mactowin's path map)."""
+# Unix programs that are neither ours nor on a Windows computer: Homebrew's builds of them run instead
+FORMULAS = {"bash": ("bash", "bin/bash"), "sh": ("bash", "bin/bash"), "zsh": ("zsh", "bin/zsh"), "dash": ("dash", "bin/dash"),
+            "perl": ("perl", "bin/perl"), "ruby": ("ruby", "bin/ruby"), "awk": ("gawk", "bin/gawk"), "make": ("make", "bin/gmake"),
+            "curl": ("curl", "bin/curl"), "rsync": ("rsync", "bin/rsync"), "git": ("git", "bin/git"), "less": ("less", "bin/less"),
+            "ssh": ("openssh", "bin/ssh"), "python3": ("python@3.13", "bin/python3.13"), "tclsh": ("tcl-tk@8", "bin/tclsh8.6"),
+            "svn": ("subversion", "bin/svn"), "jq": ("jq", "bin/jq"), "nano": ("nano", "bin/nano"), "vim": ("vim", "bin/vim"),
+            "bc": ("bc", "bin/bc"), "patch": ("gpatch", "bin/patch"), "lua": ("lua", "bin/lua")}
+TOOL_MARK = b"#!/usr/libexec/mactowin-tool "
+
+
+def own_unix() -> bool:
+    """Is there no Unix around, so that /bin and /usr/bin have to come from mactowin?"""
+    return os.name == "nt" or os.environ.get("MACTOWIN_UNIX") == "own"
+
+
+def unix_folder() -> str:
+    """A folder with a file for each Unix program there is here: scripts look for them before they run them."""
+    from ..download import cache_dir
+    from .tools import load
+
+    folder = cache_dir() / "unix"
+    names = sorted(set(load()) | set(FORMULAS) - {"["})
+    stamp = folder / ".names"
+    if not stamp.is_file() or stamp.read_text("utf-8") != " ".join(names):
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in names:
+            if n not in ("[", ":"):
+                (folder / n).write_bytes(TOOL_MARK + n.encode() + b"\n")
+                os.chmod(folder / n, 0o755)
+        stamp.write_text(" ".join(names), "utf-8")
+    return str(folder)
+
+
+def unix_map() -> Dict[str, str]:
+    if not own_unix():
+        return {}
+    folder = unix_folder()
+    return {d: folder for d in ("/bin", "/usr/bin", "/sbin", "/usr/sbin")}
+
+
+def _found(map_path, name: str, search: bool, env: Dict[str, str]) -> Optional[str]:
+    """The host's file for a path, or for a name in the folders of PATH."""
     if "/" in name or not search:
-        host = L.m.map_path(name)
-        if os.path.isfile(host):
-            return host
-        if name.rsplit("/", 1)[0] in ("/bin", "/usr/bin", "/usr/sbin", "/sbin"):
-            # a tool macOS always has: the host's own of that name, when there is one (git, tar, python3...)
-            return shutil.which(name.rsplit("/", 1)[1])
-        return None
+        host = map_path(name)
+        return host if os.path.isfile(host) else None
     for d in env.get("PATH", "/usr/bin:/bin").split(":"):
-        if not d:
-            continue
-        cand = L.m.map_path(d.rstrip("/") + "/" + name)
-        if os.path.isfile(cand):
-            return cand
-    # last resort: a native program of the host with that name (git, python...)
-    return shutil.which(name)
+        if d and os.path.isfile(map_path(d.rstrip("/") + "/" + name)):
+            return map_path(d.rstrip("/") + "/" + name)
+    return None
 
 
-def host_command(path: str, args: List[str]) -> List[str]:
+def _tool(name: str, args: List[str]) -> List[str]:
+    return [sys.executable, "-m", "mactowin.macrun.tools", name] + args
+
+
+def resolve(map_path, name: str, argv: List[str], search: bool, env: Dict[str, str], depth: int = 0) -> Optional[List[str]]:
+    """The command of the host that runs a program a Mac program asked for: a Mac's own tool (see tools), a
+    script's interpreter, a Mac program in a new emulator, or a native one. None: there is no such program."""
     from ..macho import is_macho
+    from .tools import MAC_ONLY, provided
 
-    if is_macho(path):
-        return [sys.executable, "-m", "mactowin.macrun", path] + args[1:]
-    return [path] + args[1:]
+    folder, base = name.rpartition("/")[::2]
+    system = folder in ("/bin", "/usr/bin", "/usr/sbin", "/sbin")
+    args = argv[1:]
+    host = _found(map_path, name, search, env)
+    if base in MAC_ONLY and (system or host is None or os.path.dirname(host) in ("/bin", "/usr/bin", "/usr/sbin", "/sbin")):
+        if provided(base, False):
+            return _tool(base, args)
+    if host is None and (system or not folder):           # a tool macOS always has, or something anybody has
+        native = shutil.which(base) if not own_unix() or base not in FORMULAS and provided(base, False) is None else None
+        if native is None:
+            return _from_elsewhere(base, args)
+        host = native
+    if host is None:
+        return None
+    try:
+        with open(host, "rb") as f:
+            head = f.read(256)
+    except OSError:
+        head = b""
+    if head.startswith(TOOL_MARK):
+        return _from_elsewhere(head[len(TOOL_MARK):].split(b"\n")[0].decode(), args)
+    if is_macho(host):
+        return [sys.executable, "-m", "mactowin.macrun", host] + args
+    if head.startswith(b"#!") and (own_unix() or b"/usr/bin/env" not in head and depth < 4 and not os.path.isfile(
+            head[2:].split(b"\n")[0].strip().split(b" ")[0].decode("utf-8", "replace") or "/")):
+        words = head[2:].split(b"\n")[0].decode("utf-8", "replace").strip().split(None, 1)
+        if words and words[0].endswith("/env") and len(words) > 1:
+            words = words[1].split()
+            words = words[1:] if words[0] == "-S" else words
+        if words and depth < 4:
+            script = name if "/" in name else _guest(host)
+            return resolve(map_path, words[0], words + [script] + args, True, env, depth + 1)
+    if os.name == "nt":                                   # a Windows program does not know a Mac's paths
+        args = [map_path(a) if a.startswith("/") and map_path(a) != a else a for a in args]
+        if not head.startswith(b"MZ") and not host.lower().endswith((".bat", ".cmd")):
+            return _from_elsewhere("sh", [_guest(host)] + args) if head and b"\0" not in head else None
+    return [host] + args
+
+
+def _guest(path: str) -> str:
+    from .libsystem import guest_path_str
+
+    return guest_path_str(path)
+
+
+def _from_elsewhere(name: str, args: List[str]) -> Optional[List[str]]:
+    """Our own tool of a name, or Homebrew's build of the program."""
+    from .tools import provided
+
+    if name not in FORMULAS and provided(name, False):
+        return _tool(name, args)
+    if name in FORMULAS and own_unix():
+        from .homebrew import Homebrew
+
+        keg = Homebrew().keg(FORMULAS[name][0])
+        if keg is not None and (keg / FORMULAS[name][1]).is_file():
+            return [sys.executable, "-m", "mactowin.macrun", str(keg / FORMULAS[name][1])] + args
+    return None
+
+
+def child_environment(cmd: List[str], argv: List[str], env: Dict[str, str]) -> Dict[str, str]:
+    host_env = host_environment(env)
+    if cmd[0] == sys.executable:
+        if argv and cmd[2] == "mactowin.macrun" and argv[0] != Path(cmd[3]).name:
+            host_env["MACTOWIN_ARGV0"] = argv[0]
+        # the child emulator is a host Python process: it needs mactowin itself
+        root = str(Path(__file__).resolve().parent.parent.parent)
+        host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+    return host_env
+
+
+def start_command(command: List[str], env: Dict[str, str], path_map: Dict[str, str]) -> int:
+    """Run a command to its end, for our own tools (env, xargs...)."""
+    from .tools import Context
+
+    context = Context(command[0], env=env, path_map={**path_map, **unix_map()})
+    cmd = resolve(context.host, command[0], command, True, env)
+    if cmd is None:
+        sys.stderr.write(f"{command[0]}: No such file or directory\n")
+        return 127
+    return subprocess.call(cmd, env=child_environment(cmd, command, env))
+
+
+def shell_command(L, text: str) -> tuple:
+    """(command, environment) that runs a line as /bin/sh does."""
+    argv = ["sh", "-c", text]
+    cmd = resolve(L.m.map_path, "/bin/sh", argv, False, L.m.env)
+    if cmd is None:
+        raise FileNotFoundError(2, "there is no shell")
+    return cmd, child_environment(cmd, argv, dict(L.m.env))
 
 
 def host_environment(env: Dict[str, str]) -> Dict[str, str]:
@@ -187,8 +312,8 @@ def _sa_ok(L):
 
 
 def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool, more_files: bool = True):
-    host = find_program(L, path_arg, search, env)
-    if host is None:
+    cmd = resolve(L.m.map_path, path_arg, argv or [path_arg], search, env)
+    if cmd is None:
         return None, ENOENT
     fds = {0: None, 1: None, 2: None, **L.fds}
     cwd = None
@@ -224,14 +349,7 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
             return None
 
     L.flush_all()
-    cmd = host_command(host, argv)
-    host_env = host_environment(env)
-    if cmd[0] == sys.executable:
-        if argv and argv[0] != Path(host).name:
-            host_env["MACTOWIN_ARGV0"] = argv[0]
-        # the child emulator is a host Python process: it needs mactowin itself
-        root = str(Path(__file__).resolve().parent.parent.parent)
-        host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+    host_env = child_environment(cmd, argv, env)
     from .inherit import hand_over, inherited
 
     cmd, extra, more_env = hand_over(inherited(L, fds) if more_files else {}, cmd[0] == sys.executable, cmd)
