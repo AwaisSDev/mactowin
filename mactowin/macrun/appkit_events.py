@@ -283,9 +283,11 @@ def _win_discard(R, obj, sel):
 
 def hit_view(R: Runtime, w, loc) -> int:
     """The view under a point of the window (y up), asking the program's own -hitTest: where it has one."""
-    if not w.content:
-        return 0
-    return R.send(w.content, "hitTest:", fargs=loc)
+    for root in appkit.roots(w):
+        hit = R.send(root, "hitTest:", fargs=loc)
+        if hit:
+            return hit
+    return 0
 
 
 @method("NSView", "hitTest:")

@@ -238,15 +238,22 @@ def _as_page(data: bytes, mime: str, url: str) -> str:
 @method("WKWebView", "initWithFrame:configuration:")
 def _wk_init(R, obj, sel):
     configuration = R.x(2)
-    R.send(obj, "initWithFrame:", fargs=tuple(R.d(i) for i in range(4)))
+    R.send(obj, "initWithFrame:", cls=R.host("NSView"), fargs=tuple(R.d(i) for i in range(4)))
     if configuration:
         R.state[("wk-configuration", obj)] = configuration
     R.ret(obj)
 
 
+@method("WKWebView", "initWithFrame:")
+def _wk_init_plain(R, obj, sel):
+    frame = tuple(R.d(i) for i in range(4))
+    made = R.send(R.send(R.host("WKWebViewConfiguration").addr, "alloc"), "init")
+    R.ret(R.send(obj, "initWithFrame:configuration:", made, fargs=frame))
+
+
 @method("WebView", "initWithFrame:frameName:groupName:")
 def _web_init(R, obj, sel):
-    R.ret(R.send(obj, "initWithFrame:", fargs=tuple(R.d(i) for i in range(4))))
+    R.ret(R.send(obj, "initWithFrame:", cls=R.host("NSView"), fargs=tuple(R.d(i) for i in range(4))))
 
 
 @method("WKWebView", "configuration")

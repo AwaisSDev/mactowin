@@ -325,7 +325,8 @@ class ImageBackend(Backend):
 
         R = self.R
         layout_window(R, w)
-        width, height = int(w.frame[2]), int(w.frame[3])
+        bar = int(w.bar)
+        width, height = int(w.frame[2]), int(w.frame[3]) + bar
         # an RGB canvas: Pillow blends translucent shapes only into RGB images (on RGBA it overwrites)
         img = Image.new("RGB", (width, height + TITLE_BAR), BG[:3])
         d = ImageDraw.Draw(img, "RGBA")
@@ -336,8 +337,8 @@ class ImageBackend(Backend):
         tw = d.textlength(w.title, font=title_font)
         d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
         if w.background:
-            d.rectangle([0, TITLE_BAR, width, height + TITLE_BAR], fill=_rgba(w.background))
-        self.compose(w, PilPainter(d, 0, TITLE_BAR))
+            d.rectangle([0, TITLE_BAR + bar, width, height + TITLE_BAR], fill=_rgba(w.background))
+        self.compose(w, PilPainter(d, 0, TITLE_BAR + bar))
         return img
 
     def screenshot(self, w, path: str) -> None:

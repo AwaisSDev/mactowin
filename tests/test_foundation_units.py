@@ -4,6 +4,7 @@ the text-encoding table and CoreGraphics pixel-format conversion (no emulated pr
 import datetime as dt
 import struct
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -175,3 +176,31 @@ def test_xml_documents():
     text = b"<a><![CDATA[1 < 2]]></a>"
     assert write(parse(text)) == "<a>1 &lt; 2</a>"
     assert write(parse(text, KEEP_CDATA)) == text.decode()
+
+
+# ---------------------------------------------------------------- icons
+
+def test_symbols():
+    from mactowin.macrun import symbols
+
+    for name in [*symbols.GLYPHS, *symbols.ALIASES, *symbols.NAMED.values(), "doc.badge.plus", "bell.slash",
+                 "pause.circle.fill", "checkmark.circle.dotted", "exclamationmark.triangle.fill"]:
+        assert symbols.known(name), name
+    assert not symbols.known("no.such.symbol")
+
+    def alpha(name, x, y, n=48):
+        return symbols.picture(name, n)[(y * n + x) * 4 + 3]
+    assert alpha("plus", 24, 24) == 255 and alpha("plus", 12, 12) == 0
+    assert alpha("circle.fill", 24, 24) == 255 and alpha("circle", 24, 24) == 0
+    assert alpha("minus.circle.fill", 24, 24) == 0 and alpha("minus.circle.fill", 24, 12) == 255    # cut out of the disc
+
+
+def test_imported_constants_and_functions():
+    """An import that a stub calls is a function; one only read is taken for a constant."""
+    from mactowin.macrun.loader import load_macho
+    from mactowin.macrun.runtime import _called_slots
+
+    image = load_macho(str(Path(__file__).parent / "data" / "macrun" / "gui" / "guitest"))
+    called = {i.symbol for i in image.imports if i.address in _called_slots(image)}
+    assert {"_objc_msgSend", "_puts", "_CGContextDrawImage"} <= called
+    assert not {"_NSFontAttributeName", "_OBJC_CLASS_$_NSView"} & called

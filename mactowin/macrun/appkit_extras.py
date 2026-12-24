@@ -125,6 +125,8 @@ class ImageState:
         self.template = False
         self.handler = 0                   # imageWithSize:flipped:drawingHandler: block
         self.flipped = False
+        self.symbol = ""                   # drawn by symbols.py
+        self.point_size = 13.0             # a symbol's
 
 
 def _img(R: Runtime, obj: int) -> ImageState:
@@ -166,6 +168,12 @@ def image_rgba(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
         from .appkit_drawing import draw_with_handler
 
         draw_with_handler(R, st)
+    if st.symbol and st.rgba is None:
+        from .symbols import COLORS, picture
+
+        n = max(16, min(256, int(round(max(st.size) * 3))))
+        st.rgba = (n, n, picture(st.symbol, n, COLORS.get(st.name, (0.0, 0.0, 0.0))))
+        return st.rgba
     if not st.loaded:
         st.loaded = True
         if st.rendition is not None:
@@ -336,9 +344,14 @@ def named_image(R: Runtime, name: str) -> int:
             st = _from_catalog(cat, name, name)
             if st is not None:
                 break
-    if st is None and name in SYSTEM_IMAGES:
-        st = ImageState(name, tuple(float(v) for v in (SYSTEM_IMAGES[name] or (32, 32))))
-        st.template = name.endswith("Template")
+    if st is None:
+        from .symbols import COLORS, NAMED
+
+        if name in NAMED or name in SYSTEM_IMAGES:
+            w, h = SYSTEM_IMAGES.get(name) or ((16, 16) if "Template" in name or "Menu" in name else (32, 32))
+            st = ImageState(name, (float(max(w, h)), float(max(w, h))))
+            st.symbol = NAMED.get(name, "app")
+            st.template = name not in COLORS
     obj = _new_image(R, st) if st is not None else 0
     cache[name] = obj
     return obj
@@ -352,9 +365,67 @@ def _image_named(R, cls, sel):
 @_cls_new("NSImage", "imageWithSystemSymbolName:accessibilityDescription:", "imageWithSystemSymbolName:variableValue:"
           "accessibilityDescription:")
 def _image_symbol(R, cls, sel):
-    st = ImageState(py_str(R, R.x(2)), (16.0, 16.0))
-    st.template = True
-    R.ret(_new_image(R, st))
+    R.ret(symbol_image(R, py_str(R, R.x(2)) if R.x(2) else ""))
+
+
+def symbol_image(R: Runtime, name: str, points: float = 13.0, scale: int = 2) -> int:
+    """A system symbol at a font size; scale: 1 small, 2 medium, 3 large."""
+    side = round(points * {1: 1.0, 3: 1.6}.get(scale, 1.25) * 2) / 2
+    st = ImageState(name, (side, side))
+    st.symbol, st.template, st.point_size = name, True, points
+    return _new_image(R, st)
+
+
+host_class("NSImageSymbolConfiguration", "NSObject")
+
+
+def _configuration(R: Runtime, obj: int) -> dict:
+    return R.state.setdefault(("symbol-configuration", obj), {}) if obj else {}
+
+
+@_cls_new("NSImageSymbolConfiguration", "configurationWithPointSize:weight:", "configurationWithPointSize:weight:scale:",
+          "configurationWithScale:", "configurationWithTextStyle:", "configurationWithTextStyle:scale:",
+          "configurationWithHierarchicalColor:", "configurationWithPaletteColors:", "configurationPreferringMulticolor",
+          "configurationPreferringMonochrome", "configurationPreferringHierarchical")
+def _symbol_configuration(R, cls, sel):
+    obj = R.alloc(R.by_addr[cls])
+    made: dict = {}
+    if sel.startswith("configurationWithPointSize:"):
+        made["points"] = R.d(0)
+        if sel.endswith("scale:"):
+            made["scale"] = R.x(2)
+    elif sel == "configurationWithScale:":
+        made["scale"] = R.x(2)
+    elif "TextStyle:" in sel:
+        font = R.send(R.host("NSFont").addr, "preferredFontForTextStyle:options:", R.x(2), 0)
+        made["points"] = R.send(font, "pointSize", float_result=True) if font else 13.0
+        if sel.endswith("scale:"):
+            made["scale"] = R.x(3)
+    R.state[("symbol-configuration", obj)] = made
+    R.ret(obj)
+
+
+@_new("NSImageSymbolConfiguration", "configurationByApplyingConfiguration:")
+def _symbol_configuration_applied(R, obj, sel):
+    new = R.alloc(R.class_of(obj))
+    R.state[("symbol-configuration", new)] = {**_configuration(R, obj), **_configuration(R, R.x(2))}
+    R.ret(new)
+
+
+@_new("NSImage", "imageWithSymbolConfiguration:")
+def _image_configured(R, obj, sel):
+    st, made = _img(R, obj), _configuration(R, R.x(2))
+    if not st.symbol:
+        return R.ret(obj)
+    new = symbol_image(R, st.symbol, made.get("points", st.point_size), made.get("scale", 2))
+    _img(R, new).template = st.template
+    R.state[("image-configuration", new)] = R.x(2)
+    R.ret(new)
+
+
+@_new("NSImage", "symbolConfiguration")
+def _image_configuration(R, obj, sel):
+    R.ret(R.state.get(("image-configuration", obj), 0))
 
 
 @_cls_new("NSImage", "imageWithSize:flipped:drawingHandler:")

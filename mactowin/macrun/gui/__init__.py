@@ -149,7 +149,7 @@ class Backend:
             return
         fill_all(self.R, w.obj)
         fit_all(self.R)
-        for v, rect, seen in appkit.shown_views(self.R, w.content):
+        for v, rect, seen in (s for root in appkit.roots(w) for s in appkit.shown_views(self.R, root)):
             if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
                 continue
             whole = all(abs(a - b) < 0.5 for a, b in zip(rect, seen))
@@ -329,8 +329,8 @@ class Backend:
         from .. import appkit
 
         for w in reversed(self.windows()):
-            if w.content:
-                for v in self.walk(w.content):
+            for root in appkit.roots(w):
+                for v in self.walk(root):
                     if pred(v) and not appkit.is_hidden(self.R, v):
                         return v
         return None
@@ -369,8 +369,8 @@ class Backend:
             sys.stderr.write(f"status item {appkit_extras.status_item_summary(self.R, item)}\n")
         for w in self.windows():
             sys.stderr.write(f"window {w.title!r} visible={w.visible} frame={w.frame}\n")
-            if w.content:
-                for v in self.walk(w.content):
+            for root in appkit.roots(w):
+                for v in self.walk(root):
                     sys.stderr.write(f"  {v.kind:8} {appkit.window_rect(self.R, v)} {v.text!r}\n")
 
     # backend-specific automation primitives

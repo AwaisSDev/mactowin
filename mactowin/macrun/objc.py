@@ -575,6 +575,19 @@ class Runtime:
             return self.data_cells[sym]
         return None
 
+    def unknown_constant(self, sym: str) -> Optional[int]:
+        """A framework's symbol nothing here knows, which the program never calls: a string constant, as
+        nearly all of them are, with its own name for a value (what most programs do is compare or pass
+        such a constant)."""
+        if not re.match(r"^_k?[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9_]*$", sym):
+            return None
+        if sym not in self.data_cells:
+            from .foundation import new_string
+
+            self.data_cells[sym] = self.m.alloc_data(8)
+            self.m.put_u64(self.data_cells[sym], new_string(self, sym[1:]))
+        return self.data_cells[sym]
+
     # ------------------------------------------------------------------ guest classes
     def load_images(self, images) -> None:
         """Realize the Objective-C classes and categories of newly loaded images."""

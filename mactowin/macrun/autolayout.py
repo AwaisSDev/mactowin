@@ -408,10 +408,34 @@ def _layout_pass(R: Runtime, v) -> None:
 
 @method("NSView", "fittingSize")
 def _fitting_size(R, obj, sel):
-    from .appkit import view
+    R.ret_d(*fitting_size(R, obj))
 
-    w, h = intrinsic_size(R, view(R, obj))
-    R.ret_d(max(w, 0.0), max(h, 0.0))
+
+def layout_alone(R: Runtime, obj: int) -> None:
+    """Solve the constraints inside a view whose own frame is settled."""
+    from .appkit import WindowState, view
+
+    alone = WindowState(0, (0.0, 0.0) + tuple(view(R, obj).frame[2:]), 0)
+    alone.content = obj
+    frame = view(R, obj).frame
+    _solve(R, alone)
+    view(R, obj).frame = frame
+
+
+def fitting_size(R: Runtime, obj: int) -> Tuple[float, float]:
+    """The smallest size a view's constraints allow it."""
+    from .appkit import WindowState, view
+
+    v = view(R, obj)
+    w, h = intrinsic_size(R, v)
+    if v.subviews or w < 0 or h < 0:
+        update_constraints(R, v)
+        alone = WindowState(0, (0.0, 0.0, 0.0, 0.0), 0)
+        alone.content = obj
+        found = _solve(R, alone, fit=True)
+        if found:
+            return max(w, found[0], 0.0), max(h, found[1], 0.0)
+    return max(w, 0.0), max(h, 0.0)
 
 
 @method("NSView", "intrinsicContentSize")
@@ -510,7 +534,9 @@ def _strength(kiwi, priority: float):
 def layout_window(R: Runtime, w) -> bool:
     """A layout pass of a window: constraints, frames, -layout. False if there was nothing to do."""
     from .appkit import view
+    from .appkit_toolbar import layout_bar
 
+    layout_bar(R, w)
     if not w.content:
         return False
     busy = R.data_cells.setdefault("in_layout", set())
@@ -533,8 +559,9 @@ def layout_window(R: Runtime, w) -> bool:
     return done
 
 
-def _solve(R: Runtime, w, again: bool = False) -> bool:
-    """Solve the window's constraints and update view frames. False if there was nothing to do."""
+def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
+    """Solve the window's constraints and update view frames. False if there was nothing to do.
+    With fit, only say how small the content could be: (width, height)."""
     from .appkit import ViewState, view, window_rect
 
     from .stackview import detached, in_stack, stack_constraints
@@ -592,7 +619,7 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
         solver.addConstraint(e | "required")
     # the window's size holds at NSLayoutPriorityWindowSizeStayPut (500): content constraints of higher
     # priority resize the window, as they do on macOS
-    stay = _strength(kiwi, WINDOW_STAY_PUT)
+    stay = _strength(kiwi, 50.0 if fit else WINDOW_STAY_PUT)         # (NSLayoutPriorityFittingSizeCompression)
     for e in (rv.width == W, rv.height == H):
         solver.addConstraint(e | stay)
     solver.addConstraint((rv.width >= 0) | "required")
@@ -683,6 +710,8 @@ def _solve(R: Runtime, w, again: bool = False) -> bool:
         sys.stderr.write(f"[layout] Unable to simultaneously satisfy constraints: broke {broken}\n")
     solver.updateVariables()
     nw, nh = rv.width.value(), rv.height.value()
+    if fit:
+        return nw, nh
     if abs(nw - W) > 0.5 or abs(nh - H) > 0.5:
         _resize_window_to_content(R, w, round(nw, 3), round(nh, 3))
     # back to frames relative to each superview (bottom-left origin unless the superview is flipped)

@@ -456,6 +456,7 @@ class Win32Backend(Backend):
 
     def _outer(self, w, has_menu: bool):
         x, y, cw, ch = w.frame
+        ch += w.bar                                      # the client area holds the toolbar and the content
         rc = W.RECT(0, 0, int(cw), int(ch))
         user32.AdjustWindowRectEx(ctypes.byref(rc), self._style(w), bool(has_menu), 0)
         ow, oh = rc.right - rc.left, rc.bottom - rc.top
@@ -467,14 +468,17 @@ class Win32Backend(Backend):
 
         R = self.R
         st = appkit.app_state(R)
+        from ..appkit_toolbar import layout_bar
+
+        layout_bar(R, w)
         menu = self._build_menubar(st.main_menu) if st.main_menu else None
         x, y, ow, oh = self._outer(w, menu is not None)
         hwnd = user32.CreateWindowExW(0, "MacToWinWindow", w.title, self._style(w), x, y, ow, oh, None, menu,
                                       self.hinst, None)
         w.native = hwnd
         self.windows_by_hwnd[hwnd] = w
-        if w.content:
-            for v in self.walk(w.content):
+        for root in appkit.roots(w):
+            for v in self.walk(root):
                 self._create_view(w, v)
 
     def is_native(self, v) -> bool:
@@ -525,11 +529,16 @@ class Win32Backend(Backend):
             user32.EnableWindow(hwnd, False)
         self._clip(v)
 
-    def _place(self, v):
-        """Where a control's window goes (client coordinates)."""
+    def _client_rect(self, v):
+        """A view's rectangle in the window's client area, which starts with the toolbar."""
         from .. import appkit
 
-        x, y, vw, vh = (int(round(c)) for c in appkit.window_rect(self.R, v))
+        x, y, vw, vh = appkit.window_rect(self.R, v)
+        return x, y + (appkit.window(self.R, v.window).bar if v.window else 0.0), vw, vh
+
+    def _place(self, v):
+        """Where a control's window goes (client coordinates)."""
+        x, y, vw, vh = (int(round(c)) for c in self._client_rect(v))
         if v.kind == "button":
             return x, y + 2, vw, vh - 4
         if v.kind == "popup":
@@ -540,12 +549,12 @@ class Win32Backend(Backend):
         """Hide the part of a control its scroll view cuts off (or all of it)."""
         from .. import appkit
 
-        x, y, vw, vh = appkit.window_rect(self.R, v)
+        x, y, vw, vh = self._client_rect(v)
         seen, cur = (x, y, vw, vh), v
         while cur.superview:
             cur = appkit.view(self.R, cur.superview)
             if cur.clips:
-                seen = appkit.overlap(seen, appkit.window_rect(self.R, cur))
+                seen = appkit.overlap(seen, self._client_rect(cur))
         shown = not appkit.is_hidden(self.R, v) and seen[2] > 0 and seen[3] > 0
         region = None
         if shown and (abs(seen[2] - vw) > 0.5 or abs(seen[3] - vh) > 0.5):
@@ -557,14 +566,12 @@ class Win32Backend(Backend):
 
     def _invalidate(self, w, v=None) -> None:
         """Paint the window again: v's part of it, or all."""
-        from .. import appkit
-
         if w.native is None:
             return
         if v is None:
             user32.InvalidateRect(w.native, None, False)
             return
-        x, y, vw, vh = appkit.window_rect(self.R, v)
+        x, y, vw, vh = self._client_rect(v)
         rc = W.RECT(int(x) - 2, int(y) - 2, int(x + vw) + 3, int(y + vh) + 3)
         user32.InvalidateRect(w.native, ctypes.byref(rc), False)
 
@@ -598,13 +605,16 @@ class Win32Backend(Backend):
 
     def rebuild(self, w) -> None:
         """The window has another content view."""
-        if w.native is None or not w.content:
+        from .. import appkit
+
+        if w.native is None:
             return
-        keep = {v.obj for v in self.walk(w.content)}
+        shown = [v for root in appkit.roots(w) for v in self.walk(root)]
+        keep = {v.obj for v in shown}
         for hwnd, v in list(self.views_by_hwnd.items()):
             if v.window == w.obj and v.obj not in keep:
                 self._drop(v)
-        for v in self.walk(w.content):
+        for v in shown:
             self._create_view(w, v)
         self._invalidate(w)
 
@@ -837,8 +847,13 @@ class Win32Backend(Backend):
             if w.background:
                 painter.fill_rect((0, 0, rc.right, rc.bottom), w.background)
             gdi32.IntersectClipRect(mem, dirty.left, dirty.top, dirty.right, dirty.bottom)
-            self.compose(w, painter, skip=lambda v: v.native is not None,
-                         within=(dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top))
+            bar = int(w.bar)
+            painter.push(0, bar)
+            try:
+                self.compose(w, painter, skip=lambda v: v.native is not None,
+                             within=(dirty.left, dirty.top - bar, dirty.right - dirty.left, dirty.bottom - dirty.top))
+            finally:
+                painter.pop()
         finally:
             gdi32.BitBlt(hdc, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, mem,
                          dirty.left, dirty.top, SRCCOPY)
@@ -862,6 +877,8 @@ class Win32Backend(Backend):
 
         R = self.R
         x, y = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short(lparam >> 16 & 0xFFFF).value
+        if msg not in (WM_MOUSEWHEEL, WM_MOUSEHWHEEL):
+            y -= int(w.bar)                          # events are told in the content's coordinates
         if msg in (WM_LBUTTONDOWN, WM_RBUTTONDOWN):
             user32.SetCapture(hwnd)
             ev.mouse(R, w, "down", x, y, 0 if msg == WM_LBUTTONDOWN else 1, flags=self._flags())
@@ -875,7 +892,7 @@ class Win32Backend(Backend):
             user32.ScreenToClient(hwnd, ctypes.byref(pt))
             turned = ctypes.c_short(wparam >> 16 & 0xFFFF).value / 120 * 3
             across = msg == WM_MOUSEHWHEEL or bool(self._flags() & ev.SHIFT)
-            ev.wheel(R, w, pt.x, pt.y, (turned if msg == WM_MOUSEWHEEL else -turned) if across else 0.0,
+            ev.wheel(R, w, pt.x, pt.y - int(w.bar), (turned if msg == WM_MOUSEWHEEL else -turned) if across else 0.0,
                      0.0 if across else turned)
         elif msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
             name = VK.get(wparam)
@@ -955,6 +972,7 @@ class Win32Backend(Backend):
         if msg == WM_SIZE and hwnd in self.windows_by_hwnd:
             w = self.windows_by_hwnd[hwnd]
             cw, ch = lparam & 0xFFFF, (lparam >> 16) & 0xFFFF
+            ch = max(0, ch - int(w.bar))
             if cw and ch and w.content:
                 from ..autolayout import layout_window
 
@@ -1127,9 +1145,7 @@ class Win32Backend(Backend):
                              f"{' (tray icon)' if item in self.tray.icons else ''}\n")
         for w in self.windows():
             sys.stderr.write(f"window {w.title!r} visible={w.visible} frame={w.frame}\n")
-            if not w.content:
-                continue
-            for v in self.walk(w.content):
+            for v in (v for root in appkit.roots(w) for v in self.walk(root)):
                 native = ""
                 if v.native is not None and w.native is not None:
                     rc = W.RECT()

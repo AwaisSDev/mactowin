@@ -70,6 +70,30 @@ def _align(v: int, a: int) -> int:
     return (v + a - 1) & ~(a - 1)
 
 
+MAX_CALL_DEPTH = 150
+
+
+def _called_slots(img) -> set:
+    """The import slots an image calls through (its __stubs jump there): the symbols that are functions.
+    What is imported any other way is most likely data, or a function whose address is taken."""
+    slots = set()
+    for seg in img.segments:
+        for name, addr, size, offset in seg.sections:
+            if name not in ("__stubs", "__auth_stubs"):
+                continue
+            words = struct.unpack(f"<{size // 4}I", img.data[offset:offset + size // 4 * 4])
+            for i, (a, b) in enumerate(zip(words, words[1:])):
+                if a & 0x9F000000 != 0x90000000:                 # adrp x16, page
+                    continue
+                pages = (a >> 5 & 0x7FFFF) << 2 | a >> 29 & 3
+                page = (addr + 4 * i & ~0xFFF) + ((pages - (1 << 21) if pages >> 20 else pages) << 12)
+                if b & 0xFFC00000 == 0xF9400000:                 # ldr x16, [x16, #offset]
+                    slots.add(page + (b >> 10 & 0xFFF) * 8)
+                elif b & 0xFFC00000 == 0x91000000:               # add x17, x16, #offset
+                    slots.add(page + (b >> 10 & 0xFFF))
+    return slots
+
+
 class Machine:
     """One emulated macOS process."""
 
@@ -602,8 +626,11 @@ class Machine:
             elif slide:
                 self.put_u64(slot + slide, self.u64(slot + slide) + slide)
         missing = set()
+        called = _called_slots(img)
         for imp in img.imports:
             addr = self._resolve(imp)
+            if addr is None and not imp.weak and imp.address not in called:
+                addr = self.objc.unknown_constant(imp.symbol)
             if addr is None:
                 if imp.weak:
                     addr = 0
@@ -692,6 +719,9 @@ class Machine:
                 *[getattr(A, f"UC_ARM64_REG_X{i}") for i in range(1, 31)])
         saved = {r: self.uc.reg_read(r) for r in regs}
         saved_resume, saved_stub = self.resume_pc, self.current_stub
+        if self.call_depth >= MAX_CALL_DEPTH:            # before the emulator itself runs out of stack
+            raise MacToWinError(f"calls between the program and mactowin's macOS layer nest endlessly "
+                                f"(in {self.describe(addr)})")
         for i, a in enumerate(args):
             self.set_x(i, a)
         self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)

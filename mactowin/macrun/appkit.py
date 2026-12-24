@@ -70,6 +70,7 @@ class ViewState:
         self.on_dark = False                # in a selected table row: text shows white
         self.needs_constraints = True       # -updateConstraints is due before the next layout
         self.needs_layout = True            # -layout is due
+        self.above = 0.0                    # a root view that lies above the content (a toolbar): its height
         self.placed = False                 # its superview says where it is (a pane of a split view)
 
 
@@ -85,6 +86,8 @@ class WindowState:
         self.native = None
         self.closed = False
         self.background: Optional[tuple] = None
+        self.bar = 0.0                      # the height of the toolbar, above the content
+        self.bar_view = 0                   # and the view that holds its items
 
 
 class Drawing:
@@ -184,7 +187,12 @@ def window_rect(R: Runtime, v: ViewState) -> Rect:
         x += px
         y += py
         cur = parent
-    return (x, y, v.frame[2], v.frame[3])
+    return (x, y - cur.above, v.frame[2], v.frame[3])
+
+
+def roots(w: WindowState) -> List[int]:
+    """The views a window shows, each with its subviews: the toolbar's, the content."""
+    return [r for r in (w.bar_view if w.bar else 0, w.content) if r]
 
 
 def _place(parent: ViewState, v: ViewState) -> Tuple[float, float]:
@@ -218,7 +226,7 @@ def shown_views(R: Runtime, root: int) -> Iterator[Tuple[ViewState, Rect, Rect]]
             px, py = _place(v, sv)
             yield from visit(sv, x + px, y + py, box)
     top = view(R, root)
-    yield from visit(top, 0.0, 0.0, (-1e6, -1e6, 2e6, 2e6))
+    yield from visit(top, 0.0, -top.above, (-1e6, -1e6, 2e6, 2e6))
 
 
 def visible_rect(R: Runtime, v: ViewState) -> Rect:
