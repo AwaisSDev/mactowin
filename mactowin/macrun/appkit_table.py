@@ -385,9 +385,9 @@ def _new_row(R: Runtime, obj: int, t: TableState, row: int) -> None:
         parts["cells"][i] = cell
         R.state[("table-row", cell)] = (obj, row, i)
         if R.is_kind(cell, "NSTableCellView"):
-            value = _value(R, obj, t, row, c)
-            if value or R.send(cell, "objectValue"):
-                R.send(cell, "setObjectValue:", value)
+            # (what the program itself put there stays, unless its data source has values to give)
+            if _gives_values(R, obj, t, row, c):
+                R.send(cell, "setObjectValue:", _value(R, obj, t, row, c))
         cv = view(R, cell)
         x, y, w, h = _cell_rect(R, obj, t, row, i)
         if group:
@@ -462,6 +462,13 @@ def scrolled(R: Runtime, obj: int) -> None:
 
 
 # ======================================================================= values
+
+def _gives_values(R: Runtime, obj: int, t: TableState, row: int, col: int) -> bool:
+    from .bindings import cell_value
+
+    method_name = "outlineView:objectValueForTableColumn:byItem:" if t.outline else "tableView:objectValueForTableColumn:row:"
+    return bool(t.source) and R.responds(t.source, method_name) or cell_value(R, obj, col, row)[0]
+
 
 def _value(R: Runtime, obj: int, t: TableState, row: int, col: int) -> int:
     from .bindings import cell_value
@@ -1638,9 +1645,8 @@ def _cell_view_set(R, obj, sel):
 
 @method("NSTableCellView", "setObjectValue:")
 def _cell_view_set_value(R, obj, sel):
-    key = new_string(R, "objectValue")
+    value, key = R.x(2), new_string(R, "objectValue")
     R.send(obj, "willChangeValueForKey:", key)
-    value = R.x(2)
     _bag(R, obj)["objectValue"] = (value, 0.0)
     R.send(obj, "didChangeValueForKey:", key)
 

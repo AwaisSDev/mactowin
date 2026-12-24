@@ -252,6 +252,9 @@ class ImageBackend(Backend):
         self.stop = False
         self.limit = float(os.environ.get("MACTOWIN_GUI_TIMEOUT", "30"))
         self.snapshot = os.environ.get("MACTOWIN_GUI_SNAPSHOT", "")
+        # time normally jumps to the next thing that is due; programs that talk to others need it to pass
+        self.real_time = bool(os.environ.get("MACTOWIN_GUI_REALTIME"))
+        self.started = time.monotonic()
 
     def measure_text(self, text, font):
         f, lines = _font(font[0], font[1]), (text or " ").split("\n")
@@ -266,6 +269,15 @@ class ImageBackend(Backend):
     def cancel(self, handle) -> None:
         handle[3] = False
 
+    def arrive(self, when: float) -> None:
+        """Go on to a point in time."""
+        if self.real_time:
+            passed = time.monotonic() - self.started
+            if passed < when:
+                time.sleep(when - passed)
+            when = max(when, passed)
+        self.now = max(self.now, when)
+
     def run(self, until: Optional[float] = None) -> None:
         if until is not None:
             # a nested run (runUntilDate:, runMode:beforeDate:): what falls due by then, in virtual time
@@ -274,10 +286,10 @@ class ImageBackend(Backend):
             self.running = True
             while self.queue and not self.stop and self.queue[0][0] <= deadline:
                 when, _n, fn, live = heapq.heappop(self.queue)
-                self.now = max(self.now, when)
+                self.arrive(when)
                 if live:
                     guarded(self.R, fn)
-            self.now = max(self.now, deadline)
+            self.arrive(deadline)
             self.running = was_running
             return
         if not self.script and not self.script_started:
@@ -290,7 +302,7 @@ class ImageBackend(Backend):
         self.running, self.stop = True, False
         while self.queue and not self.stop and self.now <= self.limit:
             when, _n, fn, live = heapq.heappop(self.queue)
-            self.now = max(self.now, when)
+            self.arrive(when)
             if live:
                 guarded(self.R, fn)
         self.running = False
@@ -305,11 +317,11 @@ class ImageBackend(Backend):
             if when > (self.limit if deadline is None else deadline):
                 break
             _w, _n, fn, live = heapq.heappop(self.queue)
-            self.now = max(self.now, when)
+            self.arrive(when)
             if live:
                 guarded(self.R, fn)
         if deadline is not None and not ready():
-            self.now = max(self.now, deadline)
+            self.arrive(deadline)
         self.running = was_running
 
     def quit(self) -> None:

@@ -377,19 +377,16 @@ def _deepmap2_unfilter(modes: bytes, residual_hi: bytes, residual_lo: bytes, w: 
             for i in range(rowlen):
                 left = cur[i - nch] if i >= nch else 0
                 cur[i] = ((left + prev[i] + 1) >> 1) + d[i]
-        elif mode == 1:  # select left or up, whichever gradient is smoother (summed over channels)
+        elif mode == 1:  # select left or up for the whole pixel, by the first channel (brightness) alone
             cur = [0] * rowlen
             for c in range(nch):
                 cur[c] = prev[c] + d[c]  # x == 0: left and upper-left are 0, so up always wins
-            for x in range(1, w):
-                i = x * nch
-                pl = pt = 0
-                for c in range(nch):
-                    ul = prev[i - nch + c]
-                    pl += abs(prev[i + c] - ul)
-                    pt += abs(cur[i - nch + c] - ul)
-                src = cur if pl < pt else prev
-                off = i - nch if pl < pt else i
+            for i in range(nch, rowlen, nch):
+                corner = prev[i - nch]
+                if abs(prev[i] - corner) <= abs(cur[i - nch] - corner):
+                    src, off = cur, i - nch
+                else:
+                    src, off = prev, i
                 for c in range(nch):
                     cur[i + c] = src[off + c] + d[i + c]
         else:
@@ -904,7 +901,7 @@ def _decode_bitmap(csi: _CSI) -> Optional[RGBAImage]:
         stride = bpp * w
     elif comp in (5, 6, 7, 8, 9, 10):
         return None
-    elif version == 1:
+    elif version == 1 or p[16:20] == b'KCBC':             # (version 3 has them too)
         # 'KCBC' chunks, each holding a band of rows.
         chunks = []
         pos = 16

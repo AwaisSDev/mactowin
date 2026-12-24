@@ -485,7 +485,18 @@ def _element_with(R, cls, sel):
 def _tile_get(R, obj, sel):
     if sel == "owner":
         return R.ret(appkit.app_state(R).app)
-    R.ret(bag_value(R, obj, sel, int(sel == "showsApplicationBadge")))
+    R.ret(R.state.get(("tile", obj), {}).get(sel, int(sel == "showsApplicationBadge")))
+
+
+@method("NSDockTile", "setBadgeLabel:", "setContentView:", "setShowsApplicationBadge:")
+def _tile_set(R, obj, sel):
+    key = sel[3].lower() + sel[4:-1]
+    R.state.setdefault(("tile", obj), {})[key] = R.x(2) & 0xFF if key.startswith("shows") else R.x(2)
+
+
+@method("NSDockTile", "display")
+def _tile_display(R, obj, sel):
+    pass                                                  # (Windows' taskbar shows the program's icon)
 
 
 @method("NSDockTile", "size")
