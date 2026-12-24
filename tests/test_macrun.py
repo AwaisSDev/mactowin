@@ -221,6 +221,7 @@ def test_homebrew_python_interpreter():
 COUNTER = DATA / "appkit" / "Counter.app"
 TALLY = DATA / "appkit" / "Tally.app"
 HAVE_PIL = importlib.util.find_spec("PIL") is not None
+HAVE_PDF = importlib.util.find_spec("pypdfium2") is not None
 HAVE_KIWI = importlib.util.find_spec("kiwisolver") is not None
 
 
@@ -978,6 +979,19 @@ def test_gui_predicate_editor():
         'now genre != "jazz" OR (year > 2005 OR genre == "jazz")',
         'now genre != "jazz" OR name CONTAINS[c] "" OR (year > 2005 OR genre == "jazz")',
         'now genre != "jazz" OR name CONTAINS[c] "" OR (genre == "jazz")']
+
+
+@pytest.mark.skipif(not HAVE_PIL or not HAVE_PDF, reason="needs Pillow and pypdfium2")
+def test_gui_bitmaps():
+    """NSBitmapImageRep over memory the program writes, drawing into one, PNG and TIFF, a view's picture, PDF."""
+    assert gui_test("bitmaps", "wait:200") == [
+        "20 x 10, row 80, pixel 32, samples 4, alpha 1",
+        "by hand 200 100 50 255, set 0 0 255 255, empty 0 0 0 0, blue byte 255",
+        "drawn below 255 0 0 255, above 0 0 0 0, kept 200 100 50 255, in the buffer 255",
+        "png 1, again 20 x 10, 255 0 0 255",
+        "image has 1, as tiff 255 0 0 255",
+        "view 20 x 20: 0 255 0 255 and 0 0 0 0",
+        "pdf 20 x 20, green on the left 1"]
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")

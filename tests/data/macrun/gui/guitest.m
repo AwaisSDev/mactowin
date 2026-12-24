@@ -1147,6 +1147,56 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 }
 @end
 
+// ---------------------------------------------------------------- bitmaps: representations, pixels, PDF
+@interface Swatch : NSView @end
+@implementation Swatch
+- (void)drawRect:(NSRect)r { [[NSColor colorWithCalibratedRed:0 green:1 blue:0 alpha:1] set]; NSRectFill(NSMakeRect(0, 0, 10, 20)); }
+@end
+@interface Bitmaps : NSObject <NSApplicationDelegate> @end
+@implementation Bitmaps
+- (NSString *)at:(NSBitmapImageRep *)r x:(NSInteger)x y:(NSInteger)y {
+    NSColor *c = [r colorAtX:x y:y];
+    return [NSString stringWithFormat:@"%.0f %.0f %.0f %.0f", c.redComponent * 255, c.greenComponent * 255,
+            c.blueComponent * 255, c.alphaComponent * 255];
+}
+- (NSBitmapImageRep *)make {
+    return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:20 pixelsHigh:10 bitsPerSample:8
+        samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+}
+- (void)start {
+    NSBitmapImageRep *rep = [self make];
+    say(@"%ld x %ld, row %ld, pixel %ld, samples %ld, alpha %d", rep.pixelsWide, rep.pixelsHigh, rep.bytesPerRow,
+        rep.bitsPerPixel, rep.samplesPerPixel, rep.hasAlpha);
+    unsigned char *p = rep.bitmapData + 2 * rep.bytesPerRow + 3 * 4;
+    p[0] = 200; p[1] = 100; p[2] = 50; p[3] = 255;
+    [rep setColor:[NSColor colorWithCalibratedRed:0 green:0 blue:1 alpha:1] atX:4 y:2];
+    say(@"by hand %@, set %@, empty %@, blue byte %d", [self at:rep x:3 y:2], [self at:rep x:4 y:2], [self at:rep x:0 y:0], p[6]);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    [[NSColor colorWithCalibratedRed:1 green:0 blue:0 alpha:1] set];
+    NSRectFill(NSMakeRect(10, 0, 10, 5));
+    [NSGraphicsContext restoreGraphicsState];
+    say(@"drawn below %@, above %@, kept %@, in the buffer %d", [self at:rep x:12 y:8], [self at:rep x:12 y:1],
+        [self at:rep x:3 y:2], rep.bitmapData[8 * rep.bytesPerRow + 12 * 4]);
+    NSData *png = [rep representationUsingType:4 properties:@{}];
+    NSBitmapImageRep *again = [NSBitmapImageRep imageRepWithData:png];
+    say(@"png %d, again %ld x %ld, %@", png.length > 60, again.pixelsWide, again.pixelsHigh, [self at:again x:12 y:8]);
+    NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(20, 10)];
+    [image addRepresentation:rep];
+    NSBitmapImageRep *tiff = [NSBitmapImageRep imageRepWithData:[image TIFFRepresentation]];
+    say(@"image has %lu, as tiff %@", image.representations.count, [self at:tiff x:12 y:8]);
+    Swatch *v = [[Swatch alloc] initWithFrame:NSMakeRect(5, 5, 20, 20)];
+    [root addSubview:v];
+    NSBitmapImageRep *cache = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+    [v cacheDisplayInRect:v.bounds toBitmapImageRep:cache];
+    say(@"view %ld x %ld: %@ and %@", cache.pixelsWide, cache.pixelsHigh, [self at:cache x:5 y:5], [self at:cache x:15 y:5]);
+    NSImage *page = [[NSImage alloc] initWithData:[v dataWithPDFInsideRect:v.bounds]];
+    NSBitmapImageRep *flat = [NSBitmapImageRep imageRepWithData:[page TIFFRepresentation]];
+    say(@"pdf %.0f x %.0f, green on the left %d", page.size.width, page.size.height,
+        [flat colorAtX:flat.pixelsWide / 4 y:flat.pixelsHigh / 2].redComponent < 0.2);
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

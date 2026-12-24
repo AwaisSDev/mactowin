@@ -260,6 +260,7 @@ Optional extras:
 - **Inno Setup** lets `--installer` compile a `setup.exe` ([jrsoftware.org](https://jrsoftware.org/isinfo.php)).
 - **Pillow** (`pip install mactowin[icons]`) decodes JPEG‑2000 icons and resizes icons faster.
 - **Unicorn** (`pip install mactowin[run]`) is needed for `mactowin run`, which executes compiled macOS programs.
+  The same extra brings Pillow (images), kiwisolver (Auto Layout) and pypdfium2 (PDF pages and icons).
 
 Run `mactowin doctor` to see what's available. mactowin itself runs on Windows, macOS and
 Linux. The converted apps are Windows programs.

@@ -670,3 +670,43 @@ extern NSString *const NSPasteboardTypeString, *const NSPasteboardTypeFileURL, *
 @end
 extern NSString *const NSViewAnimationTargetKey, *const NSViewAnimationEndFrameKey, *const NSViewAnimationEffectKey,
     *const NSViewAnimationFadeOutEffect;
+
+// ---------------------------------------------------------------- bitmaps
+@interface NSData : NSObject
+@property (readonly) NSUInteger length;
+@end
+@interface NSColor (Parts)
+@property (readonly) CGFloat redComponent, greenComponent, blueComponent, alphaComponent;
+@end
+@interface NSBitmapImageRep : NSObject
+- (instancetype)initWithBitmapDataPlanes:(unsigned char **)p pixelsWide:(NSInteger)w pixelsHigh:(NSInteger)h
+    bitsPerSample:(NSInteger)b samplesPerPixel:(NSInteger)s hasAlpha:(BOOL)a isPlanar:(BOOL)i
+    colorSpaceName:(NSString *)c bytesPerRow:(NSInteger)r bitsPerPixel:(NSInteger)n;
++ (instancetype)imageRepWithData:(NSData *)d;
+@property (readonly) NSInteger pixelsWide, pixelsHigh, bytesPerRow, bitsPerPixel, samplesPerPixel;
+@property (readonly) BOOL hasAlpha;
+@property (readonly) unsigned char *bitmapData;
+- (NSColor *)colorAtX:(NSInteger)x y:(NSInteger)y;
+- (void)setColor:(NSColor *)c atX:(NSInteger)x y:(NSInteger)y;
+- (NSData *)representationUsingType:(NSUInteger)t properties:(NSDictionary *)p;
+@end
+@interface NSGraphicsContext (Bitmaps)
++ (NSGraphicsContext *)graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)r;
++ (void)setCurrentContext:(NSGraphicsContext *)c;
++ (void)saveGraphicsState;
++ (void)restoreGraphicsState;
+@end
+@interface NSImage (Representations)
+- (instancetype)initWithSize:(NSSize)s;
+- (instancetype)initWithData:(NSData *)d;
+- (void)addRepresentation:(NSBitmapImageRep *)r;
+- (NSData *)TIFFRepresentation;
+@property (readonly) NSArray *representations;
+@property (readonly) NSSize size;
+@end
+@interface NSView (Caching)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)b;
+- (NSData *)dataWithPDFInsideRect:(NSRect)r;
+@end
+extern NSString *const NSCalibratedRGBColorSpace;

@@ -178,6 +178,9 @@ class Machine:
     def u64(self, addr: int) -> int:
         return struct.unpack("<Q", self.read(addr, 8))[0]
 
+    def u8(self, addr: int) -> int:
+        return self.uc.mem_read(addr, 1)[0]
+
     def u32(self, addr: int) -> int:
         return struct.unpack("<I", self.read(addr, 4))[0]
 

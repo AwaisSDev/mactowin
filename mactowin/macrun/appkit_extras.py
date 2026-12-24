@@ -127,6 +127,7 @@ class ImageState:
         self.flipped = False
         self.symbol = ""                   # drawn by symbols.py
         self.point_size = 13.0             # a symbol's
+        self.pending = 0                   # the representation it shows (see appkit_bitmaps)
 
 
 def _img(R: Runtime, obj: int) -> ImageState:
@@ -148,6 +149,14 @@ def _decode(data: bytes) -> Optional[Tuple[int, int, bytes, float]]:
         from PIL import Image
     except ImportError:
         return None
+    if data[:5] == b"%PDF-":
+        from .appkit_bitmaps import pdf_page
+
+        w, h = pdf_size(data)
+        scale = 3 if max(w, h) <= 128 else 2 if max(w, h) <= 1024 else 1
+        size = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+        got = pdf_page(data, 0, *size)
+        return (*size, got, float(scale)) if got else None
     try:
         im = Image.open(io.BytesIO(data))
         if getattr(im, "format", "") == "ICNS":
@@ -164,6 +173,13 @@ def _decode(data: bytes) -> Optional[Tuple[int, int, bytes, float]]:
 
 def image_rgba(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
     st = _img(R, obj)
+    if st.pending:
+        from .appkit_bitmaps import rep, rep_pixels
+
+        if st.rgba is not None and not rep(R, st.pending).data:
+            return st.rgba
+        st.rgba = rep_pixels(R, st.pending)                # (the program may have changed its buffer)
+        return st.rgba
     if st.handler and st.rgba is None:
         from .appkit_drawing import draw_with_handler
 
@@ -226,19 +242,30 @@ def image_rgba_of(st: ImageState) -> Optional[Tuple[int, int, bytes]]:
     return st.rgba
 
 
+def pdf_size(data: bytes) -> Tuple[float, float]:
+    """The size of a PDF's first page."""
+    try:
+        import pypdfium2 as pdfium
+
+        w, h = pdfium.PdfDocument(data)[0].get_size()
+        return float(w), float(h)
+    except Exception:  # noqa: BLE001 - not installed, or a damaged file
+        pass
+    import re
+
+    m = re.search(rb"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]", data[:65536])
+    if not m:
+        return 16.0, 16.0
+    x0, y0, x1, y1 = (float(v) for v in m.groups())
+    return x1 - x0, y1 - y0
+
+
 def _pdf_size(path: str) -> Tuple[float, float]:
     try:
-        import re
-
         with open(path, "rb") as f:
-            head = f.read(65536)
-        m = re.search(rb"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]", head)
-        if m:
-            x0, y0, x1, y1 = (float(v) for v in m.groups())
-            return (x1 - x0, y1 - y0)
+            return pdf_size(f.read())
     except OSError:
-        pass
-    return (16.0, 16.0)
+        return 16.0, 16.0
 
 
 _IMAGE_EXTS = ("png", "tiff", "tif", "icns", "jpg", "jpeg", "gif", "bmp", "pdf")
@@ -485,7 +512,8 @@ def _image_init_data(R, obj, sel):
     decoded = _decode(data)
     if decoded is None:
         return R.ret(0)
-    st = ImageState("", (float(decoded[0]), float(decoded[1])))
+    by = decoded[3] if data[:5] == b"%PDF-" else 1.0
+    st = ImageState("", (decoded[0] / by, decoded[1] / by))
     st.data, st.rgba, st.loaded = data, decoded[:3], True
     R.state[obj] = st
     R.ret(obj)
@@ -493,7 +521,15 @@ def _image_init_data(R, obj, sel):
 
 @_new("NSImage", "initWithCGImage:size:")
 def _image_init_cg(R, obj, sel):
+    from .coregraphics_image import pixels
+
     st = ImageState("", (R.d(0), R.d(1)))
+    source = R.x(2)
+    px = image_rgba(R, source) if source and R.is_kind(source, "NSImage") else pixels(R, source) if source else None
+    if px is not None:
+        st.rgba, st.loaded = px, True
+        if not st.size[0] or not st.size[1]:
+            st.size = (float(px[0]), float(px[1]))
     R.state[obj] = st
     R.ret(obj)
 
@@ -533,12 +569,6 @@ def _image_set_name(R, obj, sel):
     R.ret(1)
 
 
-@_new("NSImage", "isValid")
-def _image_valid(R, obj, sel):
-    st = _img(R, obj)
-    R.ret(1 if st.size[0] > 0 or image_rgba(R, obj) else 0)
-
-
 @_new("NSImage", "copy", "copyWithZone:", "mutableCopy")
 def _image_copy(R, obj, sel):
     st = _img(R, obj)
@@ -547,25 +577,10 @@ def _image_copy(R, obj, sel):
     R.ret(_new_image(R, new, R.class_of(obj).name if not R.class_of(obj).guest else "NSImage"))
 
 
-@_new("NSImage", "recache", "setCacheMode:",
-      "addRepresentation:", "removeRepresentation:", "setAccessibilityDescription:", "setMatchesOnMultipleResolution:",
+@_new("NSImage", "recache", "setCacheMode:", "setAccessibilityDescription:", "setMatchesOnMultipleResolution:",
       "setResizingMode:", "setCapInsets:", "setAlignmentRect:", "setBackgroundColor:")
 def _image_noop(R, obj, sel):
     pass
-
-
-@_new("NSImage", "representations")
-def _image_reps(R, obj, sel):
-    rep = R.alloc(R.host("NSBitmapImageRep"))
-    R.state[rep] = obj
-    R.ret(new_array(R, [rep]))
-
-
-@_new("NSImage", "bestRepresentationForRect:context:hints:")
-def _image_best_rep(R, obj, sel):
-    rep = R.alloc(R.host("NSBitmapImageRep"))
-    R.state[rep] = obj
-    R.ret(rep)
 
 
 @_new("NSImage", "TIFFRepresentation", "TIFFRepresentationUsingCompression:factor:")
@@ -589,47 +604,6 @@ def _image_tiff(R, obj, sel):
 @_new("NSImage", "CGImageForProposedRect:context:hints:")
 def _image_cg(R, obj, sel):
     R.ret(obj)                   # an opaque handle: CGImage calls on it answer its size
-
-
-@_new("NSBitmapImageRep", "pixelsWide", "pixelsHigh")
-def _rep_pixels(R, obj, sel):
-    img = R.state.get(obj)
-    px = image_rgba(R, img) if img else None
-    R.ret((px[0] if sel == "pixelsWide" else px[1]) if px else 0)
-
-
-@_new("NSBitmapImageRep", "bitmapImageRepByConvertingToColorSpace:renderingIntent:",
-      "bitmapImageRepByRetaggingWithColorSpace:")
-def _rep_same(R, obj, sel):
-    R.ret(obj)                             # every picture here is sRGB
-
-
-@_new("NSBitmapImageRep", "size")
-def _rep_size(R, obj, sel):
-    img = R.state.get(obj)
-    w, h = _img(R, img).size if img else (0.0, 0.0)
-    R.ret_d(w, h)
-
-
-@_new("NSBitmapImageRep", "representationUsingType:properties:")
-def _rep_data(R, obj, sel):
-    from .foundation_extras import new_data
-
-    img = R.state.get(obj)
-    px = image_rgba(R, img) if img else None
-    out = b""
-    if px is not None:
-        try:
-            from PIL import Image
-
-            buf = io.BytesIO()
-            fmt = {0: "TIFF", 1: "BMP", 2: "GIF", 3: "JPEG", 4: "PNG"}.get(R.x(2), "PNG")
-            im = Image.frombytes("RGBA", (px[0], px[1]), px[2])
-            (im.convert("RGB") if fmt in ("JPEG", "BMP") else im).save(buf, fmt)
-            out = buf.getvalue()
-        except ImportError:
-            pass
-    R.ret(new_data(R, out))
 
 
 # ---------------------------------------------------------------- drawing images
