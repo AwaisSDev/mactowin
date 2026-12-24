@@ -345,13 +345,19 @@ def _van_init(R, obj, sel):
     R.ret(obj)
 
 
-def _step(R: Runtime, obj: int) -> None:
+def _clock(R: Runtime) -> float:
+    """Seconds, as the timers of the backend count them."""
     import time
 
+    now = getattr(appkit.gui(R), "now", None)
+    return time.monotonic() if now is None else now
+
+
+def _step(R: Runtime, obj: int) -> None:
     a = animation(R, obj)
     if not a.running:
         return
-    t = min(1.0, (time.monotonic() - a.began) / a.duration) if a.duration > 0 else 1.0
+    t = min(1.0, (_clock(R) - a.began) / a.duration) if a.duration > 0 else 1.0
     before = a.progress
     _set_progress(R, obj, t)
     for mark in a.marks:
@@ -380,8 +386,6 @@ def _set_progress(R: Runtime, obj: int, t: float) -> None:
 
 @method("NSAnimation", "startAnimation")
 def _an_start(R, obj, sel):
-    import time
-
     from .appkit import gui
 
     a = animation(R, obj)
@@ -390,7 +394,7 @@ def _an_start(R, obj, sel):
     if a.delegate and R.responds(a.delegate, "animationShouldStart:") and \
             not R.send(a.delegate, "animationShouldStart:", obj) & 0xFF:
         return
-    a.running, a.progress, a.began = True, 0.0, time.monotonic()
+    a.running, a.progress, a.began = True, 0.0, _clock(R)
     a.starts = [_start_of(R, d) for d in a.views]
     _step(R, obj)
     if a.mode == 0 and a.running:

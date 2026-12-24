@@ -953,6 +953,34 @@ def test_gui_drag_and_drop():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_views_popovers_animations():
+    """What views and their controllers hear when they come and go, in AppKit's order; a popover that is placed
+    beside its view and closes with Escape; a view animation."""
+    assert gui_test("tree", "wait:900;key:escape;wait:200") == [
+        "will move into a view", "moved into a view", "will move to Tree", "moved to Tree",
+        "will move to no window", "moved to no window", "will move into nothing", "moved into nothing",
+        "loaded", "-- showing", "will appear", "appeared", "will disappear", "disappeared",
+        "-- popover", "will appear", "appeared", "popover shown", "popover at 220,226 120x60 shown 1",
+        "animated to 250, hidden 1", "popover asked", "will disappear", "disappeared", "popover closed"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_predicate_editor():
+    """Rows from a predicate, menus merged from several templates, typing a number, adding and removing."""
+    assert gui_test("predicates", "wait:200;select:genre;wait:100;select:jazz;wait:100;select:is not;wait:100;"
+                                  "dblclickat:290,87;keys:2005;key:return;wait:100;select:Any;wait:100;"
+                                  "clickat:382,38;wait:100;clickat:358,112") == [
+        '5 rows: name CONTAINS[c] "love" AND (year > 1990 OR genre == "jazz")',
+        'now genre == "rock" AND (year > 1990 OR genre == "jazz")',
+        'now genre == "jazz" AND (year > 1990 OR genre == "jazz")',
+        'now genre != "jazz" AND (year > 1990 OR genre == "jazz")',
+        'now genre != "jazz" AND (year > 2005 OR genre == "jazz")',
+        'now genre != "jazz" OR (year > 2005 OR genre == "jazz")',
+        'now genre != "jazz" OR name CONTAINS[c] "" OR (year > 2005 OR genre == "jazz")',
+        'now genre != "jazz" OR name CONTAINS[c] "" OR (genre == "jazz")']
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_drawing(tmp_path):
     """Bezier paths, clips, gradients, shadows, transforms, bitmaps, images and CoreText."""
     from PIL import Image

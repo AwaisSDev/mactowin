@@ -175,6 +175,31 @@ def bezel(rect):
     return x + 1, y + 1, w - 2, h - 2
 
 
+HELP, DISCLOSURE, ROUNDED_DISCLOSURE = 9, 5, 14            # NSBezelStyle: buttons with a look of their own
+
+
+def styled_button(b, p, rect, style: int, on: bool, down: bool, enabled=True) -> bool:
+    """The buttons whose face says what they do. False: an ordinary one."""
+    x, y, w, h = rect
+    cx, cy = x + w / 2, y + h / 2
+    ink = (0.3, 0.3, 0.3, 1.0) if enabled else DIMMED
+    if style == HELP:
+        p.oval((cx - 10, cy - 10, 20, 20), (0.85, 0.85, 0.85, 1.0) if down else WHITE, True, 1)
+        p.oval((cx - 10, cy - 10, 20, 20), BORDER, False, 1)
+        text_in(b, p, (cx - 10, cy - 10, 20, 20), "?", (13.0, False), TEXT if enabled else DIMMED, align=1)
+    elif style == DISCLOSURE:
+        p.polygon([(cx - 4, cy - 3), (cx + 4, cy - 3), (cx, cy + 4)] if on else
+                  [(cx - 3, cy - 4), (cx + 4, cy), (cx - 3, cy + 4)], ink)
+    elif style == ROUNDED_DISCLOSURE:
+        p.round_rect((x + 2, y + 2, w - 4, h - 4), 5, 5, WHITE, True, 1)
+        p.round_rect((x + 2, y + 2, w - 4, h - 4), 5, 5, BORDER, False, 1)
+        way = -1 if on else 1
+        p.polyline([(cx - 4, cy - 2 * way), (cx, cy + 2 * way), (cx + 4, cy - 2 * way)], ink, 2, False)
+    else:
+        return False
+    return True
+
+
 def button(b, p, rect, title: str, font: Font, color=TEXT, image=None, enabled=True, state=0,
            bordered=True, position=2, align=1) -> None:
     """A push button. image: (size, draw function taking a rect and a painter); position: NSCellImagePosition."""
@@ -384,6 +409,8 @@ def draw_control(b, R, v, p) -> None:
         if bag("transparent", 0) & 0xFF:
             return
         down = v.state if v.pressed is None else 1
+        if styled_button(b, p, rect, bag("bezelStyle", 1), bool(v.state), bool(v.pressed), v.enabled):
+            return
         image = down and R.state.get(("alternate-image", v.obj)) or R.state.get(("image", v.obj), 0)
         button(b, p, rect, v.text, v.font, color, _image(R, image), v.enabled, down, bag("bordered", 1) & 0xFF,
                bag("imagePosition", 2), v.alignment if v.alignment in (1, 2) else 1)

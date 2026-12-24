@@ -996,7 +996,15 @@ def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int)
     *mutationsPtr before each item and complains if it changed; here it does when the collection's size has."""
     m = R.m
     start = m.u64(state)   # state->state: how many were handed out
-    batch = items[start:start + max(cap, 1)]
+    lent = R.data_cells.setdefault("enumeration_buffers", {})
+    if not buf or not cap:               # Swift's loops bring no buffer: they read from the collection's storage
+        if state in lent:
+            m.libc.free_(lent.pop(state))
+        cap = len(items) - start if start < len(items) else 0
+        if not cap:
+            return R.ret(0)
+        buf = lent[state] = m.libc.malloc_(8 * cap)
+    batch = items[start:start + cap]
     if not batch:
         return R.ret(0)
     for i, o in enumerate(batch):

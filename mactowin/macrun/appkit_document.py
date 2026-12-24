@@ -1,5 +1,5 @@
 """AppKit's document architecture: NSDocument and NSDocumentController, as document-based apps use
-them. At launch (after applicationDidFinishLaunching:) an untitled document is opened the way AppKit
+them. At launch (before applicationDidFinishLaunching:) an untitled document is opened the way AppKit
 does it, unless the delegate declines; files given on the command line are opened as documents.
 Document types and their classes come from the app's CFBundleDocumentTypes."""
 
@@ -615,7 +615,7 @@ def after_window_nib(R: Runtime, wc: int, owner: int) -> None:
 # ======================================================================= at launch
 
 def open_at_launch(R: Runtime) -> None:
-    """What AppKit does once the app finished launching: open the files it was given, or else an
+    """What AppKit does just before it says the app finished launching: open the files it was given, or else an
     untitled document (unless the delegate says otherwise or the app has no document types)."""
     st = appkit.app_state(R)
     delegate = st.delegate

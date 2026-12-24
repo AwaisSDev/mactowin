@@ -172,8 +172,8 @@ def _vc_init_coder(R, obj, sel):
     externals: Dict[str, int] = {}
     if isinstance(table, ObjectRef):
         d = st.loader.value(table)
-        for key, (_k, val) in (R.state.get(d) or {}).items():
-            externals[str(key)] = val
+        for key, val in (R.state.get(d) or {}).values():
+            externals[py_str(R, key)] = val
     vc["externals"] = externals
     _own_segues(R, obj, st)
     R.ret(obj)
@@ -248,6 +248,21 @@ def _win_set_cvc(R, obj, sel):
         from .appkit_containers import tabs_in_toolbar
 
         tabs_in_toolbar(R, vc, obj)
+
+
+@method("NSWindowController", "setContentViewController:")
+def _wc_set_cvc(R, obj, sel):
+    wc = _wc(R, obj)
+    wc["content_vc"] = R.x(2)
+    if wc.get("window"):                                      # (else once its nib has given it one)
+        R.send(wc["window"], "setContentViewController:", wc["content_vc"])
+
+
+@method("NSWindowController", "contentViewController")
+def _wc_cvc(R, obj, sel):
+    wc = _wc(R, obj)
+    held = R.state.get(("content-vc", wc["window"]), 0) if wc.get("window") else 0
+    R.ret(held or wc.get("content_vc") or 0)
 
 
 @method("NSWindow", "contentViewController")

@@ -229,7 +229,9 @@ def _layout_bar(R: Runtime, w) -> None:
     if not w.bar_view:
         w.bar_view = R.send(R.send(R.host("NSToolbarView").addr, "alloc"), "initWithFrame:", fargs=(0.0,) * 4)
         view(R, w.bar_view).kind = "toolbar"
-        appkit._set_window_recursive(R, view(R, w.bar_view), w.obj)
+        from .appkit_tree import enter
+
+        enter(R, view(R, w.bar_view), w.obj)
     bar = view(R, w.bar_view)
     width = w.frame[2]
     labels = shows and with_labels(t, bag_value(R, w.obj, "toolbarStyle"))

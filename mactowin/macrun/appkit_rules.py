@@ -30,7 +30,8 @@ class Row:
         self.kind, self.parent = kind, parent
         self.criteria: List[int] = []
         self.values: List[int] = []
-        self.parts: List[int] = []                        # the views showing it
+        self.prototype = self.template = 0                # a predicate editor's: the template and this row's copy
+        self.parts_of: List[int] = []                     # the copy's views
 
     def depth(self) -> int:
         return self.parent.depth() + 1 if self.parent else 0
@@ -79,6 +80,10 @@ def _value(R: Runtime, obj: int, criterion: int, index: int) -> int:
 def fill_row(R: Runtime, obj: int, row: Row, index: int, keep: int = 0, choice: int = 0) -> None:
     """Walk the tree for a row: the first `keep` levels stay, then `choice`, then what was chosen before
     where it still is among the children, else the first."""
+    from .appkit_predicates import fill_template_row
+
+    if fill_template_row(R, obj, row):
+        return
     old, old_values = row.criteria, row.values
     row.criteria, row.values = old[:keep], old_values[:keep]
     at = row.criteria[-1] if row.criteria else 0
@@ -104,6 +109,8 @@ def _title(R: Runtime, value: int) -> str:
 
 def show(R: Runtime, obj: int) -> None:
     """Make the rows' controls again and lay them out from the top."""
+    from .appkit_predicates import alternatives
+
     r = rules(R, obj)
     keep = {v for row in r.rows for v in row.values if R.is_kind(v, "NSView")}
     for sub in list(view(R, obj).subviews):
@@ -129,6 +136,33 @@ def show(R: Runtime, obj: int) -> None:
         return c
     for i, row in enumerate(r.rows):
         x, y = 8.0 + 20.0 * row.depth(), i * r.height
+        for level, v in enumerate(row.parts_of):          # a predicate editor's row: its template's views
+            f, options = view(R, v).frame, []
+            if R.is_kind(v, "NSPopUpButton"):
+                options = alternatives(R, obj, row, level)
+            if len(options) > 1:
+                pop = control("NSPopUpButton", (i, level, options), "choose:")
+                R.send(pop, "addItemsWithTitles:", new_array(R, [new_string(R, o[0]) for o in options]))
+                titles, now = [o[0] for o in options], py_str(R, R.send(v, "titleOfSelectedItem") or new_string(R, ""))
+                R.send(pop, "selectItemAtIndex:", titles.index(now) if now in titles else 0)
+                R.send(pop, "setEnabled:", int(r.editable))
+                w = appkit.gui(R).text_width(now, (13.0, False)) + 38.0
+                put(pop, x, y, w, 21.0)
+            elif R.is_kind(v, "NSPopUpButton") and R.send(v, "numberOfItems") == 1:
+                title = py_str(R, R.send(v, "titleOfSelectedItem") or new_string(R, ""))
+                label = R.send(R.host("NSTextField").addr, "labelWithString:", new_string(R, title))
+                w = appkit.gui(R).text_width(title, (13.0, False)) + 6.0
+                put(label, x, y, w, 17.0)
+            else:
+                w = f[2] or 100.0
+                if view(R, v).kind == "field":            # a value to type takes what room there is
+                    w = max(40.0, min(260.0, width - x - 60))
+                R.state[("rule-part", v)] = (i, level, [])
+                if not view(R, v).target:
+                    R.send(v, "setTarget:", r.buttons)
+                    R.send(v, "setAction:", R.sel("edited:"))
+                put(v, x, y, w, min(f[3] or 21.0, r.height))
+            x += w + 6
         for level, value in enumerate(row.values):
             if value in keep:
                 f = view(R, value).frame
@@ -225,10 +259,20 @@ def _choose(R, obj, sel):
     r = rules(R, editor)
     if i >= len(r.rows):
         return
+    if r.rows[i].parts_of:
+        from .appkit_predicates import choose
+
+        choose(R, editor, r.rows[i], level, others[R.send(sender, "indexOfSelectedItem")])
+        return rows_changed(R, editor, True)
     choice = others[R.send(sender, "indexOfSelectedItem")]
     if not _equal(R, choice, r.rows[i].criteria[level]):
         fill_row(R, editor, r.rows[i], i, level, choice)
         rows_changed(R, editor, True)
+
+
+@method("NSRuleEditorButtons", "edited:")
+def _edited(R, obj, sel):
+    _act(R, R.state[("rules-of", obj)])
 
 
 @method("NSRuleEditorButtons", "add:")
@@ -322,9 +366,12 @@ def _add_row(R, obj, sel):
     r = rules(R, obj)
     last = max(r.selected) if r.selected else len(r.rows) - 1
     top = r.nesting == COMPOUND_MODE and not r.rows
+    from .appkit_predicates import _templates
+
+    groups = top and bool(_templates(R, obj, COMPOUND))
     parent = -1 if not r.rows else last if r.rows[last].kind == COMPOUND else next(
         (i for i, x in enumerate(r.rows) if x is r.rows[last].parent), -1)
-    insert_row(R, obj, last + 1, COMPOUND if top and _children(R, obj, 0, COMPOUND) else SIMPLE, parent, True)
+    insert_row(R, obj, last + 1, COMPOUND if groups or top and _children(R, obj, 0, COMPOUND) else SIMPLE, parent, True)
 
 
 @method("NSRuleEditor", "insertRowAtIndex:withType:asSubrowOfRow:animate:")

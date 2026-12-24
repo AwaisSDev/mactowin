@@ -338,11 +338,11 @@ def _app_run(R, obj, sel):
     backend = gui(R)
     if st.main_menu:
         backend.set_menu(st.main_menu)
-    _delegate_call(R, "applicationDidFinishLaunching:", note)
-    post_notification(R, "NSApplicationDidFinishLaunchingNotification", obj)
     from .appkit_document import open_at_launch
 
-    open_at_launch(R)
+    open_at_launch(R)                       # (files and the untitled document come before the launch is done)
+    _delegate_call(R, "applicationDidFinishLaunching:", note)
+    post_notification(R, "NSApplicationDidFinishLaunchingNotification", obj)
     backend.run()
     terminate(R)
 
@@ -524,16 +524,20 @@ def _window_content(R, obj, sel):
 
 @method("NSWindow", "setContentView:")
 def _window_set_content(R, obj, sel):
+    from .appkit_tree import enter
+
     w = window(R, obj)
+    if w.content and w.content != R.x(2):
+        enter(R, view(R, w.content), 0)
     w.content = R.x(2)
     v = view(R, w.content)
-    v.window = obj
     old, v.frame = v.frame, (0.0, 0.0, w.frame[2], w.frame[3])
     if w.content and old[2:] != v.frame[2:]:
         from .appkit_extras import resize_subviews
 
         resize_subviews(R, w.content, old[2:])
-    _set_window_recursive(R, v, obj)
+    if w.content:
+        enter(R, v, obj)
     if w.native is not None:
         gui(R).rebuild(w)
 
@@ -575,6 +579,9 @@ def close_window(R: Runtime, obj: int) -> None:
     w = window(R, obj)
     if w.closed:
         return
+    from .appkit_tree import disappeared, disappearing, window_controllers
+
+    gone = disappearing(R, window_controllers(R, obj)) if w.visible else []
     w.closed, w.visible = True, False
     note = R.alloc(R.host("NSNotification"))
     R.state[note] = (new_string(R, "NSWindowWillCloseNotification"), obj, 0)
@@ -582,6 +589,7 @@ def close_window(R: Runtime, obj: int) -> None:
         R.send(w.delegate, "windowWillClose:", note)
     post_notification(R, "NSWindowWillCloseNotification", obj)
     gui(R).close_window(w)
+    disappeared(R, gone)
     st = app_state(R)
     if not any(not window(R, x).closed for x in st.windows):
         if _delegate_call(R, "applicationShouldTerminateAfterLastWindowClosed:", st.app) & 0xFF:
@@ -656,12 +664,6 @@ def _window_style(R, obj, sel):
     R.ret(window(R, obj).style)
 
 
-def _set_window_recursive(R: Runtime, v: ViewState, win: int) -> None:
-    v.window = win
-    for s in v.subviews:
-        _set_window_recursive(R, view(R, s), win)
-
-
 # ======================================================================= NSView and controls
 
 @method("NSView", "initWithFrame:")
@@ -708,46 +710,6 @@ def _view_set_size(R, obj, sel):
     _changed(R, v, layout=True)
 
 
-@method("NSView", "addSubview:")
-def _view_add(R, obj, sel):
-    if not R.x(2):
-        return
-    parent, child = view(R, obj), view(R, R.x(2))
-    if child.superview:
-        old = view(R, child.superview)
-        if child.obj in old.subviews:
-            old.subviews.remove(child.obj)
-    parent.subviews.append(child.obj)
-    child.superview = obj
-    child.placed = False
-    _detect_custom(R, child)
-    if parent.window:
-        _set_window_recursive(R, child, parent.window)
-        w = window(R, parent.window)
-        if w.native is not None:
-            gui(R).add_view(w, child)
-    told = R.lookup(R.class_of(obj), "didAddSubview:")
-    if told and told[1] is not _view_did_add:
-        R.send(obj, "didAddSubview:", child.obj)
-
-
-@method("NSView", "didAddSubview:", "willRemoveSubview:")
-def _view_did_add(R, obj, sel):
-    pass
-
-
-@method("NSView", "removeFromSuperview")
-def _view_remove(R, obj, sel):
-    v = view(R, obj)
-    if v.superview:
-        p = view(R, v.superview)
-        if obj in p.subviews:
-            p.subviews.remove(obj)
-        if v.window and window(R, v.window).native is not None:
-            gui(R).remove_view(window(R, v.window), v)
-    v.superview = 0
-
-
 @method("NSView", "subviews")
 def _view_subviews(R, obj, sel):
     R.ret(new_array(R, list(view(R, obj).subviews)))
@@ -771,7 +733,7 @@ def _view_needs_display(R, obj, sel):
     _changed(R, v)
 
 
-@method("NSView", "viewDidMoveToWindow", "viewWillMoveToWindow:", "layout", "updateLayer",
+@method("NSView", "layout", "updateLayer",
         "setAutoresizingMask:", "setTranslatesAutoresizingMaskIntoConstraints:", "addTrackingArea:", "updateTrackingAreas")
 def _view_noop(R, obj, sel):
     R.ret(0)

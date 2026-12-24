@@ -493,10 +493,13 @@ class Win32Backend(Backend):
             return False
         if v.kind == "button":
             from .. import appkit_extras
+            from .draw import DISCLOSURE, HELP, ROUNDED_DISCLOSURE
 
             def bag(key, default):
                 return appkit_extras.bag_value(self.R, v.obj, key, default)
             shows_image = self.R.state.get(("image", v.obj)) and bag("imagePosition", 2)
+            if bag("bezelStyle", 1) in (HELP, DISCLOSURE, ROUNDED_DISCLOSURE):
+                return False
             return not shows_image and not v.toggles and bag("bordered", 1) & 0xFF != 0 and \
                 not bag("transparent", 0) & 0xFF and "\n" not in v.text and v.frame[3] <= 40
         return True

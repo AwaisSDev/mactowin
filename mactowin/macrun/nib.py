@@ -933,6 +933,8 @@ def _wc_set_window(R, obj, sel):
     st["window"] = R.x(2)
     if R.x(2):
         st["loaded"] = True                      # (an outlet of a nib that holds the controller itself)
+        if st.get("content_vc") and R.state.get(("content-vc", st["window"]), 0) != st["content_vc"]:
+            R.send(st["window"], "setContentViewController:", st["content_vc"])
 
 
 @method("NSWindowController", "showWindow:")

@@ -489,7 +489,7 @@ def draw_cell(R: Runtime, obj: int, p, rect) -> None:
     if kind in ("checkbox", "radio"):
         size = 16.0
         text = py_str(R, title) if title else ""
-        left = x + (w - size) / 2 if not text and R.send(obj, "alignment") == 1 else x + 1
+        left = x + (w - size) / 2 - 1 if not text and R.send(obj, "alignment") == 1 else x - 1
         return draw.checkbox(b, p, (left, y, w - 1, h), text, font, _state(R, obj), ink, enabled, kind == "radio")
     if kind == "button":
         img = R.send(obj, "image")

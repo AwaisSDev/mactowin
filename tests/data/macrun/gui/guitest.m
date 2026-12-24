@@ -1058,6 +1058,95 @@ static Member *person(NSString *first, NSString *last, BOOL member) {
 }
 @end
 
+// ---------------------------------------------------------------- tree: what views and controllers hear
+@interface Leaf : NSView @end
+@implementation Leaf
+- (void)viewWillMoveToWindow:(NSWindow *)w { say(@"will move to %@", w ? w.title : @"no window"); }
+- (void)viewDidMoveToWindow { say(@"moved to %@", self.window ? self.window.title : @"no window"); }
+- (void)viewWillMoveToSuperview:(NSView *)v { say(@"will move into %@", v ? @"a view" : @"nothing"); }
+- (void)viewDidMoveToSuperview { say(@"moved into %@", self.superview ? @"a view" : @"nothing"); }
+@end
+@interface Page : NSViewController @end
+@implementation Page
+- (void)loadView { self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)]; }
+- (void)viewDidLoad { [super viewDidLoad]; say(@"loaded"); }
+- (void)viewWillAppear { say(@"will appear"); }
+- (void)viewDidAppear { say(@"appeared"); }
+- (void)viewWillDisappear { say(@"will disappear"); }
+- (void)viewDidDisappear { say(@"disappeared"); }
+@end
+@interface Tree : NSObject <NSApplicationDelegate>
+@property (strong) Page *page;
+@property (strong) NSPopover *popover;
+@property (strong) NSAnimation *animation;
+@property (strong) NSView *anchor;
+@end
+@implementation Tree
+- (void)popoverDidShow:(id)n { say(@"popover shown"); }
+- (BOOL)popoverShouldClose:(id)p { say(@"popover asked"); return YES; }
+- (void)popoverDidClose:(id)n { say(@"popover closed"); }
+- (void)animationDidEnd:(NSAnimation *)a {
+    say(@"animated to %.0f, hidden %d", self.anchor.frame.origin.x, self.anchor.isHidden);
+}
+- (void)start {
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(10, 10, 100, 100)];
+    Leaf *leaf = [[Leaf alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    [box addSubview:leaf];
+    [root addSubview:box];
+    [box removeFromSuperview];
+    [leaf removeFromSuperview];
+    self.page = [Page new];
+    [root addSubview:self.page.view];
+    say(@"-- showing");
+}
+- (void)applicationDidFinishLaunching:(id)n {
+    [self.page.view removeFromSuperview];
+    say(@"-- popover");
+    self.anchor = [[NSView alloc] initWithFrame:NSMakeRect(150, 100, 60, 20)];
+    [root addSubview:self.anchor];
+    self.popover = [NSPopover new];
+    self.popover.contentViewController = self.page;
+    self.popover.delegate = self;
+    self.popover.behavior = 1;
+    [self.popover showRelativeToRect:NSMakeRect(0, 0, 0, 0) ofView:self.anchor preferredEdge:3];
+    NSRect f = self.page.view.window.frame;
+    say(@"popover at %.0f,%.0f %.0fx%.0f shown %d", f.origin.x, f.origin.y, f.size.width, f.size.height, self.popover.isShown);
+    self.animation = [[NSViewAnimation alloc] initWithViewAnimations:@[@{NSViewAnimationTargetKey: self.anchor,
+        NSViewAnimationEndFrameKey: [NSValue valueWithRect:NSMakeRect(250, 100, 60, 20)],
+        NSViewAnimationEffectKey: NSViewAnimationFadeOutEffect}]];
+    self.animation.delegate = self;
+    self.animation.animationBlockingMode = 1;
+    [self.animation startAnimation];
+}
+@end
+
+// ---------------------------------------------------------------- predicates: a predicate editor
+@interface Predicates : NSObject <NSApplicationDelegate>
+@property (strong) NSPredicateEditor *editor;
+@end
+@implementation Predicates
+- (void)changed:(id)s { say(@"now %@", [[self.editor objectValue] predicateFormat]); }
+- (void)start {
+    self.editor = [[NSPredicateEditor alloc] initWithFrame:NSMakeRect(0, 100, 400, 200)];
+    NSArray *texts = @[[NSExpression expressionForKeyPath:@"name"], [NSExpression expressionForKeyPath:@"artist"]];
+    NSArray *kinds = @[[NSExpression expressionForConstantValue:@"rock"], [NSExpression expressionForConstantValue:@"jazz"]];
+    self.editor.rowTemplates = @[
+        [[NSPredicateEditorRowTemplate alloc] initWithCompoundTypes:@[@1, @2, @0]],
+        [[NSPredicateEditorRowTemplate alloc] initWithLeftExpressions:texts rightExpressionAttributeType:700 modifier:0
+                                                            operators:@[@99, @4] options:1],
+        [[NSPredicateEditorRowTemplate alloc] initWithLeftExpressions:@[[NSExpression expressionForKeyPath:@"year"]]
+                                         rightExpressionAttributeType:200 modifier:0 operators:@[@4, @2] options:0],
+        [[NSPredicateEditorRowTemplate alloc] initWithLeftExpressions:@[[NSExpression expressionForKeyPath:@"genre"]]
+                                                     rightExpressions:kinds modifier:0 operators:@[@4, @5] options:0]];
+    self.editor.target = self;
+    self.editor.action = @selector(changed:);
+    [root addSubview:self.editor];
+    [self.editor setObjectValue:[NSPredicate predicateWithFormat:
+        @"name CONTAINS[c] 'love' AND (year > 1990 OR genre == 'jazz')"]];
+    say(@"%ld rows: %@", self.editor.numberOfRows, [[self.editor objectValue] predicateFormat]);
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

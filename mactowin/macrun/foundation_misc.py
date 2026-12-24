@@ -633,19 +633,24 @@ def parse_number(f: NumberFormat, text: str) -> Optional[float]:
     return -v if neg else v
 
 
+def _parsed(R: Runtime, obj: int, v: float) -> int:
+    """The number a formatter makes of a text: whole ones are integers."""
+    return new_number(R, int(v), "q") if v == int(v) and _nf(R, obj).style != 4 else new_number(R, v, "d")
+
+
 @_new("NSNumberFormatter", "numberFromString:")
 def _nf_parse(R, obj, sel):
     v = parse_number(_nf(R, obj), py_str(R, R.x(2))) if R.x(2) else None
     if v is None:
         return R.ret(0)
-    R.ret(new_number(R, int(v), "q") if v == int(v) and not _nf(R, obj).style == 4 else new_number(R, v, "d"))
+    R.ret(_parsed(R, obj, v))
 
 
 @_new("NSNumberFormatter", "getObjectValue:forString:errorDescription:", "getObjectValue:forString:range:error:")
 def _nf_get_object(R, obj, sel):
     v = parse_number(_nf(R, obj), py_str(R, R.x(3))) if R.x(3) else None
     if R.x(2):
-        R.m.put_u64(R.x(2), new_number(R, v, "d") if v is not None else 0)
+        R.m.put_u64(R.x(2), _parsed(R, obj, v) if v is not None else 0)
     R.ret(1 if v is not None else 0)
 
 

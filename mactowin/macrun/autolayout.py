@@ -549,6 +549,11 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         text_w = max(len(line) for line in v.text.split("\n")) * size * 0.56
         text_h = lines * size * 1.25
     if v.kind == "button":
+        from .appkit_extras import bag_value
+
+        style = {9: (25.0, 25.0), 5: (13.0, 13.0), 14: (26.0, 25.0)}.get(bag_value(R, v.obj, "bezelStyle", 1))
+        if style:                                             # help and disclosure buttons
+            return style
         return max(text_w + 32, 60.0), max(32.0 if size >= 13 else 28.0, text_h + 14)
     if v.kind in ("checkbox", "radio"):
         return text_w + 22, max(18.0, text_h)

@@ -102,9 +102,9 @@ def show(R: Runtime, win: int, key: bool, front: bool = True) -> None:
         # in front, but the key window keeps the keyboard: just below it
         st.windows.remove(win)
         st.windows.insert(max(0, len(st.windows) - 1) if window(R, st.windows[-1]).visible else len(st.windows), win)
-    vc = R.state.get(("content-vc", win), 0)
-    if first and vc:
-        R.send(vc, "viewWillAppear")
+    from .appkit_tree import appeared, appearing, window_controllers
+
+    new = appearing(R, window_controllers(R, win)) if first else []
     layout_window(R, w)
     if key:
         make_key(R, win)
@@ -113,8 +113,7 @@ def show(R: Runtime, win: int, key: bool, front: bool = True) -> None:
         initial = R.state.get(("initial-first-responder", win), 0)
         if initial and not R.state.get(("first-responder", win)):
             R.send(win, "makeFirstResponder:", initial)
-        if vc:
-            R.send(vc, "viewDidAppear")
+        appeared(R, new)
     for child in R.state.get(("child-windows", win), []):
         if not window(R, child).visible:
             show(R, child, False)
@@ -151,13 +150,12 @@ def _win_order(R, obj, sel):
 def _win_order_out(R, obj, sel):
     w = window(R, obj)
     was = w.visible
-    vc = R.state.get(("content-vc", obj), 0)
-    if was and vc:
-        R.send(vc, "viewWillDisappear")
+    from .appkit_tree import disappeared, disappearing, window_controllers
+
+    gone = disappearing(R, window_controllers(R, obj)) if was else []
     w.visible = False
     gui(R).hide_window(w)
-    if was and vc:
-        R.send(vc, "viewDidDisappear")
+    disappeared(R, gone)
     if R.data_cells.get("key-window") == obj:
         R.data_cells["key-window"] = 0
         R.send(obj, "resignKeyWindow")

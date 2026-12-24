@@ -368,6 +368,29 @@ def _json_stream(R, cls, sel):
     R.ret(R.send(cls, "JSONObjectWithData:options:error:", new_data(R, b"".join(chunks)), options, error))
 
 
+def _opens(R: Runtime, scheme: str) -> bool:
+    from .foundation import info_plist
+
+    return any(scheme.lower() in [str(s).lower() for s in t.get("CFBundleURLSchemes") or []]
+               for t in info_plist(R).get("CFBundleURLTypes") or [] if isinstance(t, dict))
+
+
+@method("NSWorkspace", "URLsForApplicationsToOpenURL:")
+def _apps_for_url(R, obj, sel):
+    """Of the Mac programs that open a link, this one is all there is."""
+    scheme = R.send(R.x(2), "scheme") if R.x(2) else 0
+    mine = scheme and _opens(R, py_str(R, scheme))
+    R.ret(new_array(R, [R.send(R.send(R.host("NSBundle").addr, "mainBundle"), "bundleURL")] if mine else []))
+
+
+@method("NSBundle", "executableURL")
+def _executable_url(R, obj, sel):
+    from .foundation_extras import file_url, new_url
+
+    path = R.send(obj, "executablePath")
+    R.ret(new_url(R, file_url(py_str(R, path))) if path else 0)
+
+
 @method("NSWorkspace", "URLForApplicationToOpenContentType:", "URLsForApplicationsToOpenContentType:")
 def _app_for_type(R, obj, sel):
     R.ret(new_array(R, []) if sel.startswith("URLs") else 0)

@@ -615,3 +615,58 @@ void CTFrameDraw(CTFrameRef f, CGContextRef c);
 @end
 extern NSString *const NSPasteboardTypeString, *const NSPasteboardTypeFileURL, *const NSFilenamesPboardType,
     *const NSStringPboardType, *const NSPasteboardTypeURL;
+
+// ---------------------------------------------------------------- predicate editors, popovers, animations
+@interface NSValue : NSObject
++ (NSValue *)valueWithRect:(NSRect)r;
+@end
+@interface NSView (Removing)
+- (void)removeFromSuperview;
+@end
+@interface NSWindow (Frame)
+@property (readonly) NSRect frame;
+@end
+@interface NSPredicate (Format)
+@property (readonly) NSString *predicateFormat;
+@end
+@interface NSExpression : NSObject
++ (NSExpression *)expressionForKeyPath:(NSString *)p;
++ (NSExpression *)expressionForConstantValue:(id)v;
+@end
+@interface NSPredicateEditorRowTemplate : NSObject
+- (instancetype)initWithLeftExpressions:(NSArray *)l rightExpressionAttributeType:(NSUInteger)t modifier:(NSUInteger)m
+                              operators:(NSArray *)o options:(NSUInteger)f;
+- (instancetype)initWithLeftExpressions:(NSArray *)l rightExpressions:(NSArray *)r modifier:(NSUInteger)m
+                              operators:(NSArray *)o options:(NSUInteger)f;
+- (instancetype)initWithCompoundTypes:(NSArray *)t;
+- (NSArray *)templateViews;
+@end
+@interface NSRuleEditor : NSControl
+@property CGFloat rowHeight;
+@property (readonly) NSInteger numberOfRows;
+@property BOOL canRemoveAllRows;
+- (void)addRow:(id)s;
+@end
+@interface NSPredicateEditor : NSRuleEditor
+@property (copy) NSArray *rowTemplates;
+@end
+@interface NSPopover : NSObject
+@property (strong) NSViewController *contentViewController;
+@property (weak) id delegate;
+@property NSInteger behavior;
+@property (readonly) BOOL isShown;
+- (void)showRelativeToRect:(NSRect)r ofView:(NSView *)v preferredEdge:(NSUInteger)e;
+@end
+@interface NSAnimation : NSObject
+@property (weak) id delegate;
+@property NSUInteger animationBlockingMode;
+@property float currentProgress;
+@property (readonly) BOOL isAnimating;
+- (instancetype)initWithDuration:(double)d animationCurve:(NSUInteger)c;
+- (void)startAnimation;
+@end
+@interface NSViewAnimation : NSAnimation
+- (instancetype)initWithViewAnimations:(NSArray *)a;
+@end
+extern NSString *const NSViewAnimationTargetKey, *const NSViewAnimationEndFrameKey, *const NSViewAnimationEffectKey,
+    *const NSViewAnimationFadeOutEffect;
