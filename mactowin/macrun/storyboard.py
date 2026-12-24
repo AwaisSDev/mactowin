@@ -164,7 +164,8 @@ def _vc_load_view(R, obj, sel):
     from .nib import find_nib, load_nib
 
     st = _vc(R, obj)
-    nib, where = st["nib"], st.get("nib_dir")
+    asked = R.send(obj, "nibName")                            # (the program's class may answer it itself)
+    nib, where = py_str(R, asked) if asked else "", st.get("nib_dir")
     c = R.class_of(obj)
     while not nib and c is not None and c.guest:              # none given: one named like the class, or its superclass
         nib = next((n for n in (c.public, c.public.rpartition(".")[2]) if find_nib(R, n)), "")
@@ -175,6 +176,17 @@ def _vc_load_view(R, obj, sel):
         load_nib(R, nib, obj)
     if not st["view"]:
         st["view"] = R.send(R.send(R.host("NSView").addr, "alloc"), "initWithFrame:", fargs=(0.0, 0.0, 480.0, 270.0))
+
+
+@method("NSViewController", "nibName")
+def _vc_nib_name(R, obj, sel):
+    nib = _vc(R, obj)["nib"]
+    R.ret(new_string(R, nib) if nib else 0)
+
+
+@method("NSViewController", "nibBundle")
+def _vc_nib_bundle(R, obj, sel):
+    R.ret(R.send(R.host("NSBundle").addr, "bundleForClass:", R.class_of(obj).addr))
 
 
 @method("NSViewController", "storyboard")

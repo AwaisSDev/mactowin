@@ -1262,7 +1262,8 @@ def box(R: Runtime, obj: int) -> BoxState:
 
 
 def _title_height(b: BoxState) -> float:
-    return round(b.title_font[0] * 1.2) + 2.0 if b.title and b.title_position and b.type not in (SEPARATOR,) else 0.0
+    return round(b.title_font[0] * 1.2) + 2.0 if b.title and b.title_position and \
+        b.type not in (SEPARATOR, CUSTOM) else 0.0
 
 
 def _box_inside(R: Runtime, obj: int) -> Rect:

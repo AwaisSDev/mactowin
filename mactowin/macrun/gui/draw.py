@@ -373,6 +373,11 @@ def draw_control(b, R, v, p) -> None:
         s = field_session(R, v.obj)
         field(b, p, rect, text, v.placeholder, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
               v.background or WHITE, selection=(s.start, s.end) if s else None)
+        if v.trailing:                                    # a combo box's arrow
+            x = w - v.trailing
+            p.fill_rect((x, 0.5, v.trailing - 0.5, h - 1), (0.94, 0.94, 0.94, 1.0))
+            p.stroke_rect((x, 0.0, v.trailing, h), BORDER, 1)
+            p.polygon([(x + 6, h / 2 - 2), (w - 6, h / 2 - 2), (w - v.trailing / 2, h / 2 + 3)], (0.35, 0.35, 0.35, 1))
     elif v.kind == "label":
         if v.background:
             p.fill_rect(rect, v.background)

@@ -564,6 +564,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
     With fit, only say how small the content could be: (width, height)."""
     from .appkit import ViewState, view, window_rect
 
+    from .appkit_grid import absent, grid_constraints, in_grid
     from .stackview import detached, in_stack, stack_constraints
 
     root = view(R, w.content)
@@ -571,7 +572,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
 
     def walk(v):
         views.append(v)
-        gone = detached(R, v) if v.stack is not None else ()
+        gone = detached(R, v) if v.stack is not None else absent(R, v) if ("grid", v.obj) in R.state else ()
         for s in v.subviews:
             if s not in gone:
                 walk(view(R, s))
@@ -595,7 +596,8 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
         if resolved and all(i in members for i in resolved):
             cons.append(c)
     stacks = [v for v in views if getattr(v, "stack", None) is not None]
-    if not cons and not stacks:
+    grids = [v for v in views if ("grid", v.obj) in R.state]
+    if not cons and not stacks and not grids:
         return False
     try:
         import kiwisolver as kiwi
@@ -637,7 +639,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
         # a view whose autoresizing mask becomes constraints (translatesAutoresizingMaskIntoConstraints,
         # the default for views made in code) keeps its frame even when constraints mention it, e.g. those
         # placing its own subviews; views a nib laid out with constraints archive translates = NO
-        if v.placed or getattr(v, "translates", True) and not in_stack(R, v) and \
+        if v.placed or getattr(v, "translates", True) and not in_stack(R, v) and not in_grid(R, v) and \
                 (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]
@@ -660,6 +662,8 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False):
             solver.addConstraint(e | "weak")
     for v in stacks:
         stack_constraints(R, kiwi, solver, var, v)
+    for v in grids:
+        grid_constraints(R, kiwi, solver, var, v)
 
     def expr(item, attr):
         g = guides.get(item)

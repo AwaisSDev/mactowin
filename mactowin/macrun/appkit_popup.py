@@ -10,7 +10,7 @@ from .appkit import _item, _menu, _popup_items, gui, perform_action, view
 from .appkit_extras import APPKIT_MODULES, bag_value
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _equal, _items
-from .objc import Runtime, method
+from .objc import _HOST_METHODS, Runtime, method
 
 APPKIT_MODULES.add("appkit_popup")
 NONE = 0xFFFFFFFFFFFFFFFF
@@ -380,3 +380,44 @@ def _pop_click(R, obj, sel):
 @method("NSPopUpButtonCell", "dismissPopUp", "synchronizeTitleAndSelectedItem")
 def _pop_nothing(R, obj, sel):
     pass
+
+
+# ======================================================================= menus that belong to a button
+
+def menu_changed(R: Runtime, menu: int, chosen: int = 0) -> None:
+    """Items came or went in a menu: the button it belongs to shows one that is there."""
+    button = R.state.get(("popup-of-menu", menu))
+    v = view(R, button) if button else None
+    if v is None or v.menu != menu:
+        return
+    items = _menu(R, menu).items
+    if chosen in items:
+        i = items.index(chosen)
+    else:
+        i = next((n for n, o in enumerate(items) if not _item(R, o).separator), -1)
+    if i != v.selected or not v.text:
+        select(R, v, i)
+
+
+def _watch(sel: str) -> None:
+    table = _HOST_METHODS[("NSMenu", False)]
+    inner = table[sel]
+
+    def changing(R, obj, s):
+        button = R.state.get(("popup-of-menu", obj))
+        if not button:
+            return inner(R, obj, s)
+        items, n = _menu(R, obj).items, view(R, button).selected
+        chosen = items[n] if 0 <= n < len(items) else 0
+        inner(R, obj, s)
+        answer = R.x(0)
+        menu_changed(R, obj, chosen)
+        R.ret(answer)
+    table[sel] = changing
+
+
+for _sel in ("addItem:", "addItemWithTitle:action:keyEquivalent:", "insertItem:atIndex:",
+             "insertItemWithTitle:action:keyEquivalent:atIndex:", "removeItem:", "removeItemAtIndex:", "removeAllItems",
+             "setItemArray:"):
+    if _sel in _HOST_METHODS[("NSMenu", False)]:
+        _watch(_sel)

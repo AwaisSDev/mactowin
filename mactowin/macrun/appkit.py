@@ -71,6 +71,7 @@ class ViewState:
         self.needs_constraints = True       # -updateConstraints is due before the next layout
         self.needs_layout = True            # -layout is due
         self.above = 0.0                    # a root view that lies above the content (a toolbar): its height
+        self.trailing = 0.0                 # room at a field's end for a button (a combo box)
         self.placed = False                 # its superview says where it is (a pane of a split view)
 
 
@@ -211,7 +212,7 @@ def shown_views(R: Runtime, root: int) -> Iterator[Tuple[ViewState, Rect, Rect]]
     """The views of a window that can be seen, back to front: (view, its rect, the part that shows), in
     the content area's coordinates with y down. Hidden views and what clip views cut off are left out."""
     def visit(v: ViewState, x: float, y: float, box: Rect):
-        if v.hidden:
+        if v.hidden or transparent(R, v):
             return
         rect = (x, y, v.frame[2], v.frame[3])
         seen = overlap(rect, box)
@@ -242,8 +243,14 @@ def visible_rect(R: Runtime, v: ViewState) -> Rect:
     return (x, y + v.origin[1], seen[2], seen[3])
 
 
+def transparent(R: Runtime, v: ViewState) -> bool:
+    """A view whose -alphaValue is 0 (it still gets the clicks)."""
+    alpha = R.state.get(("props", v.obj), {}).get("alphaValue")
+    return alpha is not None and alpha[1] <= 0.004
+
+
 def is_hidden(R: Runtime, v: ViewState) -> bool:
-    while not v.hidden:
+    while not v.hidden and not transparent(R, v):
         if not v.superview:
             return False
         v = view(R, v.superview)

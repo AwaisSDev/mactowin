@@ -149,7 +149,7 @@ class Backend:
             return
         fill_all(self.R, w.obj)
         fit_all(self.R)
-        for v, rect, seen in (s for root in appkit.roots(w) for s in appkit.shown_views(self.R, root)):
+        for v, rect, seen in (s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(self.R, root)):
             if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
                 continue
             whole = all(abs(a - b) < 0.5 for a, b in zip(rect, seen))
@@ -180,6 +180,17 @@ class Backend:
             sys.stderr.write(f"[{kind} panel] {wanted['name']} ({types}) -> {'|'.join(paths) or 'cancelled'}\n")
             return paths
         return self.file_dialog(**wanted)
+
+    def choose_color(self, rgba) -> Optional[Tuple[float, float, float]]:
+        """A colour dialog's answer; None: cancelled. A script gives it beforehand (answer:#rrggbb)."""
+        if self.script or not self.has_dialogs:
+            given = (self.answers.pop(0) if self.answers else [""])[0].lstrip("#")
+            sys.stderr.write(f"[color panel] -> {given or 'cancelled'}\n")
+            return tuple(int(given[i:i + 2], 16) / 255 for i in (0, 2, 4)) if len(given) == 6 else None
+        return self.color_dialog(rgba)
+
+    def color_dialog(self, rgba) -> Optional[Tuple[float, float, float]]:
+        return None
 
     has_dialogs = False
 

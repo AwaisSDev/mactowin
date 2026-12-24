@@ -883,7 +883,7 @@ def _wc_init_nib(R, obj, sel):
 @method("NSWindowController", "initWithWindow:")
 def _wc_init_window(R, obj, sel):
     st = _wc(R, obj)
-    st["window"], st["loaded"] = R.x(2), True
+    st["window"], st["loaded"] = R.x(2), bool(R.x(2))
     R.ret(obj)
 
 

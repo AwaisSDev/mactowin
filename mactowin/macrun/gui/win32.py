@@ -537,6 +537,7 @@ class Win32Backend(Backend):
         x, y, vw, vh = (int(round(c)) for c in self._client_rect(v))
         if v.kind == "button":
             return x, y + 2, vw, vh - 4
+        vw -= int(v.trailing)                        # (the button there is drawn)
         return x, y, vw, vh
 
     def _clip(self, v) -> None:
@@ -769,6 +770,21 @@ class Win32Backend(Backend):
     # ---------------------------------------------------------------- file dialogs
     has_dialogs = True
 
+    def color_dialog(self, rgba):
+        class CHOOSECOLORW(ctypes.Structure):
+            _fields_ = [("lStructSize", W.DWORD), ("hwndOwner", W.HWND), ("hInstance", W.HWND),
+                        ("rgbResult", W.COLORREF), ("lpCustColors", ctypes.POINTER(W.COLORREF)), ("Flags", W.DWORD),
+                        ("lCustData", ctypes.c_void_p), ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", W.LPCWSTR)]
+        if not hasattr(self, "custom_colors"):
+            self.custom_colors = (W.COLORREF * 16)(*([0xFFFFFF] * 16))
+        cc = CHOOSECOLORW()
+        cc.lStructSize, cc.hwndOwner = ctypes.sizeof(cc), next(iter(self.windows_by_hwnd), None)
+        r, g, b = (int(round(255 * c)) for c in rgba[:3])
+        cc.rgbResult, cc.lpCustColors, cc.Flags = r | g << 8 | b << 16, self.custom_colors, 0x1 | 0x2     # RGBINIT, FULLOPEN
+        if not ctypes.WinDLL("comdlg32").ChooseColorW(ctypes.byref(cc)):
+            return None
+        return tuple((cc.rgbResult >> shift & 0xFF) / 255 for shift in (0, 8, 16))
+
     def file_dialog(self, save, title, directory, name, extensions, folders, either, multiple) -> List[str]:
         owner = next(iter(self.windows_by_hwnd), None)
         if folders:
@@ -839,7 +855,7 @@ class Win32Backend(Backend):
             bar = int(w.bar)
             painter.push(0, bar)
             try:
-                self.compose(w, painter, skip=lambda v: v.native is not None,
+                self.compose(w, painter, skip=lambda v: v.native is not None and not v.trailing,
                              within=(dirty.left, dirty.top - bar, dirty.right - dirty.left, dirty.bottom - dirty.top))
             finally:
                 painter.pop()

@@ -151,13 +151,13 @@ def _divide(L):
     x, y, w, h = _rect(L)
     amount, edge = _d(L, 4), L.arg(2) & 0xFFFFFFFF
     if edge in (0, 2):                     # NSMinXEdge, NSMaxXEdge
-        amount = max(0.0, min(amount, w))
+        amount = min(amount, w)            # (a negative amount makes the remainder larger: programs count on it)
         if edge == 0:
             sl, rem = (x, y, amount, h), (x + amount, y, w - amount, h)
         else:
             sl, rem = (x + w - amount, y, amount, h), (x, y, w - amount, h)
     else:                                   # NSMinYEdge, NSMaxYEdge
-        amount = max(0.0, min(amount, h))
+        amount = min(amount, h)
         if edge == 1:
             sl, rem = (x, y, w, amount), (x, y + amount, w, h - amount)
         else:

@@ -524,6 +524,14 @@ def _decode_dict(R: Runtime, coder: int, dec: Decoder, idx: int, d: dict) -> int
         obj = appkit._color(R, tuple((parts + [0.0, 0.0, 0.0])[:3]) + (parts[3] if len(parts) > 4 else 1.0,))
         dec.memo[idx] = obj
         return obj
+    if name == "NSColor" and d.get("NSColorSpace") == 6:              # a system colour, by its name
+        named = _ref(d.get("NSColorName"))
+        text = py_str(R, decode_ref(R, coder, dec, named)) if named is not None else ""
+        cls = R.host("NSColor").addr
+        kept = _ref(d.get("NSColor"))
+        dec.memo[idx] = R.send(cls, text) if text and R.responds(cls, text) else \
+            decode_ref(R, coder, dec, kept) if kept is not None else 0
+        return dec.memo[idx]
     if name == "NSColor" and "NSWhite" in d:
         from . import appkit
 

@@ -1174,3 +1174,13 @@ def _dv_set(R, obj, sel):
         R.send(c.defaults, "setObject:forKey:", value, key)
     else:
         R.send(c.defaults, "removeObjectForKey:", key)
+
+
+# ----------------------------------------------------------------------- telling observers
+
+@classmethod_("NSObjectController", "automaticallyNotifiesObserversForKey:")
+def _controllers_tell_themselves(R, cls, sel):
+    """What a controller of AppKit's changes, it announces itself, and only when it did change."""
+    key = py_str(R, R.x(2))
+    own = R.lookup(R.by_addr[cls], f"set{key[:1].upper()}{key[1:]}:")
+    R.ret(int(bool(own) and own[0] == "guest"))

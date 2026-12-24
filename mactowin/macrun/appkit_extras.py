@@ -1955,7 +1955,7 @@ def _tracking_init(R, obj, sel):
       "setCanDrawSubviewsIntoLayer:", "setAppearance:", "registerForDraggedTypes:", "unregisterDraggedTypes",
       "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
       "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
-      "setAlphaValue:", "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
+      "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
       "setUserInterfaceLayoutDirection:", "setClipsToBounds:", "setLayer:", "setMenu:", "scrollRectToVisible:",
       "setBoundsOrigin:", "setBoundsSize:", "setFrameRotation:", "setBoundsRotation:")
 def _view_noop2(R, obj, sel):
@@ -1987,9 +1987,15 @@ def _view_no(R, obj, sel):
     R.ret(0)
 
 
+@_new("NSView", "setAlphaValue:")
+def _view_set_alpha(R, obj, sel):
+    R.state.setdefault(("props", obj), {})["alphaValue"] = (0, max(0.0, min(1.0, R.d(0))))
+    appkit._changed(R, view(R, obj))
+
+
 @_new("NSView", "alphaValue")
 def _view_alpha(R, obj, sel):
-    R.ret_d(1.0)
+    R.ret_d(R.state.get(("props", obj), {}).get("alphaValue", (0, 1.0))[1])
 
 
 @_new("NSView", "layer")
@@ -2007,8 +2013,11 @@ def _view_zero(R, obj, sel):
 @_cls_new("NSEvent", "addLocalMonitorForEventsMatchingMask:handler:",
           "addGlobalMonitorForEventsMatchingMask:handler:")
 def _event_monitor(R, cls, sel):
+    mask, block = R.x(2), R.x(3)
+    if block:
+        block = R.m.call(R.m.stub_for("__Block_copy"), block)       # (it may live on the caller's stack)
     mon = R.alloc(R.host("NSObject"))
-    R.data_cells.setdefault("event_monitors", {})[mon] = (R.x(2), R.x(3), "Global" in sel)
+    R.data_cells.setdefault("event_monitors", {})[mon] = (mask, block, "Global" in sel)
     R.ret(mon)
 
 
