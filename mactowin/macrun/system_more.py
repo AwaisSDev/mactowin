@@ -13,6 +13,7 @@ from .dispatch import later
 from .foundation import new_array, new_string, py_str
 from .libsystem import guest_path_str, host_path_str, libc
 from .objc import Runtime, _R, data_provider, host_class
+from .watchers import _context_info
 
 host_class("OS_os_log", "NSObject")
 
@@ -96,7 +97,7 @@ def _new_stream(L, paths: List[str], since: int, flags: int) -> None:
     R = _R(L)
     context = L.arg(2)
     obj = R.alloc(R.host("NSObject"))
-    R.state[obj] = Stream(L.arg(1), L.m.u64(context + 8) if context else 0, paths, since, L.m.d(0), flags)
+    R.state[obj] = Stream(L.arg(1), _context_info(L, context), paths, since, L.m.d(0), flags)
     L.ret(obj)
 
 
@@ -243,7 +244,12 @@ def _sc_callback(L):
     R = _R(L)
     st = R.state.get(L.arg(0))
     if isinstance(st, dict):
-        st["callback"], st["info"] = L.arg(1), L.m.u64(L.arg(2) + 8) if L.arg(2) else 0
+
+        callback, context = L.arg(1), L.arg(2)
+        if st["info"] and st.get("release"):
+            L.m.call(st["release"], st["info"])
+        st["callback"], st["release"] = callback, L.m.u64(context + 24) if context else 0
+        st["info"] = _context_info(L, context) if context else 0
     L.ret(1)
 
 
@@ -251,9 +257,9 @@ def _sc_callback(L):
 def _sc_schedule(L):
     """macOS reports the state once, soon after the target is scheduled, and then changes."""
     R, ref = _R(L), L.arg(0)
-    st = R.state.get(ref)
+    st, on = R.state.get(ref), L.arg(1)
     L.ret(1)
-    if isinstance(st, dict) and L.arg(1) and not st.get("told"):
+    if isinstance(st, dict) and on and not st.get("told"):
         st["told"] = True
         later(R, 0.0, lambda: st["callback"] and L.m.call(st["callback"], ref, REACHABLE if _online() else 0, st["info"]))
 

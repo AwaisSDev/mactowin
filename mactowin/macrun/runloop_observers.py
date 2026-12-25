@@ -7,6 +7,7 @@ from typing import List
 
 from .libsystem import libc
 from .objc import Runtime, _R, host_class
+from .watchers import _context_info
 
 ENTRY, BEFORE_TIMERS, BEFORE_SOURCES, BEFORE_WAITING, AFTER_WAITING, EXIT = 1, 2, 4, 32, 64, 128
 
@@ -58,7 +59,7 @@ def _create(L):
         block = R.send(L.arg(4), "copy") if L.arg(4) else 0
         R.state[obj] = Observer(obj, L.arg(1), bool(L.arg(2) & 0xFF), order, 0, 0, block)
     else:
-        R.state[obj] = Observer(obj, L.arg(1), bool(L.arg(2) & 0xFF), order, L.arg(4), L.m.u64(L.arg(5) + 8) if L.arg(5) else 0, 0)
+        R.state[obj] = Observer(obj, L.arg(1), bool(L.arg(2) & 0xFF), order, L.arg(4), _context_info(L, L.arg(5)), 0)
     L.ret(obj)
 
 

@@ -830,7 +830,8 @@ class Machine:
         for imp in img.imports:
             self.binding_call = imp.address in called
             addr = self._resolve(imp)
-            if addr is None and not imp.weak and imp.address not in called:
+            # (a newer system's constant, which a program tells by the system's version)
+            if addr is None and imp.address not in called and (not imp.weak or imp.symbol.startswith(("_NS", "_CA", "_kCA", "_kCG", "_AV", "_UN"))):
                 addr = self.objc.unknown_constant(imp.symbol)
             if addr is None:
                 if imp.weak:

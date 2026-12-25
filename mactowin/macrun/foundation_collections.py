@@ -902,8 +902,7 @@ def _dict_description(R, obj, sel):
 def _dict_value_for_key_path(R, obj, sel):
     path = py_str(R, R.x(2))
     first, _, rest = path.partition(".")
-    hit = _entries(R, obj).get(("s", first))
-    v = hit[1] if hit else 0
+    v = R.send(obj, "objectForKey:", new_string(R, first))
     R.ret(value_for_key_path(R, v, rest) if rest and v else v)
 
 

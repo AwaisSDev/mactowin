@@ -13,6 +13,7 @@ enum WindowPreferenceKeys {
         graph.addPreference(NavigationTitleKey.self)
         graph.addPreference(NavigationSubtitleKey.self)
         graph.addPreference(PreferredColorSchemeKey.self)
+        graph.addPreference(ToolbarWishesKey.self)
         graph.addPreference(KeyboardShortcutBindingsKey.self)
         graph.addPreference(SceneBridge.UserActivityPreferenceKey.self)
         graph.addPreference(SceneBridge.ActivationConditionsPreferenceKey.self)
@@ -56,8 +57,9 @@ extension KeyboardShortcut {
 
 @available(OpenSwiftUI_v1_0, *)
 extension View {
+    @inlinable
     nonisolated public func onHover(perform action: @escaping (Bool) -> Void) -> some View {
-        background(HoverArea(tip: nil, action: action))
+        modifier(_HoverRegionModifier(action))
     }
 
     nonisolated public func help(_ textKey: LocalizedStringKey) -> some View {
@@ -73,6 +75,20 @@ extension View {
         background(HoverArea(tip: text, action: nil))
     }
 }
+
+@available(OpenSwiftUI_v1_0, *)
+@frozen
+public struct _HoverRegionModifier: ViewModifier {
+    public let callback: (Bool) -> Void
+
+    @inlinable
+    nonisolated public init(_ callback: @escaping (Bool) -> Void) { self.callback = callback }
+
+    public func body(content: Content) -> some View { content.background(HoverArea(tip: nil, action: callback)) }
+}
+
+@available(*, unavailable)
+extension _HoverRegionModifier: Sendable {}
 
 /// Hears of the mouse, and shows tool tips; clicks go through it.
 private struct HoverArea: NSViewRepresentable {

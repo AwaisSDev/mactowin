@@ -1380,6 +1380,95 @@ def test_swiftui_scenes():
     assert "'The settings'" in r.stderr.decode()
 
 
+def gallery(page, script, tmp_path):
+    """The texts a page of the gallery of SwiftUI's controls shows at each "texts", and its picture."""
+    picture = tmp_path / "page.png"
+    r = run_mac(DATA / "swift" / "Gallery", page, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:300;{script};shot:{picture};quit"})
+    assert r.returncode == 0, r.stderr.decode()
+    shown = [re.findall(r"^ .*? '(.*)'$", part, re.M) for part in r.stderr.decode().split("[gui] texts")[1:]]
+    return shown, picture
+
+
+@needs_unicorn
+def test_swiftui_lists_and_navigation(tmp_path):
+    (letter, other), _picture = gallery("sidebar", "clicktext:Letter 2;wait:200;texts;clicktext:Drafts;wait:200;texts", tmp_path)
+    assert letter == ["Reading letter 2", "Mail", "Inbox", "3", "Drafts", "Sent", "Search"]
+    assert "Drafts" in other
+    (rows,), _picture = gallery("table", "clicktext:Ada;wait:100;clicktext:Name;wait:200;texts", tmp_path)
+    assert rows == ["Name", "Age", "Grace", "85", "Alan", "41", "Ada", "36", "Chosen: 2"]           # sorted by a click, still chosen
+    (lines,), _picture = gallery("reading", "clicktext:Far;wait:400;texts", tmp_path)
+    assert "Line number 900" in lines and "Line number 0" not in lines and len(lines) < 20          # only the rows in sight exist
+
+
+@needs_unicorn
+def test_swiftui_controls(tmp_path):
+    (texts,), _picture = gallery("controls", "clicktext:Checkbox;clicktext:cherry;wait:200;texts", tmp_path)
+    assert texts[-1] == "false false cherry 3 Ada" and "40%" in texts
+    (second, first), _picture = gallery("tabs", "clicktext:Other;wait:200;texts;clicktext:General;wait:200;texts", tmp_path)
+    assert second == ["Second page", "General", "Other"] and {"Remember", "Red", "1.0"} <= set(first)
+    (count,), _picture = gallery("watching", "clicktext:Add;clicktext:Add;wait:100;texts", tmp_path)
+    assert count[0] == "Count 2"
+    (days,), _picture = gallery("values", "clicktext:20;wait:200;texts", tmp_path)
+    assert "11/20/2023" in "".join(days) and "November 2023" in days
+
+
+@needs_unicorn
+def test_swiftui_drawing(tmp_path):
+    from PIL import Image
+
+    _texts, picture = gallery("canvas", "texts", tmp_path)
+    img = Image.open(picture).convert("RGB")
+    colors = {c for _n, c in img.getcolors(1 << 20)}
+    assert (0, 122, 255) in colors and (52, 199, 89) in colors                                       # the line, the diamond
+    (texts,), _picture = gallery("drawing", "texts", tmp_path)
+    assert "Bold italic code link" in texts and "scaled" in texts
+
+
+@needs_unicorn
+def test_swift_services():
+    """What programs of today use of Foundation, Network, CryptoKit and os."""
+    r = run_mac(DATA / "swift" / "Services")
+    assert r.returncode == 0, r.stderr.decode()
+    said = r.stdout.decode().splitlines()
+    assert said[:11] == ['lines ["one", "two", "thrée", "last"]', "bytes 1956 19", "url /a b/c example.com q=1 /a%20b/c/d/e q=1&x=y",
+                         "keys typed number typed", "order true true", "notes 6", "sealed secret", "marks false", "cookies theme=dark; id=7 0",
+                         "guide (0.0, 90.0, 120.0, 10.0) (120.0, 0.0, 180.0, 90.0)", "client preparing"]
+    assert sorted(said[11:]) == sorted(["client ready", "sent true", "client got echo hello", "server sees the end", "client cancelled"])
+
+
+def test_ciphers_and_cookies():
+    from mactowin.macrun.commoncrypto import Cryptor
+    from mactowin.macrun.cookies import parse
+
+    key, text = bytes(range(16)), b"a secret of some length, not whole blocks"
+    for options in (1, 3):                                 # CBC and ECB, filled up
+        seal, back = Cryptor(0, options, key, b""), Cryptor(1, options, key, b"")
+        sealed = seal.update(text[:7]) + seal.update(text[7:]) + seal.final()
+        assert len(sealed) == 48 and back.update(sealed[:20]) + back.update(sealed[20:]) + back.final() == text
+    aes = Cryptor(0, 2, bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c"), b"")         # the example of FIPS 197's sister, SP 800-38A
+    assert aes.update(bytes.fromhex("6bc1bee22e409f96e93d7e117393172a")).hex() == "3ad77bb40d7a3660a89ecaf32466ef97"
+    one, two = parse("a=1; Expires=Wed, 09 Jun 2100 10:18:14 GMT; Path=/x, b=2; Domain=.example.com; Secure", "https://www.example.com/x/y")
+    assert (one.name, one.domain, one.path, one.expires) == ("a", "www.example.com", "/x", 4116219494.0)
+    assert two.domain == ".example.com" and two.secure and two.suits("https://example.com/x/z") and not two.suits("http://example.com/x")
+    assert parse("c=3; Domain=other.com", "https://www.example.com/") == []
+
+
+def test_certificates():
+    """What a certificate says (a small one made for this)."""
+    from mactowin.macrun.certificates import Certificate
+
+    def der(tag, *parts):
+        body = b"".join(parts)
+        return bytes([tag]) + (bytes([len(body)]) if len(body) < 128 else bytes([0x82]) + len(body).to_bytes(2, "big")) + body
+
+    def name(cn):
+        return der(0x30, der(0x31, der(0x30, der(6, bytes.fromhex("550403")), der(12, cn.encode()))))
+    dates = der(0x30, der(23, b"250101000000Z"), der(23, b"350101000000Z"))
+    body = der(0x30, der(0xA0, der(2, b"\x02")), der(2, b"\x12\x34"), der(0x30, der(6, b"\x2a")), name("Issuer"), dates, name("mactowin test"), der(0x30, b"\x05\0"))
+    c = Certificate(der(0x30, body, der(0x30, der(6, b"\x2a")), der(3, b"\0\1")))
+    assert (c.summary, c.issuer["common name"], c.serial.hex(), c.dates[0]) == ("mactowin test", "Issuer", "1234", "250101000000Z")
+
+
 def test_view_filters():
     """What colour filters on a view do to its pixels."""
     from PIL import Image

@@ -39,6 +39,9 @@ class AppDelegate: NSResponder, NSApplicationDelegate {
         appDelegate
     }
 
+    /// "Toggle Sidebar" in the menu bar.
+    @objc func toggleSidebar(_ sender: Any?) { _ = Update.dispatchImmediately(reason: nil) { SidebarToggles.shared.toggle() } }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         scenes.launch()
         appDelegate?.applicationWillFinishLaunching?(notification)
@@ -331,7 +334,9 @@ final class SceneWindowController: NSWindowController, NSWindowDelegate {
         let least = host.host.sizeThatFits(.zero), most = host.host.sizeThatFits(.infinity)
         var size = item.defaultSize ?? (isSettings ? host.host.idealSize() : CGSize(width: 900, height: 450))
         size.width = max(min(size.width, most.width), least.width, 1).rounded(.up)
-        size.height = max(min(size.height, most.height), least.height, 1).rounded(.up)
+        // (at no width at all a text would be as high as it has letters)
+        let low = host.host.sizeThatFits(_ProposedSize(width: size.width, height: 0)).height
+        size.height = max(min(size.height, most.height), low, 1).rounded(.up)
         let grows = most.width > least.width + 0.5 || most.height > least.height + 0.5
         host.sizingOptions = resizability == .contentSize ? [.minSize, .maxSize] : [.minSize]
         if resizability == .contentSize && !grows {
@@ -359,6 +364,7 @@ final class SceneWindowController: NSWindowController, NSWindowDelegate {
         }
         let root = applyAppRootModifier(content)
             .rootEnvironment(sceneBridge: bridge, sceneStorageValues: storage, scenePhase: phase, sceneID: item.id)
+            .environment(\.isSettings, isSettings)
             .environment(\.windowDismissal, DismissWindowAction(window: self))
             .environment(\.dismissal, DismissAction { [weak self] in self?.window?.performClose(nil) })
         host.host.inheritedEnvironment = item.environment
@@ -393,6 +399,13 @@ final class SceneWindowController: NSWindowController, NSWindowDelegate {
         let subtitle = preferences[NavigationSubtitleKey.self].value?._resolveText(in: item.environment) ?? ""
         if window?.subtitle != subtitle {
             window?.subtitle = subtitle
+        }
+        let wishes = preferences[ToolbarWishesKey.self].value
+        if let window, item.window.style == .titleBar, (window.titleVisibility == .hidden) != wishes.withoutTitle {
+            window.titleVisibility = wishes.withoutTitle ? .hidden : .visible
+        }
+        if let toolbar = window?.toolbar, toolbar.isVisible == wishes.isHidden {
+            toolbar.isVisible = !wishes.isHidden
         }
         let appearance: NSAppearance.Name? = switch preferences[PreferredColorSchemeKey.self].value {
         case .dark: .darkAqua

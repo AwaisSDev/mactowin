@@ -502,6 +502,32 @@ def _locale_object(R, obj, sel):
     R.ret(new_string(R, v) if v else 0)
 
 
+_LOCALE_KEYS = {"calendarIdentifier": "", "currencyCode": "CurrencyCode", "currencySymbol": "CurrencySymbol", "scriptCode": "", "variantCode": "",
+                "collationIdentifier": "", "collatorIdentifier": "Identifier", "quotationBeginDelimiter": "QuotationBeginDelimiter",
+                "quotationEndDelimiter": "QuotationEndDelimiter", "alternateQuotationBeginDelimiter": "AlternateQuotationBeginDelimiter",
+                "alternateQuotationEndDelimiter": "AlternateQuotationEndDelimiter"}
+
+
+@method("NSLocale", *_LOCALE_KEYS)
+def _locale_property(R, obj, sel):
+    key = _LOCALE_KEYS[sel]
+    if sel == "calendarIdentifier":
+        return R.ret(new_string(R, "gregorian"))
+    R.ret(R.send(obj, "objectForKey:", new_string(R, f"kCFLocale{key}Key")) if key else 0)
+
+
+@method("NSLocale", "localizedStringForCalendarIdentifier:", "localizedStringForCollationIdentifier:", "localizedStringForCollatorIdentifier:",
+        "localizedStringForCurrencyCode:", "localizedStringForVariantCode:")
+def _locale_other_name(R, obj, sel):
+    names = {"gregorian": "Gregorian Calendar", "buddhist": "Buddhist Calendar", "chinese": "Chinese Calendar", "coptic": "Coptic Calendar",
+             "hebrew": "Hebrew Calendar", "iso8601": "ISO-8601 Calendar", "indian": "Indian National Calendar", "islamic": "Hijri Calendar",
+             "japanese": "Japanese Calendar", "persian": "Persian Calendar", "roc": "Minguo Calendar", "standard": "Standard Sort Order",
+             "USD": "US Dollar", "EUR": "Euro", "GBP": "British Pound", "JPY": "Japanese Yen", "CNY": "Chinese Yuan", "INR": "Indian Rupee",
+             "CHF": "Swiss Franc", "CAD": "Canadian Dollar", "AUD": "Australian Dollar"}
+    name = names.get(py_str(R, R.x(2))) if R.x(2) else None
+    R.ret(new_string(R, name) if name else 0)
+
+
 @method("NSLocale", "decimalSeparator")
 def _locale_decimal(R, obj, sel):
     R.ret(new_string(R, "."))

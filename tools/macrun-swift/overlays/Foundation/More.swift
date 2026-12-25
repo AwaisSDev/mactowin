@@ -54,6 +54,11 @@ extension NSString {
   public required convenience init(stringLiteral value: StaticString) { self.init(string: "\(value)") }
 }
 
+/// As a key in a dictionary an NSString is the same as the String with its letters.
+extension NSString: _HasCustomAnyHashableRepresentation {
+  @nonobjc public func _toCustomAnyHashable() -> AnyHashable? { AnyHashable(self as String) }
+}
+
 extension FileHandle {
   public func readToEnd() throws -> Data? {
     let data = try __readDataToEndOfFile()

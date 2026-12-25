@@ -10,6 +10,7 @@ __attribute__((visibility("default"))) __attribute__((swift_name("OSLog")))
 @end
 #endif
 typedef uint8_t os_log_type_t __attribute__((swift_wrapper(struct))) __attribute__((swift_name("OSLogType")));
+typedef uint8_t os_signpost_type_t __attribute__((swift_wrapper(struct))) __attribute__((swift_name("OSSignpostType")));
 
 /* C's way to it; nobody reads the log here */
 #ifndef __swift__

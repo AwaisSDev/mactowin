@@ -455,7 +455,7 @@ def _cf_none(L):
     L.ret(0)
 
 
-@libc("SCDynamicStoreCopyProxies", "SCDynamicStoreCreate", "SCDynamicStoreCopyValue",
+@libc("SCDynamicStoreCopyProxies", "SCDynamicStoreCopyValue",
       "CFNetworkCopySystemProxySettings")
 def _sc_none(L):
     L.ret(0)   # no system proxy settings: programs fall back to their environment (http_proxy...)
@@ -512,11 +512,6 @@ def _notify_ok(L):
 def _notify_get_state(L):
     L.m.put_u64(L.arg(1), 0)
     L.ret(0)
-
-
-@libc("xpc_date_create_from_current", "xpc_date_create", "xpc_dictionary_create", "xpc_string_create")
-def _xpc_object(L):
-    L.ret(L.malloc_(32))  # an opaque object nobody looks inside
 
 
 # ======================================================================= logging and misc

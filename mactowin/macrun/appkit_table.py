@@ -395,6 +395,7 @@ def _new_row(R: Runtime, obj: int, t: TableState, row: int) -> None:
         cv.translates = True
         R.send(cell, "setFrame:", fargs=(x, y - v.frame[1], w, h))
         R.send(rv, "addSubview:", cell)
+        cv.placed = True                                  # (as wide as its column, whatever its own constraints)
     if R.responds(t.delegate, "tableView:didAddRowView:forRow:"):
         R.send(t.delegate, "tableView:didAddRowView:forRow:", obj, rv, row)
     _show_selected(R, obj, t, row)
@@ -1086,6 +1087,11 @@ def _table_rows_in(R, obj, sel):
 def _table_columns_in(R, obj, sel):
     x, w = R.d(0), R.d(2)
     R.ret(new_index_set(R, [i for i, (_c, cx, cw) in enumerate(columns(R, obj)) if cx + cw > x and cx < x + w]))
+
+
+@method("NSTableView", "intrinsicContentSize")
+def _table_intrinsic(R, obj, sel):
+    R.ret_d(-1.0, total_height(R, obj))
 
 
 @method("NSTableView", "rowHeight")

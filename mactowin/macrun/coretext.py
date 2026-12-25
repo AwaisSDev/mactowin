@@ -231,8 +231,7 @@ def _copy_attribute(L):
     L.ret(new_string(R, text) if text is not None else 0)
 
 
-@libc("CTFontDescriptorCreateMatchingFontDescriptors", "CTFontCollectionCreateMatchingFontDescriptors",
-      "CTFontManagerCreateFontDescriptorsFromURL")
+@libc("CTFontManagerCreateFontDescriptorsFromURL")
 def _descriptors_none(L):
     L.ret(new_array(_R(L), []))
 

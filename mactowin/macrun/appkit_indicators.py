@@ -83,7 +83,8 @@ def _pi_set(R, obj, sel):
     if sel == "setStyle:":
         p.spinning = x == 1
     elif sel == "setControlSize:":
-        p.small = x == 1
+        p.small = x in (1, 2)
+        R.state.setdefault(("props", obj), {})["controlSize"] = (x, 0.0)
     else:
         setattr(p, "indeterminate" if sel == "setIndeterminate:" else "shows_stopped", bool(x & 0xFF))
     appkit._changed(R, view(R, obj))
@@ -94,6 +95,16 @@ def _pi_animate(R, obj, sel):
     if sel != "animate:":
         progress(R, obj).running = sel == "startAnimation:"
         appkit._changed(R, view(R, obj))
+
+
+@method("NSProgressIndicator", "intrinsicContentSize")
+def _progress_size(R, obj, sel):
+    p, size = progress(R, obj), bag_value(R, obj, "controlSize")
+    size = size or int(p.small)
+    if p.spinning:
+        side = {1: 16.0, 2: 10.0, 3: 64.0}.get(size, 32.0)
+        return R.ret_d(side, side)
+    R.ret_d(-1.0, 12.0 if size in (1, 2) else 20.0)
 
 
 @method("NSProgressIndicator", "sizeToFit")

@@ -63,27 +63,37 @@ OVERLAYS = [
                     *[f"overlays/Foundation/{f}.swift" for f in (
                         "Boxing", "Errors", "UUID", "IndexSet", "IndexPath", "URLResourceValues", "URLRequest",
                         "URLComponents", "DateComponents", "Calendar", "TimeZone", "PersonNameComponents",
-                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files", "More", "New/Support")],
+                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files", "More", "Sequences", "New/Support")],
                     *[f"overlays/Foundation/Combine/{f}.swift" for f in (
                         "Codable", "CombineTypealiases", "Publishers+Locking", "Publishers+KeyValueObserving", "Publishers+NotificationCenter", "Publishers+Timer",
                         "Publishers+URLSession", "Schedulers+OperationQueue", "Schedulers+RunLoop")]],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
     *[(m, [f"overlays/{m}/{f}.swift"], f"/usr/lib/swift/libswift{m}.dylib", COMMON) for m, f in (
-        ("os", "os"), ("CoreMedia", "Time"), ("AppKit", "AppKit"))],
+        ("os", "os"), ("CoreMedia", "Time"), ("QuartzCore", "QuartzCore"), ("AppKit", "AppKit"))],
     ("UniformTypeIdentifiers", ["overlays/UniformTypeIdentifiers/UTType.swift"],
      "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", COMMON),
     # frameworks written in Swift alone
-    ("Network", ["overlays/Network/Path.swift", "overlays/Network/Endpoint.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
+    ("Network", ["overlays/Network/Path.swift", "overlays/Network/Endpoint.swift", "overlays/Network/Connection.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
      ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
       "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
     ("CryptoKit", sorted(f"overlays/CryptoKit/{f.name}" for f in (HERE / "overlays/CryptoKit").glob("*.swift")),
      "/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit",
      ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2",
       "-Xfrontend", "-disable-availability-checking", "-enable-experimental-feature", "Lifetimes"]),
+    ("ExtensionFoundation", ["overlays/ExtensionFoundation/ExtensionFoundation.swift"],
+     "/System/Library/Frameworks/ExtensionFoundation.framework/Versions/A/ExtensionFoundation", COMMON),
+    ("AuthenticationServices", ["overlays/AuthenticationServices/AuthenticationServices.swift"], "/usr/lib/swift/libswiftAuthenticationServices.dylib", COMMON),
+    ("AVFoundation", ["overlays/AVFoundation/AVFoundation.swift"], "/usr/lib/swift/libswiftAVFoundation.dylib", COMMON),
+    ("StoreKit", ["overlays/StoreKit/StoreKit.swift"], "/System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit", COMMON),
+    ("XPC", ["overlays/XPC/XPC.swift"], "/usr/lib/swift/libswiftXPC.dylib", COMMON),
+    ("ExtensionKit", ["overlays/ExtensionKit/ExtensionKit.swift"], "/usr/lib/swift/libswiftExtensionKit.dylib", COMMON),
+    ("_Translation_SwiftUI", ["overlays/_Translation_SwiftUI/Translation.swift"],
+     "/System/Library/Frameworks/_Translation_SwiftUI.framework/Versions/A/_Translation_SwiftUI", COMMON),
     ("WebKit", ["overlays/WebKit/WebKit.swift"], "/usr/lib/swift/libswiftWebKit.dylib", COMMON),
 ]
-SWIFT_ONLY = {"Network", "CryptoKit"}
+SWIFT_ONLY = {"Network", "CryptoKit", "ExtensionFoundation", "StoreKit", "XPC", "_Translation_SwiftUI"}
+AFTER_SWIFTUI = {"ExtensionKit", "_Translation_SwiftUI"}  # (made when named with --only, once packages.py has made SwiftUI)
 
 
 SOURCES = {                                               # repository: the commit that is built
@@ -93,7 +103,6 @@ SOURCES = {                                               # repository: the comm
     "darlinghq/openattributegraph": "e3a575d",
     "jcmosc/compute": "a2e67d1c78f107a19efd59eb3f03550d52233039",
     "darlinghq/openrenderbox": "d545b41",
-    "darlinghq/openobservation": "51c52f3",
     "darlinghq/opencoregraphics": "df5ab4c",
     "darlinghq/swift-log": "9c6fb14",
     "darlinghq/swift-runtime-headers": "1a34260",
@@ -193,7 +202,7 @@ def new_foundation(toolchain: Path, res: Path, folder: Path):
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "signals", "forking", "ttys", "watchers", "posix_more", "system_functions", "processes",
                                                  "libsystem", "darwin", "threads", "net", "process",
-                                                 "terminal", "events", "swift", "dispatch", "cryptokit", "icu", "icu_formats", "swift_os:mactowin", "*:OS_os"}),
+                                                 "terminal", "events", "swift", "dispatch", "cryptokit", "icu", "icu_formats", "swift_os:mactowin", "nw:mactowin", "xpc:mactowin", "*:OS_os"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
                    {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
@@ -201,6 +210,7 @@ LIBRARIES = {
                {"appkit", "nib", "autolayout", "storyboard"}),
     "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"*:CG"}),
     "CoreText": ("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", {"*:CT", "coregraphics:kCT"}),
+    "Security": ("/System/Library/Frameworks/Security.framework/Versions/A/Security", {"certificates", "*:sec_", "*:OS_sec", "*:Sec"}),
     "CoreFoundation": ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                        {"*:CF", "corefoundation"}),
 }
@@ -307,12 +317,14 @@ def build_overlays(toolchain: Path, res: Path, folder: Path, only=()) -> None:
     (BUILD / "modules").mkdir(parents=True, exist_ok=True)
     OUT.mkdir(parents=True, exist_ok=True)
     for module, sources, install, flags in OVERLAYS:
-        if only and module not in only:
+        if module not in only if only else module in AFTER_SWIFTUI:
             continue
         obj, more, objects = BUILD / f"{module}.o", [], []
         if module == "Foundation":
             more, extra, objects = new_foundation(toolchain, res, folder)
             flags = flags + extra
+        if module in AFTER_SWIFTUI:
+            flags = flags + (BUILD / "swiftui.flags").read_text().split("\n")
         listed = BUILD / f"{module}.files"
         listed.write_text("\n".join(f'"{HERE / x}"' for x in [*sources, *more]))
         run(swiftc(toolchain, res) + flags + [
@@ -330,6 +342,10 @@ def build_overlays(toolchain: Path, res: Path, folder: Path, only=()) -> None:
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
         if module == "CoreGraphics":
             deps += ["-framework", "CoreGraphics"]
+        if module in AFTER_SWIFTUI:
+            deps += [OUT / "SwiftUI.dylib", OUT / "libswiftAppKit.dylib"]
+        if module in ("ExtensionKit", "AuthenticationServices", "AVFoundation"):
+            deps += ["-undefined", "dynamic_lookup"]      # (the classes are the host's)
         if module in ("CoreFoundation", "AppKit"):
             deps += ["-framework", module]
         run([LD, "--error-limit=0", "-dylib", "-install_name", install, "-o", dylib, obj, *objects, *link_flags(res),
@@ -340,12 +356,12 @@ def build_overlays(toolchain: Path, res: Path, folder: Path, only=()) -> None:
 def compile_program(toolchain: Path, res: Path, sources, output: Path, extra_libs=()) -> None:
     obj = output.with_suffix(".o")
     if any(re.search(r"^import SwiftUI$", s.read_text("utf-8"), re.M) for s in sources):
-        flags = [*(BUILD / "swiftui.flags").read_text().split("\n"), "-parse-as-library", "-Xfrontend", "-disable-availability-checking"]
+        flags = [*(BUILD / "swiftui.flags").read_text().split("\n"), "-parse-as-library"]
         extra_libs = [*extra_libs, *(OUT / f"{m}.dylib" for m in ("SwiftUI", "Combine", "CoreTransferable", "DeveloperToolsSupport", "Symbols")),
                       res / "macosx/libswift_Concurrency.dylib"]
     else:
         flags = []
-    run(swiftc(toolchain, res) + flags + ["-module-name", output.stem.replace("-", "_"), "-O", "-wmo", "-c",
+    run(swiftc(toolchain, res) + flags + ["-Xfrontend", "-disable-availability-checking", "-module-name", output.stem.replace("-", "_"), "-O", "-wmo", "-c",
                                   *sources, "-o", obj])
     run([LD, "-o", output, obj, *link_flags(res), "-rpath", "/usr/lib/swift", *extra_libs])
     obj.unlink()

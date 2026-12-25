@@ -1181,8 +1181,11 @@ def _nb_preferred(R, cls, sel):
 @_cls_new("NSBundle", "pathForResource:ofType:inDirectory:")
 def _nb_path_in(R, cls, sel):
     name, ext = _str(R, R.x(2)), _str(R, R.x(3))
-    path = _str(R, R.x(4)).rstrip("/") + "/" + name + ("." + ext if ext else "")
-    R.ret(new_string(R, path) if os.path.exists(R.m.map_path(path)) else 0)
+    top, name = _str(R, R.x(4)).rstrip("/"), name + ("." + ext.lstrip(".") if ext else "")
+    for inside in ("/Contents/Resources/", "/Contents/Resources/en.lproj/", "/Contents/Resources/Base.lproj/", "/Resources/", "/"):
+        if os.path.exists(R.m.map_path(top + inside + name)):          # (the directory of a bundle, or any)
+            return R.ret(new_string(R, top + inside + name))
+    R.ret(0)
 
 
 @_new("NSFileManager", "stringWithFileSystemRepresentation:length:")

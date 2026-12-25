@@ -109,7 +109,7 @@ BRIDGED = {f"CF{n}": f"NS{n}" for n in ("String", "MutableString", "Array", "Mut
                                         "MutableCharacterSet", "AttributedString", "MutableAttributedString", "Calendar")}
 BRIDGED.update(CFRunLoopTimer="NSTimer", CFReadStream="NSInputStream", CFWriteStream="NSOutputStream", CTFont="NSFont",
                CTFontDescriptor="NSFontDescriptor")
-METHODS = re.compile(r"^(?!beginTime$|displayMode$|displayPriority$|sendsAction|(?:start|end)(?:Line|Column|Date|Time|Value|Point|Angle|Radius)$|selector$)(?:(?:make|copy|mutableCopy|new|init|become|resign|validate|select|perform|begin|end|next|previous|update|layout|display|"
+METHODS = re.compile(r"^(?!beginTime$|openHandCursor$|clearColor$|displayMode$|displayPriority$|sendsAction|(?:start|end)(?:Line|Column|Date|Time|Value|Point|Angle|Radius)$|selector$)(?:(?:make|copy|mutableCopy|new|init|become|resign|validate|select|perform|begin|end|next|previous|update|layout|display|"
                      r"prepare|commit|flush|lock|unlock|run|start|stop|abort|close|open|load|unload|save|remove|add|insert|replace|create|"
                      r"invalidate|set|get|read|write|send|cancel|resume|suspend|will|did|should|can[A-Z]\w*Draw|accepts\w+Mouse|autoscroll|try|"
                      r"acceptsPreview|encode|decode|finish|dequeue|popFirst|reload|deselect|clear|discard|exit|enter|undo|redo|enumerate|"
@@ -316,6 +316,9 @@ class Framework:
         self.name, self.world = name, world
         self.files = {p.stem: strip(p.read_text("utf-8")) for p in sorted((folder / "src" / "generated").rglob("*.rs"))
                       if p.stem != "CFCGTypes"}           # (geometry: with Core Graphics, where Swift looks for its members)
+        # the name a struct has in C besides its typedef, which Swift's symbols show ("?": none)
+        self.tags = {m[1]: m[2] for p in (folder / "src" / "generated").rglob("*.rs")
+                     for m in re.finditer(r'impl Encode for (\w+) \{\s*const ENCODING: Encoding = Encoding::Struct\(\s*"([^"]*)"', p.read_text("utf-8"))}
         self.classes: Dict[str, dict] = {}                # name -> {super, protocols, methods}
         self.protocols: Dict[str, dict] = {}
         self.enums: List[dict] = []
@@ -789,7 +792,8 @@ class Writer:
                         for n, t in value:
                             m = re.fullmatch(r"\[(.+); (\w+)\]", t)
                             rows.append(f"    {declare(w, w.type(m[1] if m else t), self.safe(n))}{f'[{m[2]}]' if m else ''};\n")
-                        self.lines(f"typedef struct {{\n{''.join(rows)}}} {name};")
+                        tag = f.tags.get(name, "?")
+                        self.lines(f"typedef struct {'' if tag == '?' else tag + ' '}{{\n{''.join(rows)}}} {name};")
                     else:
                         t = " ".join(value.split())
                         for lead in ("*mut block2::DynBlock<", "block2::DynBlock<", "&block2::DynBlock<"):
@@ -935,6 +939,7 @@ def make(crates: Path, names: Tuple[str, ...], notes: Optional[Path] = None) -> 
         w = Writer(found[n], world, Known(everything))
         if notes and (notes / f"{n}.apinotes").is_file():
             text = (notes / f"{n}.apinotes").read_text("utf-8")
+            text = text.replace("CGGradientCreateWithColorSpace\n  SwiftName: CGGradient.init(colorSpace:", "CGGradientCreateWithColors\n  SwiftName: CGGradient.init(colorsSpace:")
             for old in ("NSRunLoopMode", "NSEdgeInsets"):                # (their names changed after Swift 4.0)
                 text = re.sub(rf"^- Name: {old}\n(?:  .*\n)*", "", text, flags=re.M)
             (folder / f"{n}.apinotes").write_text(text, "utf-8")

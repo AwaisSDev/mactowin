@@ -78,3 +78,75 @@ extension OSAllocatedUnfairLock where State == () {
 extension OSAllocatedUnfairLock where State: Sendable {
   public init(initialState: State) { self.init(uncheckedState: initialState) }
 }
+
+// MARK: - Signposts: marks for the profiler, which there is none of
+
+extension OSSignpostType {
+  public static var event: OSSignpostType { return OSSignpostType(0) }
+  public static var begin: OSSignpostType { return OSSignpostType(1) }
+  public static var end: OSSignpostType { return OSSignpostType(2) }
+}
+
+public struct OSSignpostID: Sendable, Comparable {
+  public let rawValue: UInt64
+  public init(_ value: UInt64) { rawValue = value }
+  private static let lock = OSAllocatedUnfairLock(initialState: UInt64(1))
+  public init(log: OSLog) { rawValue = OSSignpostID.lock.withLock { $0 += 1; return $0 } }
+  public init(log: OSLog, object: AnyObject) { rawValue = UInt64(UInt(bitPattern: ObjectIdentifier(object))) }
+  public static let exclusive = OSSignpostID(0xEEEE_B0B5_B2B2_EEEE)
+  public static let invalid = OSSignpostID(~0)
+  public static let null = OSSignpostID(0)
+  public static func < (a: OSSignpostID, b: OSSignpostID) -> Bool { return a.rawValue < b.rawValue }
+}
+
+public final class OSSignpostIntervalState: Codable, @unchecked Sendable {
+  public let signpostID: OSSignpostID
+  fileprivate let isOpen: OSAllocatedUnfairLock<Bool>
+  public init(id: OSSignpostID, isOpen: Bool) {
+    signpostID = id
+    self.isOpen = OSAllocatedUnfairLock(initialState: isOpen)
+  }
+  public static func beginState(id: OSSignpostID) -> OSSignpostIntervalState { return OSSignpostIntervalState(id: id, isOpen: true) }
+
+  private enum CodingKeys: CodingKey { case id, isOpen }
+  public convenience init(from decoder: Decoder) throws {
+    let from = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(id: OSSignpostID(try from.decode(UInt64.self, forKey: .id)), isOpen: try from.decode(Bool.self, forKey: .isOpen))
+  }
+  public func encode(to encoder: Encoder) throws {
+    var to = encoder.container(keyedBy: CodingKeys.self)
+    try to.encode(signpostID.rawValue, forKey: .id)
+    try to.encode(isOpen.withLock { $0 }, forKey: .isOpen)
+  }
+}
+
+public enum OSSignpostError: Error { case none, doubleEnd }
+
+/// An interval ends once.
+public func checkForErrorAndConsumeState(state: OSSignpostIntervalState) -> OSSignpostError {
+  return state.isOpen.withLock { open in
+    defer { open = false }
+    return open ? .none : .doubleEnd
+  }
+}
+
+public struct OSSignposter: @unchecked Sendable {
+  public let logHandle: OSLog
+  public init(logHandle: OSLog) { self.logHandle = logHandle }
+  public init(logger: Logger) { logHandle = logger.logObject }
+  public init(subsystem: String, category: String) { logHandle = log(subsystem, category) }
+  public init(subsystem: String, category: OSLog.Category) { logHandle = log(subsystem, category.rawValue) }
+  public init() { logHandle = .default }
+  public static let disabled = OSSignposter(logHandle: .disabled)
+  public var isEnabled: Bool { return false }
+  public func makeSignpostID() -> OSSignpostID { return OSSignpostID(log: logHandle) }
+  public func makeSignpostID(from object: AnyObject) -> OSSignpostID { return OSSignpostID(log: logHandle, object: object) }
+  public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState { return .beginState(id: id) }
+  public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState) { _ = checkForErrorAndConsumeState(state: state) }
+  public func emitEvent(_ name: StaticString, id: OSSignpostID = .exclusive) {}
+}
+
+public func os_signpost(_ type: OSSignpostType, dso: UnsafeRawPointer = #dsohandle, log: OSLog, name: StaticString,
+                        signpostID: OSSignpostID = .exclusive) {}
+public func os_signpost(_ type: OSSignpostType, dso: UnsafeRawPointer = #dsohandle, log: OSLog, name: StaticString,
+                        signpostID: OSSignpostID = .exclusive, _ format: StaticString, _ arguments: CVarArg...) {}

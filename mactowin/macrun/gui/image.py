@@ -408,8 +408,11 @@ class ImageBackend(Backend):
             for i, col in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
                 d.ellipse([10 + 20 * i, 8, 22 + 20 * i, 20], fill=col + (255,))
             title_font = _font(12, True)
-            tw = d.textlength(w.title, font=title_font)
-            d.text(((width - tw) / 2, 7), w.title, fill=(60, 60, 60, 255), font=title_font)
+            title, most = w.title, width - 80               # (beside the three buttons, cut off where it does not fit)
+            while title and d.textlength(title, font=title_font) > most:
+                title = title[:-2] + "…" if len(title) > 1 else ""
+            tw = d.textlength(title, font=title_font)
+            d.text((max((width - tw) / 2, 72), 7), title, fill=(60, 60, 60, 255), font=title_font)
         if w.background:
             d.rectangle([0, top + bar, width, height + top], fill=_rgba(w.background))
         self.compose(w, PilPainter(d, 0, top + bar))

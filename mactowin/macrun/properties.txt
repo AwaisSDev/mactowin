@@ -1,0 +1,773 @@
+# made by tools/macrun-swift/properties.py
+CAAnimation timingFunction:@ delegate:@ removedOnCompletion=isRemovedOnCompletion:B preferredFrameRateRange:{fff} beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAAnimationGroup animations:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CABasicAnimation fromValue:@ toValue:@ byValue:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAConstraint -attribute:i -sourceName:@! -sourceAttribute:i -scale:d -offset:d +-supportsSecureCoding:B
+CADisplayLink -timestamp:d -duration:d -targetTimestamp:d paused=isPaused:B frameInterval:q preferredFramesPerSecond:q preferredFrameRateRange:{fff}
+CAEDRMetadata +-HLGMetadata:@! +-available=isAvailable:B +-supportsSecureCoding:B
+CAEmitterCell name:@ enabled=isEnabled:B birthRate:f lifetime:f lifetimeRange:f emissionLatitude:d emissionLongitude:d emissionRange:d velocity:d velocityRange:d xAcceleration:d yAcceleration:d zAcceleration:d scale:d scaleRange:d scaleSpeed:d spin:d spinRange:d color:^ redRange:f greenRange:f blueRange:f alphaRange:f redSpeed:f greenSpeed:f blueSpeed:f alphaSpeed:f contents:@ contentsRect:{{dd}{dd}} contentsScale:d minificationFilter:@! magnificationFilter:@! minificationFilterBias:f emitterCells:@ style:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAEmitterLayer emitterCells:@ birthRate:f lifetime:f emitterPosition:{dd} emitterZPosition:d emitterSize:{dd} emitterDepth:d emitterShape:@! emitterMode:@! renderMode:@! preservesDepth:B velocity:f scale:f spin:f seed:I beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAGradientLayer colors:@ locations:@ startPoint:{dd} endPoint:{dd} type:@! beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAKeyframeAnimation values:@ path:^ keyTimes:@ timingFunctions:@ calculationMode:@! tensionValues:@ continuityValues:@ biasValues:@ rotationMode:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CALayer constraints:@ -presentationLayer:@ -modelLayer:@! bounds:{{dd}{dd}} position:{dd} zPosition:d anchorPoint:{dd} anchorPointZ:d transform:{dddddddddddddddd} frame:{{dd}{dd}} hidden=isHidden:B doubleSided=isDoubleSided:B geometryFlipped=isGeometryFlipped:B -contentsAreFlipped:B -superlayer:@ sublayers:@ sublayerTransform:{dddddddddddddddd} mask:@ masksToBounds:B contents:@ contentsRect:{{dd}{dd}} contentsGravity:@! contentsScale:d contentsCenter:{{dd}{dd}} contentsFormat:@! wantsExtendedDynamicRangeContent:B toneMapMode:@! preferredDynamicRange:@! contentsHeadroom:d wantsDynamicContentScaling:B minificationFilter:@! magnificationFilter:@! minificationFilterBias:f opaque=isOpaque:B -needsDisplay:B needsDisplayOnBoundsChange:B drawsAsynchronously:B edgeAntialiasingMask:I allowsEdgeAntialiasing:B backgroundColor:^ cornerRadius:d maskedCorners:Q cornerCurve:@! borderWidth:d borderColor:^ opacity:f allowsGroupOpacity:B compositingFilter:@ filters:@ backgroundFilters:@ rasterizationScale:d shadowColor:^ shadowOpacity:f shadowOffset:{dd} shadowRadius:d shadowPath:^ autoresizingMask:I -preferredFrameSize:{dd} -needsLayout:B actions:@ -animationKeys:@ name:@ delegate:@ style:@ -visibleRect:{{dd}{dd}} beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAMediaTimingFunction +-supportsSecureCoding:B
+CAMetalDisplayLink delegate:@ preferredFrameLatency:f preferredFrameRateRange:{fff} paused=isPaused:B
+CAMetalDisplayLinkUpdate -drawable:@! -targetTimestamp:d -targetPresentationTimestamp:d
+CAMetalLayer device:@ -preferredDevice:@ pixelFormat:Q framebufferOnly:B drawableSize:{dd} maximumDrawableCount:Q presentsWithTransaction:B colorspace:^ wantsExtendedDynamicRangeContent:B EDRMetadata:@ allowsNextDrawableTimeout:B developerHUDProperties:@ -residencySet:@! beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAOpenGLLayer asynchronous=isAsynchronous:B colorspace:^ wantsExtendedDynamicRangeContent:B beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAPropertyAnimation keyPath:@ additive=isAdditive:B cumulative=isCumulative:B valueFunction:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CARemoteLayerClient -clientId:I layer:@
+CARemoteLayerServer +-sharedServer:@! -serverPort:I
+CARenderer layer:@ bounds:{{dd}{dd}}
+CAReplicatorLayer instanceCount:q preservesDepth:B instanceDelay:d instanceTransform:{dddddddddddddddd} instanceColor:^ instanceRedOffset:f instanceGreenOffset:f instanceBlueOffset:f instanceAlphaOffset:f beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAScrollLayer scrollMode:@! beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAShapeLayer path:^ fillColor:^ fillRule:@! strokeColor:^ strokeStart:d strokeEnd:d lineWidth:d miterLimit:d lineCap:@! lineJoin:@! lineDashPhase:d lineDashPattern:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CASpringAnimation mass:d stiffness:d damping:d initialVelocity:d allowsOverdamping:B -settlingDuration:d -perceptualDuration:d -bounce:d beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CATextLayer string:@ font:^ fontSize:d foregroundColor:^ wrapped=isWrapped:B truncationMode:@! alignmentMode:@! allowsFontSubpixelQuantization:B beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CATiledLayer +-fadeDuration:d levelsOfDetail:Q levelsOfDetailBias:Q tileSize:{dd} beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CATransformLayer beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CATransition type:@! subtype:@ filter:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+CAValueFunction -name:@! +-supportsSecureCoding:B
+MTL4AccelerationStructureBoundingBoxGeometryDescriptor boundingBoxBuffer:{QQ} boundingBoxStride:Q boundingBoxCount:Q
+MTL4AccelerationStructureCurveGeometryDescriptor controlPointBuffer:{QQ} controlPointCount:Q controlPointStride:Q controlPointFormat:Q radiusBuffer:{QQ} radiusFormat:Q radiusStride:Q indexBuffer:{QQ} indexType:Q segmentCount:Q segmentControlPointCount:Q curveType:q curveBasis:q curveEndCaps:q
+MTL4AccelerationStructureGeometryDescriptor intersectionFunctionTableOffset:Q opaque:B allowDuplicateIntersectionFunctionInvocation:B label:@ primitiveDataBuffer:{QQ} primitiveDataStride:Q primitiveDataElementSize:Q
+MTL4AccelerationStructureMotionBoundingBoxGeometryDescriptor boundingBoxBuffers:{QQ} boundingBoxStride:Q boundingBoxCount:Q
+MTL4AccelerationStructureMotionCurveGeometryDescriptor controlPointBuffers:{QQ} controlPointCount:Q controlPointStride:Q controlPointFormat:Q radiusBuffers:{QQ} radiusFormat:Q radiusStride:Q indexBuffer:{QQ} indexType:Q segmentCount:Q segmentControlPointCount:Q curveType:q curveBasis:q curveEndCaps:q
+MTL4AccelerationStructureMotionTriangleGeometryDescriptor vertexBuffers:{QQ} vertexFormat:Q vertexStride:Q indexBuffer:{QQ} indexType:Q triangleCount:Q transformationMatrixBuffer:{QQ} transformationMatrixLayout:q
+MTL4AccelerationStructureTriangleGeometryDescriptor vertexBuffer:{QQ} vertexFormat:Q vertexStride:Q indexBuffer:{QQ} indexType:Q triangleCount:Q transformationMatrixBuffer:{QQ} transformationMatrixLayout:q
+MTL4Archive label:@
+MTL4ArgumentTable -device:@! -label:@
+MTL4ArgumentTableDescriptor maxBufferBindCount:Q maxTextureBindCount:Q maxSamplerStateBindCount:Q initializeBindings:B supportAttributeStrides:B label:@
+MTL4BinaryFunction -name:@ -functionType:Q
+MTL4BinaryFunctionDescriptor name:@! functionDescriptor:@! options:Q
+MTL4CommandAllocator -device:@! -label:@ -allocatedSize:Q
+MTL4CommandAllocatorDescriptor label:@
+MTL4CommandBuffer -device:@! label:@ -computeCommandEncoder:@ -machineLearningCommandEncoder:@
+MTL4CommandBufferOptions logState:@
+MTL4CommandEncoder label:@ -commandBuffer:@
+MTL4CommandQueue -device:@! -label:@
+MTL4CommandQueueDescriptor label:@ feedbackQueue:@
+MTL4CommitFeedback -error:@ -GPUStartTime:d -GPUEndTime:d
+MTL4Compiler -device:@! -label:@ -pipelineDataSetSerializer:@
+MTL4CompilerDescriptor label:@ pipelineDataSetSerializer:@
+MTL4CompilerTask -compiler:@! -status:q
+MTL4CompilerTaskOptions lookupArchives:@
+MTL4ComputeCommandEncoder -stages:Q label:@ -commandBuffer:@
+MTL4ComputePipelineDescriptor computeFunctionDescriptor:@ threadGroupSizeIsMultipleOfThreadExecutionWidth:B maxTotalThreadsPerThreadgroup:Q requiredThreadsPerThreadgroup:{QQQ} supportBinaryLinking:B staticLinkingDescriptor:@ supportIndirectCommandBuffers:q
+MTL4CounterHeap label:@ -count:Q -type:q
+MTL4CounterHeapDescriptor type:q count:Q
+MTL4IndirectInstanceAccelerationStructureDescriptor instanceDescriptorBuffer:{QQ} instanceDescriptorStride:Q maxInstanceCount:Q instanceCountBuffer:{QQ} instanceDescriptorType:Q motionTransformBuffer:{QQ} maxMotionTransformCount:Q motionTransformCountBuffer:{QQ} instanceTransformationMatrixLayout:q motionTransformType:q motionTransformStride:Q
+MTL4InstanceAccelerationStructureDescriptor instanceDescriptorBuffer:{QQ} instanceDescriptorStride:Q instanceCount:Q instanceDescriptorType:Q motionTransformBuffer:{QQ} motionTransformCount:Q instanceTransformationMatrixLayout:q motionTransformType:q motionTransformStride:Q
+MTL4LibraryDescriptor source:@ options:@ name:@
+MTL4LibraryFunctionDescriptor name:@ library:@
+MTL4MachineLearningCommandEncoder label:@ -commandBuffer:@
+MTL4MachineLearningPipelineDescriptor label:@ machineLearningFunctionDescriptor:@
+MTL4MachineLearningPipelineReflection -bindings:@!
+MTL4MachineLearningPipelineState -label:@ -device:@! -reflection:@ -intermediatesHeapSize:Q -allocatedSize:Q
+MTL4MeshRenderPipelineDescriptor objectFunctionDescriptor:@ meshFunctionDescriptor:@ fragmentFunctionDescriptor:@ maxTotalThreadsPerObjectThreadgroup:Q maxTotalThreadsPerMeshThreadgroup:Q requiredThreadsPerObjectThreadgroup:{QQQ} requiredThreadsPerMeshThreadgroup:{QQQ} objectThreadgroupSizeIsMultipleOfThreadExecutionWidth:B meshThreadgroupSizeIsMultipleOfThreadExecutionWidth:B payloadMemoryLength:Q maxTotalThreadgroupsPerMeshGrid:Q rasterSampleCount:Q alphaToCoverageState:q alphaToOneState:q rasterizationEnabled=isRasterizationEnabled:B maxVertexAmplificationCount:Q -colorAttachments:@! objectStaticLinkingDescriptor:@! meshStaticLinkingDescriptor:@! fragmentStaticLinkingDescriptor:@! supportObjectBinaryLinking:B supportMeshBinaryLinking:B supportFragmentBinaryLinking:B colorAttachmentMappingState:q supportIndirectCommandBuffers:q
+MTL4PipelineDataSetSerializerDescriptor configuration:Q
+MTL4PipelineDescriptor label:@ options:@
+MTL4PipelineOptions shaderValidation:q shaderReflection:Q
+MTL4PipelineStageDynamicLinkingDescriptor maxCallStackDepth:Q binaryLinkedFunctions:@ preloadedLibraries:@!
+MTL4PrimitiveAccelerationStructureDescriptor geometryDescriptors:@ motionStartBorderMode:I motionEndBorderMode:I motionStartTime:f motionEndTime:f motionKeyframeCount:Q
+MTL4RenderCommandEncoder -tileWidth:Q -tileHeight:Q label:@ -commandBuffer:@
+MTL4RenderPassDescriptor -colorAttachments:@! depthAttachment:@! stencilAttachment:@! renderTargetArrayLength:Q imageblockSampleLength:Q threadgroupMemoryLength:Q tileWidth:Q tileHeight:Q defaultRasterSampleCount:Q renderTargetWidth:Q renderTargetHeight:Q rasterizationRateMap:@ visibilityResultBuffer:@ visibilityResultType:q supportColorAttachmentMapping:B
+MTL4RenderPipelineBinaryFunctionsDescriptor vertexAdditionalBinaryFunctions:@ fragmentAdditionalBinaryFunctions:@ tileAdditionalBinaryFunctions:@ objectAdditionalBinaryFunctions:@ meshAdditionalBinaryFunctions:@
+MTL4RenderPipelineColorAttachmentDescriptor pixelFormat:Q blendingState:q sourceRGBBlendFactor:Q destinationRGBBlendFactor:Q rgbBlendOperation:Q sourceAlphaBlendFactor:Q destinationAlphaBlendFactor:Q alphaBlendOperation:Q
+MTL4RenderPipelineDescriptor vertexFunctionDescriptor:@ fragmentFunctionDescriptor:@ vertexDescriptor:@ rasterSampleCount:Q alphaToCoverageState:q alphaToOneState:q rasterizationEnabled=isRasterizationEnabled:B maxVertexAmplificationCount:Q -colorAttachments:@! inputPrimitiveTopology:Q vertexStaticLinkingDescriptor:@! fragmentStaticLinkingDescriptor:@! supportVertexBinaryLinking:B supportFragmentBinaryLinking:B colorAttachmentMappingState:q supportIndirectCommandBuffers:q
+MTL4RenderPipelineDynamicLinkingDescriptor -vertexLinkingDescriptor:@! -fragmentLinkingDescriptor:@! -tileLinkingDescriptor:@! -objectLinkingDescriptor:@! -meshLinkingDescriptor:@!
+MTL4SpecializedFunctionDescriptor functionDescriptor:@ specializedName:@ constantValues:@
+MTL4StaticLinkingDescriptor functionDescriptors:@ privateFunctionDescriptors:@ groups:@
+MTL4StitchedFunctionDescriptor functionGraph:@ functionDescriptors:@
+MTL4TileRenderPipelineDescriptor tileFunctionDescriptor:@ rasterSampleCount:Q -colorAttachments:@! threadgroupSizeMatchesTileSize:B maxTotalThreadsPerThreadgroup:Q requiredThreadsPerThreadgroup:{QQQ} staticLinkingDescriptor:@! supportBinaryLinking:B
+MTLAccelerationStructure -size:Q -gpuResourceID:{Q} label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLAccelerationStructureBoundingBoxGeometryDescriptor boundingBoxBuffer:@ boundingBoxBufferOffset:Q boundingBoxStride:Q boundingBoxCount:Q
+MTLAccelerationStructureCommandEncoder -device:@! label:@
+MTLAccelerationStructureCurveGeometryDescriptor controlPointBuffer:@ controlPointBufferOffset:Q controlPointCount:Q controlPointStride:Q controlPointFormat:Q radiusBuffer:@ radiusBufferOffset:Q radiusFormat:Q radiusStride:Q indexBuffer:@ indexBufferOffset:Q indexType:Q segmentCount:Q segmentControlPointCount:Q curveType:q curveBasis:q curveEndCaps:q
+MTLAccelerationStructureDescriptor usage:Q
+MTLAccelerationStructureGeometryDescriptor intersectionFunctionTableOffset:Q opaque:B allowDuplicateIntersectionFunctionInvocation:B label:@ primitiveDataBuffer:@ primitiveDataBufferOffset:Q primitiveDataStride:Q primitiveDataElementSize:Q
+MTLAccelerationStructureMotionBoundingBoxGeometryDescriptor boundingBoxBuffers:@! boundingBoxStride:Q boundingBoxCount:Q
+MTLAccelerationStructureMotionCurveGeometryDescriptor controlPointBuffers:@! controlPointCount:Q controlPointStride:Q controlPointFormat:Q radiusBuffers:@! radiusFormat:Q radiusStride:Q indexBuffer:@ indexBufferOffset:Q indexType:Q segmentCount:Q segmentControlPointCount:Q curveType:q curveBasis:q curveEndCaps:q
+MTLAccelerationStructureMotionTriangleGeometryDescriptor vertexBuffers:@! vertexFormat:Q vertexStride:Q indexBuffer:@ indexBufferOffset:Q indexType:Q triangleCount:Q transformationMatrixBuffer:@ transformationMatrixBufferOffset:Q transformationMatrixLayout:q
+MTLAccelerationStructurePassDescriptor +-accelerationStructurePassDescriptor:@! -sampleBufferAttachments:@!
+MTLAccelerationStructurePassSampleBufferAttachmentDescriptor sampleBuffer:@
+MTLAccelerationStructureTriangleGeometryDescriptor vertexBuffer:@ vertexBufferOffset:Q vertexFormat:Q vertexStride:Q indexBuffer:@ indexBufferOffset:Q indexType:Q triangleCount:Q transformationMatrixBuffer:@ transformationMatrixBufferOffset:Q transformationMatrixLayout:q
+MTLAllocation -allocatedSize:Q
+MTLArchitecture -name:@!
+MTLArgument -name:@! -type:Q -access:Q -index:Q -active=isActive:B -bufferAlignment:Q -bufferDataSize:Q -bufferDataType:Q -bufferStructType:@ -bufferPointerType:@ -threadgroupMemoryAlignment:Q -threadgroupMemoryDataSize:Q -textureType:Q -textureDataType:Q -depthTexture=isDepthTexture:B -arrayLength:Q
+MTLArgumentDescriptor +-argumentDescriptor:@! dataType:Q index:Q arrayLength:Q access:Q textureType:Q constantBlockAlignment:Q
+MTLArgumentEncoder -device:@! label:@ -encodedLength:Q -alignment:Q
+MTLArrayType -elementType:Q -arrayLength:Q -stride:Q -argumentIndexStride:Q -elementStructType:@ -elementArrayType:@ -elementTextureReferenceType:@ -elementPointerType:@ -elementTensorReferenceType:@
+MTLAttribute -name:@! -attributeIndex:Q -attributeType:Q -active=isActive:B -patchData=isPatchData:B -patchControlPointData=isPatchControlPointData:B
+MTLAttributeDescriptor format:Q offset:Q bufferIndex:Q
+MTLBinaryArchive label:@ -device:@!
+MTLBinaryArchiveDescriptor url:@
+MTLBinding -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLBlitCommandEncoder -device:@! label:@
+MTLBlitPassDescriptor +-blitPassDescriptor:@! -sampleBufferAttachments:@!
+MTLBlitPassSampleBufferAttachmentDescriptor sampleBuffer:@
+MTLBuffer -length:Q -contents:^ -remoteStorageBuffer:@ -gpuAddress:Q -sparseBufferTier:q label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLBufferBinding -bufferAlignment:Q -bufferDataSize:Q -bufferDataType:Q -bufferStructType:@ -bufferPointerType:@ -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLBufferLayoutDescriptor stride:Q stepFunction:Q stepRate:Q
+MTLCaptureDescriptor captureObject:@ destination:q outputURL:@
+MTLCaptureManager +-sharedCaptureManager:@! defaultCaptureScope:@ -capturing=isCapturing:B
+MTLCaptureScope label:@ -device:@! -commandQueue:@ -mtl4CommandQueue:@
+MTLCommandBuffer -device:@! -commandQueue:@! -retainedReferences:B -errorOptions:Q label:@ -kernelStartTime:d -kernelEndTime:d -logs:@! -GPUStartTime:d -GPUEndTime:d -status:Q -error:@ -blitCommandEncoder:@ -computeCommandEncoder:@ -resourceStateCommandEncoder:@ -accelerationStructureCommandEncoder:@
+MTLCommandBufferDescriptor retainedReferences:B errorOptions:Q logState:@
+MTLCommandBufferEncoderInfo -label:@! -debugSignposts:@! -errorState:q
+MTLCommandEncoder -device:@! label:@
+MTLCommandQueue label:@ -device:@! -commandBuffer:@ -commandBufferWithUnretainedReferences:@
+MTLCommandQueueDescriptor maxCommandBufferCount:Q logState:@
+MTLCompileOptions preprocessorMacros:@ fastMathEnabled:B mathMode:q mathFloatingPointFunctions:q languageVersion:Q libraryType:q installName:@ libraries:@ preserveInvariance:B optimizationLevel:q compileSymbolVisibility:q allowReferencingUndefinedSymbols:B maxTotalThreadsPerThreadgroup:Q requiredThreadsPerThreadgroup:{QQQ} enableLogging:B
+MTLComputeCommandEncoder -dispatchType:Q -device:@! label:@
+MTLComputePassDescriptor +-computePassDescriptor:@! dispatchType:Q -sampleBufferAttachments:@!
+MTLComputePassSampleBufferAttachmentDescriptor sampleBuffer:@
+MTLComputePipelineDescriptor label:@ computeFunction:@ threadGroupSizeIsMultipleOfThreadExecutionWidth:B maxTotalThreadsPerThreadgroup:Q stageInputDescriptor:@ -buffers:@! supportIndirectCommandBuffers:B preloadedLibraries:@! binaryArchives:@ linkedFunctions:@ supportAddingBinaryFunctions:B maxCallStackDepth:Q shaderValidation:q requiredThreadsPerThreadgroup:{QQQ}
+MTLComputePipelineReflection -bindings:@! -arguments:@!
+MTLComputePipelineState -label:@ -reflection:@ -device:@! -maxTotalThreadsPerThreadgroup:Q -threadExecutionWidth:Q -staticThreadgroupMemoryLength:Q -supportIndirectCommandBuffers:B -gpuResourceID:{Q} -shaderValidation:q -requiredThreadsPerThreadgroup:{QQQ} -allocatedSize:Q
+MTLCounter -name:@!
+MTLCounterSampleBuffer -device:@! -label:@! -sampleCount:Q
+MTLCounterSampleBufferDescriptor counterSet:@ label:@! storageMode:Q sampleCount:Q
+MTLCounterSet -name:@! -counters:@!
+MTLDepthStencilDescriptor depthCompareFunction:Q depthWriteEnabled=isDepthWriteEnabled:B frontFaceStencil:@! backFaceStencil:@! label:@
+MTLDepthStencilState -label:@ -device:@! -gpuResourceID:{Q}
+MTLDevice -name:@! -registryID:Q -architecture:@! -maxThreadsPerThreadgroup:{QQQ} -lowPower=isLowPower:B -headless=isHeadless:B -removable=isRemovable:B -hasUnifiedMemory:B -recommendedMaxWorkingSetSize:Q -location:Q -locationNumber:Q -maxTransferRate:Q -depth24Stencil8PixelFormatSupported=isDepth24Stencil8PixelFormatSupported:B -argumentBuffersSupport:Q -areRasterOrderGroupsSupported:B -supports32BitFloatFiltering:B -supports32BitMSAA:B -supportsQueryTextureLOD:B -supportsBCTextureCompression:B -supportsPullModelInterpolation:B -areBarycentricCoordsSupported:B -supportsShaderBarycentricCoordinates:B -currentAllocatedSize:Q -maxThreadgroupMemoryLength:Q -maxArgumentBufferSamplerCount:Q -areProgrammableSamplePositionsSupported:B -peerGroupID:Q -peerIndex:I -peerCount:I -sparseTileSizeInBytes:Q -maxBufferLength:Q -counterSets:@ -supportsDynamicLibraries:B -supportsRenderDynamicLibraries:B -supportsRaytracing:B -supportsFunctionPointers:B -supportsFunctionPointersFromRender:B -supportsRaytracingFromRender:B -supportsPrimitiveMotionBlur:B -maximumConcurrentCompilationTaskCount:Q -queryTimestampFrequency:Q
+MTLDrawable -presentedTime:d -drawableID:Q
+MTLDynamicLibrary label:@ -device:@! -installName:@!
+MTLEvent -device:@ label:@
+MTLFence -device:@! label:@
+MTLFunction label:@ -device:@! -functionType:Q -patchType:Q -patchControlPointCount:q -vertexAttributes:@ -stageInputAttributes:@ -name:@! -functionConstantsDictionary:@! -options:Q
+MTLFunctionConstant -name:@! -type:Q -index:Q -required:B
+MTLFunctionDescriptor +-functionDescriptor:@! name:@ specializedName:@ constantValues:@ options:Q binaryArchives:@
+MTLFunctionHandle -functionType:Q -name:@! -device:@! -gpuResourceID:{Q}
+MTLFunctionLog -type:Q -encoderLabel:@ -function:@ -debugLocation:@
+MTLFunctionLogDebugLocation -functionName:@ -URL:@ -line:Q -column:Q
+MTLFunctionReflection -bindings:@!
+MTLFunctionStitchingFunctionNode name:@! arguments:@! controlDependencies:@!
+MTLFunctionStitchingGraph functionName:@! nodes:@! outputNode:@ attributes:@!
+MTLFunctionStitchingInputNode argumentIndex:Q
+MTLHeap label:@ -device:@! -storageMode:Q -cpuCacheMode:Q -hazardTrackingMode:Q -resourceOptions:Q -size:Q -usedSize:Q -currentAllocatedSize:Q -type:q -allocatedSize:Q
+MTLHeapDescriptor size:Q storageMode:Q cpuCacheMode:Q sparsePageSize:q hazardTrackingMode:Q resourceOptions:Q type:q maxCompatiblePlacementSparsePageSize:q
+MTLIOCommandBuffer label:@ -status:q -error:@
+MTLIOCommandQueue -commandBuffer:@! -commandBufferWithUnretainedReferences:@! label:@
+MTLIOCommandQueueDescriptor maxCommandBufferCount:Q priority:q type:q maxCommandsInFlight:Q scratchBufferAllocator:@
+MTLIOFileHandle label:@
+MTLIOScratchBuffer -buffer:@!
+MTLIndirectCommandBuffer -size:Q -gpuResourceID:{Q} label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLIndirectCommandBufferDescriptor commandTypes:Q inheritPipelineState:B inheritBuffers:B inheritDepthStencilState:B inheritDepthBias:B inheritDepthClipMode:B inheritCullMode:B inheritFrontFacingWinding:B inheritTriangleFillMode:B maxVertexBufferBindCount:Q maxFragmentBufferBindCount:Q maxKernelBufferBindCount:Q maxKernelThreadgroupMemoryBindCount:Q maxObjectBufferBindCount:Q maxMeshBufferBindCount:Q maxObjectThreadgroupMemoryBindCount:Q supportRayTracing:B supportDynamicAttributeStride:B supportColorAttachmentMapping:B
+MTLIndirectInstanceAccelerationStructureDescriptor instanceDescriptorBuffer:@ instanceDescriptorBufferOffset:Q instanceDescriptorStride:Q maxInstanceCount:Q instanceCountBuffer:@ instanceCountBufferOffset:Q instanceDescriptorType:Q motionTransformBuffer:@ motionTransformBufferOffset:Q maxMotionTransformCount:Q motionTransformCountBuffer:@ motionTransformCountBufferOffset:Q instanceTransformationMatrixLayout:q motionTransformType:q motionTransformStride:Q
+MTLInstanceAccelerationStructureDescriptor instanceDescriptorBuffer:@ instanceDescriptorBufferOffset:Q instanceDescriptorStride:Q instanceCount:Q instancedAccelerationStructures:@ instanceDescriptorType:Q motionTransformBuffer:@ motionTransformBufferOffset:Q motionTransformCount:Q instanceTransformationMatrixLayout:q motionTransformType:q motionTransformStride:Q
+MTLIntersectionFunctionTable -gpuResourceID:{Q} label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLIntersectionFunctionTableDescriptor +-intersectionFunctionTableDescriptor:@! functionCount:Q
+MTLLibrary label:@ -device:@! -functionNames:@! -type:q -installName:@
+MTLLinkedFunctions +-linkedFunctions:@! functions:@ binaryFunctions:@ groups:@ privateFunctions:@
+MTLLogStateDescriptor level:q bufferSize:q
+MTLMeshRenderPipelineDescriptor label:@ objectFunction:@ meshFunction:@ fragmentFunction:@ maxTotalThreadsPerObjectThreadgroup:Q maxTotalThreadsPerMeshThreadgroup:Q objectThreadgroupSizeIsMultipleOfThreadExecutionWidth:B meshThreadgroupSizeIsMultipleOfThreadExecutionWidth:B payloadMemoryLength:Q maxTotalThreadgroupsPerMeshGrid:Q -objectBuffers:@! -meshBuffers:@! -fragmentBuffers:@! rasterSampleCount:Q alphaToCoverageEnabled=isAlphaToCoverageEnabled:B alphaToOneEnabled=isAlphaToOneEnabled:B rasterizationEnabled=isRasterizationEnabled:B maxVertexAmplificationCount:Q -colorAttachments:@! depthAttachmentPixelFormat:Q stencilAttachmentPixelFormat:Q supportIndirectCommandBuffers:B binaryArchives:@ objectLinkedFunctions:@! meshLinkedFunctions:@! fragmentLinkedFunctions:@! shaderValidation:q requiredThreadsPerObjectThreadgroup:{QQQ} requiredThreadsPerMeshThreadgroup:{QQQ}
+MTLMotionKeyframeData buffer:@ offset:Q
+MTLObjectPayloadBinding -objectPayloadAlignment:Q -objectPayloadDataSize:Q -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLParallelRenderCommandEncoder -renderCommandEncoder:@ -device:@! label:@
+MTLPipelineBufferDescriptor mutability:Q
+MTLPointerType -elementType:Q -access:Q -alignment:Q -dataSize:Q -elementIsArgumentBuffer:B -elementStructType:@ -elementArrayType:@
+MTLPrimitiveAccelerationStructureDescriptor geometryDescriptors:@ motionStartBorderMode:I motionEndBorderMode:I motionStartTime:f motionEndTime:f motionKeyframeCount:Q
+MTLRasterizationRateLayerDescriptor -maxSampleCount:{QQQ} -horizontalSampleStorage:^ -verticalSampleStorage:^ -horizontal:@! -vertical:@!
+MTLRasterizationRateMap -device:@! -label:@ -screenSize:{QQQ} -physicalGranularity:{QQQ} -layerCount:Q -parameterBufferSizeAndAlign:{QQ}
+MTLRasterizationRateMapDescriptor -layers:@! screenSize:{QQQ} label:@ -layerCount:Q
+MTLRenderCommandEncoder -tileWidth:Q -tileHeight:Q -device:@! label:@
+MTLRenderPassAttachmentDescriptor texture:@ level:Q slice:Q depthPlane:Q resolveTexture:@ resolveLevel:Q resolveSlice:Q resolveDepthPlane:Q storeAction:Q storeActionOptions:Q
+MTLRenderPassColorAttachmentDescriptor clearColor:{dddd}
+MTLRenderPassDepthAttachmentDescriptor depthResolveFilter:Q
+MTLRenderPassDescriptor +-renderPassDescriptor:@! -colorAttachments:@! depthAttachment:@! stencilAttachment:@! visibilityResultBuffer:@ renderTargetArrayLength:Q imageblockSampleLength:Q threadgroupMemoryLength:Q tileWidth:Q tileHeight:Q defaultRasterSampleCount:Q renderTargetWidth:Q renderTargetHeight:Q rasterizationRateMap:@ -sampleBufferAttachments:@! visibilityResultType:q supportColorAttachmentMapping:B
+MTLRenderPassSampleBufferAttachmentDescriptor sampleBuffer:@
+MTLRenderPassStencilAttachmentDescriptor stencilResolveFilter:Q
+MTLRenderPipelineColorAttachmentDescriptor pixelFormat:Q blendingEnabled=isBlendingEnabled:B sourceRGBBlendFactor:Q destinationRGBBlendFactor:Q rgbBlendOperation:Q sourceAlphaBlendFactor:Q destinationAlphaBlendFactor:Q alphaBlendOperation:Q
+MTLRenderPipelineDescriptor label:@ vertexFunction:@ fragmentFunction:@ vertexDescriptor:@ sampleCount:Q rasterSampleCount:Q alphaToCoverageEnabled=isAlphaToCoverageEnabled:B alphaToOneEnabled=isAlphaToOneEnabled:B rasterizationEnabled=isRasterizationEnabled:B maxVertexAmplificationCount:Q -colorAttachments:@! depthAttachmentPixelFormat:Q stencilAttachmentPixelFormat:Q inputPrimitiveTopology:Q tessellationPartitionMode:Q maxTessellationFactor:Q tessellationFactorScaleEnabled=isTessellationFactorScaleEnabled:B tessellationFactorFormat:Q tessellationControlPointIndexType:Q tessellationFactorStepFunction:Q tessellationOutputWindingOrder:Q -vertexBuffers:@! -fragmentBuffers:@! supportIndirectCommandBuffers:B binaryArchives:@ vertexPreloadedLibraries:@! fragmentPreloadedLibraries:@! vertexLinkedFunctions:@! fragmentLinkedFunctions:@! supportAddingVertexBinaryFunctions:B supportAddingFragmentBinaryFunctions:B maxVertexCallStackDepth:Q maxFragmentCallStackDepth:Q shaderValidation:q
+MTLRenderPipelineFunctionsDescriptor vertexAdditionalBinaryFunctions:@ fragmentAdditionalBinaryFunctions:@ tileAdditionalBinaryFunctions:@
+MTLRenderPipelineReflection -vertexBindings:@! -fragmentBindings:@! -tileBindings:@! -objectBindings:@! -meshBindings:@! -vertexArguments:@ -fragmentArguments:@ -tileArguments:@
+MTLRenderPipelineState -label:@ -device:@! -reflection:@ -maxTotalThreadsPerThreadgroup:Q -threadgroupSizeMatchesTileSize:B -imageblockSampleLength:Q -supportIndirectCommandBuffers:B -maxTotalThreadsPerObjectThreadgroup:Q -maxTotalThreadsPerMeshThreadgroup:Q -objectThreadExecutionWidth:Q -meshThreadExecutionWidth:Q -maxTotalThreadgroupsPerMeshGrid:Q -gpuResourceID:{Q} -shaderValidation:q -requiredThreadsPerTileThreadgroup:{QQQ} -requiredThreadsPerObjectThreadgroup:{QQQ} -requiredThreadsPerMeshThreadgroup:{QQQ} -allocatedSize:Q
+MTLResidencySet -device:@! -label:@ -allocatedSize:Q -allAllocations:@! -allocationCount:Q
+MTLResidencySetDescriptor label:@ initialCapacity:Q
+MTLResource label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLResourceStateCommandEncoder -device:@! label:@
+MTLResourceStatePassDescriptor +-resourceStatePassDescriptor:@! -sampleBufferAttachments:@!
+MTLResourceStatePassSampleBufferAttachmentDescriptor sampleBuffer:@
+MTLResourceViewPool -baseResourceID:{Q} -resourceViewCount:Q -device:@! -label:@
+MTLResourceViewPoolDescriptor resourceViewCount:Q label:@
+MTLSamplerDescriptor minFilter:Q magFilter:Q mipFilter:Q maxAnisotropy:Q sAddressMode:Q tAddressMode:Q rAddressMode:Q borderColor:Q reductionMode:Q normalizedCoordinates:B lodMinClamp:f lodMaxClamp:f lodAverage:B lodBias:f compareFunction:Q supportArgumentBuffers:B label:@
+MTLSamplerState -label:@ -device:@! -gpuResourceID:{Q}
+MTLSharedEvent signaledValue:Q -device:@ label:@
+MTLSharedEventHandle -label:@ +-supportsSecureCoding:B
+MTLSharedEventListener -dispatchQueue:@! +-sharedListener:@!
+MTLSharedTextureHandle -device:@! -label:@ +-supportsSecureCoding:B
+MTLStageInputOutputDescriptor +-stageInputOutputDescriptor:@! -layouts:@! -attributes:@! indexType:Q indexBufferIndex:Q
+MTLStencilDescriptor stencilCompareFunction:Q stencilFailureOperation:Q depthFailureOperation:Q depthStencilPassOperation:Q
+MTLStitchedLibraryDescriptor functionGraphs:@! functions:@! binaryArchives:@! options:Q
+MTLStructMember -name:@! -offset:Q -dataType:Q -structType:@ -arrayType:@ -textureReferenceType:@ -pointerType:@ -tensorReferenceType:@ -argumentIndex:Q
+MTLStructType -members:@!
+MTLTensor -gpuResourceID:{Q} -buffer:@ -bufferOffset:Q -strides:@ -dimensions:@! -dataType:q -usage:Q label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLTensorBinding -tensorDataType:q -indexType:Q -dimensions:@ -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLTensorDescriptor dimensions:@! strides:@ dataType:q usage:Q resourceOptions:Q cpuCacheMode:Q storageMode:Q hazardTrackingMode:Q
+MTLTensorExtents -rank:Q
+MTLTensorReferenceType -tensorDataType:q -indexType:Q -dimensions:@ -access:Q
+MTLTexture -rootResource:@ -parentTexture:@ -parentRelativeLevel:Q -parentRelativeSlice:Q -buffer:@ -bufferOffset:Q -bufferBytesPerRow:Q -iosurfacePlane:Q -textureType:Q -pixelFormat:Q -width:Q -height:Q -depth:Q -mipmapLevelCount:Q -sampleCount:Q -arrayLength:Q -usage:Q -shareable=isShareable:B -framebufferOnly=isFramebufferOnly:B -firstMipmapInTail:Q -tailSizeInBytes:Q -sparse=isSparse:B -allowGPUOptimizedContents:B -compressionType:q -gpuResourceID:{Q} -remoteStorageTexture:@ -swizzle:{CCCC} -sparseTextureTier:q label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLTextureBinding -textureType:Q -textureDataType:Q -depthTexture=isDepthTexture:B -arrayLength:Q -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLTextureDescriptor textureType:Q pixelFormat:Q width:Q height:Q depth:Q mipmapLevelCount:Q sampleCount:Q arrayLength:Q resourceOptions:Q cpuCacheMode:Q storageMode:Q hazardTrackingMode:Q usage:Q allowGPUOptimizedContents:B compressionType:q swizzle:{CCCC} placementSparsePageSize:q
+MTLTextureReferenceType -textureDataType:Q -textureType:Q -access:Q -depthTexture=isDepthTexture:B
+MTLTextureViewDescriptor pixelFormat:Q textureType:Q levelRange:{QQ} sliceRange:{QQ} swizzle:{CCCC}
+MTLTextureViewPool -baseResourceID:{Q} -resourceViewCount:Q -device:@! -label:@
+MTLThreadgroupBinding -threadgroupMemoryAlignment:Q -threadgroupMemoryDataSize:Q -name:@! -type:q -access:Q -index:Q -used=isUsed:B -argument=isArgument:B
+MTLTileRenderPipelineColorAttachmentDescriptor pixelFormat:Q
+MTLTileRenderPipelineDescriptor label:@ tileFunction:@! rasterSampleCount:Q -colorAttachments:@! threadgroupSizeMatchesTileSize:B -tileBuffers:@! maxTotalThreadsPerThreadgroup:Q binaryArchives:@ preloadedLibraries:@! linkedFunctions:@! supportAddingBinaryFunctions:B maxCallStackDepth:Q shaderValidation:q requiredThreadsPerThreadgroup:{QQQ}
+MTLType -dataType:Q
+MTLVertexAttribute -name:@! -attributeIndex:Q -attributeType:Q -active=isActive:B -patchData=isPatchData:B -patchControlPointData=isPatchControlPointData:B
+MTLVertexAttributeDescriptor format:Q offset:Q bufferIndex:Q
+MTLVertexBufferLayoutDescriptor stride:Q stepFunction:Q stepRate:Q
+MTLVertexDescriptor +-vertexDescriptor:@! -layouts:@! -attributes:@!
+MTLVisibleFunctionTable -gpuResourceID:{Q} label:@ -device:@! -cpuCacheMode:Q -storageMode:Q -hazardTrackingMode:Q -resourceOptions:Q -heap:@ -heapOffset:Q -allocatedSize:Q -aliasable=isAliasable:B
+MTLVisibleFunctionTableDescriptor +-visibleFunctionTableDescriptor:@! functionCount:Q
+NSATSTypesetter +-sharedTypesetter:@! usesFontLeading:B typesetterBehavior:q hyphenationFactor:f lineFragmentPadding:d bidiProcessingEnabled:B attributedString:@ -paragraphGlyphRange:{QQ} -paragraphSeparatorGlyphRange:{QQ} -currentTextContainer:@
+NSAccessibilityCustomAction name:@! handler:@ target:@ selector::
+NSAccessibilityCustomRotor type:q label:@! itemSearchDelegate:@ itemLoadingDelegate:@
+NSAccessibilityCustomRotorItemResult -targetElement:@ targetRange:{QQ} customLabel:@
+NSAccessibilityCustomRotorSearchParameters currentItem:@ searchDirection:q filterString:@!
+NSAccessibilityElement accessibilityFrameInParentSpace:{{dd}{dd}}
+NSActionCell target:@ action:: tag:q identifier:@
+NSAdaptiveImageGlyph -imageContent:@! -contentIdentifier:@! -contentDescription:@! +-supportsSecureCoding:B
+NSAffineTransform transformStruct:{dddddd} +-transform:@! +-supportsSecureCoding:B
+NSAlert messageText:@! informativeText:@! icon:@ -buttons:@! alertStyle:Q showsHelp:B helpAnchor:@ delegate:@ accessoryView:@ showsSuppressionButton:B -suppressionButton:@ -window:@!
+NSAlignmentFeedbackFilter +-inputEventMask:Q
+NSAnimation -animating=isAnimating:B currentProgress:f duration:d animationBlockingMode:Q frameRate:f animationCurve:Q -currentValue:f delegate:@ progressMarks:@!
+NSAnimationContext +-currentContext:@! duration:d timingFunction:@ completionHandler:@ allowsImplicitAnimation:B
+NSAppearance -name:@! +currentAppearance:@ +-currentDrawingAppearance:@! -allowsVibrancy:B +-supportsSecureCoding:B
+NSAppleEventDescriptor +-nullDescriptor:@! +-listDescriptor:@! +-recordDescriptor:@! +-currentProcessDescriptor:@! -data:@! -booleanValue:C -enumCodeValue:I -int32Value:i -doubleValue:d -typeCodeValue:I -stringValue:@ -dateValue:@ -fileURLValue:@ -recordDescriptor=isRecordDescriptor:B -numberOfItems:q +-supportsSecureCoding:B
+NSAppleEventManager +-sharedAppleEventManager:@! -currentAppleEvent:@ -currentReplyAppleEvent:@
+NSAppleScript -source:@ -compiled=isCompiled:B -richTextSource:@
+NSApplication +-sharedApplication:@! delegate:@ mainMenu:@ -keyWindow:@ -windows:@! -mainWindow:@ -active=isActive:B -hidden=isHidden:B -running=isRunning:B -applicationShouldSuppressHighDynamicRangeContent:B -modalWindow:@ helpMenu:@ applicationIconImage:@ -activationPolicy:q -dockTile:@! presentationOptions:Q -currentSystemPresentationOptions:Q -occlusionState:Q -protectedDataAvailable=isProtectedDataAvailable:B appearance:@ -effectiveAppearance:@! -currentEvent:@ windowsMenu:@ -fullKeyboardAccessEnabled=isFullKeyboardAccessEnabled:B servicesMenu:@ servicesProvider:@ -userInterfaceLayoutDirection:q -registeredForRemoteNotifications=isRegisteredForRemoteNotifications:B -enabledRemoteNotificationTypes:Q -context:@ -orderedDocuments:@! -orderedWindows:@! automaticCustomizeTouchBarMenuItemEnabled=isAutomaticCustomizeTouchBarMenuItemEnabled:B
+NSArchiver -archiverData:@!
+NSArray -count:Q -reverseObjectEnumerator:@! -sortedArrayHint:@! +-supportsSecureCoding:B
+NSArrayController automaticallyRearrangesObjects:B -automaticRearrangementKeyPaths:@ sortDescriptors:@! filterPredicate:@ clearsFilterPredicateOnInsertion:B -arrangedObjects:@! avoidsEmptySelection:B preservesSelection:B selectsInsertedObjects:B alwaysUsesMultipleValuesMarker:B -selectionIndexes:@! -selectionIndex:Q -selectedObjects:@! -canInsert:B -canSelectNext:B -canSelectPrevious:B
+NSAssertionHandler +-currentHandler:@!
+NSAttributedString -string:@! -length:Q -attributedStringByInflectingString:@! +-textTypes:@! +-textUnfilteredTypes:@! -containsAttachments:B +-textFileTypes:@! +-textPasteboardTypes:@! +-textUnfilteredFileTypes:@! +-textUnfilteredPasteboardTypes:@! -size:{dd} +-supportsSecureCoding:B
+NSAttributedStringMarkdownParsingOptions allowsExtendedAttributes:B interpretedSyntax:q failurePolicy:q languageCode:@ appliesSourcePositionAttributes:B
+NSAttributedStringMarkdownSourcePosition -startLine:q -startColumn:q -endLine:q -endColumn:q +-supportsSecureCoding:B
+NSBackgroundActivityScheduler -identifier:@! qualityOfService:q repeats:B interval:d tolerance:d
+NSBackgroundExtensionView contentView:@ automaticallyPlacesContentView:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSBezierPath lineWidth:d +-bezierPath:@! CGPath:^ +defaultMiterLimit:d +defaultFlatness:d +defaultWindingRule:Q +defaultLineCapStyle:Q +defaultLineJoinStyle:Q +defaultLineWidth:d lineCapStyle:Q lineJoinStyle:Q windingRule:Q miterLimit:d flatness:d -bezierPathByFlatteningPath:@! -bezierPathByReversingPath:@! -empty=isEmpty:B -currentPoint:{dd} -controlPointBounds:{{dd}{dd}} -bounds:{{dd}{dd}} -elementCount:q cachesBezierPath:B +-supportsSecureCoding:B
+NSBindingSelectionMarker +-multipleValuesSelectionMarker:@! +-noSelectionMarker:@! +-notApplicableSelectionMarker:@!
+NSBitmapImageRep -bitmapData:r* -planar=isPlanar:B -samplesPerPixel:q -bitsPerPixel:q -bytesPerRow:q -bytesPerPlane:q -numberOfPlanes:q -bitmapFormat:Q -TIFFRepresentation:@ -CGImage:^ -colorSpace:@! +-supportsSecureCoding:B
+NSBox boxType:Q titlePosition:Q title:@! titleFont:@! -borderRect:{{dd}{dd}} -titleRect:{{dd}{dd}} -titleCell:@! contentViewMargins:{dd} contentView:@ transparent=isTransparent:B borderWidth:d cornerRadius:d borderColor:@! fillColor:@! borderType:Q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSBrowser +-cellClass:# -loaded=isLoaded:B doubleAction:: cellPrototype:@ delegate:@ reusesColumns:B hasHorizontalScroller:B autohidesScroller:B separatesColumns:B titled=isTitled:B minColumnWidth:d maxVisibleColumns:q allowsMultipleSelection:B allowsBranchSelection:B allowsEmptySelection:B takesTitleFromPreviousColumn:B sendsActionOnArrowKeys:B pathSeparator:@! -path:@! -clickedColumn:q -clickedRow:q -selectedColumn:q -selectedCell:@ -selectedCells:@ selectionIndexPath:@ selectionIndexPaths:@! lastColumn:q -numberOfVisibleColumns:q -firstVisibleColumn:q -lastVisibleColumn:q -titleHeight:d columnResizingType:Q prefersAllColumnUserResizing:B rowHeight:d defaultColumnWidth:d columnsAutosaveName:@! allowsTypeSelect:B backgroundColor:@! acceptsArrowKeys:B matrixClass:# animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSBrowserCell +-branchImage:@ +-highlightedBranchImage:@ leaf=isLeaf:B loaded=isLoaded:B image:@ alternateImage:@ identifier:@
+NSBundle +-mainBundle:@! -bundlePath:@! -resourcePath:@ -bundleIdentifier:@ -bundleURL:@! -resourceURL:@ +-allBundles:@! +-allFrameworks:@! -loaded=isLoaded:B -executableURL:@ -privateFrameworksURL:@ -sharedFrameworksURL:@ -sharedSupportURL:@ -builtInPlugInsURL:@ -appStoreReceiptURL:@ -executablePath:@ -privateFrameworksPath:@ -sharedFrameworksPath:@ -sharedSupportPath:@ -builtInPlugInsPath:@ -infoDictionary:@ -localizedInfoDictionary:@ -principalClass:# -preferredLocalizations:@! -localizations:@! -developmentLocalization:@ -executableArchitectures:@
+NSBundleResourceRequest loadingPriority:d -tags:@! -bundle:@! -progress:@!
+NSButton title:@! state:q attributedTitle:@! alternateTitle:@! attributedAlternateTitle:@! hasDestructiveAction:B sound:@ springLoaded=isSpringLoaded:B maxAcceleratorLevel:q bezelStyle:Q bordered=isBordered:B transparent=isTransparent:B showsBorderOnlyWhileMouseInside:B bezelColor:@ contentTintColor:@ tintProminence:q image:@ alternateImage:@ imagePosition:Q imageScaling:Q imageHugsTitle:B symbolConfiguration:@ allowsMixedState:B keyEquivalent:@! keyEquivalentModifierMask:Q -activeCompressionOptions:@! borderShape:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSButtonCell bezelStyle:Q highlightsBy:Q showsStateBy:Q title:@! attributedTitle:@! alternateTitle:@! attributedAlternateTitle:@! alternateImage:@ imagePosition:Q imageScaling:Q keyEquivalent:@! keyEquivalentModifierMask:Q transparent=isTransparent:B -opaque=isOpaque:B imageDimsWhenDisabled:B showsBorderOnlyWhileMouseInside:B sound:@ backgroundColor:@ gradientType:Q alternateMnemonicLocation:Q -alternateMnemonic:@ keyEquivalentFont:@ identifier:@
+NSButtonTouchBarItem title:@! image:@ bezelColor:@ target:@ action:: enabled=isEnabled:B customizationLabel:@!
+NSByteCountFormatter allowedUnits:Q countStyle:q allowsNonnumericFormatting:B includesUnit:B includesCount:B includesActualByteCount:B adaptive=isAdaptive:B zeroPadsFractionDigits:B formattingContext:q
+NSCache name:@! delegate:@ totalCostLimit:Q countLimit:Q evictsObjectsWithDiscardedContent:B
+NSCachedImageRep -window:@ -rect:{{dd}{dd}}
+NSCachedURLResponse -response:@! -data:@! -userInfo:@ -storagePolicy:Q +-supportsSecureCoding:B
+NSCalendar +-currentCalendar:@! +-autoupdatingCurrentCalendar:@! -calendarIdentifier:@! locale:@ timeZone:@! firstWeekday:Q minimumDaysInFirstWeek:Q -eraSymbols:@! -longEraSymbols:@! -monthSymbols:@! -shortMonthSymbols:@! -veryShortMonthSymbols:@! -standaloneMonthSymbols:@! -shortStandaloneMonthSymbols:@! -veryShortStandaloneMonthSymbols:@! -weekdaySymbols:@! -shortWeekdaySymbols:@! -veryShortWeekdaySymbols:@! -standaloneWeekdaySymbols:@! -shortStandaloneWeekdaySymbols:@! -veryShortStandaloneWeekdaySymbols:@! -quarterSymbols:@! -shortQuarterSymbols:@! -standaloneQuarterSymbols:@! -shortStandaloneQuarterSymbols:@! -AMSymbol:@! -PMSymbol:@! +-supportsSecureCoding:B
+NSCalendarDate +-calendarDate:@! -dayOfCommonEra:q -dayOfMonth:q -dayOfWeek:q -dayOfYear:q -hourOfDay:q -minuteOfHour:q -monthOfYear:q -secondOfMinute:q -yearOfCommonEra:q calendarFormat:@! timeZone:@! +-supportsSecureCoding:B
+NSCandidateListTouchBarItem client:@ delegate:@ collapsed=isCollapsed:B allowsCollapsing:B -candidateListVisible=isCandidateListVisible:B allowsTextInputContextCandidates:B customizationLabel:@!
+NSCell +-prefersTrackingUntilMouseUp:B controlView:@ type:Q state:q target:@ action:: tag:q title:@! -opaque=isOpaque:B enabled=isEnabled:B continuous=isContinuous:B editable=isEditable:B selectable=isSelectable:B bordered=isBordered:B bezeled=isBezeled:B scrollable=isScrollable:B highlighted=isHighlighted:B alignment:q wraps:B font:@ -keyEquivalent:@! formatter:@ objectValue:@ -hasValidObjectValue:B stringValue:@! intValue:i floatValue:f doubleValue:d integerValue:q image:@ controlSize:Q representedObject:@ -cellSize:{dd} -mouseDownFlags:q menu:@ +-defaultMenu:@ sendsActionOnEndEditing:B baseWritingDirection:q lineBreakMode:Q allowsUndo:B truncatesLastVisibleLine:B userInterfaceLayoutDirection:q usesSingleLineMode:B refusesFirstResponder:B -acceptsFirstResponder:B showsFirstResponder:B focusRingType:Q +-defaultFocusRingType:Q -wantsNotificationForMarkedText:B attributedStringValue:@! allowsEditingTextAttributes:B importsGraphics:B allowsMixedState:B backgroundStyle:q -interiorBackgroundStyle:q controlTint:Q entryType:q mnemonicLocation:Q -mnemonic:@! identifier:@
+NSCharacterSet +-controlCharacterSet:@! +-whitespaceCharacterSet:@! +-whitespaceAndNewlineCharacterSet:@! +-decimalDigitCharacterSet:@! +-letterCharacterSet:@! +-lowercaseLetterCharacterSet:@! +-uppercaseLetterCharacterSet:@! +-nonBaseCharacterSet:@! +-alphanumericCharacterSet:@! +-decomposableCharacterSet:@! +-illegalCharacterSet:@! +-punctuationCharacterSet:@! +-capitalizedLetterCharacterSet:@! +-symbolCharacterSet:@! +-newlineCharacterSet:@! +-URLUserAllowedCharacterSet:@! +-URLPasswordAllowedCharacterSet:@! +-URLHostAllowedCharacterSet:@! +-URLPathAllowedCharacterSet:@! +-URLQueryAllowedCharacterSet:@! +-URLFragmentAllowedCharacterSet:@! -bitmapRepresentation:@! -invertedSet:@! +-supportsSecureCoding:B
+NSClassDescription -attributeKeys:@! -toOneRelationshipKeys:@! -toManyRelationshipKeys:@!
+NSClickGestureRecognizer buttonMask:Q numberOfClicksRequired:q numberOfTouchesRequired:q
+NSClipView backgroundColor:@! drawsBackground:B documentView:@ -documentRect:{{dd}{dd}} documentCursor:@ -documentVisibleRect:{{dd}{dd}} contentInsets:{dddd} automaticallyAdjustsContentInsets:B copiesOnScroll:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSCloneCommand -keySpecifier:@!
+NSCoder -allowsKeyedCoding:B objectZone:^ -systemVersion:I -requiresSecureCoding:B -allowedClasses:@ -decodingFailurePolicy:q -error:@
+NSCollectionLayoutAnchor -edges:Q -offset:{dd} -absoluteOffset=isAbsoluteOffset:B -fractionalOffset=isFractionalOffset:B
+NSCollectionLayoutBoundarySupplementaryItem extendsBoundary:B pinToVisibleBounds:B -alignment:q -offset:{dd}
+NSCollectionLayoutDecorationItem zIndex:q -elementKind:@!
+NSCollectionLayoutDimension -fractionalWidth=isFractionalWidth:B -fractionalHeight=isFractionalHeight:B -absolute=isAbsolute:B -estimated=isEstimated:B -dimension:d
+NSCollectionLayoutEdgeSpacing -leading:@ -top:@ -trailing:@ -bottom:@
+NSCollectionLayoutGroup supplementaryItems:@! interItemSpacing:@ -subitems:@! -visualDescription:@!
+NSCollectionLayoutGroupCustomItem -frame:{{dd}{dd}} -zIndex:q
+NSCollectionLayoutItem contentInsets:{dddd} edgeSpacing:@ -supplementaryItems:@!
+NSCollectionLayoutSection contentInsets:{dddd} interGroupSpacing:d orthogonalScrollingBehavior:q boundarySupplementaryItems:@! supplementariesFollowContentInsets:B visibleItemsInvalidationHandler:@! decorationItems:@!
+NSCollectionLayoutSize -widthDimension:@! -heightDimension:@!
+NSCollectionLayoutSpacing -spacing:d -flexibleSpacing=isFlexibleSpacing:B -fixedSpacing=isFixedSpacing:B
+NSCollectionLayoutSupplementaryItem zIndex:q -elementKind:@! -containerAnchor:@! -itemAnchor:@
+NSCollectionView dataSource:@ prefetchDataSource:@ content:@! delegate:@ backgroundView:@ backgroundViewScrollsWithContent:B collectionViewLayout:@ backgroundColors:@! -numberOfSections:q -firstResponder=isFirstResponder:B selectable=isSelectable:B allowsEmptySelection:B allowsMultipleSelection:B selectionIndexes:@! selectionIndexPaths:@! -visibleItems:@! -indexPathsForVisibleItems:@! itemPrototype:@ maxNumberOfRows:Q maxNumberOfColumns:Q minItemSize:{dd} maxItemSize:{dd} animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSCollectionViewCompositionalLayout configuration:@!
+NSCollectionViewCompositionalLayoutConfiguration scrollDirection:q interSectionSpacing:d boundarySupplementaryItems:@!
+NSCollectionViewFlowLayout minimumLineSpacing:d minimumInteritemSpacing:d itemSize:{dd} estimatedItemSize:{dd} scrollDirection:q headerReferenceSize:{dd} footerReferenceSize:{dd} sectionInset:{dddd} sectionHeadersPinToVisibleBounds:B sectionFootersPinToVisibleBounds:B
+NSCollectionViewGridLayout margins:{dddd} minimumInteritemSpacing:d minimumLineSpacing:d maximumNumberOfRows:Q maximumNumberOfColumns:Q minimumItemSize:{dd} maximumItemSize:{dd} backgroundColors:@!
+NSCollectionViewItem -collectionView:@ selected=isSelected:B highlightState:q imageView:@ textField:@ -draggingImageComponents:@! identifier:@
+NSCollectionViewLayout -collectionView:@ +-invalidationContextClass:# -collectionViewContentSize:{dd}
+NSCollectionViewLayoutAttributes frame:{{dd}{dd}} size:{dd} alpha:d zIndex:q hidden=isHidden:B indexPath:@ -representedElementCategory:q -representedElementKind:@
+NSCollectionViewLayoutInvalidationContext -invalidatedItemIndexPaths:@ -invalidatedSupplementaryIndexPaths:@ -invalidatedDecorationIndexPaths:@ contentOffsetAdjustment:{dd} contentSizeAdjustment:{dd}
+NSCollectionViewTransitionLayout transitionProgress:d -currentLayout:@!
+NSCollectionViewUpdateItem -indexPathBeforeUpdate:@ -indexPathAfterUpdate:@
+NSColor +-blackColor:@! +-whiteColor:@! +-redColor:@! +-greenColor:@! +-blueColor:@! +-systemOrangeColor:@! +-systemBlueColor:@! +-labelColor:@! +-secondaryLabelColor:@! -CGColor:^ -type:q -standardDynamicRangeColor:@! +-darkGrayColor:@! +-lightGrayColor:@! +-grayColor:@! +-cyanColor:@! +-yellowColor:@! +-magentaColor:@! +-orangeColor:@! +-purpleColor:@! +-brownColor:@! +-clearColor:@! +-tertiaryLabelColor:@! +-quaternaryLabelColor:@! +-quinaryLabelColor:@! +-linkColor:@! +-placeholderTextColor:@! +-windowFrameTextColor:@! +-selectedMenuItemTextColor:@! +-alternateSelectedControlTextColor:@! +-headerTextColor:@! +-separatorColor:@! +-gridColor:@! +-windowBackgroundColor:@! +-underPageBackgroundColor:@! +-controlBackgroundColor:@! +-selectedContentBackgroundColor:@! +-unemphasizedSelectedContentBackgroundColor:@! +-alternatingContentBackgroundColors:@! +-findHighlightColor:@! +-textColor:@! +-textBackgroundColor:@! +-textInsertionPointColor:@! +-selectedTextColor:@! +-selectedTextBackgroundColor:@! +-unemphasizedSelectedTextBackgroundColor:@! +-unemphasizedSelectedTextColor:@! +-controlColor:@! +-controlTextColor:@! +-selectedControlColor:@! +-selectedControlTextColor:@! +-disabledControlTextColor:@! +-keyboardFocusIndicatorColor:@! +-scrubberTexturedBackgroundColor:@! +-systemRedColor:@! +-systemGreenColor:@! +-systemYellowColor:@! +-systemBrownColor:@! +-systemPinkColor:@! +-systemPurpleColor:@! +-systemGrayColor:@! +-systemTealColor:@! +-systemIndigoColor:@! +-systemMintColor:@! +-systemCyanColor:@! +-systemFillColor:@! +-secondarySystemFillColor:@! +-tertiarySystemFillColor:@! +-quaternarySystemFillColor:@! +-quinarySystemFillColor:@! +-controlAccentColor:@! +-currentControlTint:Q +-highlightColor:@! +-shadowColor:@! -catalogNameComponent:@! -colorNameComponent:@! -localizedCatalogNameComponent:@! -localizedColorNameComponent:@! -redComponent:d -greenComponent:d -blueComponent:d -hueComponent:d -saturationComponent:d -brightnessComponent:d -whiteComponent:d -cyanComponent:d -magentaComponent:d -yellowComponent:d -blackComponent:d -colorSpace:@! -numberOfComponents:q -patternImage:@! -alphaComponent:d -linearExposure:d +ignoresAlpha:B +-controlHighlightColor:@! +-controlLightHighlightColor:@! +-controlShadowColor:@! +-controlDarkShadowColor:@! +-scrollBarColor:@! +-knobColor:@! +-selectedKnobColor:@! +-windowFrameColor:@! +-selectedMenuItemColor:@! +-headerColor:@! +-secondarySelectedControlColor:@! +-alternateSelectedControlColor:@! +-controlAlternatingRowBackgroundColors:@! -colorSpaceName:@! +-supportsSecureCoding:B
+NSColorList +-availableColorLists:@! -name:@ -allKeys:@! -editable=isEditable:B +-supportsSecureCoding:B
+NSColorPanel +-sharedColorPanel:@! +-sharedColorPanelExists:B accessoryView:@ continuous=isContinuous:B showsAlpha:B mode:q color:@! -alpha:d maximumLinearExposure:d animations:@! appearance:@ -effectiveAppearance:@! identifier:@
+NSColorPicker -colorPanel:@! -provideNewButtonImage:@! -buttonToolTip:@! -minContentSize:{dd}
+NSColorPickerTouchBarItem color:@! showsAlpha:B allowedColorSpaces:@ colorList:@ customizationLabel:@! target:@ action:: enabled=isEnabled:B
+NSColorSpace -ICCProfileData:@ -colorSyncProfile:^ -CGColorSpace:^ -numberOfColorComponents:q -colorSpaceModel:q -localizedName:@ +-sRGBColorSpace:@! +-genericGamma22GrayColorSpace:@! +-extendedSRGBColorSpace:@! +-extendedGenericGamma22GrayColorSpace:@! +-adobeRGB1998ColorSpace:@! +-genericRGBColorSpace:@! +-genericGrayColorSpace:@! +-genericCMYKColorSpace:@! +-deviceRGBColorSpace:@! +-deviceGrayColorSpace:@! +-deviceCMYKColorSpace:@! +-supportsSecureCoding:B
+NSColorWell -active=isActive:B bordered=isBordered:B color:@! colorWellStyle:q image:@ pulldownTarget:@ pulldownAction:: supportsAlpha:B maximumLinearExposure:d animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSComboBox hasVerticalScroller:B intercellSpacing:{dd} itemHeight:d numberOfVisibleItems:q buttonBordered=isButtonBordered:B usesDataSource:B -indexOfSelectedItem:q -numberOfItems:q completes:B delegate:@ dataSource:@ -objectValueOfSelectedItem:@ -objectValues:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ identifier:@
+NSComboBoxCell hasVerticalScroller:B intercellSpacing:{dd} itemHeight:d numberOfVisibleItems:q buttonBordered=isButtonBordered:B usesDataSource:B -indexOfSelectedItem:q -numberOfItems:q completes:B dataSource:@ -objectValueOfSelectedItem:@ -objectValues:@! identifier:@
+NSComboButton title:@! image:@ imageScaling:Q menu:@! style:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSComparisonPredicate -predicateOperatorType:Q -comparisonPredicateModifier:Q -leftExpression:@! -rightExpression:@! -customSelector:: -options:Q +-supportsSecureCoding:B
+NSCompoundPredicate -compoundPredicateType:Q -subpredicates:@! +-supportsSecureCoding:B
+NSCondition name:@
+NSConditionLock -condition:q name:@
+NSConnection -statistics:@! +-allConnections:@! +-defaultConnection:@! requestTimeout:d replyTimeout:d rootObject:@ delegate:@ independentConversationQueueing:B -valid=isValid:B -rootProxy:@! -requestModes:@! +-currentConversation:@ -receivePort:@! -multipleThreadsEnabled:B -remoteObjects:@! -localObjects:@!
+NSConstantString +-supportsSecureCoding:B
+NSControl target:@ action:: stringValue:@! intValue:i integerValue:q doubleValue:d font:@ enabled=isEnabled:B tag:q ignoresMultiClick:B continuous=isContinuous:B refusesFirstResponder:B highlighted=isHighlighted:B controlSize:Q formatter:@ objectValue:@ attributedStringValue:@! floatValue:f usesSingleLineMode:B lineBreakMode:Q alignment:q baseWritingDirection:q allowsExpansionToolTips:B +cellClass:# cell:@ -selectedCell:@ -selectedTag:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSController -editing=isEditing:B
+NSCountedSet +-supportsSecureCoding:B
+NSCreateCommand -resolvedKeyDictionary:@!
+NSCursor -image:@! -hotSpot:{dd} +-currentCursor:@! +-arrowCursor:@! +-crosshairCursor:@! +-disappearingItemCursor:@! +-operationNotAllowedCursor:@! +-dragLinkCursor:@! +-dragCopyCursor:@! +-contextualMenuCursor:@! +-pointingHandCursor:@! +-closedHandCursor:@! +-openHandCursor:@! +-IBeamCursor:@! +-IBeamCursorForVerticalLayout:@! +-zoomInCursor:@! +-zoomOutCursor:@! +-columnResizeCursor:@! +-rowResizeCursor:@! +-currentSystemCursor:@ +-resizeLeftCursor:@! +-resizeRightCursor:@! +-resizeLeftRightCursor:@! +-resizeUpCursor:@! +-resizeDownCursor:@! +-resizeUpDownCursor:@! -setOnMouseExited=isSetOnMouseExited:B -setOnMouseEntered=isSetOnMouseEntered:B +-supportsSecureCoding:B
+NSCustomImageRep -drawingHandler:@ -drawSelector:: -delegate:@
+NSCustomTouchBarItem view:@! viewController:@ customizationLabel:@!
+NSData -length:Q -bytes:r^v -base64Encoding:@! +-supportsSecureCoding:B
+NSDataAsset -name:@! -data:@! -typeIdentifier:@!
+NSDataDetector -checkingTypes:Q +-supportsSecureCoding:B
+NSDate -timeIntervalSinceReferenceDate:d +-timeIntervalSinceReferenceDate:d -timeIntervalSinceNow:d +-distantFuture:@! +-distantPast:@! -timeIntervalSince1970:d +-now:@! +-supportsSecureCoding:B
+NSDateComponents calendar:@ timeZone:@ era:q year:q month:q day:q hour:q minute:q second:q nanosecond:q weekday:q weekdayOrdinal:q quarter:q weekOfMonth:q weekOfYear:q yearForWeekOfYear:q leapMonth=isLeapMonth:B dayOfYear:q repeatedDay=isRepeatedDay:B -date:@ -validDate=isValidDate:B week:q +-supportsSecureCoding:B
+NSDateComponentsFormatter unitsStyle:q allowedUnits:Q zeroFormattingBehavior:Q calendar:@ referenceDate:@ allowsFractionalUnits:B maximumUnitCount:q collapsesLargestUnit:B includesApproximationPhrase:B includesTimeRemainingPhrase:B formattingContext:q
+NSDateFormatter dateFormat:@! dateStyle:Q timeStyle:Q locale:@! formattingContext:q +defaultFormatterBehavior:Q generatesCalendarDates:B formatterBehavior:Q timeZone:@! calendar:@! lenient=isLenient:B twoDigitStartDate:@ defaultDate:@ eraSymbols:@! monthSymbols:@! shortMonthSymbols:@! weekdaySymbols:@! shortWeekdaySymbols:@! AMSymbol:@! PMSymbol:@! longEraSymbols:@! veryShortMonthSymbols:@! standaloneMonthSymbols:@! shortStandaloneMonthSymbols:@! veryShortStandaloneMonthSymbols:@! veryShortWeekdaySymbols:@! standaloneWeekdaySymbols:@! shortStandaloneWeekdaySymbols:@! veryShortStandaloneWeekdaySymbols:@! quarterSymbols:@! shortQuarterSymbols:@! standaloneQuarterSymbols:@! shortStandaloneQuarterSymbols:@! gregorianStartDate:@ doesRelativeDateFormatting:B -allowsNaturalLanguage:B
+NSDateInterval -startDate:@! -endDate:@! -duration:d +-supportsSecureCoding:B
+NSDateIntervalFormatter locale:@! calendar:@! timeZone:@! dateTemplate:@! dateStyle:Q timeStyle:Q
+NSDatePicker datePickerStyle:Q bezeled=isBezeled:B bordered=isBordered:B drawsBackground:B backgroundColor:@! textColor:@! datePickerMode:Q datePickerElements:Q calendar:@ locale:@ timeZone:@ dateValue:@! timeInterval:d minDate:@ maxDate:@ presentsCalendarOverlay:B delegate:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSDatePickerCell datePickerStyle:Q drawsBackground:B backgroundColor:@! textColor:@! datePickerMode:Q datePickerElements:Q calendar:@ locale:@ timeZone:@ dateValue:@! timeInterval:d minDate:@ maxDate:@ delegate:@ identifier:@
+NSDecimalNumber +-zero:@! +-one:@! +-notANumber:@! -decimalValue:{b8b4b1b1b18[8S]} +-minimumDecimalNumber:@! +-maximumDecimalNumber:@! +defaultBehavior:@! -objCType:r* -doubleValue:d +-supportsSecureCoding:B
+NSDecimalNumberHandler +-defaultDecimalNumberHandler:@! -roundingMode:Q -scale:s
+NSDeleteCommand -keySpecifier:@!
+NSDictionary -count:Q -descriptionInStringsFileFormat:@! -objectEnumerator:@! -fileSize:Q -fileModificationDate:@ -fileType:@ -filePosixPermissions:Q -fileOwnerAccountName:@ -fileGroupOwnerAccountName:@ -fileSystemNumber:q -fileSystemFileNumber:Q -fileExtensionHidden:B -fileHFSCreatorCode:I -fileHFSTypeCode:I -fileIsImmutable:B -fileIsAppendOnly:B -fileCreationDate:@ -fileOwnerAccountID:@ -fileGroupOwnerAccountID:@ +-supportsSecureCoding:B
+NSDictionaryController initialKey:@! initialValue:@! includedKeys:@! excludedKeys:@! localizedKeyDictionary:@! localizedKeyTable:@
+NSDictionaryControllerKeyValuePair key:@ value:@ localizedKey:@ -explicitlyIncluded=isExplicitlyIncluded:B
+NSDimension -converter:@! +-supportsSecureCoding:B
+NSDirectoryEnumerator -level:Q -fileAttributes:@ -directoryAttributes:@ -enumeratingDirectoryPostOrder=isEnumeratingDirectoryPostOrder:B
+NSDistantObjectRequest -invocation:@! -connection:@! -conversation:@!
+NSDistributedNotificationCenter +-defaultCenter:@! suspended:B
+NSDockTile -size:{dd} contentView:@ showsApplicationBadge:B badgeLabel:@ -owner:@
+NSDocument fileType:@ fileURL:@ fileModificationDate:@ draft=isDraft:B -entireFileLoaded=isEntireFileLoaded:B -autosavingIsImplicitlyCancellable:B -keepBackupFile:B -backupFileURL:@ -fileNameExtensionWasHiddenInLastRunSavePanel:B -fileTypeFromLastRunSavePanel:@ -hasUnautosavedChanges:B +-autosavesInPlace:B +-preservesVersions:B -browsingVersions=isBrowsingVersions:B +-autosavesDrafts:B -autosavingFileType:@ autosavedContentsFileURL:@ -locked=isLocked:B printInfo:@! -PDFPrintOperation:@! -allowsDocumentSharing:B previewRepresentableActivityItems:@ -documentEdited=isDocumentEdited:B -inViewingMode=isInViewingMode:B hasUndoManager:B -windowNibName:@ -windowControllers:@! -defaultDraftName:@! -windowForSheet:@ +-readableTypes:@! +-writableTypes:@! +-usesUbiquitousStorage:B -presentedItemURL:@ -observedPresentedItemUbiquityAttributes:@! fileName:@ lastComponentOfFileName:@! -objectSpecifier:@! userActivity:@ +-restorableStateKeyPaths:@! -presentedItemOperationQueue:@! -primaryPresentedItemURL:@
+NSDocumentController +-sharedDocumentController:@! -documents:@! -currentDocument:@ -currentDirectory:@ -URLsFromRunningOpenPanel:@ autosavingDelay:d -hasEditedDocuments:B -allowsAutomaticShareMenu:B -standardShareMenuItem:@! -maximumRecentDocumentCount:Q -recentDocumentURLs:@! -defaultType:@ -documentClassNames:@! -fileNamesFromRunningOpenPanel:@
+NSDraggingImageComponent key:@! contents:@ frame:{{dd}{dd}}
+NSDraggingItem -item:@! draggingFrame:{{dd}{dd}} imageComponentsProvider:@ -imageComponents:@
+NSDraggingSession draggingFormation:q animatesToStartingPositionsOnCancelOrFail:B draggingLeaderIndex:q -draggingPasteboard:@! -draggingSequenceNumber:q -draggingLocation:{dd}
+NSDrawer parentWindow:@ contentView:@ preferredEdge:Q delegate:@ -state:q -edge:Q contentSize:{dd} minContentSize:{dd} maxContentSize:{dd} leadingOffset:d trailingOffset:d
+NSEPSImageRep -boundingBox:{{dd}{dd}} -EPSRepresentation:@!
+NSEnergyFormatter numberFormatter:@! unitStyle:q forFoodEnergyUse=isForFoodEnergyUse:B
+NSEnumerator -allObjects:@!
+NSError -domain:@! -code:q -userInfo:@! -localizedDescription:@! -localizedFailureReason:@ -localizedRecoverySuggestion:@ -localizedRecoveryOptions:@ -recoveryAttempter:@ -helpAnchor:@ -underlyingErrors:@! +-supportsSecureCoding:B
+NSEvent -charactersIgnoringModifiers:@ -type:Q -modifierFlags:Q -timestamp:d -window:@ -windowNumber:q -context:@ -clickCount:q -buttonNumber:q -eventNumber:q -pressure:f -locationInWindow:{dd} -deltaX:d -deltaY:d -deltaZ:d -hasPreciseScrollingDeltas:B -scrollingDeltaX:d -scrollingDeltaY:d -momentumPhase:Q -directionInvertedFromDevice=isDirectionInvertedFromDevice:B -characters:@ -ARepeat=isARepeat:B -keyCode:S -trackingNumber:q -userData:^ -trackingArea:@ -subtype:s -data1:q -data2:q -eventRef:r^v -CGEvent:^ +mouseCoalescingEnabled=isMouseCoalescingEnabled:B -magnification:d -deviceID:Q -rotation:f -absoluteX:q -absoluteY:q -absoluteZ:q -buttonMask:Q -tilt:{dd} -tangentialPressure:f -vendorDefined:@! -vendorID:Q -tabletID:Q -pointingDeviceID:Q -systemTabletID:Q -vendorPointingDeviceType:Q -pointingDeviceSerialNumber:Q -uniqueID:Q -capabilityMask:Q -pointingDeviceType:Q -enteringProximity=isEnteringProximity:B -allTouches:@! -phase:Q -stage:q -stageTransition:d -associatedEventsMask:Q -pressureBehavior:q +-swipeTrackingFromScrollEventsEnabled=isSwipeTrackingFromScrollEventsEnabled:B +-mouseLocation:{dd} +-modifierFlags:Q +-pressedMouseButtons:Q +-doubleClickInterval:d +-keyRepeatDelay:d +-keyRepeatInterval:d
+NSException -name:@! -reason:@ -userInfo:@ -callStackReturnAddresses:@! -callStackSymbols:@! +-supportsSecureCoding:B
+NSExpression +-expressionForEvaluatedObject:@! +-expressionForAnyKey:@! -expressionType:Q -constantValue:@ -keyPath:@! -function:@! -variable:@! -operand:@! -arguments:@ -collection:@! -predicate:@! -leftExpression:@! -rightExpression:@! -trueExpression:@! -falseExpression:@! +-supportsSecureCoding:B
+NSExtensionContext -inputItems:@!
+NSExtensionItem attributedTitle:@ attributedContentText:@ attachments:@ userInfo:@ +-supportsSecureCoding:B
+NSFileAccessIntent -URL:@!
+NSFileCoordinator +-filePresenters:@! purposeIdentifier:@!
+NSFileHandle -availableData:@! +-fileHandleWithStandardInput:@! +-fileHandleWithStandardOutput:@! +-fileHandleWithStandardError:@! +-fileHandleWithNullDevice:@! readabilityHandler:@ writeabilityHandler:@ -fileDescriptor:i -offsetInFile:Q -seekToEndOfFile:Q +-supportsSecureCoding:B
+NSFileManager +-defaultManager:@! -temporaryDirectory:@! -homeDirectoryForCurrentUser:@! -currentDirectoryPath:@! delegate:@
+NSFilePromiseProvider fileType:@! delegate:@ userInfo:@
+NSFilePromiseReceiver +-readableDraggedTypes:@! -fileTypes:@! -fileNames:@!
+NSFileProviderService -name:@!
+NSFileSecurity +-supportsSecureCoding:B
+NSFileVersion -URL:@! -localizedName:@ -localizedNameOfSavingComputer:@ -originatorNameComponents:@ -modificationDate:@ -persistentIdentifier:@! -conflict=isConflict:B resolved=isResolved:B discardable=isDiscardable:B -hasLocalContents:B -hasThumbnail:B
+NSFileWrapper -directory=isDirectory:B -regularFile=isRegularFile:B -symbolicLink=isSymbolicLink:B preferredFilename:@ filename:@ fileAttributes:@! -serializedRepresentation:@ -fileWrappers:@ -regularFileContents:@ -symbolicLinkDestinationURL:@ -symbolicLinkDestination:@! icon:@ +-supportsSecureCoding:B
+NSFont -pointSize:d +-systemFontSize:d +-smallSystemFontSize:d +-labelFontSize:d -fontName:@! -matrix:^ -familyName:@ -fontDescriptor:@! -textTransform:@! -numberOfGlyphs:Q -mostCompatibleStringEncoding:Q -coveredCharacterSet:@! -boundingRectForFont:{{dd}{dd}} -maximumAdvancement:{dd} -ascender:d -descender:d -leading:d -underlinePosition:d -underlineThickness:d -italicAngle:d -capHeight:d -xHeight:d -fixedPitch=isFixedPitch:B -verticalFont:@! -vertical=isVertical:B -printerFont:@! -screenFont:@! -renderingMode:Q +-supportsSecureCoding:B
+NSFontAssetRequest -downloadedFontDescriptors:@! -progress:@!
+NSFontCollection +-fontCollectionWithAllAvailableDescriptors:@! +-allFontCollectionNames:@! -queryDescriptors:@ -exclusionDescriptors:@ -matchingDescriptors:@
+NSFontDescriptor -postscriptName:@ -pointSize:d -matrix:@ -symbolicTraits:I -requiresFontAssetRequest:B -fontAttributes:@! +-supportsSecureCoding:B
+NSFontManager +-sharedFontManager:@! -multiple=isMultiple:B -selectedFont:@ -availableFonts:@! -availableFontFamilies:@! enabled=isEnabled:B action:: delegate:@ -collectionNames:@! -currentFontAction:Q target:@
+NSFontPanel +-sharedFontPanel:@! +-sharedFontPanelExists:B accessoryView:@ worksWhenModal:B enabled=isEnabled:B animations:@! appearance:@ -effectiveAppearance:@! identifier:@
+NSForm -indexOfSelectedItem:q preferredTextFieldWidth:d animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSFormCell titleWidth:d title:@! titleFont:@! -opaque=isOpaque:B placeholderString:@ placeholderAttributedString:@ titleAlignment:q titleBaseWritingDirection:q preferredTextFieldWidth:d attributedTitle:@! identifier:@
+NSGarbageCollector +-defaultCollector:@! -collecting=isCollecting:B -enabled=isEnabled:B
+NSGestureRecognizer state:q target:@ action:: delegate:@ enabled=isEnabled:B -view:@ pressureConfiguration:@! delaysPrimaryMouseButtonEvents:B delaysSecondaryMouseButtonEvents:B delaysOtherMouseButtonEvents:B delaysKeyEvents:B delaysMagnificationEvents:B delaysRotationEvents:B name:@ -modifierFlags:Q allowedTouchTypes:Q
+NSGlassEffectContainerView contentView:@ spacing:d animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSGlassEffectView contentView:@ cornerRadius:d tintColor:@ style:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSGlyphGenerator +-sharedGlyphGenerator:@!
+NSGlyphInfo -glyphID:S -baseString:@! -glyphName:@ -characterIdentifier:Q -characterCollection:Q +-supportsSecureCoding:B
+NSGradient -colorSpace:@! -numberOfColorStops:q +-supportsSecureCoding:B
+NSGraphicsContext +currentContext:@ -CGContext:^ +-currentContextDrawingToScreen:B -attributes:@ -drawingToScreen=isDrawingToScreen:B -flipped=isFlipped:B imageInterpolation:Q patternPhase:{dd} compositingOperation:Q colorRenderingIntent:q focusStack:@ -graphicsPort:^
+NSGridCell contentView:@ +-emptyContentView:@! -row:@ -column:@ xPlacement:q yPlacement:q rowAlignment:q customPlacementConstraints:@!
+NSGridColumn -gridView:@ -numberOfCells:q xPlacement:q width:d leadingPadding:d trailingPadding:d hidden=isHidden:B
+NSGridRow -gridView:@ -numberOfCells:q yPlacement:q rowAlignment:q height:d topPadding:d bottomPadding:d hidden=isHidden:B
+NSGridView -numberOfRows:q -numberOfColumns:q xPlacement:q yPlacement:q rowAlignment:q rowSpacing:d columnSpacing:d animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSGroupTouchBarItem groupTouchBar:@! customizationLabel:@! groupUserInterfaceLayoutDirection:q prefersEqualWidths:B preferredItemWidth:d -effectiveCompressionOptions:@! prioritizedCompressionOptions:@!
+NSHTTPCookie -properties:@ -version:Q -name:@! -value:@! -expiresDate:@ -sessionOnly=isSessionOnly:B -domain:@! -path:@! -secure=isSecure:B -HTTPOnly=isHTTPOnly:B -comment:@ -commentURL:@ -portList:@ -sameSitePolicy:@
+NSHTTPCookieStorage +-sharedHTTPCookieStorage:@! -cookies:@ cookieAcceptPolicy:Q
+NSHTTPURLResponse -statusCode:q -allHeaderFields:@! +-supportsSecureCoding:B
+NSHapticFeedbackManager +-defaultPerformer:@!
+NSHashTable +-hashTableWithWeakObjects:@! -pointerFunctions:@! -count:Q +-supportsSecureCoding:B
+NSHelpManager +-sharedHelpManager:@! +contextHelpModeActive=isContextHelpModeActive:B
+NSHost +-currentHost:@! -name:@ -names:@! -address:@ -addresses:@! -localizedName:@ +hostCacheEnabled=isHostCacheEnabled:B
+NSISO8601DateFormatter formatOptions:Q timeZone:@! +-supportsSecureCoding:B
+NSImage size:{dd} -name:@ backgroundColor:@! usesEPSOnResolutionMismatch:B prefersColorMatch:B matchesOnMultipleResolution:B matchesOnlyOnBestFittingAxis:B -TIFFRepresentation:@ -representations:@! -valid=isValid:B delegate:@ +-imageTypes:@! +-imageUnfilteredTypes:@! cacheMode:Q alignmentRect:{{dd}{dd}} template=isTemplate:B accessibilityDescription:@ capInsets:{dddd} resizingMode:q -symbolConfiguration:@! -locale:@ +-imageUnfilteredFileTypes:@! +-imageUnfilteredPasteboardTypes:@! +-imageFileTypes:@! +-imagePasteboardTypes:@! flipped=isFlipped:B scalesWhenResized:B dataRetained=isDataRetained:B cachedSeparately=isCachedSeparately:B cacheDepthMatchesImageDepth:B +-supportsSecureCoding:B +-readableTypeIdentifiersForItemProvider:@! +-writableTypeIdentifiersForItemProvider:@! -writableTypeIdentifiersForItemProvider:@!
+NSImageCell imageAlignment:Q imageScaling:Q imageFrameStyle:Q identifier:@
+NSImageRep -draw:B size:{dd} -hasAlpha:B opaque=isOpaque:B colorSpaceName:@! bitsPerSample:q pixelsWide:q pixelsHigh:q +-registeredImageRepClasses:@! +-imageUnfilteredFileTypes:@! +-imageUnfilteredPasteboardTypes:@! +-imageFileTypes:@! +-imagePasteboardTypes:@! +-imageUnfilteredTypes:@! +-imageTypes:@!
+NSImageSymbolConfiguration +-supportsSecureCoding:B
+NSImageView image:@ editable=isEditable:B imageAlignment:Q imageScaling:Q imageFrameStyle:Q symbolConfiguration:@ contentTintColor:@ animates:B allowsCutCopyPaste:B +defaultPreferredImageDynamicRange:q preferredImageDynamicRange:q -imageDynamicRange:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSIndexPath -length:Q -indexPathByRemovingLastIndex:@! -item:q -section:q +-supportsSecureCoding:B
+NSIndexSet -count:Q -firstIndex:Q -lastIndex:Q +-supportsSecureCoding:B
+NSIndexSpecifier index:q
+NSInflectionRule +-automaticRule:@! +-canInflectPreferredLocalization:B +-supportsSecureCoding:B
+NSInflectionRuleExplicit -morphology:@! +-supportsSecureCoding:B
+NSInputManager +-currentInputManager:@ -localizedInputManagerName:@ -wantsToInterpretAllKeystrokes:B -language:@ -image:@ -server:@ -wantsToHandleMouseEvents:B -wantsToDelayTextChangeNotifications:B -hasMarkedText:B -conversationIdentifier:q -markedRange:{QQ} -selectedRange:{QQ} -validAttributesForMarkedText:@
+NSInputServer -canBeDisabled:B -wantsToInterpretAllKeystrokes:B -wantsToHandleMouseEvents:B -wantsToDelayTextChangeNotifications:B
+NSInputStream -hasBytesAvailable:B
+NSInvocation -methodSignature:@! -argumentsRetained:B target:@ selector::
+NSInvocationOperation -invocation:@! -result:@
+NSItemBadge +-indicatorBadge:@! -text:@!
+NSItemProvider -registeredTypeIdentifiers:@! suggestedName:@ previewImageHandler:@! -sourceFrame:{{dd}{dd}} -containerFrame:{{dd}{dd}} -preferredPresentationSize:{dd}
+NSKeyValueSharedObservers -snapshot:@!
+NSKeyedArchiver -encodedData:@! delegate:@ outputFormat:Q requiresSecureCoding:B
+NSKeyedUnarchiver requiresSecureCoding:B delegate:@ decodingFailurePolicy:q
+NSLayoutAnchor -name:@! -item:@ -hasAmbiguousLayout:B -constraintsAffectingLayout:@!
+NSLayoutConstraint active=isActive:B constant:d priority:f -firstItem:@ -secondItem:@ -firstAttribute:q -secondAttribute:q -firstAnchor:@! -secondAnchor:@ -relation:q -multiplier:d identifier:@ animations:@!
+NSLayoutGuide -frame:{{dd}{dd}} owningView:@ identifier:@! -leadingAnchor:@! -trailingAnchor:@! -leftAnchor:@! -rightAnchor:@! -topAnchor:@! -bottomAnchor:@! -widthAnchor:@! -heightAnchor:@! -centerXAnchor:@! -centerYAnchor:@! -hasAmbiguousLayout:B
+NSLayoutManager textStorage:@ -textContainers:@! delegate:@ showsInvisibleCharacters:B showsControlCharacters:B usesDefaultHyphenation:B usesFontLeading:B allowsNonContiguousLayout:B -hasNonContiguousLayout:B limitsLayoutForSuspiciousContents:B backgroundLayoutEnabled:B defaultAttachmentScaling:Q typesetter:@! typesetterBehavior:q -numberOfGlyphs:Q -firstUnlaidCharacterIndex:Q -firstUnlaidGlyphIndex:Q -extraLineFragmentRect:{{dd}{dd}} -extraLineFragmentUsedRect:{{dd}{dd}} -extraLineFragmentTextContainer:@ -firstTextView:@ -textViewForBeginningOfSelection:@ usesScreenFonts:B hyphenationFactor:f glyphGenerator:@! +-supportsSecureCoding:B -attributedString:@!
+NSLengthFormatter numberFormatter:@! unitStyle:q forPersonHeightUse=isForPersonHeightUse:B
+NSLevelIndicator levelIndicatorStyle:Q editable=isEditable:B minValue:d maxValue:d warningValue:d criticalValue:d tickMarkPosition:Q numberOfTickMarks:q numberOfMajorTickMarks:q fillColor:@! warningFillColor:@! criticalFillColor:@! drawsTieredCapacityLevels:B placeholderVisibility:q ratingImage:@ ratingPlaceholderImage:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSLevelIndicatorCell levelIndicatorStyle:Q minValue:d maxValue:d warningValue:d criticalValue:d tickMarkPosition:Q numberOfTickMarks:q numberOfMajorTickMarks:q identifier:@
+NSLinguisticTagger -tagSchemes:@! string:@ -dominantLanguage:@
+NSListFormatter locale:@! itemFormatter:@
+NSLocale -localeIdentifier:@! +-autoupdatingCurrentLocale:@! +-currentLocale:@! +-systemLocale:@! +-availableLocaleIdentifiers:@! +-ISOLanguageCodes:@! +-ISOCountryCodes:@! +-ISOCurrencyCodes:@! +-commonISOCurrencyCodes:@! +-preferredLanguages:@! -languageCode:@! -languageIdentifier:@! -countryCode:@ -regionCode:@ -scriptCode:@ -variantCode:@ -exemplarCharacterSet:@! -calendarIdentifier:@! -collationIdentifier:@ -usesMetricSystem:B -decimalSeparator:@! -groupingSeparator:@! -currencySymbol:@! -currencyCode:@ -collatorIdentifier:@! -quotationBeginDelimiter:@! -quotationEndDelimiter:@! -alternateQuotationBeginDelimiter:@! -alternateQuotationEndDelimiter:@! +-supportsSecureCoding:B
+NSLocalizedNumberFormatRule +-automatic:@! +-supportsSecureCoding:B
+NSLock name:@
+NSMachBootstrapServer +-sharedInstance:@!
+NSMachPort delegate:@ -machPort:I
+NSMagnificationGestureRecognizer magnification:d
+NSMapTable +-mapTableWithStrongToStrongObjects:@! +-mapTableWithWeakToStrongObjects:@! +-mapTableWithStrongToWeakObjects:@! +-mapTableWithWeakToWeakObjects:@! -keyPointerFunctions:@! -valuePointerFunctions:@! -count:Q +-supportsSecureCoding:B
+NSMassFormatter numberFormatter:@! unitStyle:q forPersonMassUse=isForPersonMassUse:B
+NSMatrix cellClass:# prototype:@ mode:Q allowsEmptySelection:B -cells:@! -selectedCell:@ -selectedCells:@! -selectedRow:q -selectedColumn:q selectionByRect=isSelectionByRect:B cellSize:{dd} intercellSpacing:{dd} backgroundColor:@! cellBackgroundColor:@ drawsCellBackground:B drawsBackground:B -numberOfRows:q -numberOfColumns:q doubleAction:: autosizesCells:B autoscroll=isAutoscroll:B -mouseDownFlags:q delegate:@ autorecalculatesCellSize:B tabKeyTraversesCells:B keyCell:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSMeasurement -doubleValue:d +-supportsSecureCoding:B
+NSMeasurementFormatter unitOptions:Q unitStyle:q locale:@! numberFormatter:@! +-supportsSecureCoding:B
+NSMediaLibraryBrowserController +-sharedMediaLibraryBrowserController:@! visible=isVisible:B frame:{{dd}{dd}} mediaLibraries:Q
+NSMenu title:@! +menuBarVisible:B supermenu:@ itemArray:@! -numberOfItems:q autoenablesItems:B delegate:@ -menuBarHeight:d -highlightedItem:@ minimumWidth:d -size:{dd} font:@ allowsContextMenuPlugIns:B automaticallyInsertsWritingToolsItems:B showsStateColumn:B userInterfaceLayoutDirection:q presentationStyle:q selectionMode:q selectedItems:@! -propertiesToUpdate:Q menuRepresentation:@ contextMenuRepresentation:@ tearOffMenuRepresentation:@ +menuZone:^ -attachedMenu:@ -attached=isAttached:B menuChangedMessagesEnabled:B -tornOff=isTornOff:B appearance:@ -effectiveAppearance:@! identifier:@
+NSMenuItem submenu:@ target:@ title:@! -separatorItem=isSeparatorItem:B +usesUserKeyEquivalents:B +-writingToolsItems:@! menu:@ -hasSubmenu:B -parentItem:@ attributedTitle:@ subtitle:@ -sectionHeader=isSectionHeader:B keyEquivalent:@! keyEquivalentModifierMask:Q -userKeyEquivalent:@! allowsKeyEquivalentWhenHidden:B allowsAutomaticKeyEquivalentLocalization:B allowsAutomaticKeyEquivalentMirroring:B image:@ state:q onStateImage:@ offStateImage:@ mixedStateImage:@ enabled=isEnabled:B alternate=isAlternate:B indentationLevel:q action:: tag:q representedObject:@ view:@ -highlighted=isHighlighted:B hidden=isHidden:B -hiddenOrHasHiddenAncestor=isHiddenOrHasHiddenAncestor:B toolTip:@ badge:@ mnemonicLocation:Q -mnemonic:@ identifier:@
+NSMenuItemBadge -itemCount:q -type:q -stringValue:@
+NSMenuItemCell menuItem:@ needsSizing:B needsDisplay:B -stateImageWidth:d -imageWidth:d -titleWidth:d -keyEquivalentWidth:d tag:q identifier:@
+NSMenuToolbarItem menu:@! showsIndicator:B
+NSMessagePortNameServer +-sharedInstance:@!
+NSMetadataItem -attributes:@!
+NSMetadataQuery delegate:@ predicate:@ sortDescriptors:@! valueListAttributes:@! groupingAttributes:@ notificationBatchingInterval:d searchScopes:@! searchItems:@ operationQueue:@ -started=isStarted:B -gathering=isGathering:B -stopped=isStopped:B -resultCount:Q -results:@! -valueLists:@! -groupedResults:@!
+NSMetadataQueryAttributeValueTuple -attribute:@! -value:@ -count:Q
+NSMetadataQueryResultGroup -attribute:@! -value:@! -subgroups:@ -resultCount:Q -results:@!
+NSMethodSignature -numberOfArguments:Q -frameLength:Q -oneway_=isOneway:B -methodReturnType:r* -methodReturnLength:Q
+NSMorphology grammaticalGender:q partOfSpeech:q number:q grammaticalCase:q determination:q grammaticalPerson:q pronounType:q definiteness:q -unspecified=isUnspecified:B +-userMorphology:@! +-supportsSecureCoding:B
+NSMorphologyCustomPronoun subjectForm:@ objectForm:@ possessiveForm:@ possessiveAdjectiveForm:@ reflexiveForm:@ +-supportsSecureCoding:B
+NSMorphologyPronoun -pronoun:@! -morphology:@! -dependentMorphology:@ +-supportsSecureCoding:B
+NSMoveCommand -keySpecifier:@!
+NSMutableArray +-supportsSecureCoding:B
+NSMutableAttributedString -mutableString:@! +-supportsSecureCoding:B
+NSMutableCharacterSet +-controlCharacterSet:@! +-whitespaceCharacterSet:@! +-whitespaceAndNewlineCharacterSet:@! +-decimalDigitCharacterSet:@! +-letterCharacterSet:@! +-lowercaseLetterCharacterSet:@! +-uppercaseLetterCharacterSet:@! +-nonBaseCharacterSet:@! +-alphanumericCharacterSet:@! +-decomposableCharacterSet:@! +-illegalCharacterSet:@! +-punctuationCharacterSet:@! +-capitalizedLetterCharacterSet:@! +-symbolCharacterSet:@! +-newlineCharacterSet:@! +-supportsSecureCoding:B
+NSMutableData -mutableBytes:^ length:Q +-supportsSecureCoding:B
+NSMutableDictionary +-supportsSecureCoding:B
+NSMutableFontCollection +-fontCollectionWithAllAvailableDescriptors:@! queryDescriptors:@ exclusionDescriptors:@
+NSMutableIndexSet +-supportsSecureCoding:B
+NSMutableParagraphStyle lineSpacing:d paragraphSpacing:d firstLineHeadIndent:d headIndent:d tailIndent:d lineBreakMode:Q minimumLineHeight:d maximumLineHeight:d baseWritingDirection:q lineHeightMultiple:d paragraphSpacingBefore:d hyphenationFactor:f usesDefaultHyphenation:B tabStops:@! defaultTabInterval:d allowsDefaultTighteningForTruncation:B lineBreakStrategy:Q textLists:@! alignment:q tighteningFactorForTruncation:f textBlocks:@! headerLevel:q +-supportsSecureCoding:B
+NSMutableSet +-supportsSecureCoding:B
+NSMutableString +-supportsSecureCoding:B
+NSMutableURLRequest URL:@ cachePolicy:Q timeoutInterval:d mainDocumentURL:@ networkServiceType:Q allowsCellularAccess:B allowsExpensiveNetworkAccess:B allowsConstrainedNetworkAccess:B HTTPMethod:@! allHTTPHeaderFields:@ HTTPBody:@ HTTPBodyStream:@ HTTPShouldHandleCookies:B HTTPShouldUsePipelining:B assumesHTTP3Capable:B attribution:Q requiresDNSSECValidation:B allowsPersistentDNS:B cookiePartitionIdentifier:@ +-supportsSecureCoding:B
+NSNameSpecifier name:@!
+NSNetService delegate:@ includesPeerToPeer:B -name:@! -type:@! -domain:@! -hostName:@ -addresses:@ -port:q -TXTRecordData:@
+NSNetServiceBrowser delegate:@ includesPeerToPeer:B
+NSNibConnector source:@ destination:@ label:@!
+NSNotification -name:@! -object:@ -userInfo:@
+NSNotificationCenter +-defaultCenter:@!
+NSNotificationQueue +-defaultQueue:@!
+NSNull +-supportsSecureCoding:B
+NSNumber -charValue:c -unsignedCharValue:C -shortValue:s -unsignedShortValue:S -intValue:i -unsignedIntValue:I -longValue:q -unsignedLongValue:Q -longLongValue:q -unsignedLongLongValue:Q -floatValue:f -doubleValue:d -boolValue:B -integerValue:q -unsignedIntegerValue:Q -stringValue:@! -objCType:r* -decimalValue:{b8b4b1b1b18[8S]} +-supportsSecureCoding:B
+NSNumberFormatter formattingContext:q +defaultFormatterBehavior:Q minimumGroupingDigits:q numberStyle:Q locale:@! generatesDecimalNumbers:B formatterBehavior:Q negativeFormat:@! textAttributesForNegativeValues:@ positiveFormat:@! textAttributesForPositiveValues:@ allowsFloats:B decimalSeparator:@! alwaysShowsDecimalSeparator:B currencyDecimalSeparator:@! usesGroupingSeparator:B groupingSeparator:@! zeroSymbol:@ textAttributesForZero:@ nilSymbol:@! textAttributesForNil:@ notANumberSymbol:@! textAttributesForNotANumber:@ positiveInfinitySymbol:@! textAttributesForPositiveInfinity:@ negativeInfinitySymbol:@! textAttributesForNegativeInfinity:@ positivePrefix:@! positiveSuffix:@! negativePrefix:@! negativeSuffix:@! currencyCode:@! currencySymbol:@! internationalCurrencySymbol:@! percentSymbol:@! perMillSymbol:@! minusSign:@! plusSign:@! exponentSymbol:@! groupingSize:Q secondaryGroupingSize:Q multiplier:@ formatWidth:Q paddingCharacter:@! paddingPosition:Q roundingMode:Q roundingIncrement:@! minimumIntegerDigits:Q maximumIntegerDigits:Q minimumFractionDigits:Q maximumFractionDigits:Q minimum:@ maximum:@ currencyGroupingSeparator:@! lenient=isLenient:B usesSignificantDigits:B minimumSignificantDigits:Q maximumSignificantDigits:Q partialStringValidationEnabled=isPartialStringValidationEnabled:B hasThousandSeparators:B thousandSeparator:@! localizesFormat:B format:@! attributedStringForZero:@! attributedStringForNil:@! attributedStringForNotANumber:@! roundingBehavior:@!
+NSObject -classForArchiver:# -classDescription:@! -attributeKeys:@! -toOneRelationshipKeys:@! -toManyRelationshipKeys:@! +-accessInstanceVariablesDirectly:B observationInfo:^ -classForKeyedArchiver:# +-classFallbacksForKeyedArchiver:@! +-classForKeyedUnarchiver:# +version:q -classForCoder:# -autoContentAccessingProxy:@! scriptingProperties:@ -classCode:I -className:@! -objectSpecifier:@ -accessibilityAttributeNames:@! -accessibilityParameterizedAttributeNames:@! -accessibilityActionNames:@! -accessibilityIsIgnored:B -accessibilityFocusedUIElement:@ -accessibilityNotifiesWhenDestroyed:B -exposedBindings:@!
+NSObjectController content:@ -selection:@! -selectedObjects:@! automaticallyPreparesContent:B objectClass:# editable=isEditable:B -canAdd:B -canRemove:B entityName:@ fetchPredicate:@ usesLazyFetching:B
+NSOpenGLContext -pixelFormat:@! view:@ +-currentContext:@ -pixelBuffer:@
+NSOpenGLLayer view:@ beginTime:d duration:d speed:f timeOffset:d repeatCount:f repeatDuration:d autoreverses:B fillMode:@! +-supportsSecureCoding:B
+NSOpenGLPixelFormat attributes:@
+NSOpenGLView +-defaultPixelFormat:@! pixelFormat:@ wantsBestResolutionOpenGLSurface:B wantsExtendedDynamicRangeOpenGLSurface:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSOpenPanel -URLs:@! resolvesAliases:B canChooseDirectories:B allowsMultipleSelection:B canChooseFiles:B canResolveUbiquitousConflicts:B canDownloadUbiquitousContents:B accessoryViewDisclosed=isAccessoryViewDisclosed:B showsContentTypes:B -filenames:@! animations:@! appearance:@ -effectiveAppearance:@! identifier:@
+NSOperation -cancelled=isCancelled:B -executing=isExecuting:B -finished=isFinished:B -concurrent=isConcurrent:B -asynchronous=isAsynchronous:B -ready=isReady:B -dependencies:@! queuePriority:q completionBlock:@ threadPriority:d qualityOfService:q name:@
+NSOperationQueue -progress:@! maxConcurrentOperationCount:q suspended=isSuspended:B name:@ qualityOfService:q +-currentQueue:@ +-mainQueue:@! -operations:@! -operationCount:Q
+NSOrderedCollectionChange -changeType:q -index:Q -associatedIndex:Q
+NSOrderedCollectionDifference -hasChanges:B -inverseDifference:@!
+NSOrderedSet -count:Q +-supportsSecureCoding:B
+NSOrthography -dominantScript:@! -languageMap:@! -dominantLanguage:@! -allScripts:@! -allLanguages:@! +-supportsSecureCoding:B
+NSOutlineView delegate:@ dataSource:@ outlineTableColumn:@ indentationPerLevel:d indentationMarkerFollowsCell:B autoresizesOutlineColumn:B autosaveExpandedItems:B userInterfaceLayoutDirection:q stronglyReferencesItems:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSOutputStream -hasSpaceAvailable:B
+NSPDFImageRep -PDFRepresentation:@! -bounds:{{dd}{dd}} currentPage:q -pageCount:q
+NSPDFInfo URL:@ fileExtensionHidden=isFileExtensionHidden:B tagNames:@! orientation:q paperSize:{dd} -attributes:@!
+NSPDFPanel +-panel:@! accessoryController:@ options:q defaultFileName:@!
+NSPICTImageRep -PICTRepresentation:@! -boundingBox:{{dd}{dd}}
+NSPageController delegate:@ -selectedViewController:@ transitionStyle:q arrangedObjects:@! selectedIndex:q animations:@! identifier:@
+NSPageLayout +-pageLayout:@! -accessoryControllers:@! -printInfo:@ accessoryView:@
+NSPanGestureRecognizer buttonMask:Q numberOfTouchesRequired:q
+NSPanel floatingPanel=isFloatingPanel:B becomesKeyOnlyIfNeeded:B worksWhenModal:B animations:@! appearance:@ -effectiveAppearance:@! identifier:@
+NSParagraphStyle +-defaultParagraphStyle:@! -lineSpacing:d -paragraphSpacing:d -headIndent:d -tailIndent:d -firstLineHeadIndent:d -minimumLineHeight:d -maximumLineHeight:d -lineBreakMode:Q -baseWritingDirection:q -lineHeightMultiple:d -paragraphSpacingBefore:d -hyphenationFactor:f -usesDefaultHyphenation:B -tabStops:@! -defaultTabInterval:d -textLists:@! -allowsDefaultTighteningForTruncation:B -lineBreakStrategy:Q -alignment:q -tighteningFactorForTruncation:f -textBlocks:@! -headerLevel:q +-supportsSecureCoding:B
+NSPasteboard +-generalPasteboard:@! +-pasteboardWithUniqueName:@! -name:@! -changeCount:q -accessBehavior:q -pasteboardItems:@ -types:@
+NSPasteboardItem -types:@!
+NSPathCell pathStyle:q URL:@ allowedTypes:@ delegate:@ +-pathComponentCellClass:# pathComponentCells:@! -clickedPathComponentCell:@ doubleAction:: backgroundColor:@ placeholderString:@ placeholderAttributedString:@ identifier:@
+NSPathComponentCell image:@ URL:@ identifier:@
+NSPathControl editable=isEditable:B allowedTypes:@ placeholderString:@ placeholderAttributedString:@ URL:@ doubleAction:: pathStyle:q -clickedPathItem:@ pathItems:@! backgroundColor:@ delegate:@ menu:@ -clickedPathComponentCell:@ pathComponentCells:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSPathControlItem title:@! attributedTitle:@! image:@ -URL:@
+NSPersistentDocument -presentedItemURL:@ -presentedItemOperationQueue:@! -primaryPresentedItemURL:@ -observedPresentedItemUbiquityAttributes:@!
+NSPersonNameComponents namePrefix:@ givenName:@ middleName:@ familyName:@ nameSuffix:@ nickname:@ phoneticRepresentation:@ +-supportsSecureCoding:B
+NSPersonNameComponentsFormatter style:q phonetic=isPhonetic:B locale:@!
+NSPickerTouchBarItem controlRepresentation:q collapsedRepresentationLabel:@! collapsedRepresentationImage:@ selectedIndex:q selectionColor:@ selectionMode:q numberOfOptions:q target:@ action:: enabled=isEnabled:B customizationLabel:@!
+NSPipe -fileHandleForReading:@! -fileHandleForWriting:@! +-pipe:@!
+NSPointerArray -pointerFunctions:@! count:Q +-pointerArrayWithStrongObjects:@! +-pointerArrayWithWeakObjects:@! -allObjects:@! +-supportsSecureCoding:B
+NSPointerFunctions usesStrongWriteBarrier:B usesWeakReadAndWriteBarriers:B
+NSPopUpButton menu:@ pullsDown:B autoenablesItems:B preferredEdge:Q usesItemFromMenu:B altersStateOfSelectedItem:B -itemArray:@! -numberOfItems:q -lastItem:@ -selectedItem:@ -indexOfSelectedItem:q -selectedTag:q -itemTitles:@! -titleOfSelectedItem:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B -activeCompressionOptions:@! identifier:@
+NSPopUpButtonCell menu:@ pullsDown:B autoenablesItems:B preferredEdge:Q usesItemFromMenu:B altersStateOfSelectedItem:B -itemArray:@! -numberOfItems:q -lastItem:@ -selectedItem:@ -indexOfSelectedItem:q -itemTitles:@! -titleOfSelectedItem:@ arrowPosition:Q identifier:@
+NSPopover delegate:@ appearance:@ -effectiveAppearance:@! behavior:q animates:B contentViewController:@ contentSize:{dd} -shown=isShown:B -detached=isDetached:B positioningRect:{{dd}{dd}} hasFullSizeContent:B
+NSPopoverTouchBarItem popoverTouchBar:@! customizationLabel:@! collapsedRepresentation:@! collapsedRepresentationImage:@ collapsedRepresentationLabel:@! pressAndHoldTouchBar:@ showsCloseButton:B
+NSPort +-port:@! -valid=isValid:B delegate:@ -reservedSpaceLength:Q
+NSPortCoder -bycopy_=isBycopy:B -byref_=isByref:B -connection:@
+NSPortMessage -components:@ -receivePort:@ msgid:I
+NSPortNameServer +-systemDefaultPortNameServer:@!
+NSPositionalSpecifier -position:Q -objectSpecifier:@! -insertionContainer:@ -insertionKey:@ -insertionIndex:q -insertionReplaces:B
+NSPredicate -predicateFormat:@! +-supportsSecureCoding:B
+NSPredicateEditor rowTemplates:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSPredicateEditorRowTemplate -templateViews:@! -leftExpressions:@ -rightExpressions:@ -modifier:Q -operators:@ -options:Q -compoundTypes:@
+NSPresentationIntent -intentKind:q -parentIntent:@ -identity:q -ordinal:q -columnAlignments:@ -columnCount:q -headerLevel:q -languageHint:@ -column:q -row:q -indentationLevel:q +-supportsSecureCoding:B
+NSPressGestureRecognizer buttonMask:Q minimumPressDuration:d allowableMovement:d numberOfTouchesRequired:q
+NSPressureConfiguration -pressureBehavior:q
+NSPreviewRepresentingActivityItem -item:@! -title:@ -imageProvider:@ -iconProvider:@
+NSPrintInfo +sharedPrintInfo:@! -dictionary:@! paperName:@ paperSize:{dd} orientation:q scalingFactor:d leftMargin:d rightMargin:d topMargin:d bottomMargin:d horizontallyCentered=isHorizontallyCentered:B verticallyCentered=isVerticallyCentered:B horizontalPagination:Q verticalPagination:Q jobDisposition:@! printer:@! -imageablePageBounds:{{dd}{dd}} -localizedPaperName:@ +defaultPrinter:@ -printSettings:@! -PMPrintSession:^ -PMPageFormat:^ -PMPrintSettings:^ selectionOnly=isSelectionOnly:B
+NSPrintOperation +currentOperation:@ -copyingOperation=isCopyingOperation:B -preferredRenderingQuality:q jobTitle:@ showsPrintPanel:B showsProgressPanel:B printPanel:@! PDFPanel:@! canSpawnSeparateThread:B pageOrder:q -view:@ printInfo:@! -context:@ -pageRange:{QQ} -currentPage:q -deliverResult:B accessoryView:@ jobStyleHint:@ showPanels:B
+NSPrintPanel +-printPanel:@! -accessoryControllers:@! options:Q defaultButtonTitle:@ helpAnchor:@ jobStyleHint:@ -printInfo:@! accessoryView:@
+NSPrinter +-printerNames:@! +-printerTypes:@! -name:@! -type:@! -languageLevel:q -deviceDescription:@! -acceptsBinary:B -color=isColor:B -outputStackInReverseOrder=isOutputStackInReverseOrder:B -domain:@! -host:@! -note:@!
+NSProcessInfo +-processInfo:@! -environment:@! -arguments:@! processName:@! -processIdentifier:i -hostName:@! -globallyUniqueString:@! -operatingSystem:Q -operatingSystemName:@! -operatingSystemVersionString:@! -operatingSystemVersion:{qqq} -processorCount:Q -activeProcessorCount:Q -physicalMemory:Q -systemUptime:d automaticTerminationSupportEnabled:B -userName:@! -fullUserName:@! -thermalState:q -lowPowerModeEnabled=isLowPowerModeEnabled:B -macCatalystApp=isMacCatalystApp:B -isiOSAppOnMac:B
+NSProgress totalUnitCount:q completedUnitCount:q -fractionCompleted:d kind:@ estimatedTimeRemaining:@ throughput:@ fileOperationKind:@ fileURL:@ fileTotalCount:@ fileCompletedCount:@ -userInfo:@! localizedDescription:@! localizedAdditionalDescription:@! cancellable=isCancellable:B pausable=isPausable:B -cancelled=isCancelled:B -paused=isPaused:B cancellationHandler:@ pausingHandler:@ resumingHandler:@ -indeterminate=isIndeterminate:B -finished=isFinished:B -old=isOld:B
+NSProgressIndicator indeterminate=isIndeterminate:B controlSize:Q doubleValue:d minValue:d maxValue:d observedProgress:@ usesThreadedAnimation:B style:Q displayedWhenStopped=isDisplayedWhenStopped:B animationDelay:d bezeled=isBezeled:B controlTint:Q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSPurgeableData -contentDiscarded=isContentDiscarded:B +-supportsSecureCoding:B
+NSRecursiveLock name:@
+NSRegularExpression -pattern:@! -options:Q -numberOfCaptureGroups:Q +-supportsSecureCoding:B
+NSRelativeDateTimeFormatter dateTimeStyle:q unitsStyle:q formattingContext:q calendar:@! locale:@!
+NSRelativeSpecifier relativePosition:Q baseSpecifier:@
+NSResponder nextResponder:@ interfaceStyle:Q -acceptsFirstResponder:B menu:@ touchBar:@ userActivity:@ +-restorableStateKeyPaths:@!
+NSRotationGestureRecognizer rotation:d rotationInDegrees:d
+NSRuleEditor delegate:@ formattingStringsFilename:@ formattingDictionary:@ nestingMode:Q rowHeight:d editable=isEditable:B canRemoveAllRows:B -predicate:@ -numberOfRows:q -selectedRowIndexes:@! rowClass:# rowTypeKeyPath:@! subrowsKeyPath:@! criteriaKeyPath:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSRulerMarker -ruler:@ markerLocation:d image:@! imageOrigin:{dd} movable=isMovable:B removable=isRemovable:B -dragging=isDragging:B representedObject:@ -imageRectInRuler:{{dd}{dd}} -thicknessRequiredInRuler:d
+NSRulerView scrollView:@ orientation:Q -baselineLocation:d -requiredThickness:d ruleThickness:d reservedThicknessForMarkers:d reservedThicknessForAccessoryView:d measurementUnits:@! originOffset:d clientView:@ markers:@ accessoryView:@ -flipped=isFlipped:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSRunLoop +-currentRunLoop:@! +-mainRunLoop:@! -currentMode:@
+NSRunningApplication -terminated=isTerminated:B -finishedLaunching=isFinishedLaunching:B -hidden=isHidden:B -active=isActive:B -ownsMenuBar:B -activationPolicy:q -localizedName:@ -bundleIdentifier:@ -bundleURL:@ -executableURL:@ -processIdentifier:i -launchDate:@ -icon:@ -executableArchitecture:q -hide:B -unhide:B -terminate:B -forceTerminate:B +-currentApplication:@!
+NSSavePanel -URL:@ identifier:@ directoryURL:@ allowsOtherFileTypes:B accessoryView:@ delegate:@ -expanded=isExpanded:B canCreateDirectories:B canSelectHiddenExtension:B extensionHidden=isExtensionHidden:B treatsFilePackagesAsDirectories:B prompt:@! title:@! nameFieldLabel:@! nameFieldStringValue:@! message:@! showsHiddenFiles:B showsTagField:B tagNames:@ showsContentTypes:B -filename:@! directory:@! requiredFileType:@ allowedFileTypes:@ animations:@! appearance:@ -effectiveAppearance:@!
+NSScanner -string:@! scanLocation:Q charactersToBeSkipped:@ caseSensitive:B locale:@ -atEnd=isAtEnd:B
+NSScreen +-screens:@! +-mainScreen:@ +-deepestScreen:@ +-screensHaveSeparateSpaces:B -depth:i -frame:{{dd}{dd}} -visibleFrame:{{dd}{dd}} -deviceDescription:@! -colorSpace:@ -supportedWindowDepths:^ -backingScaleFactor:d -localizedName:@! -safeAreaInsets:{dddd} -auxiliaryTopLeftArea:{{dd}{dd}} -auxiliaryTopRightArea:{{dd}{dd}} -CGDirectDisplayID:I -maximumExtendedDynamicRangeColorComponentValue:d -maximumPotentialExtendedDynamicRangeColorComponentValue:d -maximumReferenceExtendedDynamicRangeColorComponentValue:d -maximumFramesPerSecond:q -minimumRefreshInterval:d -maximumRefreshInterval:d -lastDisplayUpdateTimestamp:d -userSpaceScaleFactor:d
+NSScriptClassDescription -suiteName:@ -className:@ -implementationClassName:@ -superclassDescription:@ -appleEventCode:I -defaultSubcontainerAttributeKey:@
+NSScriptCoercionHandler +-sharedCoercionHandler:@!
+NSScriptCommand -commandDescription:@! directParameter:@ receiversSpecifier:@ -evaluatedReceivers:@ arguments:@ -evaluatedArguments:@ -wellFormed=isWellFormed:B -executeCommand:@ scriptErrorNumber:q scriptErrorOffendingObjectDescriptor:@ scriptErrorExpectedTypeDescriptor:@ scriptErrorString:@ +-currentCommand:@ -appleEvent:@
+NSScriptCommandDescription -suiteName:@! -commandName:@! -appleEventClassCode:I -appleEventCode:I -commandClassName:@! -returnType:@ -appleEventCodeForReturnType:I -argumentNames:@!
+NSScriptExecutionContext +-sharedScriptExecutionContext:@! topLevelObject:@ objectBeingTested:@ rangeContainerObject:@
+NSScriptObjectSpecifier childSpecifier:@ containerSpecifier:@ containerIsObjectBeingTested:B containerIsRangeContainerObject:B key:@! containerClassDescription:@ -keyClassDescription:@ -objectsByEvaluatingSpecifier:@ evaluationErrorNumber:q -evaluationErrorSpecifier:@ -descriptor:@
+NSScriptSuiteRegistry +sharedScriptSuiteRegistry:@! -suiteNames:@!
+NSScriptWhoseTest -isTrue:B
+NSScrollView -documentVisibleRect:{{dd}{dd}} -contentSize:{dd} documentView:@ contentView:@! documentCursor:@ borderType:Q backgroundColor:@! drawsBackground:B hasVerticalScroller:B hasHorizontalScroller:B verticalScroller:@ horizontalScroller:@ autohidesScrollers:B horizontalLineScroll:d verticalLineScroll:d lineScroll:d horizontalPageScroll:d verticalPageScroll:d pageScroll:d scrollsDynamically:B scrollerStyle:q scrollerKnobStyle:q horizontalScrollElasticity:q verticalScrollElasticity:q usesPredominantAxisScrolling:B allowsMagnification:B magnification:d maxMagnification:d minMagnification:d automaticallyAdjustsContentInsets:B contentInsets:{dddd} scrollerInsets:{dddd} +rulerViewClass:# rulersVisible:B hasHorizontalRuler:B hasVerticalRuler:B horizontalRulerView:@ verticalRulerView:@ findBarPosition:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B findBarView:@ findBarVisible=isFindBarVisible:B identifier:@
+NSScroller +-compatibleWithOverlayScrollers=isCompatibleWithOverlayScrollers:B +-preferredScrollerStyle:q scrollerStyle:q knobStyle:q -usableParts:Q controlSize:Q -hitPart:Q knobProportion:d +-scrollerWidth:d arrowsPosition:Q controlTint:Q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubber dataSource:@ delegate:@ scrubberLayout:@! -numberOfItems:q -highlightedIndex:q selectedIndex:q mode:q itemAlignment:q continuous=isContinuous:B floatsSelectionViews:B selectionBackgroundStyle:@ selectionOverlayStyle:@ showsArrowButtons:B showsAdditionalContentIndicators:B backgroundColor:@ backgroundView:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubberArrangedView selected=isSelected:B highlighted=isHighlighted:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubberFlowLayout itemSpacing:d itemSize:{dd}
+NSScrubberImageItemView -imageView:@! image:@! imageAlignment:Q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubberItemView animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubberLayout -scrubber:@ -visibleRect:{{dd}{dd}} -scrubberContentSize:{dd} -automaticallyMirrorsInRightToLeftLayout:B
+NSScrubberLayoutAttributes itemIndex:q frame:{{dd}{dd}} alpha:d
+NSScrubberProportionalLayout numberOfVisibleItems:q
+NSScrubberSelectionStyle +-outlineOverlayStyle:@! +-roundedBackgroundStyle:@!
+NSScrubberSelectionView animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSScrubberTextItemView -textField:@! title:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSSearchField -searchTextBounds:{{dd}{dd}} -searchButtonBounds:{{dd}{dd}} recentSearches:@! recentsAutosaveName:@ searchMenuTemplate:@ sendsWholeSearchString:B maximumRecents:q sendsSearchStringImmediately:B delegate:@ centersPlaceholder:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ identifier:@
+NSSearchFieldCell searchButtonCell:@ searchMenuTemplate:@ sendsWholeSearchString:B maximumRecents:q recentSearches:@! recentsAutosaveName:@ sendsSearchStringImmediately:B identifier:@
+NSSearchToolbarItem searchField:@! view:@ resignsFirstResponderWithCancel:B preferredWidthForSearchField:d
+NSSecureTextField animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ identifier:@
+NSSecureTextFieldCell echosBullets:B identifier:@
+NSSecureUnarchiveFromDataTransformer +-allowedTopLevelClasses:@!
+NSSegmentedCell segmentCount:q selectedSegment:q trackingMode:Q segmentStyle:q identifier:@
+NSSegmentedControl segmentCount:q selectedSegment:q segmentStyle:q springLoaded=isSpringLoaded:B trackingMode:Q -doubleValueForSelectedSegment:d selectedSegmentBezelColor:@ -indexOfSelectedItem:q segmentDistribution:q -activeCompressionOptions:@! borderShape:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSSet -count:Q -anyObject:@ +-supportsSecureCoding:B
+NSSetCommand -keySpecifier:@!
+NSShadow shadowOffset:{dd} shadowBlurRadius:d shadowColor:@ +-supportsSecureCoding:B
+NSSharingCollaborationModeRestriction -disabledMode:q -alertTitle:@ -alertMessage:@ -alertDismissButtonTitle:@ -alertRecoverySuggestionButtonTitle:@ -alertRecoverySuggestionButtonLaunchURL:@ +-supportsSecureCoding:B
+NSSharingService delegate:@ -title:@! -image:@! -alternateImage:@ menuItemTitle:@! recipients:@ subject:@ -messageBody:@ -permanentLink:@ -accountName:@ -attachmentFileURLs:@
+NSSharingServicePicker delegate:@ -standardShareMenuItem:@!
+NSSharingServicePickerToolbarItem delegate:@
+NSSharingServicePickerTouchBarItem delegate:@ enabled=isEnabled:B buttonTitle:@! buttonImage:@
+NSSimpleCString +-supportsSecureCoding:B
+NSSlider sliderType:Q minValue:d maxValue:d neutralValue:d altIncrementValue:d knobThickness:d trackFillColor:@ tintProminence:q numberOfTickMarks:q tickMarkPosition:Q allowsTickMarkValuesOnly:B titleCell:@ titleColor:@ titleFont:@ title:@ image:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSSliderAccessory behavior:@! enabled=isEnabled:B
+NSSliderAccessoryBehavior +-automaticBehavior:@! +-valueStepBehavior:@! +-valueResetBehavior:@!
+NSSliderCell +-prefersTrackingUntilMouseUp:B minValue:d maxValue:d altIncrementValue:d sliderType:Q -trackRect:{{dd}{dd}} knobThickness:d numberOfTickMarks:q tickMarkPosition:Q allowsTickMarkValuesOnly:B titleCell:@ titleColor:@ titleFont:@ title:@ image:@ identifier:@
+NSSliderTouchBarItem -view:@! slider:@! doubleValue:d minimumSliderWidth:d maximumSliderWidth:d label:@ minimumValueAccessory:@ maximumValueAccessory:@ valueAccessoryWidth:d target:@ action:: customizationLabel:@!
+NSSocketPort -protocolFamily:i -socketType:i -protocol:i -address:@! -socket:i
+NSSocketPortNameServer +-sharedInstance:@! defaultNameServerPortNumber:S
+NSSortDescriptor -key:@ -ascending:B -selector:: -comparator:@! -reversedSortDescriptor:@! +-supportsSecureCoding:B
+NSSound -name:@ +-soundUnfilteredTypes:@! -play:B -pause:B -playing=isPlaying:B delegate:@ -duration:d volume:f currentTime:d loops:B playbackDeviceIdentifier:@ channelMapping:@ +-soundUnfilteredFileTypes:@ +-soundUnfilteredPasteboardTypes:@ +-supportsSecureCoding:B
+NSSpeechRecognizer delegate:@ commands:@ displayedCommandsTitle:@ listensInForegroundOnly:B blocksOtherRecognizers:B
+NSSpeechSynthesizer -speaking=isSpeaking:B delegate:@ -voice:@ rate:f volume:f usesFeedbackWindow:B +-anyApplicationSpeaking=isAnyApplicationSpeaking:B +-defaultVoice:@! +-availableVoices:@!
+NSSpellChecker +-sharedSpellChecker:@! +-sharedSpellCheckerExists:B +-uniqueSpellDocumentTag:q -userReplacementsDictionary:@! -spellingPanel:@! accessoryView:@ -substitutionsPanel:@! substitutionsPanelAccessoryViewController:@ -availableLanguages:@! -userPreferredLanguages:@! automaticallyIdentifiesLanguages:B +-automaticTextReplacementEnabled=isAutomaticTextReplacementEnabled:B +-automaticSpellingCorrectionEnabled=isAutomaticSpellingCorrectionEnabled:B +-automaticQuoteSubstitutionEnabled=isAutomaticQuoteSubstitutionEnabled:B +-automaticDashSubstitutionEnabled=isAutomaticDashSubstitutionEnabled:B +-automaticCapitalizationEnabled=isAutomaticCapitalizationEnabled:B +-automaticPeriodSubstitutionEnabled=isAutomaticPeriodSubstitutionEnabled:B +-automaticTextCompletionEnabled=isAutomaticTextCompletionEnabled:B +-automaticInlinePredictionEnabled=isAutomaticInlinePredictionEnabled:B -language:@!
+NSSpellServer delegate:@
+NSSplitView vertical=isVertical:B dividerStyle:q autosaveName:@ delegate:@ -dividerColor:@! -dividerThickness:d arrangesAllSubviews:B -arrangedSubviews:@! paneSplitter=isPaneSplitter:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSSplitViewController splitView:@! splitViewItems:@! minimumThicknessForInlineSidebars:d identifier:@
+NSSplitViewItem -behavior:q viewController:@! collapsed=isCollapsed:B canCollapse:B collapseBehavior:q minimumThickness:d maximumThickness:d preferredThicknessFraction:d holdingPriority:f automaticMaximumThickness:d springLoaded=isSpringLoaded:B canCollapseFromWindowResize:B allowsFullHeightLayout:B titlebarSeparatorStyle:q automaticallyAdjustsSafeAreaInsets:B topAlignedAccessoryViewControllers:@! bottomAlignedAccessoryViewControllers:@! animations:@!
+NSSplitViewItemAccessoryViewController hidden=isHidden:B automaticallyAppliesContentInsets:B animations:@! identifier:@
+NSStackView orientation:q spacing:d -arrangedSubviews:@! delegate:@ alignment:q edgeInsets:{dddd} distribution:q detachesHiddenViews:B -detachedViews:@! -views:@! hasEqualSpacing:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSStatusBar +-systemStatusBar:@! -vertical=isVertical:B -thickness:d
+NSStatusBarButton appearsDisabled:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B -activeCompressionOptions:@! identifier:@
+NSStatusItem -statusBar:@ length:d menu:@ -button:@ behavior:Q visible=isVisible:B autosaveName:@! action:: doubleAction:: target:@ title:@ attributedTitle:@ image:@ alternateImage:@ enabled=isEnabled:B highlightMode:B toolTip:@ view:@
+NSStepper minValue:d maxValue:d increment:d valueWraps:B autorepeat:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSStepperCell minValue:d maxValue:d increment:d valueWraps:B autorepeat:B identifier:@
+NSStepperTouchBarItem maxValue:d minValue:d increment:d value:d target:@ action:: customizationLabel:@!
+NSStoryboard +-mainStoryboard:@ -instantiateInitialController:@
+NSStoryboardSegue -identifier:@ -sourceController:@! -destinationController:@!
+NSStream delegate:@ -streamStatus:Q -streamError:@
+NSString -length:Q -UTF8String:r* -uppercaseString:@! -lowercaseString:@! -doubleValue:d -integerValue:q -boolValue:B +-availableStringEncodings:r^Q +-defaultCStringEncoding:Q -capitalizedString:@! -localizedUppercaseString:@! -localizedLowercaseString:@! -localizedCapitalizedString:@! -stringByDeletingLastPathComponent:@! -lastPathComponent:@! -pathExtension:@! -fastestEncoding:Q -smallestEncoding:Q -decomposedStringWithCanonicalMapping:@! -precomposedStringWithCanonicalMapping:@! -decomposedStringWithCompatibilityMapping:@! -precomposedStringWithCompatibilityMapping:@! -hash:Q -stringByRemovingPercentEncoding:@ -pathComponents:@! -absolutePath=isAbsolutePath:B -stringByDeletingPathExtension:@! -stringByAbbreviatingWithTildeInPath:@! -stringByExpandingTildeInPath:@! -stringByStandardizingPath:@! -stringByResolvingSymlinksInPath:@! -fileSystemRepresentation:r* -floatValue:f -intValue:i -longLongValue:q -cString:r* -lossyCString:r* -cStringLength:Q +-supportsSecureCoding:B +-readableTypeIdentifiersForItemProvider:@! +-writableTypeIdentifiersForItemProvider:@! -writableTypeIdentifiersForItemProvider:@!
+NSStringDrawingContext minimumScaleFactor:d -actualScaleFactor:d -totalBounds:{{dd}{dd}}
+NSSwitch state:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTabView -selectedTabViewItem:@ font:@! tabViewType:Q tabPosition:Q tabViewBorderType:Q tabViewItems:@! allowsTruncatedLabels:B -minimumSize:{dd} drawsBackground:B controlSize:Q delegate:@ -contentRect:{{dd}{dd}} -numberOfTabViewItems:q controlTint:Q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTabViewController tabStyle:q tabView:@! transitionOptions:Q canPropagateSelectedChildViewControllerTitle:B tabViewItems:@! selectedTabViewItemIndex:q identifier:@
+NSTabViewItem identifier:@ color:@! label:@! image:@ view:@ viewController:@ -tabState:Q -tabView:@ initialFirstResponder:@ toolTip:@
+NSTableCellView objectValue:@ textField:@ imageView:@ backgroundStyle:q rowSizeStyle:q -draggingImageComponents:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTableColumn identifier:@! tableView:@ width:d minWidth:d maxWidth:d title:@! headerCell:@! editable=isEditable:B sortDescriptorPrototype:@ resizingMask:Q headerToolTip:@ hidden=isHidden:B resizable=isResizable:B dataCell:@!
+NSTableHeaderCell identifier:@
+NSTableHeaderView tableView:@ -draggedColumn:q -draggedDistance:d -resizedColumn:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTableRowView selectionHighlightStyle:q emphasized=isEmphasized:B groupRowStyle=isGroupRowStyle:B selected=isSelected:B previousRowSelected=isPreviousRowSelected:B nextRowSelected=isNextRowSelected:B floating=isFloating:B targetForDropOperation=isTargetForDropOperation:B draggingDestinationFeedbackStyle:q indentationForDropOperation:d -interiorBackgroundStyle:q backgroundColor:@! -numberOfColumns:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTableView dataSource:@ delegate:@ headerView:@ cornerView:@ allowsColumnReordering:B allowsColumnResizing:B columnAutoresizingStyle:Q gridStyleMask:Q intercellSpacing:{dd} usesAlternatingRowBackgroundColors:B backgroundColor:@! gridColor:@! rowSizeStyle:q -effectiveRowSizeStyle:q rowHeight:d -tableColumns:@! -numberOfColumns:q -numberOfRows:q -editedColumn:q -editedRow:q -clickedColumn:q -clickedRow:q doubleAction:: sortDescriptors:@! highlightedTableColumn:@ verticalMotionCanBeginDrag:B allowsMultipleSelection:B allowsEmptySelection:B allowsColumnSelection:B -selectedColumnIndexes:@! -selectedRowIndexes:@! -selectedColumn:q -selectedRow:q -numberOfSelectedColumns:q -numberOfSelectedRows:q allowsTypeSelect:B style:q -effectiveStyle:q selectionHighlightStyle:q draggingDestinationFeedbackStyle:q autosaveName:@ autosaveTableColumns:B floatsGroupRows:B rowActionsVisible:B -hiddenRowIndexes:@! -registeredNibsByIdentifier:@ usesStaticContents:B userInterfaceLayoutDirection:q usesAutomaticRowHeights:B drawsGrid:B -selectedColumnEnumerator:@! -selectedRowEnumerator:@! autoresizesAllColumnsToFit:B focusedColumn:q animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTableViewRowAction -style:q title:@! backgroundColor:@! image:@
+NSTask executableURL:@ arguments:@ environment:@ currentDirectoryURL:@ launchRequirementData:@ standardInput:@ standardOutput:@ standardError:@ -processIdentifier:i -running=isRunning:B -terminationStatus:i -terminationReason:q terminationHandler:@ qualityOfService:q launchPath:@ currentDirectoryPath:@!
+NSTermOfAddress +-currentUser:@! -languageIdentifier:@ -pronouns:@ +-supportsSecureCoding:B
+NSText string:@! delegate:@ editable=isEditable:B selectable=isSelectable:B richText=isRichText:B importsGraphics:B fieldEditor=isFieldEditor:B usesFontPanel:B drawsBackground:B backgroundColor:@ -rulerVisible=isRulerVisible:B selectedRange:{QQ} font:@ textColor:@ alignment:q baseWritingDirection:q maxSize:{dd} minSize:{dd} horizontallyResizable=isHorizontallyResizable:B verticallyResizable=isVerticallyResizable:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTextAlternatives -primaryString:@! -alternativeStrings:@! +-supportsSecureCoding:B
+NSTextAttachment contents:@ fileType:@ image:@ bounds:{{dd}{dd}} fileWrapper:@ attachmentCell:@ lineLayoutPadding:d allowsTextAttachmentView:B -usesTextAttachmentView:B +-supportsSecureCoding:B
+NSTextAttachmentCell -wantsToTrackMouse:B -cellSize:{dd} -cellBaselineOffset:{dd} attachment:@ identifier:@
+NSTextAttachmentViewProvider -textAttachment:@ -textLayoutManager:@ -location:@! view:@ tracksTextAttachmentViewBounds:B
+NSTextBlock -contentWidth:d -contentWidthValueType:Q verticalAlignment:Q backgroundColor:@ +-supportsSecureCoding:B
+NSTextCheckingController -client:@! -validAnnotations:@! spellCheckerDocumentTag:q
+NSTextCheckingResult -resultType:Q -range:{QQ} -orthography:@ -grammarDetails:@ -date:@ -timeZone:@ -duration:d -components:@ -URL:@ -replacementString:@ -alternativeStrings:@ -regularExpression:@ -phoneNumber:@ -numberOfRanges:Q -addressComponents:@ +-supportsSecureCoding:B
+NSTextContainer -textLayoutManager:@ size:{dd} lineBreakMode:Q lineFragmentPadding:d maximumNumberOfLines:Q -simpleRectangularTextContainer=isSimpleRectangularTextContainer:B widthTracksTextView:B heightTracksTextView:B exclusionPaths:@! textView:@ containerSize:{dd} +-supportsSecureCoding:B
+NSTextContentManager delegate:@ -textLayoutManagers:@! primaryTextLayoutManager:@ -hasEditingTransaction:B automaticallySynchronizesTextLayoutManagers:B automaticallySynchronizesToBackingStore:B +-supportsSecureCoding:B -documentRange:@!
+NSTextContentStorage delegate:@ includesTextListMarkers:B attributedString:@ +-supportsSecureCoding:B -documentRange:@! textStorage:@
+NSTextElement textContentManager:@ elementRange:@ -childElements:@! -parentElement:@ -representedElement=isRepresentedElement:B
+NSTextField textColor:@ editable=isEditable:B placeholderString:@ placeholderAttributedString:@ backgroundColor:@ drawsBackground:B bordered=isBordered:B bezeled=isBezeled:B selectable=isSelectable:B delegate:@ -acceptsFirstResponder:B bezelStyle:Q preferredMaxLayoutWidth:d maximumNumberOfLines:q allowsDefaultTighteningForTruncation:B lineBreakStrategy:Q allowsWritingTools:B allowsWritingToolsAffordance:B placeholderStrings:@! placeholderAttributedStrings:@! resolvesNaturalAlignmentWithBaseWritingDirection:B automaticTextCompletionEnabled=isAutomaticTextCompletionEnabled:B allowsCharacterPickerTouchBarItem:B allowsEditingTextAttributes:B importsGraphics:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ identifier:@
+NSTextFieldCell backgroundColor:@ drawsBackground:B textColor:@ bezelStyle:Q placeholderString:@ placeholderAttributedString:@ allowedInputSourceLocales:@ identifier:@
+NSTextFinder client:@ findBarContainer:@ findIndicatorNeedsUpdate:B incrementalSearchingEnabled=isIncrementalSearchingEnabled:B incrementalSearchingShouldDimContentView:B -incrementalMatchRanges:@!
+NSTextInputContext +-currentInputContext:@ -client:@! acceptsGlyphInfo:B allowedInputSourceLocales:@ -keyboardInputSources:@ selectedKeyboardInputSource:@
+NSTextInsertionIndicator displayMode:q color:@! automaticModeOptions:q effectsViewInserter:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSTextLayoutFragment -textLayoutManager:@ -textElement:@ -rangeInElement:@! -textLineFragments:@! -state:Q -renderingSurfaceBounds:{{dd}{dd}} -leadingPadding:d -trailingPadding:d -topMargin:d -bottomMargin:d -textAttachmentViewProviders:@! +-supportsSecureCoding:B
+NSTextLayoutManager delegate:@ usesFontLeading:B limitsLayoutForSuspiciousContents:B usesHyphenation:B resolvesNaturalAlignmentWithBaseWritingDirection:B -textContentManager:@ textContainer:@ -usageBoundsForTextContainer:{{dd}{dd}} -textViewportLayoutController:@! textSelections:@! textSelectionNavigation:@! renderingAttributesValidator:@ +-linkRenderingAttributes:@! +-supportsSecureCoding:B -documentRange:@!
+NSTextLineFragment -attributedString:@! -characterRange:{QQ} -typographicBounds:{{dd}{dd}} -glyphOrigin:{dd} +-supportsSecureCoding:B
+NSTextList -markerFormat:@! -listOptions:Q startingItemNumber:q -ordered=isOrdered:B +-includesTextListMarkers:B +-supportsSecureCoding:B
+NSTextListElement -textList:@! -contents:@ -markerAttributes:@ -attributedString:@! -childElements:@! -parentElement:@
+NSTextParagraph -attributedString:@! -paragraphContentRange:@ -paragraphSeparatorRange:@
+NSTextPreview -previewImage:^ -presentationFrame:{{dd}{dd}} -candidateRects:@!
+NSTextRange -empty=isEmpty:B -location:@!
+NSTextSelection -textRanges:@! -granularity:q -affinity:q -transient=isTransient:B anchorPositionOffset:d logical=isLogical:B secondarySelectionLocation:@ typingAttributes:@! +-supportsSecureCoding:B
+NSTextSelectionNavigation -textSelectionDataSource:@ allowsNonContiguousRanges:B rotatesCoordinateSystemForLayoutOrientation:B
+NSTextStorage -editedMask:Q -editedRange:{QQ} -changeInLength:q delegate:@ -fixesAttributesLazily:B textStorageObserver:@ attributeRuns:@! paragraphs:@! words:@! characters:@! font:@ foregroundColor:@ +-supportsSecureCoding:B
+NSTextTab -location:d -options:@! -alignment:q -tabStopType:Q +-supportsSecureCoding:B
+NSTextTable numberOfColumns:Q collapsesBorders:B hidesEmptyCells:B +-supportsSecureCoding:B
+NSTextTableBlock -table:@! -startingRow:q -rowSpan:q -startingColumn:q -columnSpan:q +-supportsSecureCoding:B
+NSTextView textContainer:@ textContainerInset:{dd} -textContainerOrigin:{dd} -textStorage:@ -textLayoutManager:@ -textContentStorage:@ +-stronglyReferencesTextStorage:B usesAdaptiveColorMappingForDarkAppearance:B -rangeForUserCompletion:{QQ} -writablePasteboardTypes:@! -readablePasteboardTypes:@! -acceptableDragTypes:@! selectedRanges:@! -selectionAffinity:Q selectionGranularity:Q selectedTextAttributes:@! insertionPointColor:@! markedTextAttributes:@ linkTextAttributes:@ displaysLinkToolTips:B acceptsGlyphInfo:B usesRuler:B usesInspectorBar:B continuousSpellCheckingEnabled=isContinuousSpellCheckingEnabled:B -spellCheckerDocumentTag:q grammarCheckingEnabled=isGrammarCheckingEnabled:B typingAttributes:@! -rangesForUserTextChange:@ -rangesForUserCharacterAttributeChange:@ -rangesForUserParagraphAttributeChange:@ -rangeForUserTextChange:{QQ} -rangeForUserCharacterAttributeChange:{QQ} -rangeForUserParagraphAttributeChange:{QQ} allowsDocumentBackgroundColorChange:B defaultParagraphStyle:@ allowsUndo:B -coalescingUndo=isCoalescingUndo:B allowsImageEditing:B usesRolloverButtonForSelection:B delegate:@ editable=isEditable:B selectable=isSelectable:B richText=isRichText:B importsGraphics:B drawsBackground:B backgroundColor:@! fieldEditor=isFieldEditor:B usesFontPanel:B rulerVisible=isRulerVisible:B allowedInputSourceLocales:@ -writingToolsActive=isWritingToolsActive:B writingToolsBehavior:q allowedWritingToolsResultOptions:Q smartInsertDeleteEnabled:B automaticQuoteSubstitutionEnabled=isAutomaticQuoteSubstitutionEnabled:B automaticLinkDetectionEnabled=isAutomaticLinkDetectionEnabled:B automaticDataDetectionEnabled=isAutomaticDataDetectionEnabled:B automaticDashSubstitutionEnabled=isAutomaticDashSubstitutionEnabled:B automaticTextReplacementEnabled=isAutomaticTextReplacementEnabled:B automaticSpellingCorrectionEnabled=isAutomaticSpellingCorrectionEnabled:B enabledTextCheckingTypes:Q usesFindPanel:B usesFindBar:B incrementalSearchingEnabled=isIncrementalSearchingEnabled:B inlinePredictionType:q mathExpressionCompletionType:q automaticTextCompletionEnabled=isAutomaticTextCompletionEnabled:B allowsCharacterPickerTouchBarItem:B -candidateListTouchBarItem:@ textHighlightAttributes:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ -hasMarkedText:B -conversationIdentifier:q -markedRange:{QQ} -selectedRange:{QQ} -validAttributesForMarkedText:@ -attributedString:@! -windowLevel:q -preferredTextAccessoryPlacement:q -unionRectInVisibleSelectedRange:{{dd}{dd}} -documentVisibleRect:{{dd}{dd}} -supportsAdaptiveImageGlyph:B identifier:@
+NSTextViewportLayoutController delegate:@ -textLayoutManager:@ -viewportBounds:{{dd}{dd}} -viewportRange:@
+NSThread +-currentThread:@! -threadDictionary:@! +-isMainThread:B +-multiThreaded=isMultiThreaded:B +-threadPriority:d threadPriority:d qualityOfService:q +-callStackReturnAddresses:@! +-callStackSymbols:@! name:@ stackSize:Q +-mainThread:@! -executing=isExecuting:B -finished=isFinished:B -cancelled=isCancelled:B
+NSTimeZone -name:@! +-systemTimeZone:@! +defaultTimeZone:@! +-localTimeZone:@! +-knownTimeZoneNames:@! +abbreviationDictionary:@! +-timeZoneDataVersion:@! -nextDaylightSavingTimeTransition:@ -data:@! -secondsFromGMT:q -abbreviation:@ -daylightSavingTime=isDaylightSavingTime:B -daylightSavingTimeOffset:d +-supportsSecureCoding:B
+NSTimer -valid=isValid:B fireDate:@! -timeInterval:d tolerance:d -userInfo:@
+NSTintConfiguration +-defaultTintConfiguration:@! +-monochromeTintConfiguration:@! -baseTintColor:@ -equivalentContentTintColor:@ -adaptsToUserAccentColor:B +-supportsSecureCoding:B
+NSTitlebarAccessoryViewController fullScreenMinHeight:d hidden=isHidden:B automaticallyAdjustsSize:B animations:@! identifier:@
+NSTokenField delegate:@ tokenStyle:Q completionDelay:d +-defaultCompletionDelay:d tokenizingCharacterSet:@! +-defaultTokenizingCharacterSet:@! animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B contentType:@ identifier:@
+NSTokenFieldCell tokenStyle:Q completionDelay:d +-defaultCompletionDelay:d tokenizingCharacterSet:@! +-defaultTokenizingCharacterSet:@! delegate:@ identifier:@
+NSToolbar delegate:@ visible=isVisible:B -customizationPaletteIsRunning:B displayMode:Q selectedItemIdentifier:@ allowsUserCustomization:B allowsDisplayModeCustomization:B -identifier:@! -items:@! -visibleItems:@ itemIdentifiers:@! centeredItemIdentifiers:@! autosavesConfiguration:B allowsExtensionItems:B sizeMode:Q centeredItemIdentifier:@ fullScreenAccessoryView:@ fullScreenAccessoryViewMinHeight:d fullScreenAccessoryViewMaxHeight:d showsBaselineSeparator:B -configurationDictionary:@!
+NSToolbarItem -itemIdentifier:@! -toolbar:@ label:@! paletteLabel:@! possibleLabels:@! toolTip:@ menuFormRepresentation:@ tag:q target:@ action:: enabled=isEnabled:B image:@ title:@! bordered=isBordered:B backgroundTintColor:@ style:q navigational=isNavigational:B view:@ -visible=isVisible:B hidden=isHidden:B minSize:{dd} maxSize:{dd} visibilityPriority:q badge:@ autovalidates:B -allowsDuplicatesInToolbar:B
+NSToolbarItemGroup subitems:@! controlRepresentation:q selectionMode:q selectedIndex:q
+NSTouch -phase:Q -normalizedPosition:{dd} -resting=isResting:B -device:@ -deviceSize:{dd} -type:q
+NSTouchBar customizationIdentifier:@ customizationAllowedItemIdentifiers:@! customizationRequiredItemIdentifiers:@! defaultItemIdentifiers:@! -itemIdentifiers:@! principalItemIdentifier:@ escapeKeyReplacementItemIdentifier:@ templateItems:@! delegate:@ -visible=isVisible:B +automaticCustomizeTouchBarMenuItemEnabled=isAutomaticCustomizeTouchBarMenuItemEnabled:B
+NSTouchBarItem -identifier:@! visibilityPriority:f -view:@ -viewController:@ -customizationLabel:@! -visible=isVisible:B
+NSTrackingArea -rect:{{dd}{dd}} -options:Q -owner:@ -userInfo:@
+NSTrackingSeparatorToolbarItem splitView:@! dividerIndex:q
+NSTreeController -arrangedObjects:@! childrenKeyPath:@ countKeyPath:@ leafKeyPath:@ sortDescriptors:@! content:@ -canInsert:B -canInsertChild:B -canAddChild:B avoidsEmptySelection:B preservesSelection:B selectsInsertedObjects:B alwaysUsesMultipleValuesMarker:B -selectedObjects:@! -selectionIndexPaths:@! -selectionIndexPath:@ -selectedNodes:@!
+NSTreeNode -representedObject:@ -indexPath:@! -leaf=isLeaf:B -childNodes:@ -mutableChildNodes:@! -parentNode:@
+NSTypesetter usesFontLeading:B typesetterBehavior:q hyphenationFactor:f lineFragmentPadding:d bidiProcessingEnabled:B attributedString:@ -paragraphGlyphRange:{QQ} -paragraphSeparatorGlyphRange:{QQ} -paragraphCharacterRange:{QQ} -paragraphSeparatorCharacterRange:{QQ} -attributesForExtraLineFragment:@! -textContainers:@ -currentTextContainer:@ -currentParagraphStyle:@ +-sharedSystemTypesetter:@! +-defaultTypesetterBehavior:q
+NSURL -absoluteString:@ -relativeString:@! -baseURL:@ -absoluteURL:@ -scheme:@ -resourceSpecifier:@ -host:@ -port:@ -user:@ -password:@ -path:@ -fragment:@ -query:@ -relativePath:@ -hasDirectoryPath:B -fileURL=isFileURL:B -standardizedURL:@ -pathComponents:@ -lastPathComponent:@ -pathExtension:@ -URLByDeletingLastPathComponent:@ -URLByDeletingPathExtension:@ -URLByStandardizingPath:@ -URLByResolvingSymlinksInPath:@ -dataRepresentation:@! -parameterString:@ -filePathURL:@ -fileSystemRepresentation:r* -fileReferenceURL:@ +-supportsSecureCoding:B +-readableTypeIdentifiersForItemProvider:@! +-writableTypeIdentifiersForItemProvider:@! -writableTypeIdentifiersForItemProvider:@!
+NSURLAuthenticationChallenge -protectionSpace:@! -proposedCredential:@ -failureResponse:@ -error:@ -sender:@ +-supportsSecureCoding:B
+NSURLCache +sharedURLCache:@! memoryCapacity:Q diskCapacity:Q -currentMemoryUsage:Q -currentDiskUsage:Q
+NSURLComponents -URL:@ -string:@ scheme:@ user:@ password:@ host:@ path:@ query:@ fragment:@ percentEncodedUser:@ percentEncodedPassword:@ percentEncodedHost:@ percentEncodedPath:@ percentEncodedQuery:@ percentEncodedFragment:@ port:@ -rangeOfScheme:{QQ} -rangeOfUser:{QQ} -rangeOfPassword:{QQ} -rangeOfHost:{QQ} -rangeOfPort:{QQ} -rangeOfPath:{QQ} -rangeOfQuery:{QQ} -rangeOfFragment:{QQ} queryItems:@ percentEncodedQueryItems:@ encodedHost:@
+NSURLConnection -originalRequest:@! -currentRequest:@!
+NSURLCredential -persistence:Q -user:@ -password:@ -hasPassword:B -certificates:@! +-supportsSecureCoding:B
+NSURLCredentialStorage +-sharedCredentialStorage:@! -allCredentials:@!
+NSURLDownload -request:@! deletesFileUponFailure:B
+NSURLHandle -status:Q -failureReason:@ -resourceData:@ -availableResourceData:@ -expectedResourceDataSize:q
+NSURLProtectionSpace -realm:@ -receivesCredentialSecurely:B -proxy=isProxy:B -host:@! -port:q -proxyType:@ -protocol:@ -authenticationMethod:@! -distinguishedNames:@ +-supportsSecureCoding:B
+NSURLProtocol -client:@ -request:@! -cachedResponse:@ -task:@
+NSURLQueryItem -name:@! -value:@ +-supportsSecureCoding:B
+NSURLRequest -URL:@ -cachePolicy:Q -timeoutInterval:d -mainDocumentURL:@ -networkServiceType:Q -allowsCellularAccess:B -allowsExpensiveNetworkAccess:B -allowsConstrainedNetworkAccess:B -HTTPMethod:@ -allHTTPHeaderFields:@ -HTTPBody:@ -HTTPBodyStream:@ -HTTPShouldHandleCookies:B -HTTPShouldUsePipelining:B +-supportsSecureCoding:B -assumesHTTP3Capable:B -attribution:Q -requiresDNSSECValidation:B -allowsPersistentDNS:B -cookiePartitionIdentifier:@
+NSURLResponse -URL:@ -MIMEType:@ -expectedContentLength:q -textEncodingName:@ -suggestedFilename:@ +-supportsSecureCoding:B
+NSURLSession +-sharedSession:@! -delegateQueue:@! -delegate:@ -configuration:@! sessionDescription:@
+NSURLSessionConfiguration +-defaultSessionConfiguration:@! +-ephemeralSessionConfiguration:@! -identifier:@ requestCachePolicy:Q timeoutIntervalForRequest:d timeoutIntervalForResource:d networkServiceType:Q allowsCellularAccess:B allowsExpensiveNetworkAccess:B allowsConstrainedNetworkAccess:B requiresDNSSECValidation:B waitsForConnectivity:B discretionary=isDiscretionary:B sharedContainerIdentifier:@ sessionSendsLaunchEvents:B connectionProxyDictionary:@ HTTPShouldUsePipelining:B HTTPShouldSetCookies:B HTTPCookieAcceptPolicy:Q HTTPAdditionalHeaders:@ HTTPMaximumConnectionsPerHost:q HTTPCookieStorage:@ URLCredentialStorage:@ URLCache:@ protocolClasses:@ multipathServiceType:q usesClassicLoadingMode:B enablesEarlyData:B
+NSURLSessionDataTask -progress:@!
+NSURLSessionDownloadTask -progress:@!
+NSURLSessionStreamTask -progress:@!
+NSURLSessionTask delegate:@ -taskIdentifier:Q -originalRequest:@ -currentRequest:@ -response:@ -progress:@! earliestBeginDate:@ countOfBytesClientExpectsToSend:q countOfBytesClientExpectsToReceive:q -countOfBytesSent:q -countOfBytesReceived:q -countOfBytesExpectedToSend:q -countOfBytesExpectedToReceive:q taskDescription:@ -state:q -error:@ priority:f prefersIncrementalDelivery:B
+NSURLSessionTaskMetrics -transactionMetrics:@! -taskInterval:@! -redirectCount:Q
+NSURLSessionTaskTransactionMetrics -request:@! -response:@ -fetchStartDate:@ -domainLookupStartDate:@ -domainLookupEndDate:@ -connectStartDate:@ -secureConnectionStartDate:@ -secureConnectionEndDate:@ -connectEndDate:@ -requestStartDate:@ -requestEndDate:@ -responseStartDate:@ -responseEndDate:@ -networkProtocolName:@ -proxyConnection=isProxyConnection:B -reusedConnection=isReusedConnection:B -resourceFetchType:q -countOfRequestHeaderBytesSent:q -countOfRequestBodyBytesSent:q -countOfRequestBodyBytesBeforeEncoding:q -countOfResponseHeaderBytesReceived:q -countOfResponseBodyBytesReceived:q -countOfResponseBodyBytesAfterDecoding:q -localAddress:@ -localPort:@ -remoteAddress:@ -remotePort:@ -negotiatedTLSProtocolVersion:@ -negotiatedTLSCipherSuite:@ -cellular=isCellular:B -expensive=isExpensive:B -constrained=isConstrained:B -multipath=isMultipath:B -domainResolutionProtocol:q
+NSURLSessionUploadTask -progress:@!
+NSURLSessionWebSocketMessage -type:q -data:@ -string:@
+NSURLSessionWebSocketTask -closeCode:q maximumMessageSize:q -progress:@!
+NSUUID -UUIDString:@! +-supportsSecureCoding:B
+NSUbiquitousKeyValueStore +-defaultStore:@! -dictionaryRepresentation:@! -synchronize:B
+NSUnarchiver objectZone:^ -atEnd=isAtEnd:B -systemVersion:I
+NSUndoManager -canUndo:B -canRedo:B -groupingLevel:q -undoRegistrationEnabled=isUndoRegistrationEnabled:B groupsByEvent:B levelsOfUndo:Q -undoing=isUndoing:B -redoing=isRedoing:B
+NSUniqueIDSpecifier uniqueID:@!
+NSUnit -symbol:@! +-supportsSecureCoding:B
+NSUnitAcceleration +-metersPerSecondSquared:@! +-gravity:@! +-supportsSecureCoding:B
+NSUnitAngle +-degrees:@! +-arcMinutes:@! +-arcSeconds:@! +-radians:@! +-gradians:@! +-revolutions:@! +-supportsSecureCoding:B
+NSUnitArea +-squareMegameters:@! +-squareKilometers:@! +-squareMeters:@! +-squareCentimeters:@! +-squareMillimeters:@! +-squareInches:@! +-squareFeet:@! +-squareYards:@! +-squareMiles:@! +-acres:@! +-ares:@! +-hectares:@! +-squareMicrometers:@! +-squareNanometers:@! +-supportsSecureCoding:B
+NSUnitConcentrationMass +-gramsPerLiter:@! +-milligramsPerDeciliter:@! +-supportsSecureCoding:B
+NSUnitConverterLinear -coefficient:d -constant:d +-supportsSecureCoding:B
+NSUnitDispersion +-partsPerMillion:@! +-supportsSecureCoding:B
+NSUnitDuration +-hours:@! +-minutes:@! +-seconds:@! +-milliseconds:@! +-microseconds:@! +-nanoseconds:@! +-picoseconds:@! +-supportsSecureCoding:B
+NSUnitElectricCharge +-coulombs:@! +-megaampereHours:@! +-kiloampereHours:@! +-ampereHours:@! +-milliampereHours:@! +-microampereHours:@! +-supportsSecureCoding:B
+NSUnitElectricCurrent +-kiloamperes:@! +-amperes:@! +-milliamperes:@! +-megaamperes:@! +-microamperes:@! +-supportsSecureCoding:B
+NSUnitElectricPotentialDifference +-kilovolts:@! +-volts:@! +-millivolts:@! +-megavolts:@! +-microvolts:@! +-supportsSecureCoding:B
+NSUnitElectricResistance +-megaohms:@! +-kiloohms:@! +-ohms:@! +-milliohms:@! +-microohms:@! +-supportsSecureCoding:B
+NSUnitEnergy +-kilojoules:@! +-joules:@! +-kilocalories:@! +-calories:@! +-kilowattHours:@! +-supportsSecureCoding:B
+NSUnitFrequency +-terahertz:@! +-gigahertz:@! +-megahertz:@! +-kilohertz:@! +-hertz:@! +-millihertz:@! +-framesPerSecond:@! +-microhertz:@! +-nanohertz:@! +-supportsSecureCoding:B
+NSUnitFuelEfficiency +-litersPer100Kilometers:@! +-milesPerImperialGallon:@! +-milesPerGallon:@! +-supportsSecureCoding:B
+NSUnitIlluminance +-lux:@! +-supportsSecureCoding:B
+NSUnitInformationStorage +-bytes:@! +-bits:@! +-kilobytes:@! +-megabytes:@! +-gigabytes:@! +-terabytes:@! +-petabytes:@! +-exabytes:@! +-kibibytes:@! +-mebibytes:@! +-gibibytes:@! +-tebibytes:@! +-pebibytes:@! +-exbibytes:@! +-kilobits:@! +-megabits:@! +-gigabits:@! +-terabits:@! +-nibbles:@! +-yottabytes:@! +-zettabytes:@! +-yottabits:@! +-zettabits:@! +-exabits:@! +-petabits:@! +-yobibytes:@! +-zebibytes:@! +-yobibits:@! +-zebibits:@! +-exbibits:@! +-pebibits:@! +-tebibits:@! +-gibibits:@! +-mebibits:@! +-kibibits:@! +-supportsSecureCoding:B
+NSUnitLength +-megameters:@! +-kilometers:@! +-hectometers:@! +-decameters:@! +-meters:@! +-decimeters:@! +-centimeters:@! +-millimeters:@! +-micrometers:@! +-nanometers:@! +-picometers:@! +-inches:@! +-feet:@! +-yards:@! +-miles:@! +-scandinavianMiles:@! +-lightyears:@! +-nauticalMiles:@! +-fathoms:@! +-furlongs:@! +-astronomicalUnits:@! +-parsecs:@! +-supportsSecureCoding:B
+NSUnitMass +-kilograms:@! +-grams:@! +-decigrams:@! +-centigrams:@! +-milligrams:@! +-micrograms:@! +-nanograms:@! +-picograms:@! +-ounces:@! +-poundsMass:@! +-stones:@! +-metricTons:@! +-shortTons:@! +-carats:@! +-ouncesTroy:@! +-slugs:@! +-supportsSecureCoding:B
+NSUnitPower +-terawatts:@! +-gigawatts:@! +-megawatts:@! +-kilowatts:@! +-watts:@! +-milliwatts:@! +-microwatts:@! +-horsepower:@! +-nanowatts:@! +-picowatts:@! +-femtowatts:@! +-supportsSecureCoding:B
+NSUnitPressure +-newtonsPerMetersSquared:@! +-gigapascals:@! +-megapascals:@! +-kilopascals:@! +-hectopascals:@! +-inchesOfMercury:@! +-bars:@! +-millibars:@! +-millimetersOfMercury:@! +-poundsForcePerSquareInch:@! +-supportsSecureCoding:B
+NSUnitSpeed +-metersPerSecond:@! +-kilometersPerHour:@! +-milesPerHour:@! +-knots:@! +-supportsSecureCoding:B
+NSUnitTemperature +-kelvin:@! +-celsius:@! +-fahrenheit:@! +-supportsSecureCoding:B
+NSUnitVolume +-megaliters:@! +-kiloliters:@! +-liters:@! +-deciliters:@! +-centiliters:@! +-milliliters:@! +-cubicKilometers:@! +-cubicMeters:@! +-cubicDecimeters:@! +-cubicCentimeters:@! +-cubicMillimeters:@! +-cubicInches:@! +-cubicFeet:@! +-cubicYards:@! +-cubicMiles:@! +-acreFeet:@! +-bushels:@! +-teaspoons:@! +-tablespoons:@! +-fluidOunces:@! +-cups:@! +-pints:@! +-quarts:@! +-gallons:@! +-imperialPints:@! +-imperialQuarts:@! +-imperialGallons:@! +-metricCups:@! +-imperialTeaspoons:@! +-imperialTablespoons:@! +-imperialFluidOunces:@! +-supportsSecureCoding:B
+NSUserActivity -activityType:@! title:@ userInfo:@ requiredUserInfoKeys:@ needsSave:B webpageURL:@ referrerURL:@ expirationDate:@ keywords:@! supportsContinuationStreams:B delegate:@ targetContentIdentifier:@ eligibleForHandoff=isEligibleForHandoff:B eligibleForSearch=isEligibleForSearch:B eligibleForPublicIndexing=isEligibleForPublicIndexing:B eligibleForPrediction=isEligibleForPrediction:B persistentIdentifier:@
+NSUserAutomatorTask variables:@
+NSUserDefaults +-standardUserDefaults:@! -dictionaryRepresentation:@! -volatileDomainNames:@! -persistentDomainNames:@!
+NSUserDefaultsController +-sharedUserDefaultsController:@! -defaults:@! initialValues:@ appliesImmediately:B -hasUnappliedChanges:B -values:@!
+NSUserInterfaceCompressionOptions -empty=isEmpty:B +-hideImagesOption:@! +-hideTextOption:@! +-reduceMetricsOption:@! +-breakEqualWidthsOption:@! +-standardOptions:@!
+NSUserNotification title:@ subtitle:@ informativeText:@ actionButtonTitle:@! userInfo:@ deliveryDate:@ deliveryTimeZone:@ deliveryRepeatInterval:@ -actualDeliveryDate:@ -presented=isPresented:B -remote=isRemote:B soundName:@ hasActionButton:B -activationType:q otherButtonTitle:@! identifier:@ hasReplyButton:B responsePlaceholder:@ -response:@ additionalActions:@ -additionalActivationAction:@
+NSUserNotificationAction -identifier:@ -title:@
+NSUserNotificationCenter +-defaultUserNotificationCenter:@! delegate:@ scheduledNotifications:@! -deliveredNotifications:@!
+NSUserScriptTask -scriptURL:@!
+NSUserUnixTask standardInput:@ standardOutput:@ standardError:@
+NSValue -rangeValue:{QQ} -pointValue:{dd} -sizeValue:{dd} -rectValue:{{dd}{dd}} -edgeInsetsValue:{dddd} -objCType:r* -nonretainedObjectValue:@ -pointerValue:^ -CATransform3DValue:{dddddddddddddddd} +-supportsSecureCoding:B
+NSValueTransformer +-valueTransformerNames:@! +-transformedValueClass:# +-allowsReverseTransformation:B
+NSView frame:{{dd}{dd}} bounds:{{dd}{dd}} -superview:@ subviews:@! -window:@ hidden=isHidden:B -flipped=isFlipped:B needsDisplay:B autoresizingMask:Q translatesAutoresizingMaskIntoConstraints:B compositingFilter:@ contentFilters:@! backgroundFilters:@! -leadingAnchor:@! -trailingAnchor:@! -centerXAnchor:@! -topAnchor:@! -bottomAnchor:@! -centerYAnchor:@! -widthAnchor:@! -heightAnchor:@! -candidateListTouchBarItem:@ -leftAnchor:@! -rightAnchor:@! -firstBaselineAnchor:@! -lastBaselineAnchor:@! -constraints:@! needsUpdateConstraints:B +-requiresConstraintBasedLayout:B -alignmentRectInsets:{dddd} -firstBaselineOffsetFromTop:d -lastBaselineOffsetFromBottom:d -baselineOffsetFromBottom:d -intrinsicContentSize:{dd} horizontalContentSizeConstraintActive=isHorizontalContentSizeConstraintActive:B verticalContentSizeConstraintActive=isVerticalContentSizeConstraintActive:B -fittingSize:{dd} -hasAmbiguousLayout:B -enclosingMenuItem:@ wantsBestResolutionOpenGLSurface:B wantsExtendedDynamicRangeOpenGLSurface:B pressureConfiguration:@ -opaqueAncestor:@ -hiddenOrHasHiddenAncestor=isHiddenOrHasHiddenAncestor:B -wantsDefaultClipping:B postsFrameChangedNotifications:B autoresizesSubviews:B frameRotation:d frameCenterRotation:d boundsRotation:d -rotatedFromBase=isRotatedFromBase:B -rotatedOrScaledFromBase=isRotatedOrScaledFromBase:B -opaque=isOpaque:B canDrawConcurrently:B -canDraw:B +-focusView:@ -visibleRect:{{dd}{dd}} -tag:q -needsPanelToBecomeKey:B -mouseDownCanMoveWindow:B acceptsTouchEvents:B wantsRestingTouches:B layerContentsRedrawPolicy:q layerContentsPlacement:q wantsLayer:B layer:@ -wantsUpdateLayer:B canDrawSubviewsIntoLayer:B needsLayout:B alphaValue:d layerUsesCoreImageFilters:B shadow:@ clipsToBounds:B postsBoundsChangedNotifications:B -enclosingScrollView:@ +-defaultMenu:@ toolTip:@ -inLiveResize:B -preservesContentDuringLiveResize:B -rectPreservedDuringLiveResize:{{dd}{dd}} -inputContext:@ userInterfaceLayoutDirection:q +-compatibleWithResponsiveScrolling=isCompatibleWithResponsiveScrolling:B preparedContentRect:{{dd}{dd}} -allowsVibrancy:B -canBecomeKeyView:B focusRingType:Q +-defaultFocusRingType:Q -focusRingMaskBounds:{{dd}{dd}} -heightAdjustLimit:d -widthAdjustLimit:d -pageHeader:@! -pageFooter:@! -printJobTitle:@! -registeredDraggedTypes:@! -inFullScreenMode=isInFullScreenMode:B -drawingFindIndicator=isDrawingFindIndicator:B gestureRecognizers:@! allowedTouchTypes:Q -safeAreaInsets:{dddd} additionalSafeAreaInsets:{dddd} -safeAreaLayoutGuide:@! -safeAreaRect:{{dd}{dd}} prefersCompactControlSizeMetrics:B -trackingAreas:@! -gState:q writingToolsCoordinator:@ animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSViewAnimation viewAnimations:@!
+NSViewController -nibName:@ -nibBundle:@ representedObject:@ title:@ view:@! -viewIfLoaded:@ -viewLoaded=isViewLoaded:B preferredContentSize:{dd} -presentedViewControllers:@ -presentingViewController:@ -parentViewController:@ childViewControllers:@! -storyboard:@ -extensionContext:@ sourceItemView:@ preferredScreenOrigin:{dd} -preferredMinimumSize:{dd} -preferredMaximumSize:{dd} identifier:@
+NSVisualEffectView material:q -interiorBackgroundStyle:q blendingMode:q state:q maskImage:@ emphasized=isEmphasized:B animations:@! appearance:@ -effectiveAppearance:@! -wantsPeriodicDraggingUpdates:B identifier:@
+NSWhoseSpecifier test:@!
+NSWindow title:@! contentView:@ delegate:@ -frame:{{dd}{dd}} -visible=isVisible:B -drawers:@ +-defaultDepthLimit:i subtitle:@! titleVisibility:q titlebarAppearsTransparent:B toolbarStyle:q -contentLayoutRect:{{dd}{dd}} -contentLayoutGuide:@ titlebarAccessoryViewControllers:@! representedURL:@ representedFilename:@! excludedFromWindowsMenu=isExcludedFromWindowsMenu:B -windowNumber:q styleMask:Q -cascadingReferenceFrame:{{dd}{dd}} -inLiveResize:B resizeIncrements:{dd} aspectRatio:{dd} contentResizeIncrements:{dd} contentAspectRatio:{dd} viewsNeedDisplay:B preservesContentDuringLiveResize:B -firstResponder:@ -resizeFlags:Q releasedWhenClosed=isReleasedWhenClosed:B zoomed=isZoomed:B miniaturized=isMiniaturized:B backgroundColor:@! movable=isMovable:B movableByWindowBackground=isMovableByWindowBackground:B hidesOnDeactivate:B canHide:B miniwindowImage:@ miniwindowTitle:@! -dockTile:@! documentEdited=isDocumentEdited:B -keyWindow=isKeyWindow:B -mainWindow=isMainWindow:B -canBecomeKeyWindow:B -canBecomeMainWindow:B -worksWhenModal:B preventsApplicationTerminationWhenModal:B -backingScaleFactor:d allowsToolTipsWhenApplicationIsInactive:B backingType:Q level:q depthLimit:i -hasDynamicDepthLimit:B -screen:@ -deepestScreen:@ hasShadow:B alphaValue:d opaque=isOpaque:B sharingType:Q allowsConcurrentViewDrawing:B displaysWhenScreenProfileChanges:B canBecomeVisibleWithoutLogin:B collectionBehavior:Q animationBehavior:q -onActiveSpace=isOnActiveSpace:B -stringWithSavedFrame:@! -frameAutosaveName:@! minSize:{dd} maxSize:{dd} contentMinSize:{dd} contentMaxSize:{dd} minFullScreenContentSize:{dd} maxFullScreenContentSize:{dd} -deviceDescription:@! windowController:@ -sheets:@! -attachedSheet:@ -sheet=isSheet:B -sheetParent:@ -childWindows:@ parentWindow:@ appearanceSource:@ colorSpace:@ -occlusionState:Q titlebarSeparatorStyle:q contentViewController:@ initialFirstResponder:@ -keyViewSelectionDirection:Q defaultButtonCell:@ autorecalculatesKeyViewLoop:B toolbar:@ showsToolbarButton:B +allowsAutomaticWindowTabbing:B +-userTabbingPreference:q tabbingMode:q tabbingIdentifier:@! -tabbedWindows:@ -tab:@! -tabGroup:@ -hasActiveWindowSharingSession:B -windowTitlebarLayoutDirection:q -currentEvent:@ acceptsMouseMovedEvents:B ignoresMouseEvents:B -mouseLocationOutsideOfEventStream:{dd} -areCursorRectsEnabled:B -gState:q -userSpaceScaleFactor:d -canStoreColor:B -flushWindowDisabled=isFlushWindowDisabled:B autodisplay=isAutodisplay:B -graphicsContext:@ oneShot=isOneShot:B preferredBackingLocation:Q -backingLocation:Q showsResizeIndicator:B -windowRef:^ restorable=isRestorable:B restorationClass:# -hasCloseBox:B -hasTitleBar:B -floatingPanel=isFloatingPanel:B -miniaturizable=isMiniaturizable:B -modalPanel=isModalPanel:B -resizable=isResizable:B -zoomable=isZoomable:B orderedIndex:q animations:@! appearance:@ -effectiveAppearance:@! identifier:@
+NSWindowController -windowNibName:@ -windowNibPath:@ -owner:@ windowFrameAutosaveName:@! previewRepresentableActivityItems:@ document:@ contentViewController:@ window:@ -windowLoaded=isWindowLoaded:B -storyboard:@
+NSWindowTab title:@! attributedTitle:@ toolTip:@! accessoryView:@
+NSWindowTabGroup -identifier:@! -windows:@! overviewVisible=isOverviewVisible:B -tabBarVisible=isTabBarVisible:B selectedWindow:@
+NSWorkspace -accessibilityDisplayShouldIncreaseContrast:B -accessibilityDisplayShouldDifferentiateWithoutColor:B -accessibilityDisplayShouldReduceTransparency:B -accessibilityDisplayShouldReduceMotion:B -accessibilityDisplayShouldInvertColors:B -voiceOverEnabled=isVoiceOverEnabled:B -switchControlEnabled=isSwitchControlEnabled:B -runningApplications:@! +-sharedWorkspace:@! -notificationCenter:@! -fileLabels:@! -fileLabelColors:@! -frontmostApplication:@ -menuBarOwningApplication:@ -fileSystemChanged:B -userDefaultsChanged:B -mountNewRemovableMedia:@ -activeApplication:@ -mountedLocalVolumePaths:@ -mountedRemovableMedia:@ -launchedApplications:@
+NSWorkspaceOpenConfiguration promptsUserIfNeeded:B addsToRecentItems:B activates:B hides:B hidesOthers:B forPrinting=isForPrinting:B createsNewApplicationInstance:B allowsRunningApplicationSubstitution:B arguments:@! environment:@! appleEvent:@ requiresUniversalLinks:B
+NSWritingToolsCoordinator +-writingToolsAvailable=isWritingToolsAvailable:B -delegate:@ -view:@ effectContainerView:@ decorationContainerView:@ -state:q preferredBehavior:q -behavior:q preferredResultOptions:Q -resultOptions:Q includesTextListMarkers:B
+NSWritingToolsCoordinatorAnimationParameters -duration:d -delay:d progressHandler:@ completionHandler:@
+NSWritingToolsCoordinatorContext -attributedString:@! -range:{QQ} -identifier:@! -resolvedRange:{QQ}
+NSXMLDTD publicID:@ systemID:@
+NSXMLDTDNode DTDKind:Q -external=isExternal:B publicID:@ systemID:@ notationName:@
+NSXMLDocument characterEncoding:@ version:@ standalone=isStandalone:B documentContentKind:Q MIMEType:@ DTD:@ rootElement:@ -XMLData:@!
+NSXMLElement attributes:@ namespaces:@
+NSXMLNode +-document:@! -kind:Q name:@ objectValue:@ stringValue:@ -index:Q -level:Q -rootDocument:@ -parent:@ -childCount:Q -children:@ -XPath:@ -localName:@ -prefix:@ URI:@ -XMLString:@!
+NSXMLParser delegate:@ externalEntityResolvingPolicy:Q allowedExternalEntityURLs:@ -parse:B -parserError:@ -publicID:@ -systemID:@ -lineNumber:q -columnNumber:q
+NSXPCCoder userInfo:@ -connection:@
+NSXPCConnection -serviceName:@ -endpoint:@! exportedInterface:@ exportedObject:@ remoteObjectInterface:@ -remoteObjectProxy:@! interruptionHandler:@ invalidationHandler:@ -processIdentifier:i -effectiveUserIdentifier:I -effectiveGroupIdentifier:I +-currentConnection:@
+NSXPCListener +-serviceListener:@! +-anonymousListener:@! delegate:@ -endpoint:@!
+NSXPCListenerEndpoint +-supportsSecureCoding:B

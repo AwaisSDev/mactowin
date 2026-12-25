@@ -334,7 +334,8 @@ def parse_strings_file(path: str) -> Dict[str, str]:
             return {str(k): str(val) for k, val in v.items()}
     except Exception:  # noqa: BLE001 - not a property list: text
         pass
-    for enc in ("utf-16", "utf-8"):
+    wide = data[:2] in (b"\xff\xfe", b"\xfe\xff") or b"\0" in data[:4]
+    for enc in ("utf-16" if wide else "utf-8-sig", "mac-roman"):
         try:
             text = data.decode(enc)
             break
@@ -372,7 +373,7 @@ def _bundle_localized_attributed(R, obj, sel):
 
 
 def from_markdown(R: Runtime, text: int) -> int:
-    from .attributed import AttributedText, attributes, new_attributed
+    from .attributed import AttributedText, intern, new_attributed
     from .markdown import inline
 
     say = R.state.get(text)
@@ -384,7 +385,7 @@ def from_markdown(R: Runtime, text: int) -> int:
         pairs = {"NSInlinePresentationIntent": new_number(R, intents)} if intents else {}
         if link:
             pairs["NSLink"] = R.send(R.host("NSURL").addr, "URLWithString:", new_string(R, link))
-        a.replace(len(a.text), len(a.text), AttributedText(piece, attributes(R, _dict(R, pairs)) if pairs else 0))
+        a.replace(len(a.text), len(a.text), AttributedText(piece, intern(R, {("s", k): (0, v) for k, v in pairs.items()})))
     return new_attributed(R, a)
 
 
@@ -1867,9 +1868,19 @@ def _value_type(R: Runtime, c, sel: str) -> Optional[str]:
     if types:
         return split_types(types)[0]
     found = R.lookup(c, sel)
-    if found is None or found[0] == "guest":
+    if found is not None and found[0] == "guest":
         return None
-    return "B" if re.match("(is|has|can)[A-Z]", sel) else _HOST_TYPES.get(sel)
+    return _host_type(R, c, sel) or ("B" if re.match("(is|has|can)[A-Z]", sel) else None)
+
+
+def _host_type(R: Runtime, c, sel: str) -> Optional[str]:
+    """The type of a property of one of mactowin's own classes, by its getter or setter."""
+    from .properties import find
+
+    p = find(R, c, sel)
+    if p is not None:
+        return p.type
+    return _HOST_TYPES.get(sel[3].lower() + sel[4:-1] if sel.startswith("set") and sel.endswith(":") else sel)
 
 
 def _kvc_get(R: Runtime, obj: int, key: str) -> int:
@@ -1906,8 +1917,9 @@ def _kvc_set_scalar(R: Runtime, obj: int, key: str, value: int) -> bool:
         types = R.method_types(c, setter)
         parts = split_types(types) if types else []
         t = parts[3] if len(parts) > 3 else None
-        if not types and R.lookup(c, setter)[0] != "guest":
-            t = _HOST_TYPES.get(key)
+        own = R.lookup(c, setter)
+        if not types and (own is None or own[0] != "guest"):
+            t = _host_type(R, c, setter)
         if not _is_scalar(t):
             return False
         if t == "f":

@@ -15,7 +15,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Optional
+from typing import Dict, Optional
 
 from .foundation import fill_error, from_python, new_string, py_str
 from .foundation_collections import _cls_new, _new
@@ -214,6 +214,9 @@ def _resp(R: Runtime, obj: int) -> Optional[Response]:
 
 
 def new_response(R: Runtime, resp: Response) -> int:
+    from .cookies import note_answer
+
+    note_answer(R, resp.url, resp.headers)
     http = resp.url.lower().startswith(("http:", "https:"))
     obj = R.alloc(R.host("NSHTTPURLResponse" if http else "NSURLResponse"))
     R.state[obj] = resp
@@ -289,8 +292,19 @@ def _url_error(R: Runtime, code: int, message: str, url: str) -> int:
     return err
 
 
-def _load(req: Request):
-    """(data bytes, Response or None, 0 or what _url_error takes); touches nothing of the program, so any thread can do it."""
+def _headers(message) -> Dict[str, str]:
+    """A header given several times is one, its values joined."""
+    out: Dict[str, str] = {}
+    for k, v in message.items():
+        same = next((x for x in out if x.lower() == k.lower()), k)
+        out[same] = f"{out[same]}, {v}" if same in out else v
+    return out
+
+
+def _load(req: Request, piece=None):
+    """(data bytes, Response or None, 0 or what _url_error takes); touches nothing of the program, so any thread can do it.
+
+    With `piece` the answer goes there as it comes in: first the Response, then bytes; false from it ends the loading."""
     url = req.url
     if url.startswith("file:"):
         from .libsystem import host_path_str
@@ -307,11 +321,19 @@ def _load(req: Request):
     r = urllib.request.Request(url, data=req.body, headers=headers, method=req.method)
     try:
         with urllib.request.urlopen(r, timeout=min(req.timeout or TIMEOUT, TIMEOUT)) as h:
-            body = h.read()
-            return body, Response(h.geturl(), h.status, dict(h.headers.items())), 0
+            answer = Response(h.geturl(), h.status, _headers(h.headers))
+            if piece is None:
+                return h.read(), answer, 0
+            going = piece(answer)
+            while going:
+                body = h.read1(65536)
+                if not body:
+                    break
+                going = piece(body)
+            return b"", answer, 0
     except urllib.error.HTTPError as e:
         body = e.read() if hasattr(e, "read") else b""
-        return body, Response(url, e.code, dict(e.headers.items()) if e.headers else {}), 0
+        return body, Response(url, e.code, _headers(e.headers) if e.headers else {}), 0
     except urllib.error.URLError as e:
         reason = str(e.reason)
         code = ERR_CANNOT_FIND_HOST if "Name or service" in reason or "getaddrinfo" in reason else ERR_CANNOT_CONNECT
@@ -366,6 +388,54 @@ def fetch_later(R: Runtime, req: Request, done) -> None:
     b.after(0.005, look)
 
 
+def fetch_in_pieces(R: Runtime, req: Request, piece, done) -> None:
+    """Like fetch_later, but piece(Response or bytes) hears of the answer as it comes in, from the run loop too."""
+    import queue
+    import threading
+
+    from .appkit import app_state
+
+    b = app_state(R).backend
+    if b is None or not b.waits():
+        body, resp, err = _load(req)
+        if resp is not None:
+            piece(resp)
+        if body:
+            piece(body)
+        return done(resp, _url_error(R, *err) if err else 0)
+    came: "queue.Queue" = queue.Queue(64)
+    state = {"going": True, "began": False}
+
+    def take(x):
+        state["began"] = True
+        came.put(("piece", x))
+        return state["going"]
+
+    def load():
+        try:
+            body, resp, err = _load(req, take)
+        except Exception as e:  # noqa: BLE001 - the program hears of it as of any other failure
+            body, resp, err = b"", None, (-1, str(e), req.url)
+        if resp is not None and not state["began"]:       # (a file, or an answer that is an error)
+            came.put(("piece", resp))
+            if body:
+                came.put(("piece", body))
+        came.put(("end", (resp, err)))
+    threading.Thread(target=load, daemon=True).start()
+
+    def look():
+        while True:
+            try:
+                kind, x = came.get_nowait()
+            except queue.Empty:
+                return b.after(0.02, look)
+            if kind == "end":
+                resp, err = x
+                return done(resp, _url_error(R, *err) if err else 0)
+            state["going"] = piece(x) is not False and state["going"]
+    b.after(0.005, look)
+
+
 class Task:
     def __init__(self, session: int, request: int, handler: int, download: bool):
         self.session, self.request, self.handler, self.download = session, request, handler, download
@@ -376,6 +446,7 @@ class Task:
         self.received = 0
         self.expected = -1
         self.description = ""
+        self.delegate = 0                                 # its own, asked before the session's
 
 
 def _session(R: Runtime, obj: int) -> Session:
@@ -553,14 +624,72 @@ def _apply_config(R: Runtime, task: Task) -> Request:
             for k, v in extra.items():
                 req.headers.setdefault(str(k), str(v))
         req.timeout = min(req.timeout, cfg.get("timeoutIntervalForRequest", req.timeout))
+    from .cookies import header_for
+
+    if not any(k.lower() == "cookie" for k in req.headers):
+        cookies = header_for(R, req.url)
+        if cookies:
+            req.headers["Cookie"] = cookies
     return req
+
+
+def _listener(R: Runtime, t: Task, sel: str) -> int:
+    """Who of the task's delegate and the session's wants to hear it."""
+    return next((d for d in (t.delegate, _session(R, t.session).delegate) if d and R.responds(d, sel)), 0)
 
 
 def _run_task(R: Runtime, obj: int) -> None:
     t: Task = R.state[obj]
     if t.state != 0:
         return
-    fetch_later(R, _apply_config(R, t), lambda body, resp, err: _task_done(R, obj, body, resp, err))
+    if t.handler or t.download:
+        fetch_later(R, _apply_config(R, t), lambda body, resp, err: _task_done(R, obj, body, resp, err))
+    else:
+        fetch_in_pieces(R, _apply_config(R, t), lambda x: _task_piece(R, obj, x), lambda resp, err: _task_ended(R, obj, resp, err))
+
+
+def _task_piece(R: Runtime, obj: int, x) -> bool:
+    t: Task = R.state[obj]
+    if t.state != 0:                     # cancelled meanwhile
+        return False
+    if isinstance(x, Response):
+        t.response = new_response(R, x)
+        length = next((v for k, v in x.headers.items() if k.lower() == "content-length"), "")
+        t.expected = int(length) if str(length).isdigit() else -1
+        sel = "URLSession:dataTask:didReceiveResponse:completionHandler:"
+        d = _listener(R, t, sel)
+        if d:
+            from .appkit_controls import noop_block
+            R.send(d, sel, t.session, obj, t.response, noop_block(R))
+    else:
+        t.received += len(x)
+        d = _listener(R, t, "URLSession:dataTask:didReceiveData:")
+        if d:
+            R.send(d, "URLSession:dataTask:didReceiveData:", t.session, obj, new_data(R, x))
+    return t.state == 0
+
+
+def _task_ended(R: Runtime, obj: int, _resp, err: int) -> None:
+    t: Task = R.state[obj]
+    if t.state != 0:
+        return
+    t.error, t.state = err, 3
+    d = _listener(R, t, "URLSession:task:didCompleteWithError:")
+    if d:
+        R.send(d, "URLSession:task:didCompleteWithError:", t.session, obj, err)
+
+
+@_new("NSURLSessionTask", "setDelegate:")
+def _task_set_delegate(R, obj, sel):
+    t = R.state.get(obj)
+    if isinstance(t, Task):
+        t.delegate = R.send(R.x(2), "retain") if R.x(2) else 0
+
+
+@_new("NSURLSessionTask", "delegate")
+def _task_delegate(R, obj, sel):
+    t = R.state.get(obj)
+    R.ret(t.delegate if isinstance(t, Task) else 0)
 
 
 def _task_done(R: Runtime, obj: int, body: bytes, resp, err: int) -> None:
@@ -588,20 +717,7 @@ def _task_done(R: Runtime, obj: int, body: bytes, resp, err: int) -> None:
                 R.send(s.delegate, "URLSession:task:didCompleteWithError:", t.session, obj, err)
         return
     data = new_data(R, body) if not err else 0
-    if t.handler:
-        call_block(R, t.handler, data, t.response, err)
-        return
-    d = s.delegate
-    if not d:
-        return
-    if t.response and R.responds(d, "URLSession:dataTask:didReceiveResponse:completionHandler:"):
-        from .appkit_controls import noop_block
-        R.send(d, "URLSession:dataTask:didReceiveResponse:completionHandler:", t.session, obj, t.response,
-               noop_block(R))
-    if data and body and R.responds(d, "URLSession:dataTask:didReceiveData:"):
-        R.send(d, "URLSession:dataTask:didReceiveData:", t.session, obj, data)
-    if R.responds(d, "URLSession:task:didCompleteWithError:"):
-        R.send(d, "URLSession:task:didCompleteWithError:", t.session, obj, err)
+    call_block(R, t.handler, data, t.response, err)
 
 
 @_new("NSURLSessionTask", "resume")
@@ -627,11 +743,12 @@ def _task_cancel(R, obj, sel):
     t.error = _url_error(R, ERR_CANCELLED, "cancelled", _req(R, t.request).url)
 
     def report():
-        s = _session(R, t.session)
         if t.handler:
             call_block(R, t.handler, 0, 0, t.error)
-        elif s.delegate and R.responds(s.delegate, "URLSession:task:didCompleteWithError:"):
-            R.send(s.delegate, "URLSession:task:didCompleteWithError:", t.session, obj, t.error)
+            return
+        d = _listener(R, t, "URLSession:task:didCompleteWithError:")
+        if d:
+            R.send(d, "URLSession:task:didCompleteWithError:", t.session, obj, t.error)
     if was_running or t.handler:
         _deliver(R, t.session, report)
 
@@ -864,16 +981,4 @@ def _cookie_storage(R, cls, sel):
     if "cookie-storage" not in R.data_cells:
         R.data_cells["cookie-storage"] = R.alloc(R.by_addr[cls])
     R.ret(R.data_cells["cookie-storage"])
-
-
-@_new("NSHTTPCookieStorage", "cookies", "cookiesForURL:")
-def _cookies(R, obj, sel):
-    from .foundation import new_array
-    R.ret(new_array(R, []))
-
-
-@_new("NSHTTPCookieStorage", "setCookie:", "deleteCookie:", "setCookieAcceptPolicy:", "removeCookiesSinceDate:",
-      "setCookies:forURL:mainDocumentURL:")
-def _cookie_noop(R, obj, sel):
-    pass
 

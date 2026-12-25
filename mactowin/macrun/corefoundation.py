@@ -665,6 +665,32 @@ def _str_system_encoding(L):
     L.ret(0x08000100)                              # kCFStringEncodingUTF8
 
 
+@libc("CFStringGetMostCompatibleMacStringEncoding")
+def _mac_encoding(L):
+    """The Mac encoding for the letters of another one."""
+    known = {0x0201: 0, 0x0500: 0, 0x0600: 0, 0x0100: 0x7E, 0x08000100: 0x7E, 0x0501: 29, 0x0202: 29, 0x0502: 7, 0x0205: 7, 0x0503: 6,
+             0x0207: 6, 0x0504: 35, 0x0209: 35, 0x0505: 5, 0x0208: 5, 0x0506: 4, 0x0206: 4, 0x0420: 1, 0x0A01: 1, 0x0920: 1, 0x0820: 1,
+             0x0421: 25, 0x0631: 25, 0x0930: 25, 0x0632: 25, 0x0422: 3, 0x0940: 3, 0x0423: 2, 0x0A03: 2, 0x0A02: 7}
+    e = L.arg(0) & 0xFFFFFFFF
+    L.ret(e if e < 0x100 else known.get(e, 0))
+
+
+@libc("CFXMLCreateStringByEscapingEntities", "CFXMLCreateStringByUnescapingEntities")
+def _xml_entities(L):
+    import re
+
+    R = _R(L)
+    text = py_str(R, L.arg(1))
+    names = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+    if L.stub_kind.endswith("UnescapingEntities"):
+        def plain(m):
+            if m[1].startswith("#"):
+                return chr(int(m[1][2:], 16) if m[1][1] in "xX" else int(m[1][1:]))
+            return names.get(m[1], m[0])
+        return L.ret(new_string(R, re.sub(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|\w+);", plain, text)))
+    L.ret(new_string(R, re.sub("[&<>\"']", lambda m: "&" + next(k for k, v in names.items() if v == m[0]) + ";", text)))
+
+
 @libc("CFStringConvertEncodingToNSStringEncoding")
 def _str_enc_to_ns(L):
     L.ret(_encodings.ns_from_cf(L.arg(0)))
@@ -1849,6 +1875,20 @@ def _prefs_set(L):
         R.send(d, "removeObjectForKey:", L.arg(0))
 
 
+@libc("CFPreferencesSetMultiple")
+def _prefs_set_many(L):
+    R = _R(L)
+    d = _defaults_for(R, _app_id(R, L.arg(2)))
+    if L.arg(0):
+        keys = R.send(L.arg(0), "allKeys")
+        for i in range(R.send(keys, "count")):
+            k = R.send(keys, "objectAtIndex:", i)
+            R.send(d, "setObject:forKey:", R.send(L.arg(0), "objectForKey:", k), k)
+    if L.arg(1):
+        for i in range(R.send(L.arg(1), "count")):
+            R.send(d, "removeObjectForKey:", R.send(L.arg(1), "objectAtIndex:", i))
+
+
 @libc("CFPreferencesAppSynchronize", "CFPreferencesSynchronize")
 def _prefs_sync(L):
     R = _R(L)
@@ -2024,7 +2064,9 @@ def _rl_get(L):
 
 
 def _context_info(L, ctx: int) -> int:
-    return L.m.u64(ctx + 8) if ctx else 0       # CFRunLoopTimerContext: version, info, retain...
+    from .watchers import _context_info as held
+
+    return held(L, ctx)
 
 
 @libc("CFRunLoopTimerCreate")

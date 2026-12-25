@@ -43,6 +43,10 @@ extension WindowGroup: Sendable {}
 
 @available(OpenSwiftUI_v2_0, *)
 extension WindowGroup {
+    nonisolated public init(id: String?, title: Text?, @ViewBuilder lazyContent: @escaping () -> Content) {
+        self.init(title: title, id: id, .lazy(lazyContent))
+    }
+
     nonisolated public init(id: String, @ViewBuilder makeContent: @escaping () -> Content) {
         self.init(title: nil, id: id, .lazy(makeContent))
     }

@@ -230,6 +230,9 @@ KNOWN_STRING_CONSTANTS = {
     "_NSLocaleQuotationEndDelimiterKey": "kCFLocaleQuotationEndDelimiterKey",
     "_NSLocaleAlternateQuotationBeginDelimiterKey": "kCFLocaleAlternateQuotationBeginDelimiterKey",
     "_NSLocaleAlternateQuotationEndDelimiterKey": "kCFLocaleAlternateQuotationEndDelimiterKey",
+    "_CADynamicRangeAutomatic": "automatic", "_CADynamicRangeStandard": "standard",
+    "_CADynamicRangeConstrainedHigh": "constrainedHigh", "_CADynamicRangeHigh": "high",
+    "_CAToneMapModeAutomatic": "automatic", "_CAToneMapModeNever": "never", "_CAToneMapModeIfSupported": "ifSupported",
     "_kCACornerCurveContinuous": "continuous", "_kCACornerCurveCircular": "circular",
     **{f"_kCA{group}{k}": k[0].lower() + k[1:] for group, names in {
         "Gravity": "Center Top Bottom Left Right TopLeft TopRight BottomLeft BottomRight Resize ResizeAspect ResizeAspectFill",
@@ -1168,7 +1171,14 @@ class Runtime:
         return self.lookup(c, sel)
 
     def implements(self, obj: int, sel: str) -> bool:
-        return obj != 0 and self.find(self.class_of(obj), sel) is not None
+        if obj == 0:
+            return False
+        c = self.class_of(obj)
+        if self.find(c, sel) is not None:
+            return True
+        from .properties import answers
+
+        return answers(self, c, sel)
 
     def responds(self, obj: int, sel: str) -> bool:
         """What the object itself says: a program's class may hide a method, or answer for another object."""

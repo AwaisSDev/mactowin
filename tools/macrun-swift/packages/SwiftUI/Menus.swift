@@ -349,11 +349,6 @@ extension Menu where Label == Text {
         self.init(content: content(), label: Text(titleKey), primary: nil)
     }
 
-    @_disfavoredOverload
-    nonisolated public init<S>(_ title: S, @ViewBuilder content: () -> Content) where S: StringProtocol {
-        self.init(content: content(), label: Text(title), primary: nil)
-    }
-
     @available(OpenSwiftUI_v3_0, *)
     nonisolated public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content, primaryAction: @escaping () -> Void) {
         self.init(content: content(), label: Text(titleKey), primary: primaryAction)

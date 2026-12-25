@@ -571,7 +571,7 @@ def _layer_create(L):
         return L.ret(0)
     ctx, obj = R.alloc(R.host("__CGContext")), R.alloc(R.host("CGLayer"))
     c = R.state[ctx] = blank_bitmap(R, math.ceil(w * LAYER_SCALE), math.ceil(h * LAYER_SCALE)).context()
-    prepend(c, (LAYER_SCALE, 0.0, 0.0, LAYER_SCALE, 0.0, 0.0))
+    cg.prepend(c, (LAYER_SCALE, 0.0, 0.0, LAYER_SCALE, 0.0, 0.0))
     R.state[obj] = (ctx, w, h)
     L.ret(obj)
 

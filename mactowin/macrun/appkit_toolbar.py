@@ -35,6 +35,8 @@ for _name, _super in (("NSToolbar", "NSObject"), ("NSToolbarItem", "NSObject"), 
 for _symbol, _value in (("_NSToolbarSidebarTrackingSeparatorItemIdentifier",
                          "NSToolbarSidebarTrackingSeparatorItemIdentifier"),
                         ("_NSToolbarToggleSidebarItemIdentifier", "NSToolbarToggleSidebarItem"),
+                        *((f"_NSToolbar{n}ItemIdentifier", f"NSToolbar{n}Item") for n in (
+                            "Space", "FlexibleSpace", "Separator", "ShowColors", "ShowFonts", "CustomizeToolbar", "Print")),
                         ("_NSToolbarCloudSharingItemIdentifier", "NSToolbarCloudSharingItem"),
                         ("_NSToolbarToggleInspectorItemIdentifier", "NSToolbarToggleInspectorItem"),
                         ("_NSToolbarInspectorTrackingSeparatorItemIdentifier", "NSToolbarInspectorTrackingSeparatorItem")):
@@ -331,6 +333,18 @@ def _place_items(R: Runtime, t: Toolbar, width: float, below: float, top: float,
             captions.append((None, round(x + w / 2), 1.0, True))
         x += w + gap
     return shown
+
+
+@method("NSToolbarView", "mouseDown:")
+def _bar_pressed(R, obj, sel):
+    """A click on an item's label is one on the item."""
+    from .appkit_events import _info
+
+    e, bar = _info(R, R.x(2)), R.state.get(("bar-toolbar", obj), 0)
+    for i in toolbar(R, bar).shown if bar else ():
+        x, w = R.state.get(("toolbar-item-at", i), (0.0, 0.0))
+        if x <= e["location"][0] < x + w and toolbar_item(R, i).label:
+            return R.send(_shower(R, i), "performClick:", obj)
 
 
 def _draw_bar(R: Runtime, v, p) -> None:

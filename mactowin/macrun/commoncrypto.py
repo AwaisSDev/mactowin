@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from typing import Optional
 
 from .libsystem import libc
 
@@ -95,6 +96,131 @@ def _cc_pbkdf(L):
     key = hashlib.pbkdf2_hmac(_PRF.get(L.arg(5) & 0xFFFFFFFF, "sha1"), password, salt, L.arg(6) & 0xFFFFFFFF,
                               out_len)
     L.m.write(out_ptr, key)
+    L.ret(0)
+
+
+# ======================================================================= CCCrypt: AES
+
+PARAMETER, TOO_SMALL, DECODE, UNIMPLEMENTED = -4300, -4301, -4304, -4305
+
+
+class Cryptor:
+    """AES in blocks, chained to the one before (CBC) or not (ECB), its end filled up (PKCS 7) or not."""
+
+    def __init__(self, op: int, options: int, key: bytes, iv: bytes):
+        from .ciphers import AES
+
+        self.aes, self.sealing, self.pads, self.chained = AES(key), op == 0, bool(options & 1), not options & 2
+        self.last, self.held = iv or bytes(16), b""
+
+    def _blocks(self, data: bytes) -> bytes:
+        out = bytearray()
+        for i in range(0, len(data), 16):
+            block = data[i:i + 16]
+            if self.sealing:
+                if self.chained:
+                    block = bytes(a ^ b for a, b in zip(block, self.last))
+                self.last = self.aes.encrypt(block)
+                out += self.last
+            else:
+                plain = self.aes.decrypt(block)
+                out += bytes(a ^ b for a, b in zip(plain, self.last)) if self.chained else plain
+                self.last = block
+        return bytes(out)
+
+    def update(self, data: bytes) -> bytes:
+        self.held += data
+        n = len(self.held) // 16 * 16
+        if self.pads and not self.sealing and n == len(self.held) and n:
+            n -= 16                                       # the last one says how much of it is filling
+        now, self.held = self.held[:n], self.held[n:]
+        return self._blocks(now)
+
+    def final(self) -> Optional[bytes]:
+        """None if what came is not whole blocks."""
+        if self.sealing and self.pads:
+            n = 16 - len(self.held) % 16
+            return self._blocks(self.held + bytes([n]) * n)
+        if len(self.held) % 16:
+            return None
+        out = self._blocks(self.held)
+        if self.pads and out:
+            n = out[-1]
+            return out[:-n] if 0 < n <= 16 and out.endswith(bytes([n]) * n) else out
+        return out
+
+
+def _cryptor(L):
+    op, algorithm, options, key, length, iv = (L.arg(i) for i in range(6))
+    if algorithm & 0xFFFFFFFF:                            # DES and what else there was before AES
+        return UNIMPLEMENTED
+    if length not in (16, 24, 32):
+        return PARAMETER
+    return Cryptor(op & 0xFFFFFFFF, options & 0xFFFFFFFF, L.m.read(key, length), L.m.read(iv, 16) if iv and not options & 2 else b"")
+
+
+@libc("CCCrypt")
+def _cc_crypt(L):
+    # (op, algorithm, options, key, keyLength, iv, data, dataLength | out, room, how many)
+    c = _cryptor(L)
+    if isinstance(c, int):
+        return L.ret(c)
+    data = L.m.read(L.arg(6), L.arg(7)) if L.arg(7) else b""
+    first = c.update(data)
+    end = c.final()
+    if end is None:
+        return L.ret(-4303)                               # kCCAlignmentError
+    out, (where, room, count) = first + end, (L.m.u64(L.m.sp + 8 * i) for i in range(3))
+    if count:
+        L.m.put_u64(count, len(out))
+    if len(out) > room:
+        return L.ret(TOO_SMALL)
+    if out:
+        L.m.write(where, out)
+    L.ret(0)
+
+
+@libc("CCCryptorCreate")
+def _cc_create(L):
+    c = _cryptor(L)
+    if isinstance(c, int):
+        return L.ret(c)
+    ref = L.malloc_(16)
+    _ctxs(L)[ref] = c
+    L.m.put_u64(L.arg(6), ref)
+    L.ret(0)
+
+
+@libc("CCCryptorUpdate", "CCCryptorFinal")
+def _cc_update(L):
+    c = _ctxs(L).get(L.arg(0))
+    if not isinstance(c, Cryptor):
+        return L.ret(PARAMETER)
+    if L.stub_kind == "CCCryptorUpdate":
+        out, (where, room, count) = c.update(L.m.read(L.arg(1), L.arg(2)) if L.arg(2) else b""), (L.arg(i) for i in (3, 4, 5))
+    else:
+        out, (where, room, count) = c.final(), (L.arg(i) for i in (1, 2, 3))
+        if out is None:
+            return L.ret(-4303)
+    if count:
+        L.m.put_u64(count, len(out))
+    if len(out) > room:
+        return L.ret(TOO_SMALL)
+    if out:
+        L.m.write(where, out)
+    L.ret(0)
+
+
+@libc("CCCryptorGetOutputLength")
+def _cc_length(L):
+    c = _ctxs(L).get(L.arg(0))
+    n = L.arg(1) + (len(c.held) if isinstance(c, Cryptor) else 0)
+    L.ret(n // 16 * 16 + (16 if isinstance(c, Cryptor) and c.pads and L.arg(2) & 0xFF else 0))
+
+
+@libc("CCCryptorRelease")
+def _cc_release(L):
+    _ctxs(L).pop(L.arg(0), None)
     L.ret(0)
 
 

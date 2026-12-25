@@ -494,7 +494,7 @@ def draw_cell(R: Runtime, obj: int, p, rect) -> None:
     if kind == "button":
         img = R.send(obj, "image")
         return draw.button(b, p, rect, py_str(R, title) if title else "", font, ink, draw._image(R, img), enabled,
-                           _state(R, obj), bool(R.send(obj, "isBordered") & 0xFF))
+                           _state(R, obj), bool(R.send(obj, "isBordered") & 0xFF), align=bag_value(R, obj, "alignment", 1) or 1)
     if kind == "popup":
         menu = _nib(R, obj).get("menu") or bag_value(R, obj, "menu")
         items = appkit._menu(R, menu).items if menu else []

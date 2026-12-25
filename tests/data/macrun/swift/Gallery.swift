@@ -1,0 +1,242 @@
+// The controls of SwiftUI, one page each.
+import SwiftUI
+
+enum Fruit: String, CaseIterable, Identifiable { case apple, banana, cherry; var id: Self { self } }
+
+struct Controls: View {
+  @State private var on = true
+  @State private var off = false
+  @State private var fruit = Fruit.banana
+  @State private var level = 0.4
+  @State private var count = 3
+  @State private var name = "Ada"
+  @State private var secret = "abc"
+  @State private var notes = "Several\nlines"
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        Toggle("Checkbox", isOn: $on)
+        Toggle("Switch", isOn: $off).toggleStyle(.switch)
+        Toggle("Button", isOn: $on).toggleStyle(.button)
+      }
+      Picker("Fruit", selection: $fruit) { ForEach(Fruit.allCases) { Text($0.rawValue.capitalized) } }
+      Picker("Segments", selection: $fruit) { ForEach(Fruit.allCases) { Text($0.rawValue) } }.pickerStyle(.segmented)
+      Picker("Radio", selection: $fruit) { ForEach(Fruit.allCases) { Text($0.rawValue) } }.pickerStyle(.radioGroup)
+      HStack {
+        Slider(value: $level) { Text("Level") }
+        Text(level, format: .percent)
+      }
+      Stepper("Count: \(count)", value: $count, in: 0...5)
+      TextField("Name", text: $name)
+      SecureField("Secret", text: $secret)
+      TextEditor(text: $notes).frame(height: 40)
+      HStack { ProgressView(value: level); ProgressView().controlSize(.small) }
+      Text("\(String(on)) \(String(off)) \(fruit.rawValue) \(count) \(name)")
+    }
+    .padding()
+    .frame(width: 420)
+  }
+}
+
+struct Drawing: View {
+  @State private var turned = false
+  var body: some View {
+    VStack(spacing: 12) {
+      HStack(spacing: 12) {
+        Circle().fill(.red).frame(width: 40, height: 40)
+        Circle().stroke(.green, lineWidth: 4).frame(width: 40, height: 40)
+        Capsule().fill(LinearGradient(colors: [.blue, .purple], startPoint: .leading, endPoint: .trailing)).frame(width: 80, height: 40)
+        Rectangle().fill(.orange).frame(width: 40, height: 40).rotationEffect(.degrees(30))
+        Ellipse().fill(.teal).frame(width: 60, height: 40).opacity(0.4)
+      }
+      HStack(spacing: 12) {
+        Image(systemName: "star.fill").foregroundColor(.yellow).font(.largeTitle)
+        Text("Shadow").padding(8).background(.white).shadow(radius: 4)
+        Text("**Bold** *italic* `code` [link](https://example.com)")
+      }
+      Text("A longer text that has to be broken into several lines because the frame around it is not wide enough for it.")
+        .multilineTextAlignment(.center).frame(width: 220)
+      ZStack { Color.gray.opacity(0.2); Text("In front").bold() }.frame(width: 200, height: 40).cornerRadius(8)
+      Text("clip me please").padding(6).background(Color.mint).clipShape(RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(.black))
+      Path { p in p.move(to: .zero); p.addLine(to: CGPoint(x: 60, y: 30)); p.addLine(to: CGPoint(x: 0, y: 30)); p.closeSubpath() }.fill(.pink).frame(width: 60, height: 30)
+      Text("scaled").scaleEffect(1.5)
+      Divider()
+      Label("A label", systemImage: "folder")
+    }
+    .padding()
+  }
+}
+
+struct Lists: View {
+  @State private var chosen: Int? = 2
+  @State private var expanded = true
+  var body: some View {
+    HStack(alignment: .top) {
+      List(selection: $chosen) {
+        Section("First") { ForEach(1..<4) { Text("Row \($0)").tag($0) } }
+        Section("Second") { ForEach(4..<30) { Label("Row \($0)", systemImage: "doc") } }
+      }
+      .frame(width: 180, height: 240)
+      ScrollView { VStack(alignment: .leading) { ForEach(0..<40) { Text("Line \($0)") } } }.frame(width: 100, height: 240)
+      VStack(alignment: .leading) {
+        DisclosureGroup("Details", isExpanded: $expanded) { Text("Inside") }
+        Form {
+          TextField("Mail", text: .constant("a@b.c"))
+          Toggle("News", isOn: .constant(true))
+        }
+        Grid { GridRow { Text("a"); Text("b") }; GridRow { Text("cc"); Text("dd") } }
+        Text("Chosen: \(chosen.map(String.init) ?? "-")")
+      }
+      .frame(width: 200)
+    }
+    .padding()
+  }
+}
+
+struct Sidebar: View {
+  enum Place: String, CaseIterable, Identifiable { case inbox, drafts, sent; var id: Self { self } }
+  @State private var place: Place? = .inbox
+  @State private var search = ""
+  var body: some View {
+    NavigationSplitView {
+      List(selection: $place) {
+        Section("Mail") { ForEach(Place.allCases) { p in NavigationLink(value: p) { Label(p.rawValue.capitalized, systemImage: "tray") }.badge(p == .inbox ? 3 : 0) } }
+      }
+      .navigationSplitViewColumnWidth(min: 150, ideal: 180)
+    } detail: {
+      NavigationStack {
+        List(1..<4) { i in NavigationLink("Letter \(i)", value: i) }
+          .navigationDestination(for: Int.self) { i in Text("Reading letter \(i)").navigationTitle("Letter \(i)") }
+          .navigationTitle(place?.rawValue.capitalized ?? "Nothing")
+      }
+      .searchable(text: $search)
+      .toolbar { ToolbarItem(placement: .primaryAction) { Button("Compose", systemImage: "square.and.pencil") { print("compose") } } }
+    }
+  }
+}
+
+struct Tabs: View {
+  @State private var tab = "one"
+  var body: some View {
+    TabView(selection: $tab) {
+      Form { TextField("Name", text: .constant("Ada")); Toggle("Remember", isOn: .constant(true)); Picker("Colour", selection: .constant(1)) { Text("Red").tag(1); Text("Blue").tag(2) }; LabeledContent("Version", value: "1.0") }
+        .padding().tabItem { Text("General") }.tag("one")
+      Text("Second page").padding(40).tabItem { Label("Other", systemImage: "star") }.tag("two")
+    }
+    .padding()
+  }
+}
+
+struct Person: Identifiable { let id: Int; let name: String; let age: Int }
+
+struct Tabular: View {
+  @State private var people = [Person(id: 1, name: "Grace", age: 85), Person(id: 2, name: "Ada", age: 36), Person(id: 3, name: "Alan", age: 41)]
+  @State private var chosen: Person.ID?
+  @State private var order = [KeyPathComparator(\Person.name)]
+  var body: some View {
+    VStack {
+      Table(people, selection: $chosen, sortOrder: $order) {
+        TableColumn("Name", value: \.name)
+        TableColumn("Age", value: \.age) { Text("\($0.age)") }.width(60)
+      }
+      .onChange(of: order) { people.sort(using: order) }
+      Text("Chosen: \(chosen.map(String.init) ?? "-")")
+    }
+    .frame(width: 320, height: 200)
+  }
+}
+
+struct Values: View {
+  @State private var date = Date(timeIntervalSince1970: 1_700_000_000)
+  @State private var color = Color.orange
+  @State private var count = 2
+  var body: some View {
+    Form {
+      DatePicker("Day", selection: $date, displayedComponents: .date)
+      DatePicker("When", selection: $date)
+      ColorPicker("Colour", selection: $color)
+      Stepper("Count: \(count)", value: $count, in: 0...5)
+      Gauge(value: 0.6) { Text("Gauge") }
+      GroupBox("Box") { Text("In a box") }
+      DatePicker("Month", selection: $date, displayedComponents: .date).datePickerStyle(.graphical)
+    }
+    .padding()
+    .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+    .environment(\.locale, Locale(identifier: "en_US"))
+  }
+}
+
+struct Painting: View {
+  var body: some View {
+    Canvas { context, size in
+      context.fill(Path(ellipseIn: CGRect(x: 10, y: 10, width: 80, height: 80)), with: .linearGradient(Gradient(colors: [.yellow, .red]), startPoint: .zero, endPoint: CGPoint(x: 90, y: 90)))
+      context.stroke(Path { p in p.move(to: CGPoint(x: 100, y: 90)); p.addLine(to: CGPoint(x: 180, y: 10)) }, with: .color(.blue), lineWidth: 4)
+      context.draw(Text("Canvas").font(.title), at: CGPoint(x: 150, y: 110))
+      var turned = context
+      turned.translateBy(x: 220, y: 50)
+      turned.rotate(by: .degrees(45))
+      turned.addFilter(.shadow(radius: 4))
+      turned.fill(Path(CGRect(x: -20, y: -20, width: 40, height: 40)), with: .color(.green))
+      if let symbol = context.resolveSymbol(id: 7) { context.draw(symbol, at: CGPoint(x: 40, y: 115)) }
+    } symbols: { Label("Symbol", systemImage: "star.fill").tag(7) }
+    .frame(width: 280, height: 140)
+  }
+}
+
+struct Reading: View {
+  var body: some View {
+    ScrollViewReader { proxy in
+      VStack {
+        HStack { Button("Top") { proxy.scrollTo(0, anchor: .top) }; Button("Far") { proxy.scrollTo(900, anchor: .center) } }
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 4) { ForEach(0..<1000) { i in Text("Line number \(i)").frame(height: i % 3 == 0 ? 30 : 18).id(i) } }.padding(8)
+        }
+        .frame(width: 240, height: 200)
+        .background(Color.white)
+      }
+      .padding()
+    }
+  }
+}
+
+@Observable final class Counter { var count = 0; var other = 0 }
+
+struct Watching: View {
+  @State private var counter = Counter()
+  var body: some View {
+    VStack(spacing: 10) {
+      Text("Count \(counter.count)")
+      Inner().environment(counter)
+    }
+    .padding(30)
+  }
+  struct Inner: View {
+    @Environment(Counter.self) private var counter
+    var body: some View {
+      @Bindable var counter = counter
+      Stepper("More", value: $counter.count)
+      Button("Add") { counter.count += 1 }
+    }
+  }
+}
+
+@main
+struct GalleryApp: App {
+  var body: some Scene {
+    WindowGroup {
+      switch CommandLine.arguments.last {
+      case "drawing": Drawing()
+      case "lists": Lists()
+      case "sidebar": Sidebar()
+      case "tabs": Tabs()
+      case "table": Tabular()
+      case "values": Values()
+      case "canvas": Painting()
+      case "reading": Reading()
+      case "watching": Watching()
+      default: Controls()
+      }
+    }
+  }
+}

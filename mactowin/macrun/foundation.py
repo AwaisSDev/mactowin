@@ -1328,6 +1328,8 @@ def _dict_count(R, obj, sel):
 
 @method("NSDictionary", "objectForKey:", "objectForKeyedSubscript:", "valueForKey:")
 def _dict_get(R, obj, sel):
+    if sel != "objectForKey:" and obj not in R.state:      # a program's own kind of dictionary (Swift's are such)
+        return R.ret(R.send(obj, "objectForKey:", R.x(2)))
     hit = _dict(R, obj).get(py_value(R, R.x(2)))
     R.ret(hit[1] if hit else 0)
 
@@ -1896,7 +1898,9 @@ def _thread_main(R, cls, sel):
 
 @classmethod_("NSThread", "sleepForTimeInterval:")
 def _thread_sleep(R, cls, sel):
-    time.sleep(max(0.0, R.d(0)))
+    from .threads import _sleep_until
+
+    _sleep_until(R.m.libc, time.time() + max(0.0, R.d(0)))     # (only this thread; the call is made again when it wakes)
 
 
 @method("NSAutoreleasePool", "drain")

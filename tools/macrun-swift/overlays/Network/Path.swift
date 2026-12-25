@@ -44,14 +44,18 @@ public struct NWPath: Equatable, CustomDebugStringConvertible {
     public let supportsIPv6: Bool
     public let supportsDNS: Bool
     public var unsatisfiedReason: UnsatisfiedReason { return .notAvailable }
+    public let localEndpoint: NWEndpoint?
+    public let remoteEndpoint: NWEndpoint?
+    public var gateways: [NWEndpoint] { return [] }
     public func usesInterfaceType(_ type: NWInterface.InterfaceType) -> Bool {
         return availableInterfaces.contains { $0.type == type }
     }
     public var debugDescription: String { return "\(status)" }
 
-    internal init(status: Status) {
+    internal init(status: Status, local: NWEndpoint? = nil, remote: NWEndpoint? = nil) {
         let up = status == .satisfied
         self.status = status
+        (localEndpoint, remoteEndpoint) = (local, remote)
         availableInterfaces = up ? [NWInterface(type: .wiredEthernet, name: "en0", index: 4)] : []
         isExpensive = false
         isConstrained = false

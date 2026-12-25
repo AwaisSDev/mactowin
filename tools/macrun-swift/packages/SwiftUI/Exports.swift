@@ -9,3 +9,4 @@
 @_exported public import DeveloperToolsSupport
 @_exported public import Foundation
 @_exported public import UniformTypeIdentifiers
+@_exported import Observation

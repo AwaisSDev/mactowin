@@ -46,9 +46,7 @@ _CLASSES = [
     ("NSSharingServicePicker", "NSObject"), ("NSTouchBar", "NSObject"), ("NSGestureRecognizer", "NSObject"),
     ("NSClickGestureRecognizer", "NSGestureRecognizer"), ("NSPanGestureRecognizer", "NSGestureRecognizer"),
     ("NSTextContainer", "NSObject"), ("NSLayoutManager", "NSObject"), ("NSTextStorage", "NSMutableAttributedString"),
-    ("NSWorkspaceOpenConfiguration", "NSObject"), ("UNUserNotificationCenter", "NSObject"),
-    ("UNNotificationAction", "NSObject"), ("UNNotificationCategory", "NSObject"),
-    ("UNMutableNotificationContent", "NSObject"), ("UNNotificationRequest", "NSObject"),
+    ("NSWorkspaceOpenConfiguration", "NSObject"),
     ("NSUserNotificationCenter", "NSObject"), ("NSUserNotification", "NSObject"),
 ]
 for _name, _super in _CLASSES:
@@ -99,7 +97,7 @@ def _property_bag(R: Runtime, obj: int, c, sel: str) -> bool:
         return False
     key = sel[2].lower() + sel[3:] if sel.startswith("is") and len(sel) > 2 and sel[2].isupper() else sel
     if key in bag:
-        x, d = bag[key]
+        x, d = bag[key][:2]
         R.ret(x)
         R.ret_d(d)
         return True
@@ -1890,46 +1888,7 @@ def _event_make(R, cls, sel):
     R.ret(ev)
 
 
-# ---------------------------------------------------------------- notifications (shown in the log)
-
-@_cls_new("UNUserNotificationCenter", "currentNotificationCenter")
-def _un_center(R, cls, sel):
-    R.ret(R.data_cells.get("un_center") or R.data_cells.setdefault("un_center", R.alloc(R.by_addr[cls])))
-
-
-@_new("UNUserNotificationCenter", "requestAuthorizationWithOptions:completionHandler:")
-def _un_request(R, obj, sel):
-    if R.x(3):
-        call_block(R, R.x(3), 1, 0)
-
-
-@_new("UNUserNotificationCenter", "getNotificationSettingsWithCompletionHandler:",
-      "getDeliveredNotificationsWithCompletionHandler:", "getPendingNotificationRequestsWithCompletionHandler:")
-def _un_get(R, obj, sel):
-    if R.x(2):
-        call_block(R, R.x(2), new_array(R, []) if "Delivered" in sel or "Pending" in sel else 0)
-
-
-@_new("UNUserNotificationCenter", "addNotificationRequest:withCompletionHandler:")
-def _un_add(R, obj, sel):
-    sys.stderr.write("[notification] delivered\n")
-    if R.x(3):
-        call_block(R, R.x(3), 0)
-
-
-@_new("UNUserNotificationCenter", "setDelegate:", "setNotificationCategories:", "removeAllDeliveredNotifications",
-      "removeAllPendingNotificationRequests", "removeDeliveredNotificationsWithIdentifiers:",
-      "removePendingNotificationRequestsWithIdentifiers:")
-def _un_noop(R, obj, sel):
-    pass
-
-
-@_cls_new("UNNotificationAction", "actionWithIdentifier:title:options:")
-@_cls_new("UNNotificationCategory", "categoryWithIdentifier:actions:intentIdentifiers:options:")
-@_cls_new("UNNotificationRequest", "requestWithIdentifier:content:trigger:")
-def _un_make(R, cls, sel):
-    R.ret(R.alloc(R.by_addr[cls]))
-
+# ---------------------------------------------------------------- notifications (NSUserNotification; the newer ones: usernotifications.py)
 
 @_cls_new("NSUserNotificationCenter", "defaultUserNotificationCenter")
 def _nsun_center(R, cls, sel):

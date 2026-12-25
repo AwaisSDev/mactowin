@@ -60,6 +60,29 @@ extension NSEvent {
     public static let f10 = SpecialKey(rawValue: 0xF70D)
     public static let f11 = SpecialKey(rawValue: 0xF70E)
     public static let f12 = SpecialKey(rawValue: 0xF70F)
+    public static let f13 = SpecialKey(rawValue: 0xF710)
+    public static let f14 = SpecialKey(rawValue: 0xF711)
+    public static let f15 = SpecialKey(rawValue: 0xF712)
+    public static let f16 = SpecialKey(rawValue: 0xF713)
+    public static let f17 = SpecialKey(rawValue: 0xF714)
+    public static let f18 = SpecialKey(rawValue: 0xF715)
+    public static let f19 = SpecialKey(rawValue: 0xF716)
+    public static let f20 = SpecialKey(rawValue: 0xF717)
+    public static let f21 = SpecialKey(rawValue: 0xF718)
+    public static let f22 = SpecialKey(rawValue: 0xF719)
+    public static let f23 = SpecialKey(rawValue: 0xF71A)
+    public static let f24 = SpecialKey(rawValue: 0xF71B)
+    public static let f25 = SpecialKey(rawValue: 0xF71C)
+    public static let f26 = SpecialKey(rawValue: 0xF71D)
+    public static let f27 = SpecialKey(rawValue: 0xF71E)
+    public static let f28 = SpecialKey(rawValue: 0xF71F)
+    public static let f29 = SpecialKey(rawValue: 0xF720)
+    public static let f30 = SpecialKey(rawValue: 0xF721)
+    public static let f31 = SpecialKey(rawValue: 0xF722)
+    public static let f32 = SpecialKey(rawValue: 0xF723)
+    public static let f33 = SpecialKey(rawValue: 0xF724)
+    public static let f34 = SpecialKey(rawValue: 0xF725)
+    public static let f35 = SpecialKey(rawValue: 0xF726)
     public static let insert = SpecialKey(rawValue: 0xF727)
     public static let deleteForward = SpecialKey(rawValue: 0xF728)
     public static let home = SpecialKey(rawValue: 0xF729)
@@ -105,4 +128,34 @@ extension NSAttributedString {
 
 public func NSApplicationMain(_ argc: Int32, _ argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
   return argv.withMemoryRebound(to: UnsafePointer<CChar>.self, capacity: Int(argc) + 1) { __NSApplicationMain(argc, $0) }
+}
+
+extension NSImage {
+  /// `#imageLiteral(resourceName:)`, and a name in the program's resources.
+  public required convenience init(imageLiteralResourceName name: String) {
+    guard let found = NSImage(named: name) else { fatalError("There is no image named \(name) in the program.") }
+    self.init(size: found.size)
+    for part in found.representations { addRepresentation(part) }
+    isTemplate = found.isTemplate
+  }
+}
+
+extension NSGradient {
+  public convenience init?(colorsAndLocations objects: (NSColor, CGFloat)...) {
+    let places = objects.map { $0.1 }
+    self.init(colors: objects.map { $0.0 }, atLocations: places, colorSpace: .genericRGB)
+  }
+}
+
+extension NSMenuItem {
+  public static func sectionHeader(title: String) -> NSMenuItem { return NSMenuItem.sectionHeader(withTitle: title) }
+}
+
+extension NSStoryboard {
+  public func instantiateInitialController<Controller: NSViewController>(creator: ((NSCoder) -> Controller?)? = nil) -> Controller? {
+    return instantiateInitialController(creator: creator.map { make in { make($0) } }) as? Controller
+  }
+  public func instantiateInitialController<Controller: NSWindowController>(creator: ((NSCoder) -> Controller?)? = nil) -> Controller? {
+    return instantiateInitialController(creator: creator.map { make in { make($0) } }) as? Controller
+  }
 }

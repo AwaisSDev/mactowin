@@ -94,10 +94,6 @@ def combine(tools, folder: Path) -> None:
 BITMAP = ("CGBitmapInfo(rawValue: flags))?.takeRetainedValue()", "flags)")
 PATCHES = {                                               # file: (what is written there, what mactowin's headers want)
     "ImageRenderer.swift": [BITMAP],
-    "AppKitToolbarBridge.swift": [
-        ("let newIdentifiers = leading.map(\\.identifier) + automatic.map(\\.identifier)\n            + (confirmations.isEmpty ? [] : [.flexibleSpace]) + confirmations.map(\\.identifier)",
-         "var newIdentifiers: [NSToolbarItem.Identifier] = leading.map(\\.identifier)\n        newIdentifiers += automatic.map(\\.identifier)\n"
-         "        if !confirmations.isEmpty { newIdentifiers.append(.flexibleSpace) }\n        newIdentifiers += confirmations.map(\\.identifier)")],
     # what mactowin's own files (packages/SwiftUI) need of the others
     "PlatformItemList.swift": [("struct SelectionBehavior {}", "struct SelectionBehavior {\n            var onSelect: (() -> Void)?\n        }")],
     "ActionModifiers.swift": [(re.compile(r"    /// Adds a context menu to the view.*?(?=    /// Registers the action that)", re.S), "")],
@@ -123,6 +119,43 @@ PATCHES = {                                               # file: (what is writt
                          "    private struct MakeRepresentableContext: Rule {\n        @Attribute var text: Text\n        @Attribute var environment: EnvironmentValues\n\n"
                          "        var value: PlatformTextRepresentableContext {\n            .init(text: NSAttributedString(string: text._resolveText(in: environment)))\n        }\n    }\n")],
     "PresentedSceneValueInputModifier.swift": [("public struct PresentedWindowContent {}\n", "")],
+    "DynamicLayoutView.swift": [("                outputs = body(elementInputs)\n            }\n            mutateLayoutMap(",
+        "                outputs = body(elementInputs)\n            }\n            if elementInputs.needsGeometry,\n"
+        "               let targets = Graph.withoutUpdate({ inputs.environment.value.scrollTargets }) {      // (who scrolls to views asks where they are)\n"
+        "                targets.add(item.id.allExplicitIDs, elementInputs)\n            }\n            mutateLayoutMap(")],
+    "NavigationPath.swift": [("    private struct Entry {", "    struct Entry {"), ("    private var entries:", "    var entries:")],
+    "Slider.swift": [("label.accessibilityLabel()", "label"), ("_minimumValueLabel.accessibilityLabel()", "_minimumValueLabel"), ("_maximumValueLabel.accessibilityLabel()", "_maximumValueLabel")],
+    "DisclosureGroup.swift": [(re.compile(r"@available\(OpenSwiftUI_v2_0, \*\)\nstruct DisclosureGroupControl<.*?^}\n", re.S | re.M), "")],
+    "TextField.swift": [("        guard axis == .vertical, let width = proposal.width,", "        if axis == .horizontal { size.height = nsView.lineFieldHeight }\n        guard axis == .vertical, let width = proposal.width,"), ("    private init(\n        text: Binding<String>,\n        label: Label,", "    init(\n        text: Binding<String>,\n        label: Label,"), ("        HStack {\n            if #available(OpenSwiftUI_v6_0, *) {\n                TextFieldLabel(label: label)\n            } else {\n                label\n            }\n"
+                         "            AppKitTextField(\n                text: $text,\n                prompt: prompt,",
+                         "        FieldRow(label: label, prompt: prompt) { prompt in\n            AppKitTextField(\n                text: $text,\n                prompt: prompt,")],
+    "SecureField.swift": [("    private init(text: Binding<String>, label: Label, prompt: Text?,", "    init(text: Binding<String>, label: Label, prompt: Text?,"), ("        HStack {\n            if #available(OpenSwiftUI_v6_0, *) {\n                TextFieldLabel(label: label)\n            } else {\n                label\n            }\n",
+                           "        FieldRow(label: label, prompt: prompt) { prompt in\n"),
+                          ("    static func dismantleNSView(_ view", "    func _overrideSizeThatFits(_ size: inout CGSize, in proposal: _ProposedSize, nsView: FocusSecureTextField) { size.height = nsView.lineFieldHeight }\n\n"
+                           "    static func dismantleNSView(_ view")],
+    "DisplayListViewPlatform.swift": [("try? ctx.drawLayer(flags: []) { _ in\n            // TODO: Blocked by GraphicsContext\n            _openSwiftUIUnimplementedFailure()\n",
+                                       "ctx.withCGContext { layer.render(in: $0) \n")],
+    "Drop.swift": [
+        ("    case closure(isTargeted: Binding<Bool>?, perform: ([NSItemProvider]) -> Bool)", "    case closure(isTargeted: Binding<Bool>?, perform: ([NSItemProvider], CGPoint) -> Bool)"),
+        ("            return action(dropItemProviders(from: sender.pasteboard, for: contentTypes))", "            return action(dropItemProviders(from: sender.pasteboard, for: contentTypes), info(for: sender).location)"),
+        ("        perform action: @escaping (_ providers: [NSItemProvider]) -> Bool\n    ) -> some View {\n        overlay {",
+         "        perform action: @escaping (_ providers: [NSItemProvider]) -> Bool\n    ) -> some View {\n        onDrop(of: supportedContentTypes, isTargeted: isTargeted) { providers, _ in action(providers) }\n    }\n\n"
+         "    nonisolated public func onDrop(\n        of supportedContentTypes: [UTType],\n        isTargeted: Binding<Bool>?,\n"
+         "        perform action: @escaping (_ providers: [NSItemProvider], _ location: CGPoint) -> Bool\n    ) -> some View {\n        overlay {")],
+    "TableColumn.swift": [("    private init(label: Label, comparator: Sort?,", "    init(label: Label, comparator: Sort?,")],
+    "TaskModifier.swift": [("    @inlinable\n    public init(\n        value: Value,", "    @inlinable\n    nonisolated public init(\n        value: Value,")],
+    "AutomaticLabeledContentStyle.swift": [(re.compile(r"#if os\(macOS\)\n// TODO\nstruct HStackLabeledContentStyle: .*", re.S), "")],
+    "PlatformViewRepresentable.swift": [("            size = result\n        }\n        return size\n",
+                                         "            size = result\n            content.overrideSizeThatFits(&size, in: proposedSize, platformView: representedViewProvider)\n        }\n        return size\n")],
+    "SwitchToggleStyle.swift": [("            switchView()\n                .fixedSize()\n", "            switchView()\n                .fixedSize()\n                .controlBaseline()\n")],
+    "StackLayout.swift": [("                $0.geometry.dimensions[explicit: key]\n",
+                           "                let place = $0.geometry.origin\n                return $0.geometry.dimensions[explicit: key].map { $0 + (key.axis == .horizontal ? place.x : place.y) }\n"),
+                          ("                by: minorRange.length\n", "                by: childrenPtr.contains { $0.geometry.dimensions.size[minorAxis] == .infinity } ? .infinity : minorRange.length\n")],
+    "LabeledContent.swift": [("            content.selectableTextByDefault()\n", "            content\n")],
+    "ListStyle.swift": [(re.compile(r"struct ColumnarLabeledContentStyle: .*?^}\n\n", re.S | re.M), "")],
+    "FormLayout.swift": [("        VStack(alignment: .leading, spacing: 8) { content }\n            .modifier(FormContentInsets(defaultInset: 0))",
+                          "        FormColumns(content: content).modifier(FormContentInsets(defaultInset: 0))")],
+    "Grid.swift": [(re.compile(r"    nonisolated public func gridCellColumns.*?(?=    @inlinable\n    nonisolated public func gridColumnAlignment)", re.S), "")],
     "Sheet.swift": [("fileprivate var action:", "var action:"), ("private struct SheetDismissKey", "struct SheetDismissKey")],
     "NSHostingView.swift": [
         ("    private var toolbarRefreshPending = false\n",
@@ -153,7 +186,7 @@ class SwiftUI:
 
     def __init__(self, tools, folder: Path):
         self.tools, self.folder = tools, folder
-        at = {n: checkout(folder, f"darlinghq/{n}") for n in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation",
+        at = {n: checkout(folder, f"darlinghq/{n}") for n in ("openswiftui", "openattributegraph", "openrenderbox",
                                                                "opencoregraphics", "swift-log", "swift-runtime-headers", "darling-swift")}
         self.at, self.recipe = at, at["darling-swift"] / "overlays" / "OpenSwiftUI"
         self.stage = WORK / "swiftui"
@@ -183,6 +216,9 @@ class SwiftUI:
             new = text
             if path.name not in keep:
                 new = re.sub(r"^(\s*#if !?)OPENSWIFTUI_DARLING$", r"\1OPENSWIFTUI_DARLING_HEADERS", new, flags=re.M)
+            if "OpenObservation" in new:                     # the system's module, which the classes of programs are written with
+                new = re.sub(r"(@_spi\(OpenSwiftUI\)\s*)?((?:public |package )?import )OpenObservation", r"@_spi(SwiftUI) \2Observation", new)
+                new = new.replace("OpenObservation.", "Observation.")
             for old, say in PATCHES.get(path.name, ()):
                 found = old.search(new) if isinstance(old, re.Pattern) else old in new
                 if not found:
@@ -225,18 +261,16 @@ class SwiftUI:
             "-module-abi-name", "MactowinSwiftLog", "-package-name", "swift_log", "-DSWIFT_PACKAGE", "-enable-upcoming-feature", "ExistentialAny",
             "-enable-upcoming-feature", "MemberImportVisibility"], evolution=False, version="6")
 
-    def observation(self) -> None:
-        self.swift("OpenObservation", self.sources("openobservation", "OpenObservation/**/*.swift"), ["-DSWIFT_PACKAGE"])
-        self.native("observation", self.sources("openobservation", "OpenObservationCxx/**/*.cpp"), self.common())
-
-
     def attribute_graph(self) -> None:
         """The engine: James Moschou's Compute, behind OpenAttributeGraph's shims."""
         c = self.compute
         maps = ["-Xcc", f"-fmodule-map-file={c}/ComputeCxx/include/module.modulemap", *[f for i in self.graph_includes for f in ("-Xcc", f"-I{i}")]]
         self.swift("ComputeCxxSwiftSupport", sorted((c / "ComputeCxxSwiftSupport").glob("*.swift")), [])
         self.swift("Compute", sorted((c / "Compute").rglob("*.swift")), [*maps, "-enable-experimental-feature", "Extern"], version="6")
-        self.swift("OpenAttributeGraphShims", self.sources("openattributegraph", "OpenAttributeGraphShims/**/*.swift"), [
+        shims = copy_of(self.at["openattributegraph"] / "Sources/OpenAttributeGraphShims", "graph-shims")
+        adapter = shims / "Adapter/Compute.swift"             # (it says "none" where the engine knows it; observed objects need it)
+        adapter.write_text(adapter.read_text("utf-8").replace("public var subgraph2: Subgraph? { nil }", "public var subgraph2: Subgraph? { subgraph }"), "utf-8")
+        self.swift("OpenAttributeGraphShims", sorted(shims.rglob("*.swift")), [
             *maps, "-DSWIFT_PACKAGE", "-package-name", "openattributegraph", "-DOPENATTRIBUTEGRAPH_COMPUTE", "-DOPENATTRIBUTEGRAPH_DARLING",
             "-enable-upcoming-feature", "InternalImportsByDefault"])
         flags = [*self.common(), f"-I{c}/ComputeCxx", f"-I{c}/ComputeCxx/internalInclude", f"-I{c}/Platform",
@@ -280,11 +314,10 @@ class SwiftUI:
         maps.mkdir(parents=True, exist_ok=True)
         without = "".join(f' exclude header "{h}"\n' for h in sorted((source / "COpenSwiftUI/Shims/UIKit").glob("*.h")))
         (maps / "COpenSwiftUI.modulemap").write_text(f'module COpenSwiftUI {{\n umbrella "{source}/COpenSwiftUI"\n{without} export *\n}}\n')
-        (maps / "OpenObservationCxx.modulemap").write_text("module OpenObservationCxx {\n export *\n}\n")
         helpers = checkout(self.folder, "darlinghq/opencombine") / "Sources/COpenCombineHelpers/include"
         self.shims_ready = ([maps / "COpenSwiftUI.modulemap", source / "OpenSwiftUI_SPI/module.modulemap", helpers / "module.modulemap",
-                 maps / "OpenObservationCxx.modulemap", *[i / "module.modulemap" for i in self.graph_includes]],
-                [*self.graph_includes, self.box_include, helpers, self.at["openobservation"] / "Sources/OpenObservationCxx/include",
+                 *[i / "module.modulemap" for i in self.graph_includes]],
+                [*self.graph_includes, self.box_include, helpers,
                  source / "OpenSwiftUI_SPI", source / "COpenSwiftUI"])
         return self.shims_ready
 
@@ -332,10 +365,10 @@ class SwiftUI:
             "-x", "-dead_strip", "-undefined", "dynamic_lookup", *[f"-lswift{m}" for m in ("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "Darwin", "Dispatch", "Foundation", "ObjectiveC", "QuartzCore", "os")],
             *[B.OUT / f"{m}.dylib" for m in ("Combine", "Symbols", "DeveloperToolsSupport", "CoreTransferable", "UniformTypeIdentifiers")],
             *[f for m in ("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "Foundation") for f in ("-framework", m)],
-            self.tools[1] / "macosx/libswift_Concurrency.dylib", self.tools[1] / "macosx/libswiftSynchronization.dylib",
+            self.tools[1] / "macosx/libswift_Concurrency.dylib", self.tools[1] / "macosx/libswiftObservation.dylib", self.tools[1] / "macosx/libswiftSynchronization.dylib",
             B.REPO / "mactowin/macrun" / ("libc++.1.dylib" if B.ARCH == "arm64" else f"{B.ARCH}/libc++.1.dylib")])
         (B.BUILD / "swiftui.flags").write_text("\n".join(f for c in self.c_flags() for f in ("-Xcc", c)))       # (for programs that import it)
-        for name in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation", "opencoregraphics", "swift-log"):
+        for name in ("openswiftui", "openattributegraph", "openrenderbox", "opencoregraphics", "swift-log"):
             shutil.copy(next(self.at[name].glob("LICENSE*")), B.OUT / f"LICENSE.{name}.txt")
         shutil.copy(checkout(self.folder, "jcmosc/compute") / "LICENSE", B.OUT / "LICENSE.compute.txt")
 
@@ -356,7 +389,7 @@ def small_frameworks(tools, folder: Path) -> None:
 
 def swiftui(tools, folder: Path) -> None:
     s = SwiftUI(tools, folder)
-    for i, step in enumerate([s.logging, s.observation, s.attribute_graph, s.render_box, s.graphics_shims, s.swift_ui, s.c_parts]):
+    for i, step in enumerate([s.logging, s.attribute_graph, s.render_box, s.graphics_shims, s.swift_ui, s.c_parts]):
         s.made = i < int(os.environ.get("FROM", "0"))
         step()
     s.link()

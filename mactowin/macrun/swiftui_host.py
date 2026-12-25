@@ -548,3 +548,11 @@ def _color_matrix(R, cls, sel):
     obj = R.alloc(R.host("NSValue"))
     R.state[obj] = ("CAColorMatrix", bytes(R.m.read(R.x(2), 80)))
     R.ret(obj)
+
+
+@method("NSView", "maskView")
+def _mask_view(R, obj, sel):
+    """The view whose layer is the mask of this one's."""
+    layer = R.send(obj, "layer")
+    mask = R.send(layer, "mask") if layer else 0
+    R.ret(R.send(mask, "delegate") if mask else 0)

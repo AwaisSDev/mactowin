@@ -489,6 +489,50 @@ def _guide(R, obj, sel):
     R.ret(g)
 
 
+@method("NSView", "addLayoutGuide:")
+def _add_guide(R, obj, sel):
+    """A rectangle of its own for constraints: like a view that is not seen."""
+    g = R.x(2)
+    st = R.state.get(g)
+    if not isinstance(st, dict):
+        st = R.state[g] = {"frame": (0.0, 0.0, 0.0, 0.0)}
+    if st.get("owner") and st["owner"] != obj:
+        R.send(st["owner"], "removeLayoutGuide:", g)
+    st.update(owner=obj, inset=0.0, free=True)
+    R.state.setdefault(("guides", obj), []).append(R.send(g, "retain"))
+
+
+@method("NSView", "removeLayoutGuide:")
+def _remove_guide(R, obj, sel):
+    mine = R.state.get(("guides", obj), [])
+    if R.x(2) in mine:
+        mine.remove(R.x(2))
+        R.state[R.x(2)]["owner"] = 0
+
+
+@method("NSView", "layoutGuides")
+def _guides(R, obj, sel):
+    from .foundation import new_array
+
+    R.ret(new_array(R, R.state.get(("guides", obj), [])))
+
+
+@method("NSLayoutGuide", "owningView")
+def _guide_owner(R, obj, sel):
+    R.ret((R.state.get(obj) or {}).get("owner", 0))
+
+
+@method("NSLayoutGuide", "frame")
+def _guide_frame(R, obj, sel):
+    from .appkit import view
+
+    st = R.state.get(obj) or {}
+    if st.get("free") or not st.get("owner"):
+        return R.ret_d(*st.get("frame", (0.0,) * 4))
+    _x, _y, w, h = view(R, st["owner"]).frame
+    R.ret_d(st["inset"], st["inset"], max(0.0, w - 2 * st["inset"]), max(0.0, h - 2 * st["inset"]))
+
+
 NO_INTRINSIC = -1.0
 
 
@@ -679,6 +723,8 @@ def layout_window(R: Runtime, w) -> bool:
             done |= _solve(R, w)
             R.data_cells["layout_dirty"] = False
             _layout_pass(R, root)
+            if w.bar_view:                               # (what stands in the toolbar)
+                _layout_pass(R, view(R, w.bar_view))
             if not R.data_cells["layout_dirty"]:
                 break
     finally:
@@ -802,13 +848,21 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
             ih = heights[v.obj]
         for dim, size, axis in ((vv.width, iw, "h"), (vv.height, ih, "v")):
             if size >= 0:
-                hug, resist = priority_of(v, "hug", axis), priority_of(v, "resist", axis)
+                # (a frame someone gave a view above wins over the wish of what is in it to stay small)
+                hug, resist = min(priority_of(v, "hug", axis), FRAME_PRIORITY - 10), priority_of(v, "resist", axis)
                 solver.addConstraint((dim <= size) | _strength(kiwi, hug))
                 solver.addConstraint((dim >= size) | _strength(kiwi, resist))
         # stay near the current frame when underdetermined
         for e in (vv.left == x, vv.top == y, vv.width == fw, vv.height == fh):
             solver.addConstraint(e | STAY_NEAR)
     seen = {v.obj: _Aligned(R, v, var[v.obj]) for v in views}
+    free = {i: _Vars(kiwi, f"g{i:x}") for i, g in guides.items() if g.get("free")}
+    for i, gv in free.items():
+        base = var[guides[i]["owner"]]
+        solver.addConstraint((gv.width >= 0) | "required")
+        solver.addConstraint((gv.height >= 0) | "required")
+        for e in (gv.left == base.left, gv.top == base.top, gv.width == 0, gv.height == 0):
+            solver.addConstraint(e | STAY_NEAR)
     for v in stacks:
         stack_constraints(R, kiwi, solver, seen, v)
     for v in grids:
@@ -817,7 +871,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
     def expr(item, attr):
         g = guides.get(item)
         inset = g["inset"] if g else 0.0
-        vv = seen[g["owner"] if g else item]
+        if item in free:
+            vv = free[item]
+            attr = {FIRST_BASELINE: TOP, LAST_BASELINE: BOTTOM}.get(attr, attr)
+        else:
+            vv = seen[g["owner"] if g else item]
         if attr in (LEFT, LEADING):
             return vv.left + inset
         if attr in (RIGHT, TRAILING):
@@ -874,6 +932,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
             return _solve(R, w, again, fit, near, needed, passes - 1)
     if fit:
         return nw, nh
+    for i, gv in free.items():
+        owner = guides[i]["owner"]
+        x, y, wd, ht = gv.left.value() - var[owner].left.value(), gv.top.value() - var[owner].top.value(), gv.width.value(), gv.height.value()
+        y = y if view(R, owner).flipped else var[owner].height.value() - y - ht
+        guides[i]["frame"] = tuple(round(n, 3) + 0.0 for n in (x, y, wd, ht))
     if abs(nw - W) > 0.5 or abs(nh - H) > 0.5:
         _resize_window_to_content(R, w, round(nw, 3), round(nh, 3))
     # back to frames relative to each superview (bottom-left origin unless the superview is flipped)
@@ -925,10 +988,15 @@ def _tell_resized_views(R: Runtime, changed) -> None:
             for sel in ("setFrame:", "setFrameSize:"):
                 found = R.lookup(c, sel)
                 if found and found[0] == "guest":
+                    dirty = R.data_cells.get("layout_dirty")
                     if sel == "setFrame:":
+                        v.frame = old                     # (it may compare the new frame with the one it has)
                         R.send(v.obj, sel, fargs=frame)
-                    else:
+                    elif old[2:] != frame[2:]:
+                        v.frame = frame[:2] + old[2:]
                         R.send(v.obj, sel, fargs=frame[2:])
+                    if v.frame == frame:
+                        R.data_cells["layout_dirty"] = dirty
                     break
             from .appkit_extras import frame_changed, resize_subviews
             if old[2:] != frame[2:]:
