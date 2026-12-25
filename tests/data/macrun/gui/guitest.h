@@ -92,6 +92,10 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 @end
 @interface NSFontManager : NSObject
 + (NSFontManager *)sharedFontManager;
+- (void)setSelectedFont:(NSFont *)f isMultiple:(BOOL)m;
+- (NSFont *)selectedFont;
+- (NSFont *)convertFont:(NSFont *)f;
+- (void)orderFrontFontPanel:(id)sender;
 - (NSFont *)convertFont:(NSFont *)f toHaveTrait:(NSUInteger)t;
 - (NSFont *)convertFont:(NSFont *)f toSize:(CGFloat)s;
 - (NSUInteger)traitsOfFont:(NSFont *)f;

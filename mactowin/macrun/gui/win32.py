@@ -903,6 +903,31 @@ class Win32Backend(Backend):
 
         return choose_paper(next(iter(self.windows_by_hwnd), None), paper, margins)
 
+    def font_dialog(self, size, face):
+        from ..fonts import Face
+
+        class LOGFONTW(ctypes.Structure):
+            _fields_ = [(n, W.LONG) for n in ("height", "width", "escapement", "orientation", "weight")] + [
+                (n, W.BYTE) for n in ("italic", "underline", "strikeout", "charset", "precision", "clip", "quality", "pitch")] + [
+                ("name", W.WCHAR * 32)]
+
+        class CHOOSEFONTW(ctypes.Structure):
+            _fields_ = [("lStructSize", W.DWORD), ("hwndOwner", W.HWND), ("hDC", W.HDC), ("lpLogFont", ctypes.POINTER(LOGFONTW)),
+                        ("iPointSize", ctypes.c_int), ("Flags", W.DWORD), ("rgbColors", W.COLORREF), ("lCustData", W.LPARAM),
+                        ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", W.LPCWSTR), ("hInstance", W.HINSTANCE),
+                        ("lpszStyle", W.LPWSTR), ("nFontType", W.WORD), ("padding", W.WORD), ("nSizeMin", ctypes.c_int),
+                        ("nSizeMax", ctypes.c_int)]
+        shown = _FACES.get(face.family, (face.family, 1.0))[0]
+        if shown.startswith("."):
+            shown = "Segoe UI"
+        lf = LOGFONTW(height=-round(size * 96 / 72), weight=700 if face.bold else 400, italic=int(face.italic), charset=1, name=shown[:31])
+        cf = CHOOSEFONTW(lStructSize=ctypes.sizeof(CHOOSEFONTW), hwndOwner=next(iter(self.windows_by_hwnd), None),
+                         lpLogFont=ctypes.pointer(lf), Flags=0x1 | 0x40 | 0x10000 | 0x1000000)   # screen fonts, start with this, must exist, none sideways
+        if not ctypes.WinDLL("comdlg32").ChooseFontW(ctypes.byref(cf)):
+            return None
+        family = face.family if lf.name == shown else lf.name                            # (left alone: still the Mac's name)
+        return cf.iPointSize / 10, Face(family, lf.weight >= 600, bool(lf.italic))
+
     def color_dialog(self, rgba):
         class CHOOSECOLORW(ctypes.Structure):
             _fields_ = [("lStructSize", W.DWORD), ("hwndOwner", W.HWND), ("hInstance", W.HWND),

@@ -840,14 +840,15 @@ def test_gui_mouse_and_keys():
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_fonts():
     """Font families and styles by name, converted by the font manager; nil for one that does not exist."""
-    assert gui_test("fonts", "wait:50") == [
+    assert gui_test("fonts", "wait:50;answer:Courier-Bold 18;key:cmd+i;key:cmd+i") == [
         "Menlo-Regular / Menlo / Menlo 13 fixed 1 traits 1024",
         "Menlo-BoldItalic / Menlo / Menlo Bold Italic 13 fixed 1 traits 1027",
         "TimesNewRomanPSMT / Times New Roman / Times New Roman 18 fixed 0 traits 0",
         "Helvetica-Oblique / Helvetica / Helvetica Oblique 15 fixed 0 traits 1",
         ".AppleSystemUIFont / .AppleSystemUIFont / System Font 13 fixed 0 traits 0",
         ".AppleSystemUIFontItalic / .AppleSystemUIFont / System Font Italic 13 fixed 0 traits 1",
-        "Monaco / Monaco / Monaco 16 fixed 1 traits 1024", " /  /  0 fixed 0 traits 0", "families 1"]
+        "Monaco / Monaco / Monaco 16 fixed 1 traits 1024", " /  /  0 fixed 0 traits 0", "families 1",
+        "chosen Courier-Bold 18, selected Courier-Bold"]                      # (the second time it was cancelled)
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")

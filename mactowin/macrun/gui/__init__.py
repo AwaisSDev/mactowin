@@ -254,6 +254,20 @@ class Backend:
     def color_dialog(self, rgba) -> Optional[Tuple[float, float, float]]:
         return None
 
+    def choose_font(self, size: float, face):
+        """A font dialog's answer: (size, Face); None: cancelled. A script gives it beforehand (answer:Menlo-Bold 14)."""
+        if self.script or not self.has_dialogs:
+            from ..fonts import parse_name
+
+            given = (self.answers.pop(0) if self.answers else [""])[0]
+            sys.stderr.write(f"[font panel] {face.name} {size:g} -> {given or 'cancelled'}\n")
+            name, _, points = given.rpartition(" ")
+            return (float(points), parse_name(name)) if name else None
+        return self.font_dialog(size, face)
+
+    def font_dialog(self, size: float, face):
+        return None
+
     has_dialogs = False
 
     def file_dialog(self, **wanted) -> List[str]:

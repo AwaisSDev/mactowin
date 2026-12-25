@@ -509,6 +509,67 @@ def _fm_command(R, obj, sel):
                                                    on if tag & ITALIC else f.italic and not tag & 0x01000000)))
 
 
+# ---- the font panel: Windows' font dialog
+
+@classmethod_("NSFontPanel", "sharedFontPanel")
+def _panel(R, cls, sel):
+    if "font-panel" not in R.data_cells:
+        R.data_cells["font-panel"] = R.send(R.send(cls, "alloc"), "init")
+    R.ret(R.data_cells["font-panel"])
+
+
+@classmethod_("NSFontPanel", "sharedFontPanelExists")
+def _panel_exists(R, cls, sel):
+    R.ret(int("font-panel" in R.data_cells))
+
+
+@method("NSFontPanel", "orderFront:", "makeKeyAndOrderFront:", "orderFrontRegardless")
+def _panel_shows(R, obj, sel):
+    """It starts with the font that is selected; what is chosen goes where every change of the font goes."""
+    fm = R.send(R.host("NSFontManager").addr, "sharedFontManager")
+    now = _fm(R, fm)["font"]
+    size, f = (font_size(R, now), font_face(R, now)) if now else (12.0, Face("Helvetica"))
+    new = appkit.gui(R).choose_font(size, f)
+    if new is not None:
+        change_font(R, lambda _size, _f: new)
+
+
+@method("NSFontPanel", "setPanelFont:isMultiple:")
+def _panel_font(R, obj, sel):
+    R.send(R.send(R.host("NSFontManager").addr, "sharedFontManager"), "setSelectedFont:isMultiple:", R.x(2), R.x(3) & 0xFF)
+
+
+@method("NSFontPanel", "panelConvertFont:")
+def _panel_convert(R, obj, sel):
+    R.ret(R.send(R.send(R.host("NSFontManager").addr, "sharedFontManager"), "convertFont:", R.x(2)))
+
+
+@method("NSFontPanel", "isEnabled", "worksWhenModal")
+def _panel_yes(R, obj, sel):
+    R.ret(1)
+
+
+@method("NSFontPanel", "setEnabled:", "setWorksWhenModal:", "setAccessoryView:", "reloadDefaultFontFamilies")
+def _panel_nothing(R, obj, sel):
+    pass
+
+
+@method("NSFontPanel", "accessoryView")
+def _panel_accessory(R, obj, sel):
+    R.ret(0)
+
+
+@method("NSFontManager", "fontPanel:")
+def _fm_panel(R, obj, sel):
+    R.ret(R.send(R.host("NSFontPanel").addr, "sharedFontPanel") if R.x(2) & 0xFF or "font-panel" in R.data_cells else 0)
+
+
+@method("NSFontManager", "orderFrontFontPanel:")
+@method("NSApplication", "orderFrontFontPanel:")
+def _show_panel(R, obj, sel):
+    R.send(R.send(R.host("NSFontPanel").addr, "sharedFontPanel"), "orderFront:", obj)
+
+
 def family_is_mono(family: str) -> bool:
     return mono_family(family)
 

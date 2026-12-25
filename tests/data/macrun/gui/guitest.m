@@ -339,6 +339,14 @@ static Node *node(NSString *name, NSArray *children) {
     }
     say(@"families %d", [[m availableFontFamilies] count] > 15);
 }
+- (void)about:(id)sender {
+    [[NSFontManager sharedFontManager] setSelectedFont:[NSFont fontWithName:@"Menlo" size:13] isMultiple:NO];
+    [[NSFontManager sharedFontManager] orderFrontFontPanel:nil];
+}
+- (void)changeFont:(NSFontManager *)m {
+    NSFont *f = [m convertFont:[NSFont systemFontOfSize:10]];
+    say(@"chosen %@ %g, selected %@", f.fontName, f.pointSize, [m selectedFont].fontName);
+}
 @end
 
 // ---------------------------------------------------------------- a text view: typing, selecting, undo, its delegate
