@@ -2,6 +2,9 @@
 #pragma once
 #include <stdint.h>
 #include <sys/types.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 typedef uint32_t CC_LONG;
 typedef uint64_t CC_LONG64;
 typedef struct CC_MD5state_st { uint32_t A, B, C, D, Nl, Nh, data[16]; int num; } CC_MD5_CTX;
@@ -44,3 +47,6 @@ int CC_SHA512_Init(CC_SHA512_CTX * _Nonnull c);
 int CC_SHA512_Update(CC_SHA512_CTX * _Nonnull c, const void * _Nullable data, CC_LONG len);
 int CC_SHA512_Final(unsigned char * _Nullable md, CC_SHA512_CTX * _Nonnull c);
 unsigned char * _Nullable CC_SHA512(const void * _Nullable data, CC_LONG len, unsigned char * _Nullable md);
+#ifdef __cplusplus
+}
+#endif

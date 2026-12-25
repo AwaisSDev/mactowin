@@ -843,13 +843,13 @@ def _pthread_cond_timedwait_relative(L):
     _cond_wait(L, L.arg(0), L.arg(1), deadline)
 
 
-@libc("pthread_cond_signal", "pthread_cond_broadcast")
+@libc("pthread_cond_signal", "pthread_cond_broadcast", "pthread_cond_signal_thread_np")
 def _pthread_cond_signal(L):
     S = _S(L)
     for t in list(S.conds.get(L.arg(0), [])):
         if t.wait and not t.wait["signaled"]:
             t.wait["signaled"] = True
-            if L.stub_kind == "pthread_cond_signal":
+            if L.stub_kind != "pthread_cond_broadcast":
                 break
     S.wake_all()
     L.ret(0)

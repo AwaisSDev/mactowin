@@ -264,11 +264,9 @@ def _image_colorspace(L):
 
 
 def _rgb_space(R: Runtime) -> int:
-    obj = R.data_cells.get("cg-image-rgb-space")
-    if obj is None:
-        obj = R.data_cells["cg-image-rgb-space"] = R.alloc(R.host("__CGColorSpace"))
-        R.state[obj] = 3
-    return obj
+    from .colorspaces import space
+
+    return space(R, "SRGB")
 
 
 @libc("CGImageGetDataProvider")

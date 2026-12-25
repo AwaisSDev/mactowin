@@ -28,6 +28,11 @@ typedef struct _NSZone NSZone;
 /* <objc/NSObjCRuntime.h> */
 typedef long NSInteger;
 typedef unsigned long NSUInteger;
+#ifdef __cplusplus
+#define OBJC_EXPORT extern "C"
+#else
+#define OBJC_EXPORT extern
+#endif
 
 #ifdef __cplusplus
 extern "C" {

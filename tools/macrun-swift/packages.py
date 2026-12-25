@@ -43,7 +43,7 @@ def swift_object(tools, module: str, sources, flags=(), evolution: bool = True, 
     compiler = [version if c == "5" else c for c in B.swiftc(toolchain, res)]
     B.run(compiler + B.COMMON + [
         "-module-name", module, "-parse-as-library", *(["-enable-library-evolution"] if evolution else []), "-emit-module",
-        "-emit-module-path", B.BUILD / "modules" / f"{module}.swiftmodule", "-O", "-wmo", "-c", f"@{files}", "-o", obj, *flags])
+        "-emit-module-path", B.BUILD / "modules" / f"{module}.swiftmodule", os.environ.get("OPTIMIZE", "-O"), "-wmo", "-c", f"@{files}", "-o", obj, *flags])
     return obj
 
 
@@ -98,6 +98,52 @@ PATCHES = {                                               # file: (what is writt
         ("let newIdentifiers = leading.map(\\.identifier) + automatic.map(\\.identifier)\n            + (confirmations.isEmpty ? [] : [.flexibleSpace]) + confirmations.map(\\.identifier)",
          "var newIdentifiers: [NSToolbarItem.Identifier] = leading.map(\\.identifier)\n        newIdentifiers += automatic.map(\\.identifier)\n"
          "        if !confirmations.isEmpty { newIdentifiers.append(.flexibleSpace) }\n        newIdentifiers += confirmations.map(\\.identifier)")],
+    # what mactowin's own files (packages/SwiftUI) need of the others
+    "PlatformItemList.swift": [("struct SelectionBehavior {}", "struct SelectionBehavior {\n            var onSelect: (() -> Void)?\n        }")],
+    "ActionModifiers.swift": [(re.compile(r"    /// Adds a context menu to the view.*?(?=    /// Registers the action that)", re.S), "")],
+    "AppGraph.swift": [
+        ("    private var rootCommandsList: CommandsList?", "    var rootCommandsList: CommandsList?"),
+        ("        // TODO: notifyObservers\n        _openSwiftUIUnimplementedWarning()\n",
+         "        for box in observers {\n            guard let observer = box.base as? AppGraphObserver else { continue }\n"
+         "            observer.scenesDidChange(phaseChanged: phaseChanged)\n            if commandsChanged { observer.commandsDidChange() }\n        }\n")],
+    "Commands.swift": [
+        (re.compile(r"    var topLevelCommands: .*?(?=^}$)", re.S | re.M),
+         "    var menus: [(placement: CommandGroupPlacement, content: AnyView)] = []\n    var groups: [UUID: CommandAccumulator] = [:]\n"
+         "    var flags: Set<CommandFlag> = []\n\n    init() {}\n"),
+        ("var commandsOutputs = Content._makeCommands(", "let commandsOutputs = Content._makeCommands("),
+        ("if let commandsList = outputs.preferences.commandsList {", "if let commandsList = commandsOutputs.preferences.commandsList {"),
+        ("import COpenSwiftUI\n", "import COpenSwiftUI\nimport Foundation\n")],
+    "CommandsList.swift": [("                if let resolver = operation.resolver {\n                    resolver(operation, &resolved)\n                }\n",
+                            "                operation.resolve(into: &resolved)\n")],
+    "Text+View.swift": [("            var outputs = makeCommonAttributes(view: view, inputs: inputs)\n            let options = representation.representationOptions(inputs: inputs)\n"
+                         "            _openSwiftUIUnimplementedWarning()\n",
+                         "            var outputs = _ViewOutputs()\n            representation.makeRepresentation(\n                inputs: inputs,\n"
+                         "                context: Attribute(MakeRepresentableContext(text: view.value, environment: inputs.environment)),\n                outputs: &outputs\n            )\n"),
+                        ("    private struct MakeRepresentableContext {}\n",
+                         "    private struct MakeRepresentableContext: Rule {\n        @Attribute var text: Text\n        @Attribute var environment: EnvironmentValues\n\n"
+                         "        var value: PlatformTextRepresentableContext {\n            .init(text: NSAttributedString(string: text._resolveText(in: environment)))\n        }\n    }\n")],
+    "PresentedSceneValueInputModifier.swift": [("public struct PresentedWindowContent {}\n", "")],
+    "Sheet.swift": [("fileprivate var action:", "var action:"), ("private struct SheetDismissKey", "struct SheetDismissKey")],
+    "NSHostingView.swift": [
+        ("    private var toolbarRefreshPending = false\n",
+         "    private var toolbarRefreshPending = false\n    /// Hears what the content says about its window.\n"
+         "    var windowPreferences: ((PreferenceValues) -> Void)? { didSet { scheduleToolbarRefresh() } }\n"
+         "    private var shortcuts: [KeyboardShortcutBinding] = []\n    /// Whether its views live although it is in no window (menus are read out of such).\n"
+         "    var needsNoWindow = false { didSet { updateRemovedState() } }\n\n"
+         "    open override func performKeyEquivalent(with event: NSEvent) -> Bool {\n"
+         "        if let binding = shortcuts.first(where: { $0.shortcut.matches(event) }) {\n"
+         "            Update.dispatchImmediately(reason: nil) { binding.action() }\n            return true\n        }\n"
+         "        return super.performKeyEquivalent(with: event)\n    }\n"),
+        ("        if window == nil {\n            removedState.insert(.unattached)", "        if window == nil && !needsNoWindow {\n            removedState.insert(.unattached)"),
+        ("                    viewGraph.addPreference(ToolbarPreferenceKey.self)\n",
+         "                    viewGraph.addPreference(ToolbarPreferenceKey.self)\n                    WindowPreferenceKeys.add(to: viewGraph)\n"),
+        ("                    viewGraph.removePreference(ToolbarPreferenceKey.self)\n",
+         "                    viewGraph.removePreference(ToolbarPreferenceKey.self)\n                    WindowPreferenceKeys.remove(from: viewGraph)\n"),
+        ("        let preference = Update.ensure {\n            updateGraph()\n            return viewGraph.preferenceValues()[ToolbarPreferenceKey.self]\n        }\n",
+         "        let values = Update.ensure {\n            updateGraph()\n            return viewGraph.preferenceValues()\n        }\n"
+         "        shortcuts = values[KeyboardShortcutBindingsKey.self].value\n        windowPreferences?(values)\n"
+         "        let preference = values[ToolbarPreferenceKey.self]\n"),
+        ("        if let environmentOverride {\n            environment.plist", "        configure(&environment)\n        if let environmentOverride {\n            environment.plist")],
     "Text+StringDrawingContext.swift": [("import UIFoundation_Private\n", "import UIFoundation_Private\nimport AppKit\n")],
 }
 
@@ -110,18 +156,16 @@ class SwiftUI:
         at = {n: checkout(folder, f"darlinghq/{n}") for n in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation",
                                                                "opencoregraphics", "swift-log", "swift-runtime-headers", "darling-swift")}
         self.at, self.recipe = at, at["darling-swift"] / "overlays" / "OpenSwiftUI"
-        self.stage, self.graph = WORK / "swiftui", WORK / "attributegraph"
+        self.stage = WORK / "swiftui"
         made = WORK / "generated" / "swift" / "Runtime"
         made.mkdir(parents=True, exist_ok=True)
         text = (at["swift-runtime-headers"] / "include/swift/Runtime/CMakeConfig.h.in").read_text()
         (made / "CMakeConfig.h").write_text(text.replace("@SWIFT_VERSION_MAJOR@", "6").replace("@SWIFT_VERSION_MINOR@", "4"))
-        for script, source, out in (("stage-as-swiftui.py", at["openswiftui"], self.stage), ("stage-as-attributegraph.py", at["openattributegraph"],
-                                                                                             self.graph)):
-            shutil.rmtree(out, ignore_errors=True)
-            subprocess.run([sys.executable, str(self.recipe / "stage" / script), str(source / "Sources"), str(out / "Sources")], check=True)
+        shutil.rmtree(self.stage, ignore_errors=True)
+        subprocess.run([sys.executable, str(self.recipe / "stage" / "stage-as-swiftui.py"), str(at["openswiftui"] / "Sources"), str(self.stage / "Sources")], check=True)
         self.apples_way()
-        g = self.graph / "Sources"
-        self.graph_includes = [g / "OpenAttributeGraphCxx/include", g / "Utilities/include", g / "Platform/include"]
+        self.compute = copy_of(checkout(folder, "jcmosc/compute") / "Sources", "compute")
+        self.graph_includes = [self.compute / m / "include" for m in ("ComputeCxx", "Utilities", "Platform")]
         self.box_include = at["openrenderbox"] / "Sources/OpenRenderBoxCxx/include"
         h = at["swift-runtime-headers"]
         self.runtime_includes = [h / "include", h / "stdlib/include", h / "stdlib/public/SwiftShims", WORK / "generated"]
@@ -154,13 +198,13 @@ class SwiftUI:
     def swift(self, module: str, sources, flags=(), **more) -> None:
         self.objects.append(B.BUILD / f"{module}.o" if self.made or os.environ.get("KEEP") else swift_object(self.tools, module, sources, flags, **more))
 
-    def native(self, group: str, sources, flags) -> None:
+    def native(self, group: str, sources, flags, arc: bool = True) -> None:
         def make(p: Path):
             name = "-".join([group, *p.parts[-3:]])
             if self.made:
                 return B.BUILD / "native" / f"{name}.o"
             try:
-                return native(self.tools, p, [*flags, *(["-fobjc-arc"] if p.suffix in (".m", ".mm") else [])], name)
+                return native(self.tools, p, [*flags, *(["-fobjc-arc"] if arc and p.suffix in (".m", ".mm") else [])], name)
             except SystemExit as e:
                 return e
         with ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -186,19 +230,24 @@ class SwiftUI:
         self.native("observation", self.sources("openobservation", "OpenObservationCxx/**/*.cpp"), self.common())
 
 
-    def graph_flags(self):
-        releases = [f"-DOPENATTRIBUTEGRAPH_SUPPORT_{y}_API" for y in range(2021, 2025)]
-        return ["-DSWIFT_PACKAGE", "-package-name", "openattributegraph", "-DOPENATTRIBUTEGRAPH", "-DOPENATTRIBUTEGRAPH_DARLING",
-                "-DOPENATTRIBUTEGRAPH_RELEASE_2024", *releases, "-enable-upcoming-feature", "InternalImportsByDefault",
-                "-enable-experimental-feature", "Extern", "-Xcc", "-DOPENATTRIBUTEGRAPH",
-                *[f for i in self.graph_includes for f in ("-Xcc", f"-fmodule-map-file={i}/module.modulemap", "-Xcc", f"-I{i}")],
-                *[f for i in self.runtime_includes for f in ("-Xcc", f"-isystem{i}")]]
-
     def attribute_graph(self) -> None:
-        self.swift("AttributeGraph", self.sources(str(self.graph), "AttributeGraph/**/*.swift"), self.graph_flags())
+        """The engine: James Moschou's Compute, behind OpenAttributeGraph's shims."""
+        c = self.compute
+        maps = ["-Xcc", f"-fmodule-map-file={c}/ComputeCxx/include/module.modulemap", *[f for i in self.graph_includes for f in ("-Xcc", f"-I{i}")]]
+        self.swift("ComputeCxxSwiftSupport", sorted((c / "ComputeCxxSwiftSupport").glob("*.swift")), [])
+        self.swift("Compute", sorted((c / "Compute").rglob("*.swift")), [*maps, "-enable-experimental-feature", "Extern"], version="6")
         self.swift("OpenAttributeGraphShims", self.sources("openattributegraph", "OpenAttributeGraphShims/**/*.swift"), [
-            *self.graph_flags(), "-DOPENATTRIBUTEGRAPH_ATTRIBUTEGRAPH"])
-        self.native("graph", self.sources(str(self.graph), *[f"OpenAttributeGraphCxx/**/*{e}" for e in (".c", ".cpp", ".mm")]), self.common())
+            *maps, "-DSWIFT_PACKAGE", "-package-name", "openattributegraph", "-DOPENATTRIBUTEGRAPH_COMPUTE", "-DOPENATTRIBUTEGRAPH_DARLING",
+            "-enable-upcoming-feature", "InternalImportsByDefault"])
+        flags = [*self.common(), f"-I{c}/ComputeCxx", f"-I{c}/ComputeCxx/internalInclude", f"-I{c}/Platform",
+                 "-DCOMPILED_WITH_SWIFT", "-DPURE_BRIDGING_MODE",
+                 "-include", "mach/mach.h"]
+        # (without its debugging server, and without what reads libraries' headers)
+        files = sorted(p for m in ("ComputeCxx", "Platform", "Utilities") for e in (".c", ".cpp", ".mm") for p in (c / m).rglob("*" + e)
+                       if p.parent.name != "Debug" and p.name not in ("MachOFile.cpp", "image.cpp"))
+        counted = {p for p in files if p.suffix == ".mm"}     # (Swift's headers want these without automatic counting)
+        self.native("graph", [HERE / "packages/Compute/image.c", *(p for p in files if p not in counted)], flags)
+        self.native("graph", sorted(counted), flags, arc=False)
 
     def render_box(self) -> None:
         flags = ["-DSWIFT_PACKAGE", "-package-name", "openrenderbox", "-DOPENRENDERBOX_CF_CGTYPES", "-Xcc", "-DOPENRENDERBOX_CF_CGTYPES=1",
@@ -222,6 +271,8 @@ class SwiftUI:
         shutil.rmtree(source, ignore_errors=True)
         for part in ("OpenSwiftUI_SPI", "COpenSwiftUI"):
             shutil.copytree(self.at["openswiftui"] / "Sources" / part, source / part)
+        text = source / "OpenSwiftUI_SPI/Overlay/Foundation/Localization.m"      # (macOS's way: with Markdown)
+        text.write_text(text.read_text("utf-8").replace("#if OPENSWIFTUI_DARLING", "#if 0"), "utf-8")
         own = HERE / "packages" / "SwiftUI" / "shims"        # (instead of headers whose licences do not fit, and of AppKit's own)
         for header in own.glob("*.h"):
             for there in source.rglob(header.name):
@@ -260,7 +311,7 @@ class SwiftUI:
         available = [f"OpenSwiftUI_{r}:{old}" for r in self.RELEASES] + ["_distantFuture:iOS 99.0, macOS 99.0, tvOS 99.0, watchOS 99.0, visionOS 99.0"]
         self.swift("SwiftUI", sources, [
             "-module-abi-name", "SwiftUI", "-package-name", "private_swiftui", "-DOPENSWIFTUI", *[f"-DOPENSWIFTUI_{f}" for f in on],
-            "-DOPENATTRIBUTEGRAPH_DARLING", "-DOPENRENDERBOX_CF_CGTYPES", "-DSWIFT_PACKAGE", "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+            "-DOPENRENDERBOX_CF_CGTYPES", "-DSWIFT_PACKAGE", "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
             "-Xfrontend", "-disable-availability-checking", "-Xfrontend", "-enable-private-imports", "-Xfrontend", "-experimental-spi-only-imports",
             *[f for u in ("BareSlashRegexLiterals", "InternalImportsByDefault", "InferSendableFromCaptures") for f in ("-enable-upcoming-feature", u)],
             "-enable-experimental-feature", "Extern", *[f for a in available for f in ("-enable-experimental-feature", f"AvailabilityMacro={a}")],
@@ -286,6 +337,7 @@ class SwiftUI:
         (B.BUILD / "swiftui.flags").write_text("\n".join(f for c in self.c_flags() for f in ("-Xcc", c)))       # (for programs that import it)
         for name in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation", "opencoregraphics", "swift-log"):
             shutil.copy(next(self.at[name].glob("LICENSE*")), B.OUT / f"LICENSE.{name}.txt")
+        shutil.copy(checkout(self.folder, "jcmosc/compute") / "LICENSE", B.OUT / "LICENSE.compute.txt")
 
 
 def small_frameworks(tools, folder: Path) -> None:

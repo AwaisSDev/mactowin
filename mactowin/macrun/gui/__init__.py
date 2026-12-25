@@ -179,37 +179,62 @@ class Backend:
         fill_all(self.R, w.obj)
         fit_all(self.R)
         from ..coreanimation import begin_view, clip_view, end_view, layer_of
+        from ..view_effects import Group, effects
 
-        open_layers = []                                  # [(view, its layer, its rect, whether it clips)]
+        R = self.R
+        open_layers = []                                  # [(view, its layer or the group it began, its rect, whether it clips)]
+        painters = [p]
 
         def close(until) -> None:
-            """Finish the layers of views this one does not lie in."""
-            while open_layers and not appkit.within(self.R, until, open_layers[-1][0].obj):
+            """Finish the layers and the groups of views this one does not lie in."""
+            while open_layers and not appkit.within(R, until, open_layers[-1][0].obj):
                 over, st, (x, y, _w, _h), clips = open_layers.pop()
+                if isinstance(st, Group):
+                    painters.pop()
+                    st.finish()
+                    continue
+                p = painters[-1]
                 if clips:
                     p.restore()
                 p.push(x, y, None)
                 try:
-                    end_view(self.R, over, st, p)
+                    end_view(R, over, st, p)
                 finally:
                     p.pop()
-        for v, rect, seen in (s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(self.R, root)):
+
+        def around(at: int) -> tuple:
+            """What the view at this place in the list and all in it take up."""
+            v, box, _seen = every[at]
+            x0, y0, x1, y1 = box[0], box[1], box[0] + box[2], box[1] + box[3]
+            for other, (x, y, w, h), _seen in every[at + 1:]:
+                if not appkit.within(R, other, v.obj):
+                    break
+                x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + w), max(y1, y + h)
+            return x0, y0, x1 - x0, y1 - y0
+        every = [s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(R, root)]
+        for i, (v, rect, seen) in enumerate(every):
             close(v)
-            if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
+            grouped = effects(R, v)
+            if grouped is not None:
+                open_layers.append((v, Group(R, v, rect, around(i), painters[-1], grouped), rect, False))
+                painters.append(open_layers[-1][1].painter)
+            p = painters[-1]
+            if skip(v) or within is not None and len(painters) == 1 and not all(appkit.overlap(seen, within)[2:]):
                 continue
             whole = all(abs(a - b) < 0.5 for a, b in zip(rect, seen))
-            st = layer_of(self.R, v)
+            st = layer_of(R, v)
             p.push(rect[0], rect[1], None if whole and not v.custom_draw else seen)
             try:
                 if st is not None:
-                    begin_view(self.R, v, p)
-                if st is None or not self.R.state.get(("update-layer", v.obj)):
-                    draw_view(self, self.R, v, p)
+                    begin_view(R, v, p)
+                if st is None or not R.state.get(("update-layer", v.obj)):
+                    draw_view(self, R, v, p)
             finally:
                 p.pop()
             if st is not None:
-                open_layers.append((v, st, rect, clip_view(self.R, v, st, rect, p)))
+                open_layers.append((v, st, rect, clip_view(R, v, st, rect, p)))
         close(None)
+        p = painters[0]
         if "drag" in self.R.data_cells:
             from ..appkit_drag import draw_dragged
 
@@ -444,10 +469,11 @@ class Backend:
 
         from PIL import Image, ImageDraw
 
-        layout_window(self.R, w)
-        size = max(1, int(w.frame[2])), max(1, int(w.frame[3]))
-        reader = Reader(ImageDraw.Draw(Image.new("RGB", size), "RGBA"), self.text_width)
-        self.compose(w, reader)
+        for _ in range(2):                                 # (a first look may set off what a second one shows)
+            layout_window(self.R, w)
+            size = max(1, int(w.frame[2])), max(1, int(w.frame[3]))
+            reader = Reader(ImageDraw.Draw(Image.new("RGB", size), "RGBA"), self.text_width)
+            self.compose(w, reader)
         return reader.found
 
     def pointer(self, what: str, at: List[float]) -> None:

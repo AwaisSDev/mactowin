@@ -19,6 +19,9 @@ BOOL class_conformsToProtocol(Class _Nullable cls, Protocol * _Nullable protocol
 IMP _Nullable class_getMethodImplementation(Class _Nullable cls, SEL _Nonnull name);
 IMP _Nullable class_replaceMethod(Class _Nullable cls, SEL _Nonnull name, IMP _Nonnull imp, const char * _Nullable types);
 Ivar _Nullable class_getInstanceVariable(Class _Nullable cls, const char * _Nonnull name);
+Ivar _Nonnull * _Nullable class_copyIvarList(Class _Nullable cls, unsigned int * _Nullable outCount);
+const char * _Nullable ivar_getTypeEncoding(Ivar _Nonnull v);
+const char * _Nullable ivar_getName(Ivar _Nonnull v);
 ptrdiff_t ivar_getOffset(Ivar _Nonnull v);
 SEL _Nonnull method_getName(Method _Nonnull m);
 IMP _Nonnull method_setImplementation(Method _Nonnull m, IMP _Nonnull imp);

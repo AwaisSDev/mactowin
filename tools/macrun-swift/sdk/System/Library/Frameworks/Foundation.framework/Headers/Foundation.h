@@ -119,6 +119,7 @@ __attribute__((swift_bridge("Swift.String")))
 @end
 @interface NSMutableString : NSString
 - (void)appendString:(NSString *)aString;
+- (void)appendFormat:(NSString *)format, ... NS_FORMAT_FUNCTION(1,2);
 @end
 /* ---- numbers and values ---- */
 @interface NSValue : NSObject <NSCopying, NSSecureCoding>

@@ -93,7 +93,7 @@ CONSTANTS = {"NSDefaultRunLoopMode": "NSRunLoopMode.default", "NSRunLoopCommonMo
              "NSConnectionReplyMode": "NSRunLoopMode.connectionReply", "NSViewNoIntrinsicMetric": "NSView.noIntrinsicMetric",
              "NSImageHintCTM": "NSImage.HintKey.ctm", "NSImageHintInterpolation": "NSImage.HintKey.interpolation",
              "NSLanguageIdentifierAttributeName": "NSAttributedString.Key.languageIdentifier", "kCFRunLoopDefaultMode": "CFRunLoopMode.defaultMode", "kCFRunLoopCommonModes": "CFRunLoopMode.commonModes"}
-SWIFT_METHODS = {("NSTask", "launchAndReturnError:"): "run()",
+SWIFT_METHODS = {("NSAppearance", "bestMatchFromAppearancesWithNames:"): "bestMatch(from:)", ("NSTask", "launchAndReturnError:"): "run()",
                  ("NSNotificationCenter", "postNotificationName:object:"): "post(name:object:)",
                  ("NSNotificationCenter", "postNotificationName:object:userInfo:"): "post(name:object:userInfo:)"}
 DISPATCH = {"DispatchQueue": "dispatch_queue_t", "DispatchData": "dispatch_data_t", "DispatchGroup": "dispatch_group_t",

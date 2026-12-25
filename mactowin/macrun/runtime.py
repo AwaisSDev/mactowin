@@ -580,7 +580,7 @@ class Machine:
             self.trap_error = f"the program stopped on {what} at {self.describe(pc)}"
         self.uc.emu_stop()
 
-    def backtrace(self, limit: int = 16) -> List[str]:
+    def backtrace(self, limit: int = int(os.environ.get("MACTOWIN_FRAMES", "16"))) -> List[str]:
         """The guest's callers, from LR and the frame-pointer (x29) chain."""
         out = [self.describe(self.return_address())]
         fp = self.fp

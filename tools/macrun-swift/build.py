@@ -91,6 +91,7 @@ SOURCES = {                                               # repository: the comm
     "darlinghq/darling-swift": "b0c0bf5",
     "darlinghq/openswiftui": "4da25b0",
     "darlinghq/openattributegraph": "e3a575d",
+    "jcmosc/compute": "a2e67d1c78f107a19efd59eb3f03550d52233039",
     "darlinghq/openrenderbox": "d545b41",
     "darlinghq/openobservation": "51c52f3",
     "darlinghq/opencoregraphics": "df5ab4c",

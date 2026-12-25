@@ -679,6 +679,8 @@ def _win_key_down(R, obj, sel):
         for v, _r, _s in appkit.shown_views(R, content):
             if v.kind == "button" and v.enabled and py_str(R, R.send(v.obj, "keyEquivalent") or 0) == char:
                 return appkit.activate_control(R, v)
+    if content and not e["flags"] & (COMMAND | CONTROL) and R.send(content, "performKeyEquivalent:", R.x(2)) & 0xFF:
+        return
     if char == "\x1b" and R.responds(obj, "cancelOperation:"):
         R.send(obj, "cancelOperation:", 0)
 

@@ -233,7 +233,11 @@ KNOWN_STRING_CONSTANTS = {
     "_kCACornerCurveContinuous": "continuous", "_kCACornerCurveCircular": "circular",
     **{f"_kCA{group}{k}": k[0].lower() + k[1:] for group, names in {
         "Gravity": "Center Top Bottom Left Right TopLeft TopRight BottomLeft BottomRight Resize ResizeAspect ResizeAspectFill",
-        "Filter": "Nearest Linear Trilinear", "LineCap": "Butt Round Square", "LineJoin": "Miter Round Bevel",
+        "Filter": "Nearest Linear Trilinear GaussianBlur ColorMatrix ColorHueRotate ColorSaturate ColorBrightness ColorContrast ColorInvert ColorMonochrome "
+                  "LuminanceToAlpha AlphaThreshold AverageColor Box Curves LuminanceCurveMap MultiplyColor VariableBlur VibrantColorMatrix InputAlphaValues "
+                  "InputAmount InputAngle InputBias InputBlueValues InputColor InputColorMatrix InputDither InputGreenValues InputHardEdges "
+                  "InputNormalizeEdges InputPremultipliedValues InputRadius InputRedValues InputValues",
+        "ContentsScaling": "Stretch Repeat", "LineCap": "Butt Round Square", "LineJoin": "Miter Round Bevel",
         "Alignment": "Natural Left Right Center Justified", "Truncation": "None Start End Middle",
         "GradientLayer": "Axial Radial Conic", "Transition": "Fade MoveIn Push Reveal FromRight FromLeft FromTop FromBottom",
         "Animation": "Linear Discrete Paced Cubic CubicPaced", "Scroll": "None Vertically Horizontally Both",
@@ -244,6 +248,8 @@ KNOWN_STRING_CONSTANTS = {
     "_kCAFillRuleNonZero": "non-zero", "_kCAFillRuleEvenOdd": "even-odd", "_kCATransition": "transition",
     "_kCAOnOrderIn": "onOrderIn", "_kCAOnOrderOut": "onOrderOut", "_kCAAnimationRotateAuto": "auto",
     "_kCAAnimationRotateAutoReverse": "auto-reverse", "_kCAContentsFormatRGBA8Uint": "RGBA8",
+    "_kCAContentsFormatA8": "A8", "_kCAContentsFormatAutomatic": "Automatic", "_kCALayerContentsSwizzleRGBA": "RGBA", "_kCALayerContentsSwizzleAAAA": "AAAA",
+    "_NSTextEncapsulationAttributeName": "NSTextEncapsulation", "_NSLanguageIdentifierAttributeName": "NSLanguage",
     "_kCAContentsFormatRGBA16Float": "RGBAh", "_kCAContentsFormatGray8Uint": "Gray8",
     "_NSGeneralPboard": "Apple CFPasteboard general", "_NSFindPboard": "Apple CFPasteboard find",
     "_NSFontPboard": "Apple CFPasteboard font", "_NSRulerPboard": "Apple CFPasteboard ruler",

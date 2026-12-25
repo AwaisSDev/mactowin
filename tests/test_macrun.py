@@ -1368,6 +1368,33 @@ def test_swiftui_program():
     assert after == ["Hello from SwiftUI", "Pressed 2 times", "More", "Less"]
 
 
+@needs_unicorn
+def test_swiftui_scenes():
+    """Windows, menus, shortcuts and the settings of a SwiftUI program."""
+    script = ("wait:300;clicktext:Actions;menu:First;clicktext:Actions;menu:Second;clicktext:Actions;menu:Deep;rightclickat:150,100;menu:Context;"
+              "key:cmd+k;key:cmd+shift+k;key:return;menu:Open Something…;key:cmd+n;key:cmd+,;texts;key:cmd+w;key:cmd+w;key:cmd+w;quit")
+    r = run_mac(DATA / "swift" / "Scenes", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    assert r.returncode == 0, r.stderr.decode()
+    said = [line for line in (r.stdout + r.stderr).decode().splitlines() if re.fullmatch("[a-z]+", line)]
+    assert said == ["first", "second", "deep", "context", "shout", "whisper", "enter", "open"]
+    assert "'The settings'" in r.stderr.decode()
+
+
+def test_view_filters():
+    """What colour filters on a view do to its pixels."""
+    from PIL import Image
+
+    from mactowin.macrun import view_effects as V
+
+    def after(kind=None, matrix=None):
+        img = Image.new("RGBA", (2, 2), (200, 100, 50, 255))
+        return (V._matrix(img, matrix) if matrix else V.filtered(None, img, kind, {})).getpixel((0, 0))
+    assert after(matrix=V._saturate(1)) == after(matrix=V._hue(0)) == (200, 100, 50, 255)
+    assert after(matrix=V._saturate(0)) == (118, 118, 118, 255)
+    assert after("colorInvert") == (55, 155, 205, 255)
+    assert after("luminanceToAlpha") == (0, 0, 0, 124)
+
+
 def test_plural_texts():
     """Texts of .stringsdict files, whose form depends on the numbers in them."""
     from mactowin.macrun.foundation import Plural, plural

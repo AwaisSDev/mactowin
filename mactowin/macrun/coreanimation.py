@@ -57,6 +57,8 @@ LAYER = {
     "shadowRadius": ("d", 3.0), "shadowPath": ("P", 0), "autoresizingMask": ("i", 0), "layoutManager": ("@", 0),
     "constraints": ("@", 0), "actions": ("@", 0), "name": ("@", 0), "delegate": ("@", 0), "style": ("@", 0),
     "wantsExtendedDynamicRangeContent": ("b", False), "toneMapMode": ("S", "automatic"),
+    "contentsMultiplyColor": ("C", None), "contentsSwizzle": ("S", "RGBA"), "contentsScaling": ("S", "stretch"), "contentsMaximumDesiredEDR": ("d", 1.0),
+    "allowsGroupBlending": ("b", True), "allowsInPlaceFiltering": ("b", False), "updatesAsynchronously": ("b", False),
     # CAMediaTiming
     "beginTime": ("d", 0.0), "duration": ("d", 0.0), "speed": ("f", 1.0), "timeOffset": ("d", 0.0), "repeatCount": ("f", 0.0),
     "repeatDuration": ("d", 0.0), "autoreverses": ("b", False), "fillMode": ("S", "removed"),
@@ -838,6 +840,23 @@ def _layer_display_if(R, obj, sel):
         display(R, layer(R, obj))
 
 
+def contents_flipped(R: Runtime, st: Layer) -> bool:
+    """Whether y goes down in what a layer draws: by its view, or by itself and the layers it lies in."""
+    flipped = False
+    while True:
+        flipped ^= bool(st["geometryFlipped"])
+        if st.view:
+            return flipped != in_flipped_view(R, view(R, st.view))
+        if not st.superlayer:
+            return flipped
+        st = layer(R, st.superlayer)
+
+
+@method("CALayer", "contentsAreFlipped")
+def _layer_contents_flipped(R, obj, sel):
+    R.ret(int(contents_flipped(R, layer(R, obj))))
+
+
 def display(R: Runtime, st: Layer) -> None:
     st.dirty = False
     R.send(st.obj, "display")
@@ -863,7 +882,8 @@ def _layer_display(R, obj, sel):
         return
     d = bitmap_drawing(R, n, k)
     gs = d.ctx.gs
-    gs.ctm = concat((scale, 0.0, 0.0, scale, -x * scale, -y * scale), gs.ctm)
+    d.flipped = contents_flipped(R, st)
+    gs.ctm = concat((scale, 0.0, 0.0, -scale, -x * scale, (y + h) * scale) if d.flipped else (scale, 0.0, 0.0, scale, -x * scale, -y * scale), gs.ctm)
     img, reader = d.ctx.bitmap.img, None
     if gui(R).script and hasattr(d.ctx.painter, "d"):      # a script may want to know what is written here
         from .gui.image import Reader
@@ -1066,6 +1086,20 @@ def _view_layer_policy(R, obj, sel):
     R.ret(bag_value(R, obj, sel, 1 if sel.endswith("Policy") else 0))
 
 
+def in_flipped_view(R: Runtime, v) -> bool:
+    """Whether a view has a layer of the program's own in a view whose y goes down: it goes down in that layer too."""
+    return bool(R.state.get(("hosted-layer", v.obj)) and v.superview and view(R, v.superview).flipped)
+
+
+def shown_in_view(R: Runtime, v, st: Layer) -> Layer:
+    now_ = shown_values(R, st)
+    if in_flipped_view(R, v):
+        turned = Layer(st.obj, st.table)
+        turned.props = {**now_.props, "geometryFlipped": not now_["geometryFlipped"]}
+        return turned
+    return now_
+
+
 def begin_view(R: Runtime, v, p) -> Optional[Layer]:
     """Before a view is drawn, the painter's origin at its top left corner: its layer's background, shadow and contents.
     Answers the layer when there is more to come after its subviews."""
@@ -1081,7 +1115,7 @@ def begin_view(R: Runtime, v, p) -> Optional[Layer]:
     settle(R, st)
     st.shown = True
     with context(R, v, p) as c:
-        now_ = shown_values(R, st)
+        now_ = shown_in_view(R, v, st)
         c.gs.alpha = now_["opacity"]
         draw_back(R, c, st, now_, False)
         if R.state.get(("hosted-layer", v.obj)):           # nothing else will be drawn over it
@@ -1109,7 +1143,7 @@ def clip_view(R: Runtime, v, st: Layer, rect, p) -> bool:
 def end_view(R: Runtime, v, st: Layer, p) -> None:
     """After its subviews: the sublayers the program put in, the border."""
     with context(R, v, p) as c:
-        now_ = shown_values(R, st)
+        now_ = shown_in_view(R, v, st)
         c.gs.alpha = now_["opacity"]
         if not R.state.get(("hosted-layer", v.obj)):
             draw_sublayers(R, c, st, now_, v.flipped)
@@ -1291,10 +1325,26 @@ def picture_of(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
     return got
 
 
+def tinted(w: int, h: int, rgba, color: tuple, only_alpha: bool) -> bytes:
+    """A picture times a colour; only_alpha: its shape in the colour."""
+    from PIL import Image
+
+    img = Image.frombytes("RGBA", (w, h), bytes(rgba))
+    r, g, b, a = img.split()
+    if only_alpha:
+        flat_ = [Image.new("L", (w, h), max(0, min(255, round(255 * v)))) for v in color[:3]]
+    else:
+        flat_ = [band.point(lambda v, k=k: min(255, round(v * k))) for band, k in zip((r, g, b), color[:3])]
+    alpha = a if color[3] >= 0.999 else a.point(lambda v: min(255, round(v * color[3])))
+    return Image.merge("RGBA", (*flat_, alpha)).tobytes()
+
+
 def draw_contents(c: ContextData, now_: Layer, picture, flipped: bool) -> None:
     from PIL import Image
 
     iw, ih, rgba = picture
+    if now_["contentsMultiplyColor"]:
+        rgba = tinted(iw, ih, rgba, now_["contentsMultiplyColor"], now_["contentsSwizzle"] == "AAAA")
     _x, _y, w, h = now_["bounds"]
     cx, cy, cw, ch = now_["contentsRect"]
     if (cx, cy, cw, ch) != (0.0, 0.0, 1.0, 1.0):           # a part (its origin at the lower left)
@@ -1317,6 +1367,13 @@ def draw_contents(c: ContextData, now_: Layer, picture, flipped: bool) -> None:
         nx, ny, nw, nh = now_["contentsCenter"]
         if (nx, ny, nw, nh) != (0.0, 0.0, 1.0, 1.0):       # its corners keep their size
             iw, ih, rgba = nine_parts(rgba, iw, ih, (nx, ny, nw, nh), max(1, round(w * scale)), max(1, round(h * scale)))
+        elif now_["contentsScaling"] == "repeat" and iw * ih:
+            tile, size = Image.frombytes("RGBA", (iw, ih), bytes(rgba)), (max(1, round(w * scale)), max(1, round(h * scale)))
+            whole = Image.new("RGBA", size)
+            for top in range(0, size[1], ih):
+                for left in range(0, size[0], iw):
+                    whole.paste(tile, (left, top))
+            (iw, ih), rgba = size, whole.tobytes()
     c.image(r, iw, ih, rgba, upside_down=flipped)
 
 

@@ -89,7 +89,7 @@ def _mac_catalyst(L):
       "NSUserAccentHasHardwareColor", "NSUserAccentColorGetHardwareAccentColorName", "_AXSPhotosensitiveMitigationEnabled",
       "_AXSIncreaseButtonLegibility", "_AXSFullKeyboardAccessEnabled", "_AXSCommandAndControlEnabled", "_AXSHoverTextEnabled",
       "AXAssistiveAccessEnabled", "CTFontCopySystemUIFontExcessiveLineHeightCharacterSet", "CTFontCopyTallestTextStyleLanguageForString",
-      "CGColorSpaceIsHLGBased", "CGColorSpaceUsesITUR_2100TF", "CGColorSpaceIsPQBased", "CTParagraphStyleGetCompositionLanguageForLanguage")
+      "CTParagraphStyleGetCompositionLanguageForLanguage", "CVDisplayLinkSetPaused")
 def _no(L):
     L.ret(0)
 
@@ -335,23 +335,107 @@ def _next_for_event(R, obj, sel):
     R.ret(R.send(obj, "nextResponder"))
 
 
+def _priority(R: Runtime, obj: int, kind: str, axis: int) -> float:
+    d = R.send(obj, f"content{kind}PriorityForOrientation:", axis, full=True)[2][0]
+    return struct.unpack("<f", struct.pack("<d", d)[:4])[0]
+
+
 @method("NSView", "measureMin:max:ideal:", "measureMin:max:ideal:stretchingPriority:")
 def _measure(R, obj, sel):
     """How small, how large and how it would like to be: what its constraints and its content say."""
     from .appkit import view
-    from .autolayout import fitting_size, intrinsic_size, priority_of
+    from .autolayout import fitting_size, intrinsic_size
 
-    v = view(R, obj)
-    w, h = intrinsic_size(R, v)
-    fit = fitting_size(R, obj)
-    ideal = (w if w >= 0 else fit[0], h if h >= 0 else fit[1])
-    stretch = R.f(0) if sel.endswith("Priority:") else 250.0
-    firm, hug = (tuple(priority_of(v, kind, axis) for axis in "hv") for kind in ("resist", "hug"))
-    least = tuple((ideal[i] if (w, h)[i] >= 0 and firm[i] > 500 else fit[i] if (w, h)[i] < 0 else 0.0) for i in range(2))
-    most = tuple((ideal[i] if (w, h)[i] >= 0 and hug[i] > max(stretch, 250.0) else 1.7976931348623157e308) for i in range(2))
-    for at, size in ((R.x(2), least), (R.x(3), most), (R.x(4), ideal)):
+    outs = R.x(2), R.x(3), R.x(4)
+    stretch = max(250.0, R.f(0)) if sel.endswith("Priority:") else 250.0
+    size = intrinsic_size(R, view(R, obj))
+    fit = fitting_size(R, R.state.get(("hosted", obj), 0) or obj) if min(size) < 0 else (0.0, 0.0)
+    least, ideal, most = [], [], []
+    for axis in range(2):
+        like = size[axis]
+        if like >= 0:
+            least.append(like if _priority(R, obj, "CompressionResistance", axis) >= 500 else 0.0)
+            ideal.append(like)
+            most.append(like if _priority(R, obj, "Hugging", axis) > stretch else 1.7976931348623157e308)
+        else:
+            least.append(fit[axis])
+            ideal.append(fit[axis])
+            most.append(1.7976931348623157e308)
+    for at, values in zip(outs, (least, most, ideal)):
         if at:
-            R.m.write(at, struct.pack("<2d", *size))
+            R.m.write(at, struct.pack("<2d", *values))
+
+
+# the view around one that a program brings into SwiftUI
+host_class("_NSConstraintBasedLayoutHostingView", "NSView")
+
+
+@method("_NSConstraintBasedLayoutHostingView", "initWithHostedView:")
+def _init_hosting(R, obj, sel):
+    from .appkit import view
+
+    hosted = R.x(2)
+    view(R, obj)                                           # (not through -initWithFrame:, which its subclass does not have)
+    if hosted:
+        R.send(obj, "setHostedView:", hosted)
+    R.ret(obj)
+
+
+@method("_NSConstraintBasedLayoutHostingView", "hostedView")
+def _hosted(R, obj, sel):
+    R.ret(R.state.get(("hosted", obj), 0))
+
+
+@method("_NSConstraintBasedLayoutHostingView", "setHostedView:")
+def _set_hosted(R, obj, sel):
+    from .appkit import view
+
+    old, new = R.state.get(("hosted", obj), 0), R.x(2)
+    if old == new:
+        return
+    R.state[("hosted", obj)] = new
+    if old and view(R, old).superview == obj:
+        R.send(old, "removeFromSuperview")
+    if new:
+        R.send(obj, "addSubview:", new)
+
+
+@method("_NSConstraintBasedLayoutHostingView", "willRemoveSubview:")
+def _hosted_leaves(R, obj, sel):
+    if R.state.get(("hosted", obj)) == R.x(2):
+        R.state[("hosted", obj)] = 0
+
+
+@method("_NSConstraintBasedLayoutHostingView", "sizeThatFits:")
+@method("_NSConstraintBasedLayoutHostingView", "_layoutSizeThatFits:fixedAxes:")
+def _hosting_fits(R, obj, sel):
+    from .autolayout import fitting_size
+
+    R.ret_d(*fitting_size(R, R.state.get(("hosted", obj), 0) or obj))
+
+
+@method("_NSConstraintBasedLayoutHostingView", "_baselineOffsetsAtSize:")
+def _hosting_baselines(R, obj, sel):
+    hosted = R.state.get(("hosted", obj), 0)
+    R.ret_d(*(R.send(hosted, name, float_result=True) if hosted and R.responds(hosted, name) else 0.0
+              for name in ("firstBaselineOffsetFromTop", "lastBaselineOffsetFromBottom")))
+
+
+@method("_NSConstraintBasedLayoutHostingView", "_layoutHeightDependsOnWidth", "_informContainerThatSubviewsNeedUpdateConstraints",
+        "_intrinsicContentSizeInvalidatedForChildView:", "_layoutMetricsInvalidatedForHostedView", "constraintsDidChangeInEngine:")
+def _hosting_nothing(R, obj, sel):
+    R.ret(0)
+
+
+@method("_NSConstraintBasedLayoutHostingView", "sizeToFit")
+def _hosting_to_fit(R, obj, sel):
+    w, h = R.send(obj, "fittingSize", full=True)[2][:2]
+    R.send(obj, "setFrameSize:", fargs=(w, h))
+
+
+@method("NSView", "computedSafeAreaInsets")
+def _safe_area(R, obj, sel):
+    R.ret_d(*R.send(obj, "safeAreaInsets", full=True)[2])
 
 
 host_class("_NSViewGeometryObserver", "NSObject")
@@ -374,11 +458,11 @@ def _geometry_changed(R: Runtime, v, _old) -> None:
     watched = R.data_cells.get("geometry observers")
     if not watched:
         return
-    from .appkit import within
+    from .appkit import view, within
     from .objc import call_block
 
     for token, (obj, block) in list(watched.items()):                                               # type: ignore[union-attr]
-        if token in watched and within(R, obj, v.obj):                                              # type: ignore[operator]
+        if token in watched and (obj == v.obj or within(R, view(R, obj), v.obj)):                   # type: ignore[operator]
             call_block(R, block, obj)
 
 
@@ -411,3 +495,56 @@ def _clips(R, obj, sel):
         R.ret(int(v.clips))
     elif v.kind != "clip":
         v.clips = bool(R.x(2) & 0xFF)
+
+
+# ======================================================================= odds and ends
+
+@libc("CALayerGetSuperlayer")
+def _superlayer(L):
+    L.ret(_R(L).send(L.arg(0), "superlayer") if L.arg(0) else 0)
+
+
+@libc("CGImageGetHeadroom", "CGImageGetContentHeadroom")
+def _headroom(L):
+    _R(L).ret_f(1.0)
+
+
+@libc("$ss15__VaListBuilderC14deallocStorage9wordCount7storageySi_SpySiGtF")
+def _va_list_done(L):
+    L.free_(L.arg(1))
+
+
+@method("NSImage", "accessibilityDescription", "_defaultAccessibilityDescription")
+def _image_description(R, obj, sel):
+    from .appkit_extras import bag_value
+
+    R.ret(bag_value(R, obj, "accessibilityDescription"))
+
+
+# ======================================================================= paragraph styles' newer half
+
+_MORE = ("compositionLanguage", "fullyJustified", "spansAllLines", "secondaryLineBreakMode", "horizontalAlignment")
+
+
+@method("NSParagraphStyle", *_MORE)
+def _paragraph_more(R, obj, sel):
+    R.ret(R.state.get(("props", obj), {}).get(sel, (0, 0.0))[0])
+
+
+@method("NSMutableParagraphStyle", *(f"set{n[0].upper()}{n[1:]}:" for n in _MORE))
+def _paragraph_set(R, obj, sel):
+    from .textlayout import CENTER, LEFT, NATURAL, RIGHT
+
+    name = sel[3].lower() + sel[4:-1]
+    bag = R.state.setdefault(("props", obj), {})
+    bag[name] = (R.x(2) & 0xFF if name in ("fullyJustified", "spansAllLines") else R.x(2), 0.0)
+    if name == "horizontalAlignment":
+        bag["alignment"] = ({2: LEFT, 3: RIGHT, 4: CENTER}.get(R.x(2), NATURAL), 0.0)
+
+
+@classmethod_("NSValue", "valueWithCAColorMatrix:")
+def _color_matrix(R, cls, sel):
+    """(the matrix, twenty floats, is handed over by its address)"""
+    obj = R.alloc(R.host("NSValue"))
+    R.state[obj] = ("CAColorMatrix", bytes(R.m.read(R.x(2), 80)))
+    R.ret(obj)

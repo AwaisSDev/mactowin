@@ -485,9 +485,9 @@ def _color_components(R, obj, sel):
 
 @_new("CIColor", "colorSpace")
 def _color_space(R, obj, sel):
-    space = R.alloc(R.host("__CGColorSpace"))
-    R.state[space] = 3
-    R.ret(space)
+    from .colorspaces import space
+
+    R.ret(space(R, "SRGB"))
 
 
 @_new("CIColor", "stringRepresentation", "description")

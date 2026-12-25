@@ -30,6 +30,40 @@ typedef NS_ENUM(NSUInteger, NSApplicationTerminateReply) { NSTerminateCancel = 0
 - (void)applicationWillTerminate:(NSNotification *)notification;
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender NS_SWIFT_NAME(applicationShouldTerminateAfterLastWindowClosed(_:));
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender;
+- (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls NS_SWIFT_NAME(application(_:open:));
+- (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename NS_SWIFT_NAME(application(_:openFile:));
+- (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)filenames NS_SWIFT_NAME(application(_:openFiles:));
+- (BOOL)application:(NSApplication *)sender openTempFile:(NSString *)filename NS_SWIFT_NAME(application(_:openTempFile:));
+- (BOOL)applicationShouldOpenUntitledFile:(NSApplication *)sender NS_SWIFT_NAME(applicationShouldOpenUntitledFile(_:));
+- (BOOL)applicationOpenUntitledFile:(NSApplication *)sender NS_SWIFT_NAME(applicationOpenUntitledFile(_:));
+- (BOOL)application:(id)sender openFileWithoutUI:(NSString *)filename NS_SWIFT_NAME(application(_:openFileWithoutUI:));
+- (BOOL)application:(NSApplication *)sender printFile:(NSString *)filename NS_SWIFT_NAME(application(_:printFile:));
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)hasVisibleWindows NS_SWIFT_NAME(applicationShouldHandleReopen(_:hasVisibleWindows:));
+- (nullable NSMenu *)applicationDockMenu:(NSApplication *)sender NS_SWIFT_NAME(applicationDockMenu(_:));
+- (NSError *)application:(NSApplication *)application willPresentError:(NSError *)error NS_SWIFT_NAME(application(_:willPresentError:));
+- (void)application:(NSApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken;
+- (void)application:(NSApplication *)application didFailToRegisterForRemoteNotificationsWithError:(NSError *)error;
+- (void)application:(NSApplication *)application didReceiveRemoteNotification:(NSDictionary<NSString *, id> *)userInfo;
+- (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app NS_SWIFT_NAME(applicationSupportsSecureRestorableState(_:));
+- (void)application:(NSApplication *)app willEncodeRestorableState:(NSCoder *)coder;
+- (void)application:(NSApplication *)app didDecodeRestorableState:(NSCoder *)coder;
+- (BOOL)application:(NSApplication *)application willContinueUserActivityWithType:(NSString *)userActivityType;
+- (void)application:(NSApplication *)application didFailToContinueUserActivityWithType:(NSString *)userActivityType error:(NSError *)error;
+- (BOOL)application:(NSApplication *)sender delegateHandlesKey:(NSString *)key;
+- (void)applicationWillHide:(NSNotification *)notification;
+- (void)applicationDidHide:(NSNotification *)notification;
+- (void)applicationWillUnhide:(NSNotification *)notification;
+- (void)applicationDidUnhide:(NSNotification *)notification;
+- (void)applicationWillBecomeActive:(NSNotification *)notification;
+- (void)applicationDidBecomeActive:(NSNotification *)notification;
+- (void)applicationWillResignActive:(NSNotification *)notification;
+- (void)applicationDidResignActive:(NSNotification *)notification;
+- (void)applicationWillUpdate:(NSNotification *)notification;
+- (void)applicationDidUpdate:(NSNotification *)notification;
+- (void)applicationDidChangeScreenParameters:(NSNotification *)notification;
+- (void)applicationDidChangeOcclusionState:(NSNotification *)notification;
+- (void)applicationProtectedDataWillBecomeUnavailable:(NSNotification *)notification;
+- (void)applicationProtectedDataDidBecomeAvailable:(NSNotification *)notification;
 @end
 
 @interface NSApplication : NSResponder
@@ -149,11 +183,23 @@ static const NSControlStateValue NSControlStateValueMixed = -1, NSControlStateVa
 
 /* ---- windows ---- */
 typedef NSInteger NSWindowLevel NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSWindow.Level);
-static const NSWindowLevel NSNormalWindowLevel = 0, NSFloatingWindowLevel = 3, NSSubmenuWindowLevel = 3, NSTornOffMenuWindowLevel = 3,
-    NSModalPanelWindowLevel = 8, NSMainMenuWindowLevel = 24, NSStatusWindowLevel = 25, NSPopUpMenuWindowLevel = 101, NSScreenSaverWindowLevel = 1000;
+static const NSWindowLevel NSNormalWindowLevel NS_SWIFT_NAME(NSWindowLevel.normal) = 0;
+static const NSWindowLevel NSFloatingWindowLevel NS_SWIFT_NAME(NSWindowLevel.floating) = 3;
+static const NSWindowLevel NSSubmenuWindowLevel NS_SWIFT_NAME(NSWindowLevel.submenu) = 3;
+static const NSWindowLevel NSTornOffMenuWindowLevel NS_SWIFT_NAME(NSWindowLevel.tornOffMenu) = 3;
+static const NSWindowLevel NSModalPanelWindowLevel NS_SWIFT_NAME(NSWindowLevel.modalPanel) = 8;
+static const NSWindowLevel NSMainMenuWindowLevel NS_SWIFT_NAME(NSWindowLevel.mainMenu) = 24;
+static const NSWindowLevel NSStatusWindowLevel NS_SWIFT_NAME(NSWindowLevel.statusBar) = 25;
+static const NSWindowLevel NSPopUpMenuWindowLevel NS_SWIFT_NAME(NSWindowLevel.popUpMenu) = 101;
+static const NSWindowLevel NSScreenSaverWindowLevel NS_SWIFT_NAME(NSWindowLevel.screenSaver) = 1000;
+static const CGFloat NSVariableStatusItemLength NS_SWIFT_NAME(NSStatusItem.variableLength) = -1.0;
+static const CGFloat NSSquareStatusItemLength NS_SWIFT_NAME(NSStatusItem.squareLength) = -2.0;
 typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
     NSWindowStyleMaskBorderless = 0, NSWindowStyleMaskTitled = 1 << 0, NSWindowStyleMaskClosable = 1 << 1,
-    NSWindowStyleMaskMiniaturizable = 1 << 2, NSWindowStyleMaskResizable = 1 << 3
+    NSWindowStyleMaskMiniaturizable = 1 << 2, NSWindowStyleMaskResizable = 1 << 3, NSWindowStyleMaskUtilityWindow = 1 << 4,
+    NSWindowStyleMaskDocModalWindow = 1 << 6, NSWindowStyleMaskNonactivatingPanel = 1 << 7, NSWindowStyleMaskTexturedBackground = 1 << 8,
+    NSWindowStyleMaskUnifiedTitleAndToolbar = 1 << 12, NSWindowStyleMaskHUDWindow = 1 << 13, NSWindowStyleMaskFullScreen = 1 << 14,
+    NSWindowStyleMaskFullSizeContentView = 1 << 15
 } NS_SWIFT_NAME(NSWindow.StyleMask);
 typedef NS_ENUM(NSUInteger, NSBackingStoreType) {
     NSBackingStoreRetained = 0, NSBackingStoreNonretained = 1, NSBackingStoreBuffered = 2
@@ -234,6 +280,7 @@ void NSRectFill(NSRect rect) NS_SWIFT_NAME(__NSRectFill(_:));
 @property (nullable, weak) id target;
 @property (copy) NSString *title;
 + (NSMenuItem *)separatorItem;
+@property (readonly, getter=isSeparatorItem) BOOL separatorItem;
 @end
 
 /* ---- drawing, events and sounds the overlay adds to ---- */

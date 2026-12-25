@@ -730,8 +730,11 @@ def _color_gray(L):
 @libc("CGColorCreate")
 def _color_create(L):
     R = _R(L)
+    from .colorspaces import space_name, to_srgb
+
     n = (R.state.get(L.arg(0)) or 3) if L.arg(0) else 3
-    L.ret(new_cgcolor(R, from_components(struct.unpack(f"<{n + 1}d", L.m.read(L.arg(1), 8 * (n + 1))), n)))
+    rgba = from_components(struct.unpack(f"<{n + 1}d", L.m.read(L.arg(1), 8 * (n + 1))), n)
+    L.ret(new_cgcolor(R, to_srgb(rgba, space_name(R, L.arg(0)))))
 
 
 @libc("CGColorCreateCopyWithAlpha")
@@ -758,7 +761,12 @@ def _color_components(L):
     cells = R.data_cells.setdefault("cgcolor_components", {})
     if L.arg(0) not in cells:
         cells[L.arg(0)] = L.m.alloc_data(32)
-        L.m.write(cells[L.arg(0)], struct.pack("<4d", *R.state.get(L.arg(0), (0, 0, 0, 1))))
+        rgba = R.state.get(L.arg(0), (0, 0, 0, 1))
+        if getattr(rgba, "space", "SRGB") != "SRGB":
+            from .colorspaces import from_srgb
+
+            rgba = from_srgb(rgba, rgba.space)
+        L.m.write(cells[L.arg(0)], struct.pack("<4d", *rgba))
     L.ret(cells[L.arg(0)])
 
 
@@ -781,33 +789,16 @@ for _sym in _CONSTANT_COLORS:
     data_provider("_" + _sym)(lambda R, s=_sym: _string_cell(R, s))
 
 
-@libc("CGColorSpaceCreateDeviceRGB", "CGColorSpaceCreateWithName", "CGColorSpaceCreateDeviceGray",
-      "CGColorGetColorSpace")
-def _colorspace(L):
-    R = _R(L)
-    obj = R.alloc(R.host("__CGColorSpace"))
-    gray = "Gray" in L.stub_kind
-    if L.stub_kind == "CGColorSpaceCreateWithName" and L.arg(0):
-        gray = R.is_kind(L.arg(0), "NSString") and "Gray" in py_str(R, L.arg(0))
-    R.state[obj] = 1 if gray else 3   # number of color components
-    L.ret(obj)
-
-
-@libc("CGColorSpaceGetNumberOfComponents")
-def _colorspace_n(L):
-    L.ret(_R(L).state.get(L.arg(0)) or 3)
-
-
 def _string_cell(R: Runtime, text: str) -> int:
     cell = R.m.alloc_data(8)
     R.m.put_u64(cell, new_string(R, text))
     return cell
 
 
-for _sym, _text in (("_kCGColorSpaceSRGB", "kCGColorSpaceSRGB"), ("_kCGColorSpaceGenericRGB", "kCGColorSpaceGenericRGB"),
-                    ("_kCGColorSpaceDisplayP3", "kCGColorSpaceDisplayP3"),
-                    ("_kCGColorSpaceGenericGray", "kCGColorSpaceGenericGray")):
-    data_provider(_sym)(lambda R, t=_text: _string_cell(R, t))
+for _n in ("SRGB", "ExtendedSRGB", "LinearSRGB", "ExtendedLinearSRGB", "GenericRGB", "GenericRGBLinear", "GenericXYZ", "GenericLab", "GenericCMYK",
+           "DisplayP3", "ExtendedDisplayP3", "LinearDisplayP3", "ExtendedLinearDisplayP3", "GenericGray", "GenericGrayGamma2_2", "ExtendedGray",
+           "LinearGray", "ExtendedLinearGray", "AdobeRGB1998", "ACESCGLinear", "DCIP3", "ITUR_709", "ITUR_2020", "ROMMRGB"):
+    data_provider("_kCGColorSpace" + _n)(lambda R, t=_n: _string_cell(R, "kCGColorSpace" + t))
 
 
 # ======================================================================= geometry

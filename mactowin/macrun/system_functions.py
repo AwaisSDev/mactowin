@@ -327,19 +327,6 @@ def _apr_decode(L):
 
 # ======================================================================= displays, colours, input
 
-@libc("CGColorSpaceCreateExtended", "CGColorSpaceCreateExtendedLinearized", "CGColorSpaceCreateLinearized", "CGColorSpaceCreateLab")
-def _space_like(L):
-    R = _R(L)
-    obj = R.alloc(R.host("__CGColorSpace"))
-    R.state[obj] = 3 if L.stub_kind.endswith("Lab") else R.state.get(L.arg(0), 3)
-    L.ret(obj)
-
-
-@libc("CGColorSpaceGetModel")
-def _space_model(L):
-    L.ret({1: 0, 3: 1, 4: 2}.get(_R(L).state.get(L.arg(0)), 1))             # monochrome, RGB, CMYK
-
-
 host_class("CGDisplayMode", "NSObject")
 
 

@@ -290,9 +290,10 @@ def _space_model(R, obj, sel):
 @_new("NSColorSpace", "CGColorSpace")
 def _space_cg(R, obj, sel):
     st = R.state.get(obj)
-    sp = R.alloc(R.host("__CGColorSpace"))
-    R.state[sp] = st["components"] if isinstance(st, dict) else 3
-    R.ret(sp)
+    from .colorspaces import space
+
+    n = st["components"] if isinstance(st, dict) else 3
+    R.ret(space(R, {1: "GenericGrayGamma2_2", 4: "GenericCMYK"}.get(n, "SRGB")))
 
 
 @_new("NSColorSpace", "localizedName")

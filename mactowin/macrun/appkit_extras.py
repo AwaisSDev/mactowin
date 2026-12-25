@@ -1801,8 +1801,7 @@ def _tracking_init(R, obj, sel):
       "discardCursorRects", "resetCursorRects", "setCanDrawSubviewsIntoLayer:", "setAppearance:",
       "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
       "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
-      "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
-      "setUserInterfaceLayoutDirection:", "setClipsToBounds:", "setMenu:", "scrollRectToVisible:",
+      "setUserInterfaceLayoutDirection:", "setMenu:", "scrollRectToVisible:",
       "setBoundsOrigin:", "setBoundsSize:", "setFrameRotation:", "setBoundsRotation:")
 def _view_noop2(R, obj, sel):
     if sel == "setToolTip:":
@@ -1831,12 +1830,6 @@ def _view_tooltip(R, obj, sel):
 @_new("NSView", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsDisplay")
 def _view_no(R, obj, sel):
     R.ret(0)
-
-
-@_new("NSView", "setAlphaValue:")
-def _view_set_alpha(R, obj, sel):
-    R.state.setdefault(("props", obj), {})["alphaValue"] = (0, max(0.0, min(1.0, R.d(0))))
-    appkit._changed(R, view(R, obj))
 
 
 @_new("NSView", "alphaValue")
