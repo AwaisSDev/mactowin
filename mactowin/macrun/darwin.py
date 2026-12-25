@@ -304,6 +304,26 @@ def _vm_allocate(L):
     L.ret(KERN_SUCCESS)
 
 
+@libc("vm_remap", "mach_vm_remap")
+def _vm_remap(L):
+    """The same memory at a second address (or a copy of it)."""
+    m, size, source, copy = L.m, L.arg(2), L.arg(6), L.arg(7) & 0xFF
+    fixed = not L.arg(4) & 1                               # (not VM_FLAGS_ANYWHERE)
+    at = struct.unpack("<Q", m.read(L.arg(1), 8))[0] if fixed else m.map_anon(size)
+    size = (size + m.PAGE - 1) // m.PAGE * m.PAGE
+    if copy:
+        m.write(at, m.read(source, size))
+    else:
+        m.unmap(at, size)
+        m.mmap_free = [r for r in m.mmap_free if r != (at, size)]
+        m.memory.mirror(at, size, source)
+    m.put_u64(L.arg(1), at)
+    for i in range(2):
+        if m.u64(m.sp + 8 * i):
+            m.write(m.u64(m.sp + 8 * i), struct.pack("<i", 3))                  # (readable, writable)
+    L.ret(KERN_SUCCESS)
+
+
 @libc("vm_deallocate", "mach_vm_deallocate")
 def _vm_deallocate(L):
     L.m.unmap(L.arg(1), L.arg(2))

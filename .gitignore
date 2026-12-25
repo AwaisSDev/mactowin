@@ -12,3 +12,4 @@ tools/macrun-*/build*/
 tools/macrun-libcxx/build/
 tools/macrun-syslibs/build/
 tools/macrun-swift/sdk/System/Library/Frameworks/*/Headers/*Generated.h
+tools/macrun-swift/sdk/System/Library/Frameworks/*/Headers/*.apinotes

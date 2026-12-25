@@ -1301,13 +1301,22 @@ class Win32Backend(Backend):
         self._loop(until, None)
 
     def _loop(self, until: Optional[float], ready) -> None:
+        from ..runloop_observers import about_to_wait
+
         self.start_script()
         self.loop_depth += 1
-        msg = W.MSG()
+        msg, worked = W.MSG(), True
         try:
             while not self.quitting:
                 if ready is not None and ready():
                     break
+                if worked and not user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0):   # (nothing waits: the loop's observers are told)
+                    worked = False
+                    try:
+                        guarded(self.R, lambda: about_to_wait(self.R))
+                    except BaseException as e:   # noqa: BLE001
+                        self.error = e
+                        break
                 if until is not None:
                     if time.time() >= until:
                         break
@@ -1316,6 +1325,7 @@ class Win32Backend(Backend):
                         continue
                 elif user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
                     break
+                worked = True
                 if msg.message == 0x312 and not msg.hWnd:             # WM_HOTKEY
                     try:
                         guarded(self.R, lambda number=msg.wParam: self._hot_key_pressed(number))

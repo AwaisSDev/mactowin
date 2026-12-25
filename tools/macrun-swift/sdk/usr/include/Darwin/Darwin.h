@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <os/lock.h>
 
 double acos(double);
 float acosf(float);
@@ -53,6 +54,12 @@ float erfcf(float);
 double tgamma(double);
 float tgammaf(float);
 double lgamma(double);
+double remquo(double, double, int * _Nonnull);
+float remquof(float, float, int * _Nonnull);
+double nan(const char * _Nonnull);
+float nanf(const char * _Nonnull);
+double jn(int, double);
+double yn(int, double);
 float lgammaf(float);
 double sqrt(double);
 float sqrtf(float);
@@ -263,12 +270,7 @@ unsigned int getuid(void);
 /* time */
 struct timeval { time_t tv_sec; int tv_usec; };
 struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; long tm_gmtoff; char * _Nullable tm_zone; };
-#ifndef MACTOWIN_TIMESPEC
-struct mactowin_timebase { uint32_t numer; uint32_t denom; };
-#endif
-typedef struct mactowin_timebase mach_timebase_info_data_t;
-int mach_timebase_info(struct mactowin_timebase * _Nonnull);
-uint64_t mach_absolute_time(void);
+#include <mach/clock_types.h>
 uint64_t mach_continuous_time(void);
 int gettimeofday(struct timeval * _Nullable, void * _Nullable);
 struct tm * _Nullable localtime_r(const time_t * _Nonnull, struct tm * _Nonnull);
@@ -291,3 +293,30 @@ int dladdr(const void * _Nonnull, Dl_info * _Nonnull);
 #define RTLD_LOCAL 0x4
 #define RTLD_GLOBAL 0x8
 #define RTLD_NOLOAD 0x10
+void flockfile(FILE * _Nonnull);
+void funlockfile(FILE * _Nonnull);
+struct tm * _Nullable localtime(const time_t * _Nonnull);
+int snprintf(char * _Nullable, size_t, const char * _Nonnull, ...);
+uint32_t _dyld_image_count(void);
+const char * _Nullable _dyld_get_image_name(uint32_t);
+const struct mach_header * _Nullable _dyld_get_image_header(uint32_t);
+int printf(const char * _Nonnull, ...);
+struct tm * _Nullable gmtime(const time_t * _Nonnull);
+time_t mktime(struct tm * _Nonnull);
+size_t strftime(char * _Nonnull, size_t, const char * _Nonnull, const struct tm * _Nonnull);
+
+/* --- processes, terminals, memory */
+#define STDIN_FILENO 0
+#define STDOUT_FILENO 1
+#define STDERR_FILENO 2
+struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
+int sysctl(int * _Nonnull, unsigned, void * _Nullable, size_t * _Nullable, void * _Nullable, size_t);
+#define CTL_KERN 1
+#define KERN_PROC 14
+#define KERN_PROC_PID 1
+#define P_TRACED 0x00000800
+struct extern_proc { char p_un[16]; void * _Nullable p_vmspace; void * _Nullable p_sigacts; int p_flag; char p_stat; pid_t p_pid; pid_t p_oppid; char p_rest[248]; };
+struct kinfo_proc { struct extern_proc kp_proc; char kp_eproc[352]; };
+size_t malloc_good_size(size_t size);
+double __exp10(double);
+float __exp10f(float);

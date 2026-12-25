@@ -10,8 +10,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSApplication, NSWindow, NSView, NSMenu, NSMenuItem, NSEvent, NSColor, NSFont, NSGraphicsContext;
 
-@interface NSResponder : NSObject
+@interface NSResponder : NSObject <NSCoding>
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 @property (nullable, weak) NSResponder *nextResponder;
+- (void)doCommandBySelector:(SEL)selector NS_SWIFT_NAME(doCommand(by:));
 @end
 
 /* ---- the application ---- */
@@ -55,6 +58,7 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {
 
 @interface NSView : NSResponder
 - (instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 - (instancetype)init;
 @property NSRect frame;
 @property NSRect bounds;
@@ -67,6 +71,9 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) {
 @property NSAutoresizingMaskOptions autoresizingMask;
 @property BOOL translatesAutoresizingMaskIntoConstraints;
 - (void)addSubview:(NSView *)view;
+@property (nullable, strong) id compositingFilter;       /* (Core Image's filters) */
+@property (copy) NSArray *contentFilters;
+@property (copy) NSArray *backgroundFilters;
 - (void)removeFromSuperview;
 - (void)setNeedsDisplayInRect:(NSRect)invalidRect;
 - (void)drawRect:(NSRect)dirtyRect NS_SWIFT_NAME(draw(_:));
@@ -112,6 +119,8 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 @end
 
 /* ---- controls ---- */
+typedef NSInteger NSControlStateValue NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSControl.StateValue);
+static const NSControlStateValue NSControlStateValueMixed = -1, NSControlStateValueOff = 0, NSControlStateValueOn = 1;
 @interface NSControl : NSView
 @property (nullable, weak) id target;
 @property (nullable) SEL action;
@@ -135,10 +144,13 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 + (instancetype)buttonWithTitle:(NSString *)title target:(nullable id)target action:(nullable SEL)action NS_SWIFT_NAME(init(title:target:action:));
 + (instancetype)checkboxWithTitle:(NSString *)title target:(nullable id)target action:(nullable SEL)action NS_SWIFT_NAME(init(checkboxWithTitle:target:action:));
 @property (copy) NSString *title;
-@property NSInteger state;
+@property NSControlStateValue state;
 @end
 
 /* ---- windows ---- */
+typedef NSInteger NSWindowLevel NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSWindow.Level);
+static const NSWindowLevel NSNormalWindowLevel = 0, NSFloatingWindowLevel = 3, NSSubmenuWindowLevel = 3, NSTornOffMenuWindowLevel = 3,
+    NSModalPanelWindowLevel = 8, NSMainMenuWindowLevel = 24, NSStatusWindowLevel = 25, NSPopUpMenuWindowLevel = 101, NSScreenSaverWindowLevel = 1000;
 typedef NS_OPTIONS(NSUInteger, NSWindowStyleMask) {
     NSWindowStyleMaskBorderless = 0, NSWindowStyleMaskTitled = 1 << 0, NSWindowStyleMaskClosable = 1 << 1,
     NSWindowStyleMaskMiniaturizable = 1 << 2, NSWindowStyleMaskResizable = 1 << 3

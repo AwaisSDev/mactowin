@@ -1293,8 +1293,95 @@ def _attr_size(R, obj, sel):
     R.ret_d(*attributed_size(R, obj))
 
 
-def _bounding(R: Runtime, a: AttributedText, options: int) -> None:
-    lay = string_layout(R, a, R.d(0), R.d(1), options)
+class DrawingContext:
+    """NSStringDrawingContext: what measuring and drawing are to keep to, and what came of it."""
+
+    def __init__(self):
+        self.d = {"minimumScaleFactor": 0.0, "actualScaleFactor": 1.0, "baselineOffset": 0.0, "firstBaselineOffset": 0.0, "scaledLineHeight": 0.0,
+                  "scaledBaselineOffset": 0.0, "minimumTrackingAdjustment": 0.0, "actualTrackingAdjustment": 0.0}
+        self.i = {"maximumNumberOfLines": 0, "numberOfLineFragments": 0, "hasTruncatedRanges": 0, "wrapsForTruncationMode": 0, "cachesLayout": 0,
+                  "wantsNumberOfLineFragments": 0, "wantsBaselineOffset": 0, "wantsScaledLineHeight": 0, "wantsScaledBaselineOffset": 0,
+                  "activeRenderers": 0, "layout": 0, "linkTextAttributesProvider": 0}
+        self.box = (0.0, 0.0, 0.0, 0.0)
+
+
+def drawing_context(R: Runtime, obj: int) -> DrawingContext:
+    c = R.state.get(obj)
+    if not isinstance(c, DrawingContext):
+        c = R.state[obj] = DrawingContext()
+    return c
+
+
+@method("NSStringDrawingContext", *DrawingContext().d)
+def _context_double(R, obj, sel):
+    R.ret_d(drawing_context(R, obj).d[sel])
+
+
+@method("NSStringDrawingContext", *DrawingContext().i)
+def _context_int(R, obj, sel):
+    R.ret(drawing_context(R, obj).i[sel])
+
+
+@method("NSStringDrawingContext", *(f"set{k[0].upper()}{k[1:]}:" for k in (*DrawingContext().d, *DrawingContext().i)))
+def _context_set(R, obj, sel):
+    c, key = drawing_context(R, obj), sel[3].lower() + sel[4:-1]
+    if key in c.d:
+        c.d[key] = R.d(0)
+    elif key == "linkTextAttributesProvider":
+        c.i[key] = R.send(R.x(2), "copy") if R.x(2) else 0
+    else:
+        c.i[key] = R.x(2) if key in ("maximumNumberOfLines", "activeRenderers", "layout") else R.x(2) & 0xFF
+
+
+@method("NSStringDrawingContext", "totalBounds")
+def _context_bounds(R, obj, sel):
+    R.ret_d(*drawing_context(R, obj).box)
+
+
+def fitted(R: Runtime, a: AttributedText, width: float, height: float, options: int, c: DrawingContext) -> Layout:
+    """The text as a drawing context wants it: so many lines, smaller if it may be, cut off with an ellipsis."""
+    from .textlayout import ScaledStyles, styles
+
+    width = width if 0 < width < FAR else FAR
+    height = height if 0 < height < FAR else 0.0
+
+    def attempt(scale: float) -> Tuple[Layout, bool]:
+        lay = Layout(R, a, width)
+        lay.wraps = bool(c.i["wrapsForTruncationMode"])
+        if scale != 1:
+            lay.styles = ScaledStyles(styles(R), scale)
+        cuts = options & _TRUNCATES or lay.wraps
+        cut = lay.limit(c.i["maximumNumberOfLines"], height if cuts else 0.0) if options & _LINES else False
+        lay.ensure()
+        return lay, cut
+    lay, cut = attempt(1.0)
+    scale, least = 1.0, c.d["minimumScaleFactor"]
+    if cut and 0 < least < 1:
+        lo, hi = max(least, 0.05), 1.0
+        smallest = attempt(lo)
+        lay, cut, scale = *smallest, lo
+        while not smallest[1] and hi - lo > 0.01:                    # the largest size at which it fits
+            middle = (lo + hi) / 2
+            got = attempt(middle)
+            if got[1]:
+                hi = middle
+            else:
+                lo, (lay, cut), scale = middle, got, middle
+    ps = [p for p in lay.paragraphs if not p.extra] or lay.paragraphs
+    lines = [(p, ln) for p in ps for ln in p.lines]
+    c.d["actualScaleFactor"] = scale
+    c.d["firstBaselineOffset"] = lines[0][0].y + lines[0][1].y + lines[0][1].baseline
+    c.d["baselineOffset"] = lines[-1][0].y + lines[-1][1].y + lines[-1][1].baseline
+    c.i["numberOfLineFragments"], c.i["hasTruncatedRanges"] = len(lines) if a.text else 0, int(cut)
+    c.box = (0.0, 0.0, *lay.size())
+    return lay
+
+
+def _bounding(R: Runtime, a: AttributedText, options: int, context: int = 0) -> None:
+    if context:
+        lay = fitted(R, a, R.d(0), R.d(1), options, drawing_context(R, context))
+    else:
+        lay = string_layout(R, a, R.d(0), R.d(1), options)
     w, h = lay.size()
     if options & _LINES:
         limit = R.d(1)
@@ -1305,27 +1392,28 @@ def _bounding(R: Runtime, a: AttributedText, options: int) -> None:
 
 @method("NSAttributedString", "boundingRectWithSize:options:", "boundingRectWithSize:options:context:")
 def _attr_bounding(R, obj, sel):
-    _bounding(R, _atext(R, obj), R.x(2))
+    _bounding(R, _atext(R, obj), R.x(2), R.x(3) if sel.endswith("context:") else 0)
 
 
 @method("NSString", "boundingRectWithSize:options:attributes:", "boundingRectWithSize:options:attributes:context:")
 def _str_bounding(R, obj, sel):
-    _bounding(R, _with_attributes(R, obj, R.x(3)), R.x(2))
+    _bounding(R, _with_attributes(R, obj, R.x(3)), R.x(2), R.x(4) if sel.endswith("context:") else 0)
 
 
 @method("NSString", "drawAtPoint:withAttributes:", "drawInRect:withAttributes:",
         "drawWithRect:options:attributes:", "drawWithRect:options:attributes:context:")
 def _str_draw(R, obj, sel):
     with_rect = sel.startswith("drawWithRect")
-    _draw(R, _with_attributes(R, obj, R.x(3) if with_rect else R.x(2)), sel, R.x(2) if with_rect else _LINES)
+    _draw(R, _with_attributes(R, obj, R.x(3) if with_rect else R.x(2)), sel, R.x(2) if with_rect else _LINES,
+          R.x(4) if sel.endswith("context:") else 0)
 
 
 @method("NSAttributedString", "drawAtPoint:", "drawInRect:", "drawWithRect:options:", "drawWithRect:options:context:")
 def _attr_draw(R, obj, sel):
-    _draw(R, _atext(R, obj), sel, R.x(2) if sel.startswith("drawWithRect") else _LINES)
+    _draw(R, _atext(R, obj), sel, R.x(2) if sel.startswith("drawWithRect") else _LINES, R.x(3) if sel.endswith("context:") else 0)
 
 
-def _draw(R: Runtime, a: AttributedText, sel: str, options: int) -> None:
+def _draw(R: Runtime, a: AttributedText, sel: str, options: int, context: int = 0) -> None:
     d = appkit.app_state(R).drawing
     if d.ctx.painter is None or not a.text:
         return
@@ -1333,6 +1421,7 @@ def _draw(R: Runtime, a: AttributedText, sel: str, options: int) -> None:
     on_baseline = not options & _LINES and sel.startswith("drawWithRect")     # the rectangle's origin is there
     lay = string_layout(R, a) if sel.startswith("drawAtPoint") else string_layout(R, a, options=0) if on_baseline \
         else None
+    limits = lay is None and context and drawing_context(R, context)
     if lay is not None:
         h = 0.0 if on_baseline else lay.size()[1]
     left, top = appkit.to_device(R, x, y if d.flipped else y + h)
@@ -1342,6 +1431,10 @@ def _draw(R: Runtime, a: AttributedText, sel: str, options: int) -> None:
     if lay is not None:
         if on_baseline:
             top -= lay.paragraphs[0].lines[0].baseline
+        lay.draw_background(p, left, top, 0, len(a.text))
+        return lay.draw(p, left, top)
+    if limits:
+        lay = fitted(R, a, w, h, options, limits)
         lay.draw_background(p, left, top, 0, len(a.text))
         return lay.draw(p, left, top)
     draw_text(R, p, a, (left, top, w, h), options)

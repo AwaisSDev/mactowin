@@ -7,12 +7,6 @@
 
 @_exported import Foundation // Clang module
 
-extension NSDecimalNumber {
-    // mactowin: Apple's SDK nests these with API notes.
-    public typealias RoundingMode = NSRoundingMode
-    public typealias CalculationError = NSCalculationError
-}
-
 extension Decimal {
     public typealias RoundingMode = NSDecimalNumber.RoundingMode
     public typealias CalculationError = NSDecimalNumber.CalculationError

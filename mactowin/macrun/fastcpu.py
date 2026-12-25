@@ -67,6 +67,20 @@ class Memory:
         region = (at, at + size, host, 0, plain, anchor)
         self.pages.update(dict.fromkeys(range(at >> self.shift, at + size >> self.shift), region))
 
+    def mirror(self, at: int, size: int, source: int) -> None:
+        """The memory at `source` at a second address too: what is written at one is there at the other."""
+        while size > 0:
+            region = self.pages.get(source >> self.shift) if uclib is not None else None
+            if region is None:                                     # (without direct access: a copy)
+                data = bytes(self.uc.mem_read(source, size))
+                self.map(at, size)
+                return self.uc.mem_write(at, data)
+            begin, end, host, start, plain, anchor = region
+            part, offset = min(size, end - source), start + source - begin
+            self.uc.mem_map_ptr(at, part, UC_PROT_ALL, ctypes.addressof(anchor) + offset)
+            self.pages.update(dict.fromkeys(range(at >> self.shift, at + part >> self.shift), (at, at + part, host, offset, plain, anchor)))
+            at, source, size = at + part, source + part, size - part
+
     def unmap(self, lo: int, hi: int) -> None:
         """A range that is mapped throughout."""
         self.uc.mem_unmap(lo, hi - lo)

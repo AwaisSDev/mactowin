@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1346,6 +1347,55 @@ def test_swift_combine():
                         'names ["a", "b", "c"]', "changes 5", "sorted [1, 2, 3]", 'zip ["a1", "b2"]', "notified 7", "size 1", "size 9",
                         'json ["a": [1, 2]]', "caught 1"]
     assert sorted(out[16:]) == ["calm 2", "done", "future true", "later 5", "ticks 3 true"]
+
+
+@needs_unicorn
+def test_swift_formats():
+    """Foundation's newer half: attributed strings, Markdown, and the styles for numbers, dates, spans of time and lists."""
+    r = run_mac(DATA / "swift" / "Formats")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode() == (DATA / "swift" / "Formats.txt").read_text("utf-8")
+
+
+@needs_unicorn
+def test_swiftui_program():
+    """A compiled SwiftUI program: its views are laid out and drawn, and a button changes its state."""
+    r = run_mac(DATA / "swift" / "Hello", env={"MACTOWIN_GUI": "image",
+                "MACTOWIN_GUI_SCRIPT": "texts;clicktext:More;clicktext:More;clicktext:Less;clicktext:More;wait:100;texts;quit"})
+    assert r.returncode == 0, r.stderr.decode()
+    before, after = [re.findall(r"^  .* '(.*)'$", part, re.M) for part in r.stderr.decode().split("[gui] texts")[1:]]
+    assert before == ["Hello from SwiftUI", "Pressed 0 times", "More", "Less"]
+    assert after == ["Hello from SwiftUI", "Pressed 2 times", "More", "Less"]
+
+
+def test_plural_texts():
+    """Texts of .stringsdict files, whose form depends on the numbers in them."""
+    from mactowin.macrun.foundation import Plural, plural
+
+    entry = {"NSStringLocalizedFormatKey": "%#@files@ in %#@folders@ of %@",
+             "files": {"NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "lld",
+                       "zero": "Nothing", "one": "One file", "other": "%lld files"},
+             "folders": {"NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "d",
+                         "one": "%arg folder", "other": "%arg folders"}}
+
+    def shown(*numbers):
+        return Plural.of(entry, "en").expand(lambda place, kind: numbers[place - 1])
+    assert shown(0, 1) == "Nothing in %2$d folder of %3$@"
+    assert shown(1, 5) == "One file in %2$d folders of %3$@"
+    assert shown(7, 2) == "%1$lld files in %2$d folders of %3$@"
+    assert [plural(n, "ru") for n in (1, 3, 5, 11, 21, 22)] == ["one", "few", "many", "many", "one", "few"]
+    assert [plural(n, "pl") for n in (1, 3, 5, 21, 22)] == ["one", "few", "many", "many", "few"]
+    assert plural(1, "ja") == "other" and plural(0, "fr") == "one"
+
+
+def test_markdown_in_a_line():
+    from mactowin.macrun.markdown import inline
+
+    assert inline("**Bold**, *not* `co*de`") == [("Bold", 2, None), (", ", 0, None), ("not", 1, None), (" ", 0, None), ("co*de", 4, None)]
+    assert inline("a [li*n*k](https://x.org/a_(b)).") == [
+        ("a ", 0, None), ("li", 0, "https://x.org/a_(b)"), ("n", 1, "https://x.org/a_(b)"), ("k", 0, "https://x.org/a_(b)"), (".", 0, None)]
+    assert inline("snake_case 2 * 3 \\*x\\* ***all*** ~~no~~") == [("snake_case 2 * 3 *x* ", 0, None), ("all", 3, None), (" ", 0, None), ("no", 32, None)]
+    assert inline("at https://x.org/a.") == [("at ", 0, None), ("https://x.org/a", 0, "https://x.org/a"), (".", 0, None)]
 
 
 @needs_unicorn

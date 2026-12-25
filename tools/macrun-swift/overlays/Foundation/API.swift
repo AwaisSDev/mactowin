@@ -1,6 +1,11 @@
 // mactowin's Swift Foundation overlay: Swift-only API that Apple's Foundation overlay adds.
 
 @_exported import Foundation
+@_exported import Darwin
+@_exported import ObjectiveC
+@_exported import Dispatch
+@_exported import CoreFoundation
+@_exported import CoreGraphics
 
 // MARK: - Formatting
 

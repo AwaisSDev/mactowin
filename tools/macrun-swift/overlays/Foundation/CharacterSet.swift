@@ -95,7 +95,7 @@ public struct CharacterSet : ReferenceConvertible, Equatable, Hashable, SetAlgeb
     }
 
     public func hasMember(inPlane plane: UInt8) -> Bool {
-        return _set.hasMember(inPlane: plane)
+        return _set.hasMemberInPlane(plane)
     }
 
     public mutating func insert(charactersIn range: Range<Unicode.Scalar>) {

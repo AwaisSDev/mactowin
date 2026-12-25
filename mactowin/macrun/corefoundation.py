@@ -2300,14 +2300,7 @@ def _rl_contains_source(L):
     L.ret(1 if isinstance(st, Source) and st.added else 0)
 
 
-@libc("CFRunLoopObserverCreate", "CFRunLoopObserverCreateWithHandler")
-def _observer_create(L):
-    R = _R(L)
-    o = R.alloc(R.host("__CFRunLoopObserver"))
-    L.ret(o)
-
-
-@libc("CFRunLoopAddObserver", "CFRunLoopRemoveObserver", "CFRunLoopObserverInvalidate", "CFRunLoopAddCommonMode")
+@libc("CFRunLoopAddCommonMode")
 def _observer_noop(L):
     pass
 

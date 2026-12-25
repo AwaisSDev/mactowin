@@ -15,7 +15,11 @@
 #define NS_SWIFT_NAME(x) __attribute__((swift_name(#x)))
 #define NS_REFINED_FOR_SWIFT __attribute__((swift_private))
 #define NS_ENUM(type, name) enum __attribute__((enum_extensibility(open))) name : type name; enum name : type
+#ifdef __cplusplus
+#define NS_OPTIONS(type, name) type name; enum __attribute__((flag_enum, enum_extensibility(open))) : name
+#else
 #define NS_OPTIONS(type, name) enum __attribute__((flag_enum, enum_extensibility(open))) name : type name; enum name : type
+#endif
 #define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))
 #define NS_SWIFT_NOTHROW __attribute__((swift_error(none)))
 #define NS_SWIFT_SENDABLE __attribute__((swift_attr("@Sendable")))
@@ -25,11 +29,17 @@
 #define NS_STRING_ENUM __attribute__((swift_wrapper(enum)))
 #define NS_NOESCAPE __attribute__((noescape))
 #define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel(0, 1)))
-#define FOUNDATION_EXPORT extern
+#define FOUNDATION_EXPORT CF_EXPORT
+#define FOUNDATION_EXTERN CF_EXPORT
 #define NS_TYPED_ENUM NS_STRING_ENUM
 #define NS_CLOSED_ENUM(type, name) enum __attribute__((enum_extensibility(closed))) name : type name; enum name : type
 typedef unsigned short unichar;
 #define NS_RETURNS_INNER_POINTER
+#define NS_HEADER_AUDIT_BEGIN(...) NS_ASSUME_NONNULL_BEGIN
+#define NS_HEADER_AUDIT_END(...) NS_ASSUME_NONNULL_END
+#define NS_NONATOMIC_IOSONLY atomic
+#define NS_SWIFT_BRIDGED_TYPEDEF __attribute__((swift_bridged_typedef))
+#define NS_UNAVAILABLE __attribute__((unavailable))
 #define NSUIntegerMax ULONG_MAX
 #define NSIntegerMax LONG_MAX
 #define NSIntegerMin LONG_MIN
@@ -155,6 +165,9 @@ __attribute__((swift_bridge("Swift.Array")))
 @interface NSArray<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
 @property (readonly) NSUInteger count;
 - (ObjectType)objectAtIndex:(NSUInteger)index;
+#ifndef __swift__
+- (ObjectType)objectAtIndexedSubscript:(NSUInteger)index;
+#endif
 - (instancetype)init NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithObjects:(const ObjectType _Nonnull [_Nullable])objects count:(NSUInteger)cnt NS_DESIGNATED_INITIALIZER;
 @end
@@ -183,6 +196,7 @@ __attribute__((swift_bridge("Swift.Array")))
 
 __attribute__((swift_bridge("Swift.Dictionary")))
 @interface NSDictionary<__covariant KeyType, __covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
++ (instancetype)dictionaryWithObjectsAndKeys:(id)first, ... NS_REQUIRES_NIL_TERMINATION;
 @property (readonly) NSUInteger count;
 - (nullable ObjectType)objectForKey:(KeyType)aKey;
 - (NSEnumerator<KeyType> *)keyEnumerator;
@@ -201,6 +215,7 @@ __attribute__((swift_bridge("Swift.Dictionary")))
 
 __attribute__((swift_bridge("Swift.Set")))
 @interface NSSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
++ (instancetype)setWithObjects:(ObjectType)first, ... NS_REQUIRES_NIL_TERMINATION;
 @property (readonly) NSUInteger count;
 - (nullable ObjectType)member:(ObjectType)object;
 - (NSEnumerator<ObjectType> *)objectEnumerator;
@@ -250,12 +265,18 @@ enum { NSCoderValueNotFoundError = 4865, NSCoderReadCorruptError = 4864 };
 
 /* ---- attributed strings ---- */
 typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
+FOUNDATION_EXPORT NSAttributedStringKey const NSLanguageIdentifierAttributeName NS_SWIFT_NAME(languageIdentifier);
+FOUNDATION_EXPORT NSAttributedStringKey const NSInlinePresentationIntentAttributeName NS_SWIFT_NAME(inlinePresentationIntent);
+FOUNDATION_EXPORT NSAttributedStringKey const NSMarkdownSourcePositionAttributeName NS_SWIFT_NAME(markdownSourcePosition);
 @interface NSAttributedString : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 @property (readonly, copy) NSString *string;
 @property (readonly) NSUInteger length;
 - (instancetype)initWithString:(NSString *)str;
 - (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary<NSAttributedStringKey, id> *)attrs;
 - (instancetype)initWithAttributedString:(NSAttributedString *)attrStr;
+#ifndef __swift__
+- (instancetype)initWithFormat:(NSAttributedString *)format options:(NSUInteger)options locale:(nullable NSLocale *)locale arguments:(va_list)arguments;
+#endif
 @end
 @interface NSMutableAttributedString : NSAttributedString
 - (void)addAttribute:(NSAttributedStringKey)name value:(id)value range:(NSRange)range;
@@ -1076,6 +1097,7 @@ typedef NS_OPTIONS(NSUInteger, NSCalendarUnit) {
     NSCalendarUnitWeekOfYear NS_SWIFT_NAME(weekOfYear) = 1UL << 13,
     NSCalendarUnitYearForWeekOfYear NS_SWIFT_NAME(yearForWeekOfYear) = 1UL << 14,
     NSCalendarUnitNanosecond NS_SWIFT_NAME(nanosecond) = 1UL << 15,
+    NSCalendarUnitDayOfYear NS_SWIFT_NAME(dayOfYear) = 1UL << 16,
     NSCalendarUnitCalendar NS_SWIFT_NAME(calendar) = 1UL << 20,
     NSCalendarUnitTimeZone NS_SWIFT_NAME(timeZone) = 1UL << 21,
 } NS_SWIFT_NAME(NSCalendar.Unit);
@@ -1108,6 +1130,8 @@ __attribute__((swift_bridge("Foundation.DateComponents")))
 @property NSInteger weekOfYear;
 @property NSInteger yearForWeekOfYear;
 @property (getter=isLeapMonth) BOOL leapMonth;
+@property NSInteger dayOfYear;
+@property (getter=isRepeatedDay) BOOL repeatedDay;
 @property (nullable, readonly, copy) NSDate *date;
 - (void)setValue:(NSInteger)value forComponent:(NSCalendarUnit)unit;
 - (NSInteger)valueForComponent:(NSCalendarUnit)unit;
@@ -1868,3 +1892,7 @@ NS_SWIFT_NAME(UnitInformationStorage)
 NS_ASSUME_NONNULL_END
 
 #include "FoundationGenerated.h"
+@interface NSException (Raising)
++ (void)raise:(NSString * _Nonnull)name format:(NSString * _Nonnull)format, ...;
+@end
+

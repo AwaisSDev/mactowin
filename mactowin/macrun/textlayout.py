@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_right
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Union, Callable, Dict, List, Optional, Tuple
 
 from .attributed import ATTACHMENT, AttributedText, attribute
 from .objc import Runtime
@@ -156,6 +156,29 @@ class Styles:
         return s
 
 
+class ScaledStyles:
+    """The same looks with everything smaller, for text that is made to fit."""
+
+    def __init__(self, whole: Styles, scale: float):
+        self.whole, self.scale, self.known = whole, scale, {}                    # type: ignore[var-annotated]
+
+    def advances(self, font) -> _Advances:
+        return self.whole.advances(font)
+
+    def get(self, attrs: int, default=(12.0, False)) -> Style:
+        s = self.known.get(attrs)
+        if s is None:
+            old, k = self.whole.get(attrs, default), self.scale
+            s = self.known[attrs] = Style()
+            for name in Style.__slots__:
+                setattr(s, name, getattr(old, name))
+            s.font = (old.font[0] * k, old.font[1])
+            s.shift, s.kern, s.advances = old.shift * k, old.kern * k, self.advances(s.font)
+            if old.attachment:
+                s.attachment = (old.attachment[0],) + tuple(v * k for v in old.attachment[1:])
+        return s
+
+
 def styles(R: Runtime) -> Styles:
     s = R.state.get("text-styles")
     if s is None:
@@ -204,11 +227,12 @@ def _tab_stop(p: ParagraphStyle, x: float, trailing: Callable[[int], float]) -> 
 class Layout:
     def __init__(self, R: Runtime, text: AttributedText, width: float = FAR, font=(12.0, False), padding: float = 0.0):
         self.R, self.text, self.width, self.font, self.padding = R, text, width, font, padding
-        self.styles = styles(R)
+        self.styles: Union[Styles, ScaledStyles] = styles(R)
         self.typing = 0                      # attributes of an empty last line
         self.max_lines = 0
         self.max_height = 0.0
         self.mode: Optional[int] = None      # the container's line break mode, for its last line
+        self.wraps = False                   # lines that would be cut off are wrapped (limit() cuts the last one)
         self.paragraphs: List[Paragraph] = []
         self._starts: List[int] = []
         self._tops: List[float] = []
@@ -335,7 +359,7 @@ class Layout:
         hard = [m.end() for m in re.finditer("[\u2028\x0b\x0c]", text)] if not text.isascii() or "\x0b" in text or \
             "\x0c" in text else []
         room = width - style.first
-        if not hard and (style.mode >= CLIP or "\t" not in text and sum(adv) <= room or n == 0):
+        if not hard and (style.mode >= CLIP and not self.wraps or "\t" not in text and sum(adv) <= room + 0.01 or n == 0):
             return [Line(0, n)]
         out: List[Line] = []
         start = 0
@@ -349,7 +373,7 @@ class Layout:
                 w = _tab_stop(style, x, lambda align, i=i: self._trailing(text, adv, i + 1, align)) - x
             else:
                 w = adv[i]
-            if x + w > width and c not in " \t" and i > start and w > 0:
+            if x + w > width + 0.01 and c not in " \t" and i > start and w > 0:
                 at = point if point > start and not by_char else i
                 out.append(Line(start, at))
                 start, x, point, i = at, style.head, -1, at
@@ -379,7 +403,7 @@ class Layout:
         return w / 2 if align == CENTER else w
 
     def _place(self, ln: Line, text: str, adv: List[float], pieces, style: ParagraphStyle, y: float,
-               width: float) -> None:
+               width: float, cut: bool = False) -> None:
         up = down = 0.0
         for s, e, st in pieces:
             if e > ln.start and s < ln.end or len(pieces) == 1:
@@ -409,8 +433,8 @@ class Layout:
             end -= 1
         used = xs[end - ln.start] - left
         ln.cut = None
-        if left + used > width and style.mode >= HEAD:
-            used = self._truncate(ln, xs, end, left, width, style.mode, pieces)
+        if cut or left + used > width + 0.01 and style.mode >= HEAD:
+            used = self._truncate(ln, xs, end, left, width, style.mode if style.mode >= HEAD and left + used > width else TAIL, pieces)
         free = width - left - used
         dx = free / 2 if style.alignment == CENTER else free if style.alignment == RIGHT else 0.0
         ln.avail = -1.0 if style.alignment in (CENTER, RIGHT) else width
@@ -421,6 +445,36 @@ class Layout:
                 if ln.cut:
                     ln.cut = (ln.cut[0], ln.cut[1], ln.cut[2] + dx)
         ln.x, ln.width, ln.xs = left, used, xs
+
+    def limit(self, lines: int, height: float) -> bool:
+        """Keeps so many lines, and no more than fit in a height (at least one); the last one ends in an ellipsis when
+        something is missing. Whether something is."""
+        self.ensure()
+        ps = [p for p in self.paragraphs if not p.extra] or self.paragraphs
+        every = [(p, i) for p in ps for i in range(len(p.lines))]
+        n = min(lines or len(every), len(every))
+        while n > 1 and height > 0 and every[n - 1][0].y + every[n - 1][0].lines[every[n - 1][1]].y + \
+                every[n - 1][0].lines[every[n - 1][1]].height - every[n - 1][0].lines[every[n - 1][1]].gap > height + 0.5:
+            n -= 1
+        if n == len(every):
+            return any(ln.cut for p in ps for ln in p.lines)
+        par, i = every[n - 1]
+        self.paragraphs = ps[:ps.index(par) + 1]
+        text = self.text.text[par.start:par.start + par.length]
+        pieces = [(s - par.start, e - par.start, self.styles.get(k, self.font)) for s, e, k in self.text.runs_in(par.start, par.start + par.length)] \
+            or [(0, 0, self.styles.get(self.typing, self.font))]
+        adv = [st.attachment[1] if st.attachment and c == ATTACHMENT else st.advances[c] + (st.kern if st.advances[c] else 0.0)
+               for s, e, st in pieces for c in text[s:e]]
+        style, old = pieces[0][2].paragraph, par.lines[i]
+        inner = self.width - 2 * self.padding
+        inner = max(1.0, min(inner, style.tail) if style.tail > 0 else inner + style.tail)
+        ln = Line(old.start, len(text))
+        self._place(ln, text, adv, pieces, style, old.y, inner, True)
+        ln.height, ln.gap, ln.baseline = old.height - old.gap, 0.0, old.baseline
+        par.lines[i:] = [ln]
+        par.width = max(k.x + k.width for k in par.lines)
+        par.height = ln.y + ln.height
+        return True
 
     def _truncate(self, ln: Line, xs: List[float], end: int, left: float, width: float, mode: int, pieces) -> float:
         dots = pieces[-1][2].advances["…"]

@@ -1343,6 +1343,14 @@ def _app_icon_image(R, obj, sel):
     R.ret(named_image(R, "NSApplicationIcon"))
 
 
+@_new("NSApplication", "showHelp:")
+def _app_help(R, obj, sel):
+    from .foundation import info_plist
+
+    info = info_plist(R)
+    gui(R).message_box(f"Help isn't available for {info.get('CFBundleName') or info.get('CFBundleExecutable', 'this app')}.", "", ["OK"])
+
+
 @_new("NSApplication", "orderFrontStandardAboutPanel:", "orderFrontStandardAboutPanelWithOptions:")
 def _app_about(R, obj, sel):
     from .foundation import info_plist
@@ -2520,6 +2528,19 @@ def _route_set_frame() -> None:
 _route_set_frame()
 
 
+def content_frame(R: Runtime, content: int, old, new) -> None:
+    """A window's content view went from one frame to another: a class with its own -setFrame: or -setFrameSize: hears of it."""
+    v = view(R, content)
+    for sel in ("setFrame:", "setFrameSize:"):
+        found = R.lookup(R.class_of(content), sel)
+        if found and found[0] == "guest" and tuple(old) != tuple(new):
+            v.frame = tuple(old)
+            v.needs_layout = True
+            return R.send(content, sel, fargs=tuple(new) if sel == "setFrame:" else tuple(new[2:]))
+    v.frame = tuple(new)
+    resize_subviews(R, content, tuple(old[2:]))
+
+
 def _wrap_window_setter(sel: str) -> None:
     from .objc import _HOST_METHODS
 
@@ -2529,10 +2550,10 @@ def _wrap_window_setter(sel: str) -> None:
     def setter(R, obj, s):
         w = appkit.window(R, obj)
         content = w.content
-        old = (view(R, content).frame[2], view(R, content).frame[3]) if content else None
+        old = view(R, content).frame if content else None
         inner(R, obj, s)
-        if content and old is not None:
-            resize_subviews(R, content, old)
+        if content and old is not None and content == w.content:
+            content_frame(R, content, old, view(R, content).frame)
     table[sel] = setter
 
 

@@ -50,6 +50,7 @@ class Events:
         self.queue: List[int] = []
         self.waiting = 0                  # tracking loops in progress
         self.captured = 0                 # the view that got mouse down: drags and the release go there
+        self.gestures: List[int] = []     # the recognizers that hear of the mouse until it is let go
         self.hover = 0
         self.pointer = (0.0, 0.0)         # on the screen
         self.buttons = 0
@@ -341,6 +342,8 @@ def _win_send_event(R, obj, sel):
     name = _MOUSE_SEL.get(kind)
     if name is None:
         return
+    from .gestures import begins, feed as feed_gestures
+
     if kind in (DOWN, RIGHT_DOWN, 25):
         from .appkit_popover import pressed
 
@@ -355,7 +358,9 @@ def _win_send_event(R, obj, sel):
         if kind == DOWN and R.state.get(("first-responder", obj), 0) != hit and \
                 R.send(hit, "acceptsFirstResponder") & 0xFF:
             R.send(obj, "makeFirstResponder:", hit)
-        st.captured = hit
+        st.captured, st.gestures = hit, begins(R, hit, ev)
+        if st.gestures and feed_gestures(R, st.gestures, name, ev, e, False):
+            return
         if kind == RIGHT_DOWN and _context_menu(R, hit, ev):
             return
         return R.send(hit, name, ev)
@@ -365,6 +370,8 @@ def _win_send_event(R, obj, sel):
         hit = st.captured or hit_view(R, w, e["location"])
         if kind in (UP, RIGHT_UP, 26):
             st.captured = 0
+        if st.gestures and feed_gestures(R, st.gestures, name, ev, e, kind in (UP, RIGHT_UP, 26)):
+            return
     if hit:
         R.send(hit, name, ev)
 
@@ -380,8 +387,8 @@ def _context_menu(R: Runtime, hit: int, ev: int) -> bool:
     return False
 
 
-def menu_opens(R: Runtime, menu: int) -> int:
-    """A menu is about to show: its delegate may fill it in. Returns the delegate."""
+def menu_filled(R: Runtime, menu: int) -> int:
+    """Lets a menu's delegate fill it in, before it shows or a key is looked for in it. Returns the delegate."""
     delegate = R.send(menu, "delegate") if R.responds(menu, "delegate") else 0
     if delegate and R.responds(delegate, "menuNeedsUpdate:"):
         R.send(delegate, "menuNeedsUpdate:", menu)
@@ -396,6 +403,11 @@ def menu_opens(R: Runtime, menu: int) -> int:
             for i, item in enumerate(list(items)):
                 if not R.send(delegate, "menu:updateItem:atIndex:shouldCancel:", menu, item, i, 0) & 0xFF:
                     break
+    return delegate
+
+
+def menu_opens(R: Runtime, menu: int) -> int:
+    delegate = menu_filled(R, menu)
     if delegate and R.responds(delegate, "menuWillOpen:"):
         R.send(delegate, "menuWillOpen:", menu)
     return delegate
@@ -598,6 +610,7 @@ def _matches(R: Runtime, key_: str, mask: int, ev: dict) -> bool:
 
 def menu_key(R: Runtime, menu: int, ev: dict) -> bool:
     """Perform the item of a menu (or its submenus) whose key equivalent was pressed."""
+    menu_filled(R, menu)
     for item in list(appkit._menu(R, menu).items):
         it = appkit._item(R, item)
         if it.submenu:

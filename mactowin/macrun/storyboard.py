@@ -286,9 +286,13 @@ def _win_with_vc(R, cls, sel):
     v = R.send(vc, "view")
     from .appkit import view as view_state
 
-    frame = view_state(R, v).frame if v else (0.0, 0.0, 480.0, 270.0)
+    size = view_state(R, v).frame[2:] if v else (480.0, 270.0)
+    if min(size) <= 0:                                        # (a view that only says how large it would like to be)
+        size = R.send(vc, "preferredContentSize", full=True)[2][:2]
+        if min(size) <= 0:
+            size = R.send(v, "fittingSize", full=True)[2][:2]
     win = R.send(R.send(cls, "alloc"), "initWithContentRect:styleMask:backing:defer:", 15, 2, 0,
-                 fargs=(200.0, 200.0, max(frame[2], 100.0), max(frame[3], 60.0)))
+                 fargs=(200.0, 200.0, max(size[0], 100.0), max(size[1], 60.0)))
     R.send(win, "setContentViewController:", vc)
     R.ret(win)
 

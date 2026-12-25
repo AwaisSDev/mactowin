@@ -8,7 +8,7 @@ import locale as pylocale
 import os
 import re
 import time
-from typing import Dict, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .foundation import new_array, new_number, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
@@ -468,6 +468,11 @@ def _locale_ident(R, obj, sel):
     R.ret(new_string(R, locale_id(R, obj)))
 
 
+@method("NSLocale", "languageIdentifier")
+def _locale_language(R, obj, sel):
+    R.ret(new_string(R, locale_id(R, obj).split("@")[0].split(".")[0].replace("_", "-") or "en"))
+
+
 @method("NSLocale", "languageCode")
 def _locale_lang(R, obj, sel):
     R.ret(new_string(R, locale_id(R, obj).split("_")[0] or "en"))
@@ -538,160 +543,196 @@ _STYLE_DATE = {1: "M/d/yy", 2: "MMM d, y", 3: "MMMM d, y", 4: "EEEE, MMMM d, y"}
 _STYLE_TIME = {1: "h:mm a", 2: "h:mm:ss a", 3: "h:mm:ss a z", 4: "h:mm:ss a zzzz"}
 
 
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
 def format_pattern(pattern: str, d: dt.datetime) -> str:
     """A Unicode (UTS #35) date pattern, as NSDateFormatter's dateFormat."""
-    months = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
-              "October", "November", "December"]
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    out = []
+    return "".join(text for _letter, text in pattern_parts(pattern, d))
+
+
+def pattern_runs(pattern: str) -> List[Tuple[str, str, int]]:
+    """(letter, "", how many) for a field, ("", text, 0) for what is written as it is."""
+    out: List[Tuple[str, str, int]] = []
     i = 0
     while i < len(pattern):
         ch = pattern[i]
         if ch == "'":
-            j = pattern.find("'", i + 1)
-            if j == i + 1:
-                out.append("'")
+            if pattern[i + 1:i + 2] == "'":
+                out.append(("", "'", 0))
                 i += 2
                 continue
-            j = len(pattern) if j < 0 else j
-            out.append(pattern[i + 1:j])
-            i = j + 1
-            continue
-        if not ch.isalpha():
-            out.append(ch)
             i += 1
-            continue
-        n = 1
-        while i + n < len(pattern) and pattern[i + n] == ch:
-            n += 1
-        i += n
-        if ch in "yY":
-            out.append(str(d.year % 100).zfill(2) if n == 2 else str(d.year).zfill(n))
-        elif ch in "ML":
-            out.append(months[d.month - 1] if n == 4 else months[d.month - 1][:3] if n == 3 else
-                       months[d.month - 1][0] if n == 5 else str(d.month).zfill(n))
-        elif ch == "d":
-            out.append(str(d.day).zfill(n))
-        elif ch == "D":
-            out.append(str(d.timetuple().tm_yday).zfill(n))
-        elif ch in "Ec":
-            out.append(days[d.weekday()] if n == 4 else days[d.weekday()][0] if n == 5 else days[d.weekday()][:3])
-        elif ch == "e":
-            out.append(str(d.isoweekday() % 7 + 1)) if n <= 2 else out.append(days[d.weekday()][:3])
-        elif ch == "H":
-            out.append(str(d.hour).zfill(n))
-        elif ch == "h":
-            out.append(str(d.hour % 12 or 12).zfill(n))
-        elif ch == "k":
-            out.append(str(d.hour or 24).zfill(n))
-        elif ch == "K":
-            out.append(str(d.hour % 12).zfill(n))
-        elif ch == "m":
-            out.append(str(d.minute).zfill(n))
-        elif ch == "s":
-            out.append(str(d.second).zfill(n))
-        elif ch == "S":
-            out.append(str(d.microsecond).zfill(6)[:n].ljust(n, "0"))
-        elif ch == "a":
-            out.append("AM" if d.hour < 12 else "PM")
-        elif ch in "zv":
-            out.append(d.tzname() or "GMT")
-        elif ch in "ZxX":
-            off = d.utcoffset() or dt.timedelta()
-            minutes = int(off.total_seconds() // 60)
-            sign = "+" if minutes >= 0 else "-"
-            hh, mm = divmod(abs(minutes), 60)
-            if ch == "X" and minutes == 0:
-                out.append("Z")
-            elif ch == "Z" and n == 4:
-                out.append(f"GMT{sign}{hh:02d}:{mm:02d}")
-            elif ch == "Z" and n == 5 and minutes == 0:
-                out.append("Z")
-            elif n in (3, 5) or (ch in "xX" and n >= 3):
-                out.append(f"{sign}{hh:02d}:{mm:02d}")
-            else:
-                out.append(f"{sign}{hh:02d}{mm:02d}")
-        elif ch == "Q":
-            out.append(str((d.month - 1) // 3 + 1))
-        elif ch == "w":
-            out.append(str(d.isocalendar()[1]).zfill(n))
-        elif ch == "G":
-            out.append("AD")
+            said = ""
+            while i < len(pattern):
+                if pattern[i] == "'":
+                    if pattern[i + 1:i + 2] != "'":
+                        break
+                    i += 1
+                said += pattern[i]
+                i += 1
+            i += 1
+            out.append(("", said, 0))
+        elif ch.isascii() and ch.isalpha():
+            n = 1
+            while pattern[i + n:i + n + 1] == ch:
+                n += 1
+            out.append((ch, "", n))
+            i += n
         else:
-            out.append(ch * n)
-    return "".join(out)
+            out.append(("", ch, 0))
+            i += 1
+    return out
+
+
+def _offset(d: dt.datetime, ch: str, n: int) -> str:
+    minutes = int((d.utcoffset() or dt.timedelta()).total_seconds() // 60)
+    sign = "+" if minutes >= 0 else "-"
+    hh, mm = divmod(abs(minutes), 60)
+    if ch == "X" and minutes == 0 or ch == "Z" and n == 5 and minutes == 0:
+        return "Z"
+    if ch == "O" or ch == "Z" and n == 4:
+        return "GMT" if ch == "O" and not minutes else f"GMT{sign}{hh}" + (f":{mm:02d}" if mm else "") if ch == "O" and n < 4 else f"GMT{sign}{hh:02d}:{mm:02d}"
+    if ch in "xX" and n == 1:
+        return f"{sign}{hh:02d}" + (f"{mm:02d}" if mm else "")
+    return f"{sign}{hh:02d}:{mm:02d}" if n in (3, 5) and ch in "xX" or n == 5 else f"{sign}{hh:02d}{mm:02d}"
+
+
+def _field(ch: str, n: int, d: dt.datetime, week: Callable[[], Dict[str, int]]) -> str:
+    def named(name: str) -> str:
+        return name if n == 4 else name[0] if n == 5 else name[:2] if n == 6 else name[:3]
+
+    if ch in "yYur":
+        year = week()["yearForWeekOfYear"] if ch == "Y" else d.year
+        return str(year % 100).zfill(2) if n == 2 and ch != "u" else str(year).zfill(n)
+    if ch in "ML":
+        return named(MONTHS[d.month - 1]) if n >= 3 else str(d.month).zfill(n)
+    if ch in "Ec":
+        return named(DAYS[d.weekday()]) if n != 1 or ch == "E" else str(week()["weekday"])
+    if ch == "e":
+        return named(DAYS[d.weekday()]) if n > 2 else str((d.isoweekday() % 7) + 1).zfill(n)
+    if ch == "S":
+        return str(d.microsecond).zfill(6)[:n].ljust(n, "0")
+    if ch in "ab" or ch == "B":
+        word = "AM" if d.hour < 12 else "PM"
+        if ch != "a" and d.hour == 12 and not d.minute:
+            word = "noon"
+        elif ch != "a" and not d.hour and not d.minute:
+            word = "midnight"
+        elif ch == "B":
+            word = ("at night" if d.hour < 6 or d.hour >= 21 else "in the morning" if d.hour < 12 else "in the afternoon" if d.hour < 18 else "in the evening")
+        return word[0].lower() if n == 5 and ch == "a" else word
+    if ch in "zvV":
+        return (d.tzname() or "GMT") if n < 4 or ch != "z" else _long_zone(d)
+    if ch in "ZxXO":
+        return _offset(d, ch, n)
+    if ch in "Qq":
+        quarter = (d.month - 1) // 3 + 1
+        return (("1st", "2nd", "3rd", "4th")[quarter - 1] + " quarter") if n == 4 else f"Q{quarter}" if n == 3 else str(quarter).zfill(n if n < 3 else 1)
+    if ch == "G":
+        return "Anno Domini" if n == 4 else "A" if n == 5 else "AD"
+    value = {"d": d.day, "D": d.timetuple().tm_yday, "H": d.hour, "h": d.hour % 12 or 12, "k": d.hour or 24, "K": d.hour % 12, "m": d.minute, "s": d.second,
+             "F": (d.day - 1) // 7 + 1, "g": d.toordinal() + 1721425, "A": (d.hour * 3600 + d.minute * 60 + d.second) * 1000 + d.microsecond // 1000}.get(ch)
+    if value is None and ch in "wW":
+        value = week()["weekOfYear" if ch == "w" else "weekOfMonth"]
+    return ch * n if value is None else str(value).zfill(n)
+
+
+def _long_zone(d: dt.datetime) -> str:
+    names = {"E": "Eastern", "C": "Central", "M": "Mountain", "P": "Pacific", "AK": "Alaska", "H": "Hawaii-Aleutian"}
+    name = d.tzname() or "GMT"
+    m = re.fullmatch(r"(E|C|M|P|AK|H)([SD])T", name)
+    if m:
+        return f"{names[m[1]]} {'Standard' if m[2] == 'S' else 'Daylight'} Time"
+    return {"GMT": "Greenwich Mean Time", "UTC": "Coordinated Universal Time", "BST": "British Summer Time", "CET": "Central European Standard Time",
+            "CEST": "Central European Summer Time"}.get(name, name)
+
+
+def pattern_parts(pattern: str, d: dt.datetime, calendar=None) -> List[Tuple[str, str]]:
+    """(the field's letter or "", its text) for every piece of a pattern."""
+    def week() -> Dict[str, int]:
+        from .foundation_calendar import Calendar
+
+        return (calendar or Calendar("gregorian")).fields(d)
+    return [(ch, text or _field(ch, n, d, week)) for ch, text, n in pattern_runs(pattern)]
+
+
+ZONES = {"EST": -300, "EDT": -240, "CST": -360, "CDT": -300, "MST": -420, "MDT": -360, "PST": -480, "PDT": -420, "BST": 60, "CET": 60, "CEST": 120, "JST": 540}
 
 
 def parse_pattern(pattern: str, text: str, tz: dt.tzinfo) -> Optional[dt.datetime]:
     """Parse text with a Unicode date pattern (the common fields)."""
-    regex, fields = [], []
-    i = 0
-    months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-    while i < len(pattern):
-        ch = pattern[i]
-        if ch == "'":
-            j = pattern.find("'", i + 1)
-            j = len(pattern) if j < 0 else j
-            regex.append(re.escape(pattern[i + 1:j]))
-            i = j + 1
+    text = text.strip()
+    found = parse_date(pattern, text, tz)
+    return found[0] if found and found[1] == len(text) else None
+
+
+def parse_date(pattern: str, text: str, tz: dt.tzinfo, century: int = 1950, lenient: bool = True) -> Optional[Tuple[dt.datetime, int]]:
+    """(the date, how much of the text it took)"""
+    regex: List[str] = []
+    fields: List[Tuple[str, int]] = []
+    runs = pattern_runs(pattern)
+    for i, (ch, said, n) in enumerate(runs):
+        tight = i + 1 < len(runs) and runs[i + 1][0] in tuple("yYuMLdDHhkKmsS") and runs[i + 1][2] < 3       # (digits right behind)
+        if not ch:
+            regex.append(r"[\s\u00a0\u202f]*" if lenient and said.isspace() else re.escape(said).replace("\\ ", r"[ \u00a0\u202f]"))
             continue
-        if not ch.isalpha():
-            regex.append(re.escape(ch))
-            i += 1
-            continue
-        n = 1
-        while i + n < len(pattern) and pattern[i + n] == ch:
-            n += 1
-        i += n
-        if ch in "MLE" and n >= 3:
-            regex.append(r"([A-Za-z]+)")
-        elif ch == "a":
-            regex.append(r"([AaPp][Mm])")
-        elif ch in "ZxXz":
-            regex.append(r"(Z|[+-]\d\d:?\d\d|GMT[+-]?\d*:?\d*|[A-Z]{2,5})")
+        if ch in "MLEecG" and n >= 3 or ch in "EG":
+            regex.append("([A-Za-z]+)")
+        elif ch in "ab":
+            regex.append(r"([AaPp]\.?[Mm]?\.?)")
+        elif ch in "ZxXzvVO":
+            regex.append(r"(Z|[+-]\d\d(?::?\d\d)?|GMT(?:[+-]\d\d?(?::?\d\d)?)?|[A-Z]{2,5})")
         elif ch == "S":
-            regex.append(r"(\d+)")
+            regex.append(r"(\d{%d})" % n if tight else r"(\d+)")
+        elif tight:
+            regex.append(r"(\d{%d})" % n)
+        elif ch in "yYu":
+            regex.append(r"(-?\d{%s})" % ("1,4" if lenient or n == 1 else "2" if n == 2 else f"{n},"))
         else:
-            regex.append(r"(\d{1,%d})" % max(n, 4 if ch in "yY" else 2))
+            regex.append(r"(\d{1,%d})" % max(n, 2))
         fields.append((ch, n))
-    m = re.fullmatch("".join(regex), text.strip())
+    m = re.match("".join(regex), text)
     if not m:
         return None
-    v = {"y": 2001, "M": 1, "d": 1, "H": 0, "m": 0, "s": 0, "us": 0}
-    pm, offset = None, None
+    v = {"y": 2000, "M": 1, "d": 1, "H": 0, "m": 0, "s": 0, "us": 0}
+    pm: Optional[bool] = None
+    offset: Optional[int] = None
+    day_of_year = None
     for (ch, n), g in zip(fields, m.groups()):
-        if ch in "yY":
-            v["y"] = int(g) + (2000 if n == 2 else 0)
-        elif ch in "ML":
-            v["M"] = months.index(g[:3].lower()) + 1 if n >= 3 else int(g)
-        elif ch == "d":
-            v["d"] = int(g)
-        elif ch in "Hk":
-            v["H"] = int(g) % 24
-        elif ch in "hK":
-            v["H"] = int(g) % 12
-        elif ch == "m":
-            v["m"] = int(g)
-        elif ch == "s":
-            v["s"] = int(g)
+        if ch in "yYu":
+            v["y"] = int(g)
+            if n == 2 and len(g) == 2:                     # (the hundred years that begin with `century`)
+                v["y"] = century + (int(g) - century) % 100
+        elif ch in "ML" and n >= 3:
+            month = next((i for i, name in enumerate(MONTHS) if len(g) >= 3 and name.lower().startswith(g.lower())), None)
+            if month is None:
+                return None
+            v["M"] = month + 1
+        elif ch in "ab":
+            pm = g.lower().startswith("p")
+        elif ch in "ZxXzvVO":
+            zone = re.match(r"(?:GMT)?([+-])(\d\d?):?(\d\d)?", g)
+            offset = (1 if zone[1] == "+" else -1) * (int(zone[2]) * 60 + int(zone[3] or 0)) if zone else ZONES.get(g, 0)
         elif ch == "S":
             v["us"] = int((g + "000000")[:6])
-        elif ch == "a":
-            pm = g.lower() == "pm"
-        elif ch in "ZxX":
-            if g == "Z":
-                offset = 0
-            else:
-                mm = re.match(r"([+-])(\d\d):?(\d\d)", g.replace("GMT", ""))
-                if mm:
-                    offset = (1 if mm.group(1) == "+" else -1) * (int(mm.group(2)) * 60 + int(mm.group(3)))
-    if pm is not None and pm:
+        elif ch == "D":
+            day_of_year = int(g)
+        else:
+            key = {"M": "M", "L": "M", "d": "d", "H": "H", "k": "H", "h": "H", "K": "H", "m": "m", "s": "s"}.get(ch)
+            if key:
+                v[key] = int(g) % (24 if ch == "k" else 12) if ch in "khK" else int(g)
+    if pm:
         v["H"] = v["H"] % 12 + 12
-    zone = dt.timezone(dt.timedelta(minutes=offset)) if offset is not None else tz
     try:
-        return dt.datetime(v["y"], v["M"], v["d"], v["H"], v["m"], v["s"], v["us"], tzinfo=zone)
+        d = dt.datetime(v["y"], v["M"], v["d"], v["H"], v["m"], v["s"], v["us"],
+                        tzinfo=dt.timezone(dt.timedelta(minutes=offset)) if offset is not None else tz)
     except ValueError:
         return None
+    if day_of_year:
+        d += dt.timedelta(days=day_of_year - 1)
+    return d, m.end()
 
 
 class Formatter:
@@ -861,7 +902,8 @@ def pattern_from_template(template: str) -> str:
         clock_text = clock_text.replace("ss", "ss." + pick("S"))
     zone = pick("zZvVOXx")
     clock_text = f"{clock_text} {zone}".strip() if zone else clock_text
-    return ", ".join(p for p in (date, clock_text) if p)
+    glue = " 'at' " if len(month) >= 4 and hour else ", "      # (written out it reads "November 14 at 10:13 PM")
+    return glue.join(p for p in (date, clock_text) if p)
 
 
 @classmethod_("NSDateFormatter", "dateFormatFromTemplate:options:locale:")

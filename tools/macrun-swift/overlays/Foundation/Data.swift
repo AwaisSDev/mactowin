@@ -9,14 +9,6 @@
 import Darwin
 @_exported import Foundation // Clang module
 
-extension NSData {
-    public typealias ReadingOptions = NSDataReadingOptions
-    public typealias WritingOptions = NSDataWritingOptions
-    public typealias SearchOptions = NSDataSearchOptions
-    public typealias Base64EncodingOptions = NSDataBase64EncodingOptions
-    public typealias Base64DecodingOptions = NSDataBase64DecodingOptions
-}
-
 internal func __NSDataIsCompact(_ data: NSData) -> Bool {
     return data._isCompact()
 }

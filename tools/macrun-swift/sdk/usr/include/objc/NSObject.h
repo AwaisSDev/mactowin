@@ -39,6 +39,7 @@ __attribute__((objc_root_class))
 + (BOOL)conformsToProtocol:(Protocol *)protocol;
 - (IMP)methodForSelector:(SEL)aSelector;
 - (void)doesNotRecognizeSelector:(SEL)aSelector;
+- (nullable id)forwardingTargetForSelector:(SEL)aSelector;
 + (BOOL)isSubclassOfClass:(Class)aClass;
 + (Class)superclass;
 + (Class)class __attribute__((availability(swift, unavailable, message="use 'self' instead")));

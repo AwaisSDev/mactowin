@@ -904,32 +904,39 @@ def _wc_init(R, obj, sel):
     R.ret(obj)
 
 
+def _wc_nib(R: Runtime, obj: int) -> Optional[str]:
+    nib = _wc(R, obj)["nib"]
+    if nib is None and R.responds(obj, "windowNibName"):
+        n = R.send(obj, "windowNibName")
+        nib = py_str(R, n) if n else None
+    return nib
+
+
 @method("NSWindowController", "window")
 def _wc_window(R, obj, sel):
     st = _wc(R, obj)
     if not st["loaded"]:
         st["loaded"] = True
-        nib = st["nib"]
-        if nib is None and R.responds(obj, "windowNibName"):
-            n = R.send(obj, "windowNibName")
-            nib = py_str(R, n) if n else None
-        if nib:
+        if _wc_nib(R, obj) is not None:                  # (a program that makes its window itself may answer "" and have a -loadWindow)
             from .appkit_document import after_window_nib, before_window_nib
 
             R.send(obj, "windowWillLoad")
             before_window_nib(R, obj, st["owner"])
-            # AppKit looks in the bundle of the owner's class first (a framework's own window controllers)
-            bundle = None
-            owner = st["owner"] or obj
-            if owner:
-                from .foundation_extras import _image_bundle_root
-                root = _image_bundle_root(R, R.class_of(owner).addr)
-                if root and find_nib(R, nib, root) is not None:
-                    bundle = root
-            load_nib(R, nib, st["owner"], bundle)
+            R.send(obj, "loadWindow")
             R.send(obj, "windowDidLoad")
             after_window_nib(R, obj, st["owner"])
     R.ret(st["window"])
+
+
+@method("NSWindowController", "loadWindow")
+def _wc_load(R, obj, sel):
+    st, nib = _wc(R, obj), _wc_nib(R, obj)
+    if nib:
+        # AppKit looks in the bundle of the owner's class first (a framework's own window controllers)
+        from .foundation_extras import _image_bundle_root
+
+        root = _image_bundle_root(R, R.class_of(st["owner"] or obj).addr)
+        load_nib(R, nib, st["owner"], root if root and find_nib(R, nib, root) is not None else None)
 
 
 @method("NSWindowController", "setWindow:")

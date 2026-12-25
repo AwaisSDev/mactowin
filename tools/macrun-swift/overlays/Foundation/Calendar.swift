@@ -43,7 +43,19 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
         /// The Islamic Umm al-Qura calendar used in Saudi Arabia. This is based on astronomical calculation, instead of tabular behavior.
         @available(macOS 10.10, iOS 8.0, *)
         case islamicUmmAlQura
-        
+
+        // since macOS 26
+        case bangla
+        case gujarati
+        case kannada
+        case malayalam
+        case marathi
+        case odia
+        case tamil
+        case telugu
+        case vikram
+        case dangi
+        case vietnamese
     }
     
     /// An enumeration for the various components of a calendar date.
@@ -68,6 +80,9 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
         case nanosecond
         case calendar
         case timeZone
+        case isLeapMonth
+        case dayOfYear
+        case isRepeatedDay
     }
     
     /// Returns the user's current calendar.
@@ -956,11 +971,12 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
              .yearForWeekOfYear : .yearForWeekOfYear,
              .nanosecond : .nanosecond,
              .calendar : .calendar,
-             .timeZone : .timeZone]
+             .timeZone : .timeZone,
+             .dayOfYear : .dayOfYear]
         
         var result = NSCalendar.Unit()
         for u in units {
-            result.insert(unitMap[u]!)
+            if let unit = unitMap[u] { result.insert(unit) }
         }
         return result
     }
@@ -984,7 +1000,7 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
                  .republicOfChina : .republicOfChina,
                  .islamicTabular : .islamicTabular,
                  .islamicUmmAlQura : .islamicUmmAlQura]
-            return identifierMap[identifier]!
+            return identifierMap[identifier] ?? NSCalendar.Identifier(rawValue: identifier.cldrIdentifier)
         } else {
             let identifierMap : [Identifier : NSCalendar.Identifier] =
                 [.gregorian : .gregorian,
@@ -1001,7 +1017,7 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
                  .japanese : .japanese,
                  .persian : .persian,
                  .republicOfChina : .republicOfChina]
-            return identifierMap[identifier]!
+            return identifierMap[identifier] ?? NSCalendar.Identifier(rawValue: identifier.cldrIdentifier)
         }
     }
     
@@ -1024,7 +1040,7 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
                  .republicOfChina : .republicOfChina,
                  .islamicTabular : .islamicTabular,
                  .islamicUmmAlQura : .islamicUmmAlQura]
-            return identifierMap[identifier]!
+            return identifierMap[identifier] ?? Calendar._allIdentifiers.first { $0.cldrIdentifier == identifier.rawValue } ?? .gregorian
         } else {
             let identifierMap : [NSCalendar.Identifier : Identifier] =
                 [.gregorian : .gregorian,
@@ -1041,7 +1057,7 @@ public struct Calendar : Hashable, Equatable, ReferenceConvertible, _MutableBoxi
                  .japanese : .japanese,
                  .persian : .persian,
                  .republicOfChina : .republicOfChina]
-            return identifierMap[identifier]!
+            return identifierMap[identifier] ?? Calendar._allIdentifiers.first { $0.cldrIdentifier == identifier.rawValue } ?? .gregorian
         }
     }
 

@@ -12,7 +12,7 @@ import os
 import re
 import struct
 import time
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from . import containers, encodings as _encodings
 from .libsystem import libc
@@ -210,9 +210,83 @@ _SPEC = re.compile(r"%(\d+\$)?([-+ #0']*)(\*(?:\d+\$)?|\d+)?(?:\.(\*(?:\d+\$)?|\
                    r"([@diouxXDUOeEfFgGaAcCsSp%])")
 
 
-def ns_format(R: Runtime, fmt: str, va: int) -> str:
-    """Format like +[NSString stringWithFormat:] (adds %@) with Apple-ABI variadic arguments at va."""
+_VARIABLE = re.compile(r"%(?:(\d+)\$)?#@(\w+)@")
+_FEW = {"ru", "uk", "be", "sr", "hr", "bs", "pl", "cs", "sk"}
+
+
+def plural(n: float, language: str) -> str:
+    """The plural form of a number: one, few, many or other."""
+    if language in ("ja", "zh", "ko", "th", "vi", "id", "ms"):
+        return "other"
+    if language in ("fr", "pt", "hi"):
+        return "one" if 0 <= n < 2 else "other"
+    if language in _FEW and n == int(n):
+        ten, hundred = n % 10, n % 100
+        if language in ("cs", "sk"):
+            return "one" if n == 1 else "few" if 2 <= n <= 4 else "other"
+        if n == 1 if language == "pl" else ten == 1 and hundred != 11:
+            return "one"
+        return "few" if 2 <= ten <= 4 and not 12 <= hundred <= 14 else "other" if language in ("sr", "hr", "bs") else "many"
+    return "one" if n == 1 else "other"
+
+
+class Plural(str):
+    """A text of a .stringsdict file: which of its forms is meant depends on the numbers put into it."""
+    entry: dict = {}
+    language = "en"
+
+    @staticmethod
+    def of(entry: dict, language: str) -> "Plural":
+        p = Plural(entry.get("NSStringLocalizedFormatKey", ""))
+        p.entry, p.language = entry, language
+        return p
+
+    def expand(self, value: Callable[[int, str], float]) -> str:
+        """The format to use. value(position, the kind of number) is an argument."""
+        def numbered(text: str, first: int, own: bool) -> str:
+            """Every conversion with its argument's position; own: all of them mean the variable's number."""
+            at = [first]
+
+            def one(mt) -> str:
+                if mt[0] == "%%":
+                    return mt[0]
+                if mt[0].startswith("%arg"):
+                    return "%arg"
+                if re.match(r"%\d+\$", mt[0]):
+                    return mt[0]
+                at[0] += 1
+                return f"%{first if own else at[0] - 1}$" + mt[0][1:]
+            return re.sub(r"%%|%arg|%(?:\d+\$)?#@\w+@|" + _SPEC.pattern, one, text)
+
+        def form(mt) -> str:
+            place, variable = int(mt[1] or 1), self.entry.get(mt[2]) or {}
+            kind = variable.get("NSStringFormatValueTypeKey", "d")
+            n = value(place, kind)
+            text = variable.get("zero") if n == 0 else None
+            text = text if text is not None else variable.get(plural(abs(n), self.language), variable.get("other", ""))
+            return put(numbered(text, place, True).replace("%arg", f"%{place}${kind}"))
+
+        def put(text: str) -> str:
+            return _VARIABLE.sub(form, text)
+        return put(numbered(str(self), 1, False))
+
+
+def ns_format(R: Runtime, fmt: str, va: int, show: Optional[Callable[[int], str]] = None) -> str:
+    """Format like +[NSString stringWithFormat:] (adds %@) with Apple-ABI variadic arguments at va. show: the text of an object."""
     m = R.m
+    if isinstance(fmt, Plural):
+        def number_at(place: int, kind: str) -> float:
+            at = va
+            if m.ARCH == "x86_64":
+                from .x86_64 import format_kinds
+
+                at = m.variadic(va, format_kinds("%d" * (place - 1) + "%" + kind))
+            v = m.u64(at + 8 * (place - 1))
+            if kind[-1:] in "eEfFgGaA":
+                return struct.unpack("<d", struct.pack("<Q", v))[0]
+            wide = "l" in kind or "q" in kind or "j" in kind or "z" in kind
+            return struct.unpack("<q" if wide else "<i", struct.pack("<Q" if wide else "<I", v if wide else v & 0xFFFFFFFF))[0]
+        fmt = fmt.expand(number_at)
     if m.ARCH == "x86_64":
         from .x86_64 import format_kinds
 
@@ -248,7 +322,7 @@ def ns_format(R: Runtime, fmt: str, va: int) -> str:
         spec = "%" + flags + (width or "") + (("." + prec) if prec is not None else "")
         v = m.u64(va + 8 * (int(number[:-1]) - 1)) if number else nxt()
         if conv == "@":
-            out.append((("%" + flags.replace("0", "") + (width or "") + "s") % py_str(R, v)))
+            out.append((("%" + flags.replace("0", "") + (width or "") + "s") % (show or (lambda o: py_str(R, o)))(v)))
         elif conv in "diouxXDUO":
             bits = 64 if length in ("l", "ll", "q", "j", "z", "t") or conv in "DUO" else 16 if length == "h" else \
                 8 if length == "hh" else 32

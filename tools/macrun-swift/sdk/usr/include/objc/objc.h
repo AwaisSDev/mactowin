@@ -17,13 +17,21 @@ typedef bool BOOL;
 #define OBJC_BOOL_IS_BOOL 1
 #define YES __objc_yes
 #define NO __objc_no
+#ifdef __cplusplus
+#define nil __null
+#define Nil __null
+#else
 #define nil ((id)0)
 #define Nil ((Class)0)
+#endif
 typedef struct _NSZone NSZone;
 /* <objc/NSObjCRuntime.h> */
 typedef long NSInteger;
 typedef unsigned long NSUInteger;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 const char *sel_getName(SEL sel);
 SEL sel_registerName(const char *str);
 SEL sel_getUid(const char *str);
@@ -52,3 +60,6 @@ BOOL class_addMethod(Class _Nullable cls, SEL _Nonnull name, IMP _Nonnull imp, c
 IMP _Nonnull method_getImplementation(Method _Nonnull m);
 const char * _Nullable method_getTypeEncoding(Method _Nonnull m);
 void method_exchangeImplementations(Method _Nonnull m1, Method _Nonnull m2);
+#ifdef __cplusplus
+}
+#endif

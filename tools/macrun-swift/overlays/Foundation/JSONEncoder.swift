@@ -2572,12 +2572,6 @@ extension EncodingError {
 }
 
 
-extension JSONSerialization {
-    // mactowin: Apple's SDK nests these with API notes.
-    public typealias ReadingOptions = NSJSONReadingOptions
-    public typealias WritingOptions = NSJSONWritingOptions
-}
-
 // mactowin: macOS's two shared CFBoolean objects; mactowin's NSNumber(value:) for a Bool returns the same
 // two objects, so the identity checks above work.
 internal let _kCFBooleanTrue: NSNumber = NSNumber(value: true)

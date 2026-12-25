@@ -92,3 +92,17 @@ extension NSEvent {
     }
   }
 }
+
+// ---- names inside Foundation's classes
+
+extension NSString { public typealias DrawingOptions = NSStringDrawingOptions }
+
+extension NSAttributedString {
+  public typealias DocumentType = NSAttributedStringDocumentType
+  public typealias DocumentAttributeKey = NSAttributedStringDocumentAttributeKey
+  public typealias DocumentReadingOptionKey = NSAttributedStringDocumentReadingOptionKey
+}
+
+public func NSApplicationMain(_ argc: Int32, _ argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) -> Int32 {
+  return argv.withMemoryRebound(to: UnsafePointer<CChar>.self, capacity: Int(argc) + 1) { __NSApplicationMain(argc, $0) }
+}

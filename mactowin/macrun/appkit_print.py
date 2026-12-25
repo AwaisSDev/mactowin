@@ -791,7 +791,7 @@ def _page_lines(R, obj, sel):
     R.ret(R.send(R.send(R.host("NSAttributedString").addr, "alloc"), "initWithString:", new_string(R, "")))
 
 
-@method("NSView", "print:")
+@method("NSView", "print:", "printView:")
 def _view_print(R, obj, sel):
     R.send(R.send(R.host("NSPrintOperation").addr, "printOperationWithView:", obj), "runOperation")
 

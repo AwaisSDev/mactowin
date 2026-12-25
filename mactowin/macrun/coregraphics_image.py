@@ -558,3 +558,63 @@ def _transparency_layer(L):
     c = cg._ctx(_R(L), L.arg(0))
     if c is not None:
         c.restore() if "End" in L.stub_kind else c.save()
+
+
+# ======================================================================= layers: pictures drawn once and used often
+
+LAYER_SCALE = 2
+
+
+@libc("CGLayerCreateWithContext")
+def _layer_create(L):
+    R = _R(L)
+    w, h = R.d(0), R.d(1)
+    if not (0 < w < 1 << 15 and 0 < h < 1 << 15):
+        return L.ret(0)
+    ctx, obj = R.alloc(R.host("__CGContext")), R.alloc(R.host("CGLayer"))
+    c = R.state[ctx] = blank_bitmap(R, math.ceil(w * LAYER_SCALE), math.ceil(h * LAYER_SCALE)).context()
+    prepend(c, (LAYER_SCALE, 0.0, 0.0, LAYER_SCALE, 0.0, 0.0))
+    R.state[obj] = (ctx, w, h)
+    L.ret(obj)
+
+
+host_class("CGLayer", "NSObject")
+
+
+@libc("CGLayerGetContext")
+def _layer_context(L):
+    L.ret(_R(L).state.get(L.arg(0), (0,))[0])
+
+
+@libc("CGLayerGetSize")
+def _layer_size(L):
+    R = _R(L)
+    _ctx, w, h = R.state.get(L.arg(0), (0, 0.0, 0.0))
+    L.m.set_d(0, w)
+    L.m.set_d(1, h)
+
+
+@libc("CGLayerRetain")
+def _layer_retain(L):
+    L.ret(L.arg(0))
+
+
+@libc("CGLayerRelease")
+def _layer_release(L):
+    L.ret(0)
+
+
+@libc("CGLayerGetTypeID")
+def _layer_type(L):
+    L.ret(0x4C41)
+
+
+@libc("CGContextDrawLayerAtPoint", "CGContextDrawLayerInRect")
+def _layer_draw(L):
+    R = _R(L)
+    c, layer = cg._ctx(R, L.arg(0)), R.state.get(L.arg(1))
+    if c is None or not layer:
+        return
+    b = bitmap_of(R, layer[0])
+    rect = tuple(R.d(i) for i in range(4)) if L.stub_kind.endswith("Rect") else (R.d(0), R.d(1), layer[1], layer[2])
+    c.image(rect, b.fmt.width, b.fmt.height, b.painter.settled().tobytes())

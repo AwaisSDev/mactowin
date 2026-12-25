@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob as host_glob
+import math
 import os
 import re
 import socket
@@ -486,3 +487,63 @@ def _frame_rates(L):
     values = [R.f(i) for i in range(3)]
     for i, v in enumerate(values):
         L.m.set_s(i, v)
+
+
+@libc("CGColorSpaceGetBaseColorSpace", "CGColorSpaceCopyBaseColorSpace")
+def _space_base(L):
+    L.ret(0)                                               # (indexed and pattern spaces have one)
+
+
+@libc("CGColorSpaceGetColorTableCount")
+def _space_table_count(L):
+    L.ret(0)
+
+
+@libc("CGColorSpaceGetColorTable")
+def _space_table(L):
+    pass
+
+
+@libc("CGGetLastMouseDelta")
+def _mouse_delta(L):
+    L.m.write(L.arg(0), struct.pack("<i", 0))
+    L.m.write(L.arg(1), struct.pack("<i", 0))
+
+
+_PARTS = {"CGPoint": ("X", "Y"), "CGSize": ("Width", "Height"), "CGRect": ("X", "Y", "Width", "Height")}
+
+
+@libc("CGPointCreateDictionaryRepresentation", "CGSizeCreateDictionaryRepresentation", "CGRectCreateDictionaryRepresentation")
+def _geometry_dictionary(L):
+    from .foundation import new_number, new_string
+    from .foundation_collections import new_dictionary
+
+    R = _R(L)
+    keys = _PARTS[L.stub_kind[:7] if L.stub_kind[2] == "P" else L.stub_kind[:6]]
+    L.ret(new_dictionary(R, [(new_string(R, k), new_number(R, R.d(i), "d")) for i, k in enumerate(keys)]))
+
+
+@libc("CGPointMakeWithDictionaryRepresentation", "CGSizeMakeWithDictionaryRepresentation", "CGRectMakeWithDictionaryRepresentation")
+def _geometry_from_dictionary(L):
+    from .foundation import new_string
+
+    R = _R(L)
+    keys = _PARTS[L.stub_kind[:7] if L.stub_kind[2] == "P" else L.stub_kind[:6]]
+    found = [R.send(L.arg(0), "objectForKey:", new_string(R, k)) for k in keys] if L.arg(0) else [0]
+    if not all(found) or not L.arg(1):
+        return L.ret(0)
+    L.m.write(L.arg(1), struct.pack(f"<{len(keys)}d", *(R.send(n, "doubleValue", float_result=True) for n in found)))
+    L.ret(1)
+
+
+@libc("lgamma_r", "lgammaf_r")
+def _lgamma_r(L):
+    single = L.stub_kind == "lgammaf_r"
+    x = struct.unpack("<f", struct.pack("<d", L.m.d(0))[:4])[0] if single else L.m.d(0)
+    sign = -1 if x < 0 and x != math.floor(x) and math.floor(x) % 2 else 1
+    try:
+        value = math.lgamma(x)
+    except ValueError:
+        value = math.inf
+    L.m.write(L.arg(0), struct.pack("<i", sign))
+    L.m.set_d(0, struct.unpack("<d", struct.pack("<f", value) + b"\0" * 4)[0] if single else value)

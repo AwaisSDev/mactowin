@@ -1,4 +1,5 @@
 module Darwin [system] [extern_c] {
   header "Darwin.h"
+  header "../os/lock.h"
   export *
 }

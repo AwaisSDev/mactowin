@@ -12,4 +12,8 @@ typedef int32_t dev_t;
 typedef uint64_t ino_t;
 typedef int kern_return_t;
 typedef unsigned int mach_port_t;
+typedef unsigned char u_char;
+typedef unsigned short u_short;
+typedef unsigned int u_int;
+typedef unsigned long u_long;
 struct timespec { long tv_sec; long tv_nsec; };

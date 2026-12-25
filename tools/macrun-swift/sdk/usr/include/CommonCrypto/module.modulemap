@@ -1,0 +1,4 @@
+module CommonCrypto [system] [extern_c] {
+  header "CommonDigest.h"
+  export *
+}

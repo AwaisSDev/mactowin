@@ -23,7 +23,7 @@ for _n in ("NSCalendar", "NSDateComponents", "NSDateInterval"):
 
 UNITS = {"era": 2, "year": 4, "month": 8, "day": 16, "hour": 32, "minute": 64, "second": 128, "weekday": 512,
          "weekdayOrdinal": 1024, "quarter": 2048, "weekOfMonth": 4096, "weekOfYear": 8192, "yearForWeekOfYear": 16384,
-         "nanosecond": 32768}
+         "nanosecond": 32768, "dayOfYear": 65536}
 CALENDAR_UNIT, ZONE_UNIT = 1 << 20, 1 << 21
 NAMES = {bit: name for name, bit in UNITS.items()}
 NAMES[256] = "weekOfYear"                                   # the deprecated NSWeekCalendarUnit
@@ -108,7 +108,8 @@ class Calendar:
         return {"era": 1, "year": d.year + off, "month": d.month, "day": d.day, "hour": d.hour, "minute": d.minute,
                 "second": d.second, "weekday": weekday_of(d), "weekdayOrdinal": (d.day - 1) // 7 + 1,
                 "quarter": (d.month - 1) // 3 + 1, "weekOfMonth": self._week(d.day, weekday_of(d)),
-                "weekOfYear": week, "yearForWeekOfYear": wy + off, "nanosecond": d.microsecond * 1000}
+                "weekOfYear": week, "yearForWeekOfYear": wy + off, "nanosecond": d.microsecond * 1000,
+                "dayOfYear": d.timetuple().tm_yday}
 
     def local(self, unix: float) -> dt.datetime:
         return local_datetime(unix, self.tz)
@@ -123,7 +124,9 @@ class Calendar:
         tz_day = None
         try:
             year = v.get("year", v.get("yearForWeekOfYear", 1 + off)) - off
-            if "day" not in v and "month" not in v and ("weekOfYear" in v or ("yearForWeekOfYear" in v and "year" not in v)):
+            if "dayOfYear" in v and "day" not in v and "month" not in v:
+                tz_day = dt.date(year, 1, 1) + dt.timedelta(days=v["dayOfYear"] - 1)
+            elif "day" not in v and "month" not in v and ("weekOfYear" in v or ("yearForWeekOfYear" in v and "year" not in v)):
                 year = v.get("yearForWeekOfYear", year + off) - off
                 tz_day = self.first_week(year) + dt.timedelta(
                     days=7 * (v.get("weekOfYear", 1) - 1) + (v.get("weekday", self.first_weekday) - self.first_weekday) % 7)
@@ -160,7 +163,7 @@ class Calendar:
             if wrap:
                 return self._add_wrapping(d, v)
             months = 12 * (v.get("year", 0) + v.get("yearForWeekOfYear", 0)) + 3 * v.get("quarter", 0) + v.get("month", 0)
-            days = (v.get("day", 0) + v.get("weekday", 0)
+            days = (v.get("day", 0) + v.get("weekday", 0) + v.get("dayOfYear", 0)
                     + 7 * (v.get("weekOfYear", 0) + v.get("weekOfMonth", 0) + v.get("weekdayOrdinal", 0)))
             if months or days:
                 wall = d.replace(tzinfo=None)
@@ -185,6 +188,9 @@ class Calendar:
             elif name == "month":
                 month = (d.month - 1 + n) % 12 + 1
                 d = d.replace(month=month, day=min(d.day, pycalendar.monthrange(d.year, month)[1]))
+            elif name == "dayOfYear":
+                length = 365 + pycalendar.isleap(d.year)
+                d = d + dt.timedelta(days=(d.timetuple().tm_yday - 1 + n) % length + 1 - d.timetuple().tm_yday)
             elif name == "day":
                 d = d.replace(day=(d.day - 1 + n) % pycalendar.monthrange(d.year, d.month)[1] + 1)
             elif name == "hour":
@@ -207,7 +213,7 @@ class Calendar:
         return self.unix(d.replace(tzinfo=None))
 
     _SPAN = {"year": 365.2425 * 86400, "yearForWeekOfYear": 365.2425 * 86400, "month": 30.436875 * 86400,
-             "weekOfYear": 604800, "weekOfMonth": 604800, "weekdayOrdinal": 604800, "day": 86400, "weekday": 86400,
+             "weekOfYear": 604800, "weekOfMonth": 604800, "weekdayOrdinal": 604800, "day": 86400, "weekday": 86400, "dayOfYear": 86400,
              "hour": 3600, "minute": 60, "second": 1, "nanosecond": 1e-9}
 
     def difference(self, a: float, b: float, units: int) -> Dict[str, int]:
@@ -379,6 +385,7 @@ class Components:
         self.calendar = 0
         self.zone = 0
         self.leap_month = False
+        self.repeated_day = False
 
     def given(self) -> Dict[str, int]:
         return {k: v for k, v in self.values.items() if v != UNDEFINED}
@@ -944,6 +951,16 @@ def _comps_leap(R, obj, sel):
 @method("NSDateComponents", "setLeapMonth:")
 def _comps_set_leap(R, obj, sel):
     _comps(R, obj).leap_month = bool(R.x(2) & 0xFF)
+
+
+@method("NSDateComponents", "isRepeatedDay")
+def _comps_repeated(R, obj, sel):
+    R.ret(1 if _comps(R, obj).repeated_day else 0)
+
+
+@method("NSDateComponents", "setRepeatedDay:")
+def _comps_set_repeated(R, obj, sel):
+    _comps(R, obj).repeated_day = bool(R.x(2) & 0xFF)
 
 
 @method("NSDateComponents", "date")

@@ -1,0 +1,52 @@
+run: Hello, |-
+run: brave|https://example.com
+run:  new world|-
+shorter: Hello, brave new
+merged: 3
+as NSAttributedString: 16 Hello, brave new
+and back: true
+markdown: Some |0|-
+markdown: bold|2|-
+markdown: , |0|-
+markdown: thin|1|-
+markdown:  and |0|-
+markdown: code|4|-
+markdown:  with a |0|-
+markdown: link|0|swift.org
+markdown: .|0|-
+coded: true
+integer: 1,234,567
+no groups: 1234567
+signs: ["+5", "-5", "+0"]
+double: 1,234.57
+significant: 0.00123
+scientific: 1.23456E5
+compact: ["999", "1.5K", "25K", "7.8M"]
+percent: 25.6%
+dollars: $1,234.50
+euros: 1.234,50 €
+yen: ¥1,234
+rounded: 12
+decimal: 98,765.4321
+parsed: Optional(1234)
+parsed double: Optional(1234.5)
+bytes: 1.5 MB
+long: November 14, 2023 at 10:13:20 PM
+fields: Tuesday, Nov 14
+numbers: 11/14/2023
+hour: 10:13 PM
+iso: 2023-11-14T22:13:20Z
+iso day: 2023-11-14
+verbatim: 2023/11
+read: true
+relative: 3 days ago
+tomorrow: tomorrow
+interval: Nov 14, 2023, 10:13 – 11:13 PM
+clock: 1:02:05
+units: 1 hour, 2 minutes, 5 seconds
+narrow: 1h 2m
+list: apples, pears, and plums
+or: 1 or 2
+locale: Hant US oneToTwelve
+sorted: ["Zoe", "Eve", "Adam"]
+localized: Found 3 files

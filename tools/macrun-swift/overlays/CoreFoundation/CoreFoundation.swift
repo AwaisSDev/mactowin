@@ -1,4 +1,7 @@
 // mactowin's Swift overlay of CoreFoundation: its objects compare and hash as CoreFoundation says.
+@_exported import CoreFoundation
+@_exported import Darwin
+
 @_silgen_name("CFEqual")
 private func CFEqual(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer) -> UInt8
 @_silgen_name("CFHash")

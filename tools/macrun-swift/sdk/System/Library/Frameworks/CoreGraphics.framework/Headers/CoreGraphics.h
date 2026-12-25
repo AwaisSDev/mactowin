@@ -3,14 +3,25 @@
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>
 
-#define CG_EXTERN extern
+#define CG_EXTERN CF_EXPORT
+#define cg_nullable __nullable
+#define CG_AVAILABLE_STARTING(...)
+#define CG_AVAILABLE_BUT_DEPRECATED(...)
+#define CG_ASSUME_NONNULL_BEGIN CF_ASSUME_NONNULL_BEGIN
+#define CG_ASSUME_NONNULL_END CF_ASSUME_NONNULL_END
+#define __COREFOUNDATION_CFCGTYPES__ 1      /* (other projects have a copy of that header, for where it is missing) */
+#include <float.h>
 
 CF_ASSUME_NONNULL_BEGIN
+#pragma clang arc_cf_code_audited begin          /* (what a function returns is owned as its name says) */
 
 /* CGBase / CGGeometry */
 typedef double CGFloat;
 #define CGFLOAT_IS_DOUBLE 1
 #define CGFLOAT_DEFINED 1
+#define CGFLOAT_MIN DBL_MIN
+#define CGFLOAT_MAX DBL_MAX
+#define CGFLOAT_EPSILON DBL_EPSILON
 struct CGPoint { CGFloat x; CGFloat y; };
 typedef struct CGPoint CGPoint;
 struct CGSize { CGFloat width; CGFloat height; };
@@ -88,8 +99,21 @@ CG_EXTERN CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform * 
 CG_EXTERN CGPathRef CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform * _Nullable transform) CF_SWIFT_NAME(CGPath.init(ellipseIn:transform:));
 CG_EXTERN CGRect CGPathGetBoundingBox(CGPathRef _Nullable path) CF_SWIFT_NAME(getter:CGPath.boundingBox(self:));
 
+typedef CF_ENUM(int32_t, CGPathElementType) { kCGPathElementMoveToPoint, kCGPathElementAddLineToPoint, kCGPathElementAddQuadCurveToPoint,
+  kCGPathElementAddCurveToPoint, kCGPathElementCloseSubpath };
+struct CGPathElement { CGPathElementType type; CGPoint * _Nonnull points; };
+typedef struct CGPathElement CGPathElement;
+typedef void (*CGPathApplierFunction)(void * _Nullable info, const CGPathElement *element);
+typedef void (^CGPathApplyBlock)(const CGPathElement *element);
+CG_EXTERN void CGPathApply(CGPathRef _Nullable path, void * _Nullable info, CGPathApplierFunction _Nullable function) CF_SWIFT_NAME(CGPath.apply(self:info:function:));
+CG_EXTERN void CGPathApplyWithBlock(CGPathRef path, CGPathApplyBlock CF_NOESCAPE block) CF_SWIFT_NAME(CGPath.applyWithBlock(self:_:));
+
+typedef CF_ENUM(uint32_t, CGRectEdge) { CGRectMinXEdge, CGRectMinYEdge, CGRectMaxXEdge, CGRectMaxYEdge };
+CG_EXTERN void CGRectDivide(CGRect rect, CGRect *slice, CGRect *remainder, CGFloat amount, CGRectEdge edge);
+
 /* CGContext */
 typedef struct CF_BRIDGED_TYPE(id) CGContext *CGContextRef;
+CG_EXTERN void CGContextClipToRects(CGContextRef cg_nullable c, const CGRect *rects, size_t count);
 typedef CF_ENUM(int32_t, CGPathDrawingMode) { kCGPathFill, kCGPathEOFill, kCGPathStroke, kCGPathFillStroke, kCGPathEOFillStroke };
 CG_EXTERN void CGContextSaveGState(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.saveGState(self:));
 CG_EXTERN void CGContextRestoreGState(CGContextRef _Nullable c) CF_SWIFT_NAME(CGContext.restoreGState(self:));
@@ -146,6 +170,39 @@ CG_EXTERN CGContextRef _Nullable CGBitmapContextCreate(void *_Nullable data, siz
   CGColorSpaceRef _Nullable space, uint32_t bitmapInfo) CF_SWIFT_NAME(CGContext.init(data:width:height:bitsPerComponent:bytesPerRow:space:bitmapInfo:)) CF_RETURNS_RETAINED;
 CG_EXTERN void *_Nullable CGBitmapContextGetData(CGContextRef _Nullable context) CF_SWIFT_NAME(getter:CGContext.data(self:));
 
+#pragma clang arc_cf_code_audited end
 CF_ASSUME_NONNULL_END
 
 #include "CoreGraphicsGenerated.h"
+
+/* keeping and letting go of each kind (Swift does that by itself) */
+CG_EXTERN CGPathRef _Nullable CGPathRetain(CGPathRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGPathRelease(CGPathRef _Nullable value);
+CG_EXTERN CGColorRef _Nullable CGColorRetain(CGColorRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGColorRelease(CGColorRef _Nullable value);
+CG_EXTERN CGColorSpaceRef _Nullable CGColorSpaceRetain(CGColorSpaceRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGColorSpaceRelease(CGColorSpaceRef _Nullable value);
+CG_EXTERN CGImageRef _Nullable CGImageRetain(CGImageRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGImageRelease(CGImageRef _Nullable value);
+CG_EXTERN CGContextRef _Nullable CGContextRetain(CGContextRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGContextRelease(CGContextRef _Nullable value);
+CG_EXTERN CGGradientRef _Nullable CGGradientRetain(CGGradientRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGGradientRelease(CGGradientRef _Nullable value);
+CG_EXTERN CGFontRef _Nullable CGFontRetain(CGFontRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGFontRelease(CGFontRef _Nullable value);
+CG_EXTERN CGPatternRef _Nullable CGPatternRetain(CGPatternRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGPatternRelease(CGPatternRef _Nullable value);
+CG_EXTERN CGShadingRef _Nullable CGShadingRetain(CGShadingRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGShadingRelease(CGShadingRef _Nullable value);
+CG_EXTERN CGLayerRef _Nullable CGLayerRetain(CGLayerRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGLayerRelease(CGLayerRef _Nullable value);
+CG_EXTERN CGFunctionRef _Nullable CGFunctionRetain(CGFunctionRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGFunctionRelease(CGFunctionRef _Nullable value);
+CG_EXTERN CGDataProviderRef _Nullable CGDataProviderRetain(CGDataProviderRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGDataProviderRelease(CGDataProviderRef _Nullable value);
+CG_EXTERN CGDataConsumerRef _Nullable CGDataConsumerRetain(CGDataConsumerRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGDataConsumerRelease(CGDataConsumerRef _Nullable value);
+CG_EXTERN CGPDFDocumentRef _Nullable CGPDFDocumentRetain(CGPDFDocumentRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGPDFDocumentRelease(CGPDFDocumentRef _Nullable value);
+CG_EXTERN CGPDFPageRef _Nullable CGPDFPageRetain(CGPDFPageRef _Nullable value) CF_SWIFT_UNAVAILABLE("");
+CG_EXTERN void CGPDFPageRelease(CGPDFPageRef _Nullable value);

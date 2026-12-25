@@ -8,6 +8,7 @@ compared by pointer. A program's subclass that keeps its own text is used throug
 
 from __future__ import annotations
 
+import re
 import struct
 from bisect import bisect_right
 from typing import Callable, List, Optional, Tuple
@@ -21,6 +22,7 @@ from .textedit import char_index, u16_index, word_at, word_left, word_right
 host_class("NSAttributedString", "NSObject")
 host_class("NSMutableAttributedString", "NSAttributedString")
 host_class("__NSAttributedMutableString", "NSMutableString")
+host_class("NSAttributedStringMarkdownSourcePosition", "NSObject")
 
 ATTACHMENT = "\ufffc"
 NOT_FOUND = 0x7FFFFFFFFFFFFFFF
@@ -314,6 +316,48 @@ def _as_init(R, obj, sel):
         return _raise(R, "NSInvalidArgumentException", f"NSConcreteAttributedString {sel}: nil value")
     attrs = attributes(R, R.x(3)) if sel.endswith("attributes:") else 0
     _initial(R, obj, AttributedText(py_str(R, R.x(2)), attrs))
+
+
+def formatted(R: Runtime, fmt: AttributedText, va: int) -> AttributedText:
+    """What the arguments make of an attributed format: they look like the text they are put into, attributed ones like themselves."""
+    from .foundation import Plural, ns_format
+
+    if isinstance(fmt.text, Plural):
+        return AttributedText(ns_format(R, fmt.text, va), fmt.run_at(0)[2])
+    pieces: List[AttributedText] = []
+
+    def show(obj: int) -> str:
+        if obj and R.is_kind(obj, "NSAttributedString"):
+            pieces.append(_atext(R, obj))
+            return chr(0xF0000 + len(pieces) - 1)
+        return py_str(R, obj)
+    runs = [(a, b, k) for a, b, k in fmt.runs if b > a]
+    text = ns_format(R, "\U000EFFFE".join(fmt.text[a:b] for a, b, _k in runs), va, show)
+    out = AttributedText()
+    for (_a, _b, attrs), part in zip(runs, text.split("\U000EFFFE")):
+        for bit in re.split("([\U000F0000-\U000FFFFD])", part) if pieces else [part]:
+            made = pieces[ord(bit) - 0xF0000] if pieces and len(bit) == 1 and 0 <= ord(bit) - 0xF0000 < len(pieces) else AttributedText(bit, attrs)
+            if made.text:
+                out.replace(len(out.text), len(out.text), made)
+    return out
+
+
+@method("NSAttributedString", "initWithFormat:options:locale:", "initWithFormat:options:locale:arguments:", "initWithFormat:options:locale:context:",
+        "initWithFormat:options:locale:context:arguments:")
+def _as_init_format(R, obj, sel):
+    va = R.x(6 if "context:" in sel else 5) if sel.endswith("arguments:") else R.m.sp
+    _initial(R, obj, formatted(R, _atext(R, R.x(2)), va))
+
+
+@classmethod_("NSAttributedString", "localizedAttributedStringWithFormat:", "localizedAttributedStringWithFormat:options:")
+def _as_with_format(R, cls, sel):
+    R.ret(new_attributed(R, formatted(R, _atext(R, R.x(2)), R.m.sp)))
+
+
+@method("NSMutableAttributedString", "appendLocalizedFormat:")
+def _as_append_format(R, obj, sel):
+    n = _atext(R, obj).length
+    replace_text(R, obj, n, 0, formatted(R, _atext(R, R.x(2)), R.m.sp))
 
 
 @method("NSAttributedString", "initWithAttributedString:")
@@ -937,3 +981,14 @@ def looks(R: Runtime, obj: int) -> List[tuple]:
                 color = got
         out.append((held.text[start:end], font, color))
     return out
+
+
+@method("NSAttributedStringMarkdownSourcePosition", "initWithStartLine:startColumn:endLine:endColumn:")
+def _source_position(R, obj, sel):
+    R.state[obj] = ("source", *(R.x(i) for i in range(2, 6)))
+    R.ret(obj)
+
+
+@method("NSAttributedStringMarkdownSourcePosition", "startLine", "startColumn", "endLine", "endColumn")
+def _source_position_part(R, obj, sel):
+    R.ret(R.state[obj][1 + ("startLine", "startColumn", "endLine", "endColumn").index(sel)])

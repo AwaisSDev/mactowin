@@ -553,12 +553,10 @@ def _window_set_content(R, obj, sel):
         enter(R, view(R, w.content), 0)
     w.content = R.x(2)
     v = view(R, w.content)
-    old, v.frame = v.frame, (0.0, 0.0, w.frame[2], w.frame[3])
-    if w.content and old[2:] != v.frame[2:]:
-        from .appkit_extras import resize_subviews
-
-        resize_subviews(R, w.content, old[2:])
     if w.content:
+        from .appkit_extras import content_frame
+
+        content_frame(R, w.content, v.frame, (0.0, 0.0, w.frame[2], w.frame[3]))
         enter(R, v, obj)
     if w.native is not None:
         gui(R).rebuild(w)

@@ -367,6 +367,17 @@ class Backend:
             self.type_text(v, arg)
         elif cmd in ("clickat", "dblclickat", "rightclickat", "drag", "wheel"):    # x,y in the front window
             self.pointer(cmd, [float(n) for n in arg.split(",")])
+        elif cmd == "texts":        # everything written in the front window, with its place
+            for text, x, y, tw, th in self.written(self.front_window()):
+                sys.stderr.write(f"  {x:.0f},{y:.0f} {tw:.0f}x{th:.0f} {text!r}\n")
+        elif cmd in ("clicktext", "dblclicktext", "rightclicktext"):      # clicktext:Save  where that is written (Save#2: the second)
+            want, _, number = arg.partition("#")
+            places = [t for t in self.written(self.front_window()) if t[0].strip() == want] or \
+                [t for t in self.written(self.front_window()) if want in t[0]]
+            if len(places) < int(number or 1):
+                raise RuntimeError(f"GUI script: {arg!r} is not written anywhere")
+            _t, x, y, tw, th = places[int(number or 1) - 1]
+            self.pointer(cmd[:-4] + "at", [x + tw / 2, y + th / 2])
         elif cmd == "dropfiles":    # dropfiles:x,y,<path>|<path>  files dropped on the front window
             from ..appkit_drag import drop_files
             from ..libsystem import guest_path_str
@@ -422,6 +433,22 @@ class Backend:
             if not 0 <= n < len(items):
                 raise RuntimeError(f"GUI script: no status item {arg!r} ({len(items)} shown)")
             self.click_status_item(items[n])
+
+    def written(self, w) -> list:
+        """The texts drawn in a window: [text, x, y, width, height]."""
+        from .image import Reader
+
+        if w is None:
+            return []
+        from ..autolayout import layout_window
+
+        from PIL import Image, ImageDraw
+
+        layout_window(self.R, w)
+        size = max(1, int(w.frame[2])), max(1, int(w.frame[3]))
+        reader = Reader(ImageDraw.Draw(Image.new("RGB", size), "RGBA"), self.text_width)
+        self.compose(w, reader)
+        return reader.found
 
     def pointer(self, what: str, at: List[float]) -> None:
         """Scripted mouse: clickat:x,y  dblclickat:x,y  rightclickat:x,y  drag:x0,y0,x1,y1  wheel:x,y,lines"""

@@ -1,6 +1,7 @@
 // mactowin's Swift overlay of the os module: log objects, Logger and the unfair lock. What programs log ends here: macOS
 // puts it into its log store, which nothing reads. (The messages themselves go through os_log's C functions.)
 @_exported import os
+@_exported import Darwin
 
 @_silgen_name("mactowin_os_log")
 private func mactowin_os_log(_ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>) -> UnsafeRawPointer

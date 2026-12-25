@@ -1,6 +1,6 @@
 // mactowin: the two locks the publishers use (their API is that of the Swift project's Publishers+Locking.swift).
 import Darwin
-import os
+internal import os
 
 struct Lock {
   private let lock_ = UnsafeMutablePointer<os_unfair_lock_s>.allocate(capacity: 1)

@@ -19,7 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from .foundation import (_dict, bundle_dir, fill_error, from_python, info_plist, new_array,
+from .foundation import (Plural, _dict, bundle_dir, fill_error, from_python, info_plist, new_array,
                          new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
@@ -312,6 +312,15 @@ def strings_table(R: Runtime, root: str, table: str) -> Dict[str, str]:
             p = os.path.join(d, table + ".strings")
             if os.path.isfile(p):
                 strings.update(parse_strings_file(p))
+            if os.path.isfile(p + "dict"):                               # (plural forms)
+                try:
+                    with open(p + "dict", "rb") as fh:
+                        forms = plistlib.load(fh)
+                    language = os.path.basename(d).split(".")[0].split("-")[0].split("_")[0]
+                    strings.update((k, Plural.of(v, "en" if language in ("Base", "English") else language))
+                                   for k, v in forms.items() if isinstance(v, dict))
+                except Exception:  # noqa: BLE001 - a broken file is as good as none
+                    pass
         cache[key] = strings
     return cache[key]
 
@@ -344,7 +353,7 @@ def parse_strings_file(path: str) -> Dict[str, str]:
     return out
 
 
-@method("NSBundle", "localizedStringForKey:value:table:")
+@method("NSBundle", "localizedStringForKey:value:table:", "localizedStringForKey:value:table:localization:", "localizedStringForKey:value:table:localizations:")
 def _bundle_localized(R, obj, sel):
     key = py_str(R, R.x(2)) if R.x(2) else ""
     table = py_str(R, R.x(4)) if R.x(4) else "Localizable"
@@ -353,6 +362,30 @@ def _bundle_localized(R, obj, sel):
         return R.ret(new_string(R, hit))
     value = py_str(R, R.x(3)) if R.x(3) else ""
     R.ret(new_string(R, value) if value else (R.x(2) or new_string(R, "")))
+
+
+@method("NSBundle", "localizedAttributedStringForKey:value:table:", "localizedAttributedStringForKey:value:table:localization:")
+def _bundle_localized_attributed(R, obj, sel):
+    """The text of the table, in which Markdown means what it says."""
+    text = R.send(obj, "localizedStringForKey:value:table:", R.x(2), R.x(3), R.x(4))
+    R.ret(from_markdown(R, text))
+
+
+def from_markdown(R: Runtime, text: int) -> int:
+    from .attributed import AttributedText, attributes, new_attributed
+    from .markdown import inline
+
+    say = R.state.get(text)
+    say = say if isinstance(say, str) else py_str(R, text)
+    if isinstance(say, Plural) or not re.search(r"[*_`~\\<]|\]\(|://|www\.", say):
+        return new_attributed(R, AttributedText(say))
+    a = AttributedText()
+    for piece, intents, link in inline(say):
+        pairs = {"NSInlinePresentationIntent": new_number(R, intents)} if intents else {}
+        if link:
+            pairs["NSLink"] = R.send(R.host("NSURL").addr, "URLWithString:", new_string(R, link))
+        a.replace(len(a.text), len(a.text), AttributedText(piece, attributes(R, _dict(R, pairs)) if pairs else 0))
+    return new_attributed(R, a)
 
 
 @method("NSBundle", "preferredLocalizations", "localizations")

@@ -254,6 +254,28 @@ class PilPainter(Shapes):
             target.paste(src, (int(round(self.ox + x)), int(round(self.oy + y))), src)
 
 
+
+class Reader(PilPainter):
+    """Takes down what is written where, for scripts: [text, x, y, width, height], from the picture's top left corner."""
+
+    def __init__(self, draw, measure):
+        super().__init__(draw, 0, 0)
+        self.measure, self.found = measure, []
+
+    def text_on(self, x, baseline, s, size, face, color):
+        super().text_on(x, baseline, s, size, face, color)
+        w = self.measure(s, (size, face))
+        x, y, h = self.ox + x, self.oy + baseline - size * 0.93, size * 1.2
+        last = self.found[-1] if self.found else None
+        if last is not None and abs(last[2] + last[4] * 0.775 - (y + h * 0.775)) < 1 and -1 < x - last[1] - last[3] < size * 0.4:
+            gap = " " if x - last[1] - last[3] > size * 0.15 and not last[0].endswith(" ") and not s.startswith(" ") else ""
+            last[0], last[3] = last[0] + gap + s, x + w - last[1]          # (one line, written word by word)
+        else:
+            self.found.append([s, x, y, w, h])
+
+    def text(self, x, y, s, size, face, color):
+        self.text_on(x, y + size * 0.93, s, size, face, color)
+
 class ImageBackend(Backend):
     def __init__(self, R):
         super().__init__(R)
@@ -301,17 +323,32 @@ class ImageBackend(Backend):
             when = max(when, passed)
         self.now = max(self.now, when)
 
+    def settled(self) -> bool:
+        """Before the loop would wait: its observers are told. (False, for conditions.)"""
+        if self.worked and (not self.queue or self.queue[0][0] > self.now):
+            from ..runloop_observers import about_to_wait
+
+            self.worked = False
+            guarded(self.R, lambda: about_to_wait(self.R))
+        return False
+
+    worked = True
+
+    def _do(self, fn) -> None:
+        self.worked = True
+        guarded(self.R, fn)
+
     def run(self, until: Optional[float] = None) -> None:
         if until is not None:
             # a nested run (runUntilDate:, runMode:beforeDate:): what falls due by then, in virtual time
             deadline = self.now + max(0.0, min(until - time.time(), self.limit))
             was_running, self.stop = self.running, False
             self.running = True
-            while self.queue and not self.stop and self.queue[0][0] <= deadline:
+            while (self.settled() or self.queue) and not self.stop and self.queue[0][0] <= deadline:
                 when, _n, fn, live = heapq.heappop(self.queue)
                 self.arrive(when)
                 if live:
-                    guarded(self.R, fn)
+                    self._do(fn)
             self.arrive(deadline)
             self.running = was_running
             return
@@ -323,11 +360,11 @@ class ImageBackend(Backend):
                                  "to see its window)\n")
         self.start_script()
         self.running, self.stop = True, False
-        while self.queue and not self.stop and self.now <= self.limit:
+        while (self.settled() or self.queue) and not self.stop and self.now <= self.limit:
             when, _n, fn, live = heapq.heappop(self.queue)
             self.arrive(when)
             if live:
-                guarded(self.R, fn)
+                self._do(fn)
         self.running = False
 
     def run_until(self, ready, until: Optional[float]) -> None:
@@ -335,14 +372,14 @@ class ImageBackend(Backend):
         deadline = None if until is None else self.now + max(0.0, min(until - time.time(), self.limit))
         was_running, self.running = self.running, True
         self.start_script()
-        while self.queue and not self.stop and not ready():
+        while (self.settled() or self.queue) and not self.stop and not ready():
             when = self.queue[0][0]
             if when > (self.limit if deadline is None else deadline):
                 break
             _w, _n, fn, live = heapq.heappop(self.queue)
             self.arrive(when)
             if live:
-                guarded(self.R, fn)
+                self._do(fn)
         if deadline is not None and not ready():
             self.arrive(deadline)
         self.running = was_running

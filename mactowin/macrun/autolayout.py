@@ -261,6 +261,23 @@ def _set_tamic(R, obj, sel):
     request_layout(R)
 
 
+def priority_of(v, kind: str, axis: str) -> float:
+    """How firmly a view keeps to the size it would like: kind "hug" (no larger) or "resist" (no smaller), axis "h" or "v"."""
+    own = getattr(v, f"{kind}_{axis}", None)
+    if own is not None:
+        return own
+    if kind == "resist":
+        return 750.0
+    return 750.0 if axis == "v" and v.kind != "view" else 251.0 if v.kind == "label" else 250.0      # (AppKit's defaults)
+
+
+@method("NSView", "contentHuggingPriorityForOrientation:", "contentCompressionResistancePriorityForOrientation:")
+def _hugging(R, obj, sel):
+    from .appkit import view
+
+    R.ret_f(priority_of(view(R, obj), "hug" if "Hugging" in sel else "resist", "v" if R.x(2) else "h"))
+
+
 @method("NSView", "setContentHuggingPriority:forOrientation:", "setContentCompressionResistancePriority:forOrientation:")
 def _set_hugging(R, obj, sel):
     from .appkit import view
@@ -624,7 +641,9 @@ def _resize_window_to_content(R: Runtime, w, width: float, height: float) -> Non
     w.frame = (x, y + oh - height, width, height)
     root = view(R, w.content)
     rx, ry, _rw, _rh = root.frame
-    root.frame = (rx, ry, width, height)
+    from .appkit_extras import content_frame
+
+    content_frame(R, w.content, root.frame, (rx, ry, width, height))
 
 
 def _strength(kiwi, priority: float):
@@ -783,10 +802,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
             ih = heights[v.obj]
         for dim, size, axis in ((vv.width, iw, "h"), (vv.height, ih, "v")):
             if size >= 0:
-                hug = getattr(v, f"hug_{axis}", None)
-                if hug is None:   # AppKit's defaults (nibs only archive changed ones)
-                    hug = 750.0 if axis == "v" and v.kind != "view" else 251.0 if v.kind == "label" else 250.0
-                resist = getattr(v, f"resist_{axis}", 750.0)
+                hug, resist = priority_of(v, "hug", axis), priority_of(v, "resist", axis)
                 solver.addConstraint((dim <= size) | _strength(kiwi, hug))
                 solver.addConstraint((dim >= size) | _strength(kiwi, resist))
         # stay near the current frame when underdetermined

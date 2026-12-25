@@ -10,30 +10,21 @@ Each project's licence goes next to the library made of it."""
 from __future__ import annotations
 
 import argparse
+import os
+import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import build as B  # noqa: E402
+from build import checkout  # noqa: E402
 
-SOURCES = {                                               # repository: the commit that is built
-    "darlinghq/opencombine": "1c6f02c7ed8140c0ba7a783aaddb6e0685a0037b",
-    "darlinghq/darling-swift": "b0c0bf5",
-}
 WORK = B.REPO / "build" / "packages"
 FRAMEWORK = "/System/Library/Frameworks/{0}.framework/Versions/A/{0}"
-
-
-def checkout(folder: Path, name: str) -> Path:
-    path = folder / name
-    if not path.is_dir():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", f"https://github.com/{name}", str(path)], check=True)
-        subprocess.run(["git", "-C", str(path), "checkout", SOURCES[name]], check=True)
-    return path
 
 
 def copy_of(source: Path, name: str) -> Path:
@@ -44,16 +35,22 @@ def copy_of(source: Path, name: str) -> Path:
     return out
 
 
-def swift_module(tools, module: str, sources, flags=(), install: str = "", link=(), objects=(), abi: str = "") -> Path:
+def swift_object(tools, module: str, sources, flags=(), evolution: bool = True, version: str = "5") -> Path:
     toolchain, res = tools
     obj = B.BUILD / f"{module}.o"
     files = B.BUILD / f"{module}.files"
     files.write_text("\n".join(f'"{s}"' for s in sources))
-    B.run(B.swiftc(toolchain, res) + B.COMMON + [
-        "-module-name", module, "-parse-as-library", "-enable-library-evolution", "-emit-module",
+    compiler = [version if c == "5" else c for c in B.swiftc(toolchain, res)]
+    B.run(compiler + B.COMMON + [
+        "-module-name", module, "-parse-as-library", *(["-enable-library-evolution"] if evolution else []), "-emit-module",
         "-emit-module-path", B.BUILD / "modules" / f"{module}.swiftmodule", "-O", "-wmo", "-c", f"@{files}", "-o", obj, *flags])
-    out = B.OUT / f"{module}.dylib"
-    B.run([B.LD, "-dylib", "-install_name", install or FRAMEWORK.format(module), "-o", out, obj, *objects, *B.link_flags(res),
+    return obj
+
+
+def library(tools, name: str, objects, install: str = "", link=()) -> Path:
+    res = tools[1]
+    out = B.OUT / f"{name}.dylib"
+    B.run([B.LD, "-dylib", "-install_name", install or FRAMEWORK.format(name), "-o", out, *objects, *B.link_flags(res),
            res / "macosx" / "libswiftCore.dylib", B.OUT / "libswiftObjectiveC.dylib", *link])
     print(f"built {out} ({out.stat().st_size // 1024} KB)")
     return out
@@ -71,7 +68,7 @@ def native(tools, source: Path, flags=(), name: str = "") -> Path:
                f"-isystem{made}/sysroot/include", f"-isystem{B.SDK}/usr/include", f"-isystem{res}/include", f"-F{B.SDK}/System/Library/Frameworks"]
     out = B.BUILD / "native" / ((name or source.stem) + ".o")
     out.parent.mkdir(exist_ok=True)
-    B.run([clang, "-target", B.TARGET, "-O2", "-fvisibility=hidden", "-fblocks", *include, *flags, "-c", source, "-o", out])
+    B.run([clang, "-target", B.TARGET, "-O2", "-fvisibility=hidden", "-fblocks", "-D_GNU_SOURCE", f"-isystem{HERE}/cxx-include", *include, *flags, "-c", source, "-o", out])
     return out
 
 
@@ -81,13 +78,239 @@ def combine(tools, folder: Path) -> None:
     for patch in sorted((extra / "patches").glob("*.patch")):
         subprocess.run(["patch", "-p1", "-s", "-d", str(copy), "-i", str(patch)], check=True)
     helpers = source / "Sources/COpenCombineHelpers/include"
-    here = [p for p in sorted(copy.rglob("*.swift")) if not (extra / "Sources" / p.name).exists()]
-    swift_module(tools, "Combine", here + sorted((extra / "Sources").glob("*.swift")),
-                 ["-Xcc", f"-fmodule-map-file={helpers}/module.modulemap"], objects=[native(tools, extra / "helpers.c", [f"-I{helpers}"], "combine-helpers")])
+    own = HERE / "packages" / "Combine"                   # (two of Kyle Ye's files from there, and what else is missing from here)
+    more = [extra / "Sources" / f"Publishers.{n}.swift" for n in ("Merge", "CombineLatest")] + [own / "Extras.swift", own / "ConduitList.swift"]
+    observable = copy / "ObservableObject.swift"
+    observable.write_text(observable.read_text("utf-8").replace("private var connections = Set<Conduit>()", "private var connections = ConduitQueue<Conduit>()"), "utf-8")
+    here = [p for p in sorted(copy.rglob("*.swift")) if p.name not in {m.name for m in more}]
+    library(tools, "Combine", [
+        swift_object(tools, "Combine", here + more, ["-Xcc", f"-fmodule-map-file={helpers}/module.modulemap"]),
+        native(tools, own / "helpers.c", [f"-I{helpers}"], "combine-helpers")])
     shutil.copy(source / "LICENSE", B.OUT / "LICENSE.opencombine.txt")
 
 
-PACKAGES = {"Combine": combine}
+# ======================================================================= SwiftUI
+
+BITMAP = ("CGBitmapInfo(rawValue: flags))?.takeRetainedValue()", "flags)")
+PATCHES = {                                               # file: (what is written there, what mactowin's headers want)
+    "ImageRenderer.swift": [BITMAP],
+    "AppKitToolbarBridge.swift": [
+        ("let newIdentifiers = leading.map(\\.identifier) + automatic.map(\\.identifier)\n            + (confirmations.isEmpty ? [] : [.flexibleSpace]) + confirmations.map(\\.identifier)",
+         "var newIdentifiers: [NSToolbarItem.Identifier] = leading.map(\\.identifier)\n        newIdentifiers += automatic.map(\\.identifier)\n"
+         "        if !confirmations.isEmpty { newIdentifiers.append(.flexibleSpace) }\n        newIdentifiers += confirmations.map(\\.identifier)")],
+    "Text+StringDrawingContext.swift": [("import UIFoundation_Private\n", "import UIFoundation_Private\nimport AppKit\n")],
+}
+
+
+class SwiftUI:
+    """OpenSwiftUI as the one module SwiftUI, and what it needs, which is linked into it."""
+
+    def __init__(self, tools, folder: Path):
+        self.tools, self.folder = tools, folder
+        at = {n: checkout(folder, f"darlinghq/{n}") for n in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation",
+                                                               "opencoregraphics", "swift-log", "swift-runtime-headers", "darling-swift")}
+        self.at, self.recipe = at, at["darling-swift"] / "overlays" / "OpenSwiftUI"
+        self.stage, self.graph = WORK / "swiftui", WORK / "attributegraph"
+        made = WORK / "generated" / "swift" / "Runtime"
+        made.mkdir(parents=True, exist_ok=True)
+        text = (at["swift-runtime-headers"] / "include/swift/Runtime/CMakeConfig.h.in").read_text()
+        (made / "CMakeConfig.h").write_text(text.replace("@SWIFT_VERSION_MAJOR@", "6").replace("@SWIFT_VERSION_MINOR@", "4"))
+        for script, source, out in (("stage-as-swiftui.py", at["openswiftui"], self.stage), ("stage-as-attributegraph.py", at["openattributegraph"],
+                                                                                             self.graph)):
+            shutil.rmtree(out, ignore_errors=True)
+            subprocess.run([sys.executable, str(self.recipe / "stage" / script), str(source / "Sources"), str(out / "Sources")], check=True)
+        self.apples_way()
+        g = self.graph / "Sources"
+        self.graph_includes = [g / "OpenAttributeGraphCxx/include", g / "Utilities/include", g / "Platform/include"]
+        self.box_include = at["openrenderbox"] / "Sources/OpenRenderBoxCxx/include"
+        h = at["swift-runtime-headers"]
+        self.runtime_includes = [h / "include", h / "stdlib/include", h / "stdlib/public/SwiftShims", WORK / "generated"]
+        self.objects: list = []
+        self.made = False                                    # (while going through steps an earlier run did)
+        self.shims_ready = None
+
+    def apples_way(self) -> None:
+        """Darling's headers are not quite Apple's, and where that matters its sources have both ways; mactowin's are written
+        like Apple's. (Its own additions, like ImageRenderer, stay.)"""
+        root = self.stage / "Sources"
+        keep = {"NamedColor.swift", "NamedImage.swift", "Drag.swift"}
+        for path in root.rglob("*.swift"):
+            text = path.read_text("utf-8")
+            new = text
+            if path.name not in keep:
+                new = re.sub(r"^(\s*#if !?)OPENSWIFTUI_DARLING$", r"\1OPENSWIFTUI_DARLING_HEADERS", new, flags=re.M)
+            for old, say in PATCHES.get(path.name, ()):
+                found = old.search(new) if isinstance(old, re.Pattern) else old in new
+                if not found:
+                    raise SystemExit(f"{path}: not found: {old}")
+                new = old.sub(lambda _m, say=say: say, new) if isinstance(old, re.Pattern) else new.replace(old, say)
+            if new != text:
+                path.write_text(new, "utf-8")
+
+    def sources(self, repository: str, *patterns: str):
+        root = self.at.get(repository, Path(repository)) / "Sources"
+        return sorted({p for pattern in patterns for p in root.glob(pattern)})
+
+    def swift(self, module: str, sources, flags=(), **more) -> None:
+        self.objects.append(B.BUILD / f"{module}.o" if self.made or os.environ.get("KEEP") else swift_object(self.tools, module, sources, flags, **more))
+
+    def native(self, group: str, sources, flags) -> None:
+        def make(p: Path):
+            name = "-".join([group, *p.parts[-3:]])
+            if self.made:
+                return B.BUILD / "native" / f"{name}.o"
+            try:
+                return native(self.tools, p, [*flags, *(["-fobjc-arc"] if p.suffix in (".m", ".mm") else [])], name)
+            except SystemExit as e:
+                return e
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            done = list(pool.map(make, sources))
+        failed = [str(d) for d in done if isinstance(d, SystemExit)]
+        if failed:
+            sys.exit("\n".join(failed))
+        self.objects += done
+
+    # ---------------------------------------------------------------- the parts
+    def common(self):
+        return ["-DCF_BRIDGED_TYPE(...)=", "-DCG_BRIDGED_TYPE(...)=", "-DOPENATTRIBUTEGRAPH", "-DOPENATTRIBUTEGRAPH_DARLING", "-DOPENRENDERBOX_CF_CGTYPES=1",
+                "-Wno-everything", *[f for h in ("math.h", "stdio.h", "stdlib.h", "string.h", "CoreGraphics/CoreGraphics.h") for f in ("-include", h)], *[f"-I{p}" for p in (*self.graph_includes, self.box_include, *self.runtime_includes,
+                                                      self.at["openrenderbox"] / "Sources/OpenRenderBoxShims/include")]]
+
+    def logging(self) -> None:
+        self.swift("Logging", self.sources("swift-log", "Logging/**/*.swift"), [
+            "-module-abi-name", "MactowinSwiftLog", "-package-name", "swift_log", "-DSWIFT_PACKAGE", "-enable-upcoming-feature", "ExistentialAny",
+            "-enable-upcoming-feature", "MemberImportVisibility"], evolution=False, version="6")
+
+    def observation(self) -> None:
+        self.swift("OpenObservation", self.sources("openobservation", "OpenObservation/**/*.swift"), ["-DSWIFT_PACKAGE"])
+        self.native("observation", self.sources("openobservation", "OpenObservationCxx/**/*.cpp"), self.common())
+
+
+    def graph_flags(self):
+        releases = [f"-DOPENATTRIBUTEGRAPH_SUPPORT_{y}_API" for y in range(2021, 2025)]
+        return ["-DSWIFT_PACKAGE", "-package-name", "openattributegraph", "-DOPENATTRIBUTEGRAPH", "-DOPENATTRIBUTEGRAPH_DARLING",
+                "-DOPENATTRIBUTEGRAPH_RELEASE_2024", *releases, "-enable-upcoming-feature", "InternalImportsByDefault",
+                "-enable-experimental-feature", "Extern", "-Xcc", "-DOPENATTRIBUTEGRAPH",
+                *[f for i in self.graph_includes for f in ("-Xcc", f"-fmodule-map-file={i}/module.modulemap", "-Xcc", f"-I{i}")],
+                *[f for i in self.runtime_includes for f in ("-Xcc", f"-isystem{i}")]]
+
+    def attribute_graph(self) -> None:
+        self.swift("AttributeGraph", self.sources(str(self.graph), "AttributeGraph/**/*.swift"), self.graph_flags())
+        self.swift("OpenAttributeGraphShims", self.sources("openattributegraph", "OpenAttributeGraphShims/**/*.swift"), [
+            *self.graph_flags(), "-DOPENATTRIBUTEGRAPH_ATTRIBUTEGRAPH"])
+        self.native("graph", self.sources(str(self.graph), *[f"OpenAttributeGraphCxx/**/*{e}" for e in (".c", ".cpp", ".mm")]), self.common())
+
+    def render_box(self) -> None:
+        flags = ["-DSWIFT_PACKAGE", "-package-name", "openrenderbox", "-DOPENRENDERBOX_CF_CGTYPES", "-Xcc", "-DOPENRENDERBOX_CF_CGTYPES=1",
+                 "-Xcc", f"-fmodule-map-file={self.box_include}/module.modulemap", "-Xcc", f"-I{self.box_include}"]
+        for module in ("OpenRenderBox", "OpenRenderBoxShims"):
+            self.swift(module, self.sources("openrenderbox", f"{module}/**/*.swift"), flags)
+        self.native("box", self.sources("openrenderbox", *[f"OpenRenderBoxCxx/**/*{e}" for e in (".c", ".cpp", ".m", ".mm")]), self.common())
+
+    def graphics_shims(self) -> None:
+        for module in ("OpenCoreGraphicsShims", "OpenQuartzCoreShims"):
+            self.swift(module, self.sources("opencoregraphics", f"{module}/**/*.swift"), ["-DSWIFT_PACKAGE", "-DOPENCOREGRAPHICS_COREGRAPHICS"])
+
+
+    RELEASES = ("v1_0 v1_4 v2_0 macOS_v2_0 v2_1 v2_3 v3_0 v3_2 v3_4 v4_0 v4_1 v4_4 v5_0 v5_1 v5_2 v5_4 v5_5 v6_0 v7_0 v8_0").split()
+
+    def shims(self):
+        """(the module maps, the include folders) of OpenSwiftUI's Objective-C side."""
+        source, maps = WORK / "shims", WORK / "generated" / "maps"
+        if self.shims_ready:
+            return self.shims_ready
+        shutil.rmtree(source, ignore_errors=True)
+        for part in ("OpenSwiftUI_SPI", "COpenSwiftUI"):
+            shutil.copytree(self.at["openswiftui"] / "Sources" / part, source / part)
+        own = HERE / "packages" / "SwiftUI" / "shims"        # (instead of headers whose licences do not fit, and of AppKit's own)
+        for header in own.glob("*.h"):
+            for there in source.rglob(header.name):
+                shutil.copy(header, there)
+        maps.mkdir(parents=True, exist_ok=True)
+        without = "".join(f' exclude header "{h}"\n' for h in sorted((source / "COpenSwiftUI/Shims/UIKit").glob("*.h")))
+        (maps / "COpenSwiftUI.modulemap").write_text(f'module COpenSwiftUI {{\n umbrella "{source}/COpenSwiftUI"\n{without} export *\n}}\n')
+        (maps / "OpenObservationCxx.modulemap").write_text("module OpenObservationCxx {\n export *\n}\n")
+        helpers = checkout(self.folder, "darlinghq/opencombine") / "Sources/COpenCombineHelpers/include"
+        self.shims_ready = ([maps / "COpenSwiftUI.modulemap", source / "OpenSwiftUI_SPI/module.modulemap", helpers / "module.modulemap",
+                 maps / "OpenObservationCxx.modulemap", *[i / "module.modulemap" for i in self.graph_includes]],
+                [*self.graph_includes, self.box_include, helpers, self.at["openobservation"] / "Sources/OpenObservationCxx/include",
+                 source / "OpenSwiftUI_SPI", source / "COpenSwiftUI"])
+        return self.shims_ready
+
+    def c_flags(self):
+        maps, includes = self.shims()
+        return ["-DOPENSWIFTUI_SWIFTUI_ABI=1", "-DOPENSWIFTUI_CF_CGTYPES=1", "-DOPENRENDERBOX_CF_CGTYPES=1", "-DOPENSWIFTUI_LINK_COREUI=0",
+                "-DOPENSWIFTUI_LINK_CORESVG=0", "-DOPENSWIFTUI_NO_ADAPTIVE_IMAGE_GLYPH", "-DOPENSWIFTUI_DARLING=1", "-Wno-undef-prefix",
+                *[f"-fmodule-map-file={m}" for m in maps], *[f"-I{i}" for i in includes]]
+
+    def swift_ui(self) -> None:
+        own = sorted((HERE / "packages" / "SwiftUI").glob("*.swift"))
+        # mactowin's files take the place of those with the same name, and of those they say they replace
+        gone = {"PreviewMacro.swift"} | {p.name for p in own}
+        for p in own:
+            for line in re.findall(r"^//  replaces: (.*)$", p.read_text("utf-8"), re.M):
+                gone |= set(line.split())
+        theirs = self.sources(str(self.stage), "OpenSwiftUICore/**/*.swift", "OpenSwiftUI/**/*.swift")
+        for name in gone - {p.name for p in theirs} - {p.name for p in own}:
+            raise SystemExit(f"nothing to replace: {name}")
+        sources = [p for p in theirs if p.name not in gone] + own
+        on = ("DARLING NO_MORPHOLOGY NO_ADAPTIVE_IMAGE_GLYPH SWIFTUI_ABI RELEASE_2024 SUPPORT_2021_API SUPPORT_2022_API SUPPORT_2023_API "
+              "SUPPORT_2024_API CF_CGTYPES SWIFT_LOG ENABLE_PRIVATE_IMPORTS").split()
+        old = "iOS 13.0, macOS 10.15, tvOS 13.0, watchOS 6.0, visionOS 1.0"
+        available = [f"OpenSwiftUI_{r}:{old}" for r in self.RELEASES] + ["_distantFuture:iOS 99.0, macOS 99.0, tvOS 99.0, watchOS 99.0, visionOS 99.0"]
+        self.swift("SwiftUI", sources, [
+            "-module-abi-name", "SwiftUI", "-package-name", "private_swiftui", "-DOPENSWIFTUI", *[f"-DOPENSWIFTUI_{f}" for f in on],
+            "-DOPENATTRIBUTEGRAPH_DARLING", "-DOPENRENDERBOX_CF_CGTYPES", "-DSWIFT_PACKAGE", "-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE",
+            "-Xfrontend", "-disable-availability-checking", "-Xfrontend", "-enable-private-imports", "-Xfrontend", "-experimental-spi-only-imports",
+            *[f for u in ("BareSlashRegexLiterals", "InternalImportsByDefault", "InferSendableFromCaptures") for f in ("-enable-upcoming-feature", u)],
+            "-enable-experimental-feature", "Extern", *[f for a in available for f in ("-enable-experimental-feature", f"AvailabilityMacro={a}")],
+            *[f for c in self.c_flags() for f in ("-Xcc", c)]])
+
+
+    def c_parts(self) -> None:
+        root = WORK / "shims"
+        self.shims()
+        files = sorted(p for part in ("COpenSwiftUI", "OpenSwiftUI_SPI") for p in (root / part).rglob("*.[cm]") if "UIKit" not in p.parts)
+        modular = [p for p in files if p.parts[-3:-1] == ("Overlay", "CoreGraphics") and p.suffix == ".m" or p.name == "CUIDefaultDisplayGamut.m"]
+        flags = [*self.c_flags(), "-Wno-everything", f"-I{B.BUILD}/modules", *[f for h in ("math.h", "stdio.h", "stdlib.h", "string.h", "Block.h") for f in ("-include", h)]]
+        self.native("ui", [p for p in files if p not in modular], flags)
+        self.native("ui", modular, [*flags, "-fmodules", f"-fmodules-cache-path={WORK}/cache-{B.ARCH}"])
+
+    def link(self) -> None:
+        library(self.tools, "SwiftUI", self.objects, link=[
+            "-x", "-dead_strip", "-undefined", "dynamic_lookup", *[f"-lswift{m}" for m in ("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "Darwin", "Dispatch", "Foundation", "ObjectiveC", "QuartzCore", "os")],
+            *[B.OUT / f"{m}.dylib" for m in ("Combine", "Symbols", "DeveloperToolsSupport", "CoreTransferable", "UniformTypeIdentifiers")],
+            *[f for m in ("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "Foundation") for f in ("-framework", m)],
+            self.tools[1] / "macosx/libswift_Concurrency.dylib", self.tools[1] / "macosx/libswiftSynchronization.dylib",
+            B.REPO / "mactowin/macrun" / ("libc++.1.dylib" if B.ARCH == "arm64" else f"{B.ARCH}/libc++.1.dylib")])
+        (B.BUILD / "swiftui.flags").write_text("\n".join(f for c in self.c_flags() for f in ("-Xcc", c)))       # (for programs that import it)
+        for name in ("openswiftui", "openattributegraph", "openrenderbox", "openobservation", "opencoregraphics", "swift-log"):
+            shutil.copy(next(self.at[name].glob("LICENSE*")), B.OUT / f"LICENSE.{name}.txt")
+
+
+def small_frameworks(tools, folder: Path) -> None:
+    """Those SwiftUI and its programs use, mactowin's own but for CoreTransferable (Darling's, Apache-2.0)."""
+    transfer = copy_of(checkout(folder, "darlinghq/darling-swift") / "overlays" / "CoreTransferable", "transferable")
+    named = transfer / "NSItemProvider+Transferable.swift"                      # (their header has no Swift name for this one)
+    named.write_text(named.read_text().replace("NSItemProviderRepresentationVisibility", "NSItemProvider.RepresentationVisibility").replace(
+        "hasItemConforming(toTypeIdentifier: ", "hasItemConformingToTypeIdentifier("))
+    for name, under in (("DeveloperToolsSupport", False), ("Symbols", False), ("QuartzCore", True), ("CoreText", True), ("CoreTransferable", False)):
+        sources = sorted((transfer if name == "CoreTransferable" else HERE / "packages" / name).glob("*.swift"))
+        obj = swift_object(tools, name, sources, ["-import-underlying-module", "-module-link-name", f"swift{name}"] if under else [])
+        library(tools, f"libswift{name}" if under else name, [obj], f"/usr/lib/swift/libswift{name}.dylib" if under else "", [
+            "-lswiftFoundation", "-lswiftDispatch", "-lswiftCoreGraphics", B.OUT / "Combine.dylib", "-framework", "Foundation", "-framework", "CoreGraphics",
+            *([B.OUT / "UniformTypeIdentifiers.dylib"] if name == "CoreTransferable" else [])])
+
+
+def swiftui(tools, folder: Path) -> None:
+    s = SwiftUI(tools, folder)
+    for i, step in enumerate([s.logging, s.observation, s.attribute_graph, s.render_box, s.graphics_shims, s.swift_ui, s.c_parts]):
+        s.made = i < int(os.environ.get("FROM", "0"))
+        step()
+    s.link()
+
+
+PACKAGES = {"Combine": combine, "Small": small_frameworks, "SwiftUI": swiftui}
 
 
 def main() -> None:

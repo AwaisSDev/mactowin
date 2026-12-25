@@ -142,6 +142,7 @@ class Layer:
         self.extra: Dict[str, int] = {}                    # setValue:forKey: of any key
         self.model = 0                                     # a presentation layer's
         self.shown = False                                 # it has been drawn: changes are seen
+        self.texts: List[list] = []                        # what is written in it, if a script may ask: [text, x, y, width, height]
         self.picture = None                                # a function that answers (width, height, rgba): Metal's
 
     def __getitem__(self, name: str):
@@ -863,11 +864,16 @@ def _layer_display(R, obj, sel):
     d = bitmap_drawing(R, n, k)
     gs = d.ctx.gs
     gs.ctm = concat((scale, 0.0, 0.0, scale, -x * scale, -y * scale), gs.ctm)
-    img = d.ctx.bitmap.img
+    img, reader = d.ctx.bitmap.img, None
+    if gui(R).script and hasattr(d.ctx.painter, "d"):      # a script may want to know what is written here
+        from .gui.image import Reader
+
+        d.ctx.painter = reader = Reader(d.ctx.painter.d, gui(R).text_width)
     with drawing(R, d):
         graphics_context(R, d)
         R.send(obj, "drawInContext:", cg_context(R, d))
     st.backing = (img.width, img.height, img.tobytes())
+    st.texts = [[t, *(v / scale for v in place)] for t, *place in reader.found] if reader else []
     st.props.pop("contents", None)
     touched(R, st)
 
@@ -978,7 +984,8 @@ def fit(R: Runtime, v, st: Layer) -> None:
     """The layer where its view is."""
     x, y, w, h = v.frame
     ax, ay = st["anchorPoint"]
-    st.props["geometryFlipped"] = bool(v.flipped)
+    if not R.state.get(("hosted-layer", v.obj)):           # (the program's own tree is as it made it)
+        st.props["geometryFlipped"] = bool(v.flipped)
     if tuple(st["bounds"]) != (*v.origin, w, h):
         put(R, st, "bounds", (*v.origin, w, h))
     st.props["position"] = (x + ax * w, y + ay * h)
@@ -1024,10 +1031,7 @@ def _view_set_layer(R, obj, sel):
         R.state[("layer", obj)] = new
         R.state[("hosted-layer", obj)] = ("wants-layer", obj) not in R.state      # set first: the program's own tree
         st.view = obj
-        flipped = st["geometryFlipped"]
         fit(R, v, st)
-        if R.state[("hosted-layer", obj)]:
-            st.props["geometryFlipped"] = flipped
     _changed(R, v)
 
 
@@ -1043,8 +1047,7 @@ def _view_layer(R, obj, sel):
         cur = view(R, cur.superview) if cur.superview else None
     if st is None:
         return R.ret(0)
-    if not R.state.get(("hosted-layer", obj)):
-        fit(R, v, st)
+    fit(R, v, st)
     R.ret(st.obj)
 
 
@@ -1069,8 +1072,7 @@ def begin_view(R: Runtime, v, p) -> Optional[Layer]:
     st = layer_of(R, v)
     if st is None:
         return None
-    if not R.state.get(("hosted-layer", v.obj)):
-        fit(R, v, st)
+    fit(R, v, st)
     if ("layer-updated", v.obj) not in R.state and overridden(R, v.obj, "wantsUpdateLayer"):
         R.state[("layer-updated", v.obj)] = True           # (until the view needs display again)
         R.state[("update-layer", v.obj)] = bool(R.send(v.obj, "wantsUpdateLayer") & 0xFF)     # (no -drawRect: then)
@@ -1248,6 +1250,10 @@ def draw_back(R: Runtime, c: ContextData, st: Layer, now_: Layer, flipped: bool)
         picture = st.picture() if st.picture else picture_of(R, now_["contents"]) if now_["contents"] else st.backing
         if picture is not None and w > 0 and h > 0:
             draw_contents(c, now_, picture, flipped)
+            if st.texts and picture is st.backing and hasattr(c.painter, "found"):
+                for text, x, y, tw, th in st.texts:
+                    px, py = c.device(*apply(c.gs.ctm, x, y if flipped else h - y))
+                    c.painter.found.append([text, c.painter.ox + px, c.painter.oy + py, tw, th])
         if kind is not None:
             PAINT[kind.name](R, c, st, now_, flipped)
     finally:

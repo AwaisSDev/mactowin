@@ -10,16 +10,16 @@ typedef const struct CF_BRIDGED_TYPE(id) __CTLine *CTLineRef;
 typedef const struct CF_BRIDGED_TYPE(id) __CTFramesetter *CTFramesetterRef;
 typedef const struct CF_BRIDGED_TYPE(id) __CTFrame *CTFrameRef;
 
-extern CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, const CGAffineTransform * _Nullable matrix) CF_RETURNS_RETAINED;
-extern CGFloat CTFontGetSize(CTFontRef font);
-extern CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attrString) CF_RETURNS_RETAINED;
-extern void CTLineDraw(CTLineRef line, CGContextRef context);
-extern double CTLineGetTypographicBounds(CTLineRef line, CGFloat * _Nullable ascent, CGFloat * _Nullable descent, CGFloat * _Nullable leading);
-extern CTFramesetterRef CTFramesetterCreateWithAttributedString(CFAttributedStringRef attrString) CF_RETURNS_RETAINED;
-extern CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef framesetter, CFRange stringRange, CGPathRef path, CFDictionaryRef _Nullable frameAttributes) CF_RETURNS_RETAINED;
-extern void CTFrameDraw(CTFrameRef frame, CGContextRef context);
-extern const CFStringRef kCTFontAttributeName;
-extern const CFStringRef kCTForegroundColorAttributeName;
+CF_EXPORT CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, const CGAffineTransform * _Nullable matrix) CF_RETURNS_RETAINED;
+CF_EXPORT CGFloat CTFontGetSize(CTFontRef font);
+CF_EXPORT CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attrString) CF_RETURNS_RETAINED;
+CF_EXPORT void CTLineDraw(CTLineRef line, CGContextRef context);
+CF_EXPORT double CTLineGetTypographicBounds(CTLineRef line, CGFloat * _Nullable ascent, CGFloat * _Nullable descent, CGFloat * _Nullable leading);
+CF_EXPORT CTFramesetterRef CTFramesetterCreateWithAttributedString(CFAttributedStringRef attrString) CF_RETURNS_RETAINED;
+CF_EXPORT CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef framesetter, CFRange stringRange, CGPathRef path, CFDictionaryRef _Nullable frameAttributes) CF_RETURNS_RETAINED;
+CF_EXPORT void CTFrameDraw(CTFrameRef frame, CGContextRef context);
+CF_EXPORT const CFStringRef kCTFontAttributeName;
+CF_EXPORT const CFStringRef kCTForegroundColorAttributeName;
 CF_ASSUME_NONNULL_END
 
 #include "CoreTextGenerated.h"

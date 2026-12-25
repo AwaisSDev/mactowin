@@ -182,6 +182,18 @@ public struct DateComponents : ReferenceConvertible, Hashable, Equatable, _Mutab
         set { _applyMutation { $0.yearForWeekOfYear = DateComponents._setter(newValue) } }
     }
     
+    /// The day counted from the start of the year.
+    public var dayOfYear: Int? {
+        get { return _handle.map { _getter($0.dayOfYear) } }
+        set { _applyMutation { $0.dayOfYear = DateComponents._setter(newValue) } }
+    }
+
+    /// Whether this day comes a second time in its month (some lunar calendars have that).
+    public var isRepeatedDay: Bool? {
+        get { return _handle.map { $0.isRepeatedDay } }
+        set { _applyMutation { $0.isRepeatedDay = newValue ?? false } }
+    }
+
     /// Set to true if these components represent a leap month.
     public var isLeapMonth: Bool? {
         get { return _handle.map { $0.isLeapMonth } }

@@ -149,19 +149,6 @@ def _remove_tips(R, obj, sel):
     R.state.pop(("tool-tip-rects", obj), None)
 
 
-@method("NSView", "addGestureRecognizer:")
-def _add_gesture(R, obj, sel):
-    R.state.setdefault(("gestures", obj), []).append(R.x(2))
-    _bag(R, R.x(2))["view"] = (obj, 0.0)
-
-
-@method("NSView", "removeGestureRecognizer:")
-def _remove_gesture(R, obj, sel):
-    held = R.state.get(("gestures", obj), [])
-    if R.x(2) in held:
-        held.remove(R.x(2))
-
-
 @method("NSView", "gestureRecognizers")
 def _gestures(R, obj, sel):
     R.ret(new_array(R, list(R.state.get(("gestures", obj), []))))
