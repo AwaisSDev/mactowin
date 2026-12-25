@@ -382,7 +382,8 @@ def test_the_machine_has_what_is_called():
     from mactowin.macrun.x86_64 import MachineX86
 
     have = set(dir(Machine)) | set(dir(MachineX86)) | {"signals", "carbon"}        # (these two are made when first needed)
-    have |= set(re.findall(r"self\.(\w+)(?:: [^=\n]+)? = ", (root / "runtime.py").read_text("utf-8")))
+    text = (root / "runtime.py").read_text("utf-8")
+    have |= set(re.findall(r"self\.(\w+)(?:: [^=\n]+)? = ", text)) | set(re.findall(r"self\.(\w+), self\.\w+ = ", text))
     called = {(m.group(1), f.name) for f in root.rglob("*.py") for m in re.finditer(r"\b[RL]\.m\.(\w+)", f.read_text("utf-8"))}
     assert not sorted(c for c in called if c[0] not in have)
 

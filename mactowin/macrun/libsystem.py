@@ -123,12 +123,37 @@ class GuestFile:
         self.nonblock = False   # O_NONBLOCK
 
 
+MAGIC, ALIGNED = 0x6D61632D746F2D77, 0x616C69676E65642D
+SMALL = 32768                                             # up to here the compiled allocator answers itself
+
+
+class Blocks:
+    """The sizes of the program's blocks of memory, by address. (tools/macrun-memory/memory.c keeps them: 16 bytes in front of a block.)"""
+
+    def __init__(self, L):
+        self.L, self.big = L, {}                          # type: ignore[var-annotated]
+
+    def get(self, addr: int, default=None):
+        L = self.L
+        if L.heap_start < addr < L.heap_next and not addr & 15:
+            mark = L.m.u64(addr - 8) ^ addr
+            if mark == MAGIC:
+                return L.m.u64(addr - 16)
+            if mark == ALIGNED:                           # inside a larger one
+                whole = L.m.u64(addr - 16)
+                return whole + L.m.u64(whole - 16) - addr
+            return default
+        return self.big.get(addr, default)
+
+    def __contains__(self, addr: int) -> bool:
+        return self.get(addr) is not None
+
+
 class LibSystem:
     def __init__(self, m):
         self.m = m
-        self.heap_next = 0
-        self.alloc_sizes: Dict[int, int] = {}
-        self.big_blocks: set = set()
+        self.heap_start = 0
+        self.alloc_sizes = Blocks(self)
         self.fmt_buf = 0
         self.free_lists: Dict[int, List[int]] = {}
         self.files: Dict[int, GuestFile] = {}      # FILE* address -> file
@@ -141,11 +166,40 @@ class LibSystem:
         self.stub_kind = ""
         from .runtime import HEAP_BASE, HEAP_SIZE
 
-        self.heap_next, self.heap_end = HEAP_BASE + 0x1000, HEAP_BASE + HEAP_SIZE
+        self.heap = m.alloc_data(32 + 8 * (SMALL // 16 + 1))         # struct heap
+        self.heap_start = HEAP_BASE + 0x1000
+        self.heap_next, self.heap_end = self.heap_start, HEAP_BASE + HEAP_SIZE
+        m.put_u64(self.heap + 24, self.heap_start)
         self.data: Dict[str, int] = {}
         self.cloexec: set = set()                         # descriptors that programs it starts do not get
-        self.forked = None                                # while a forked child runs: its parent (see forking)
+        self._forked = None
         self._setup_data()
+
+    @property
+    def heap_next(self) -> int:
+        return self.m.u64(self.heap)
+
+    @heap_next.setter
+    def heap_next(self, v: int) -> None:
+        self.m.put_u64(self.heap, v)
+
+    @property
+    def heap_end(self) -> int:
+        return self.m.u64(self.heap + 8)
+
+    @heap_end.setter
+    def heap_end(self, v: int) -> None:
+        self.m.put_u64(self.heap + 8, v)
+
+    @property
+    def forked(self):
+        """While a forked child runs: its parent (see forking)."""
+        return self._forked
+
+    @forked.setter
+    def forked(self, parent) -> None:
+        self._forked = parent
+        self.m.put_u64(self.heap + 16, int(parent is not None))
 
     @property
     def errno_addr(self) -> int:
@@ -314,19 +368,25 @@ class LibSystem:
             except MacToWinError:
                 self.set_errno(ENOMEM)
                 return 0
-            self.alloc_sizes[addr] = size
-            self.big_blocks.add(addr)
+            self.alloc_sizes.big[addr] = size
             return addr
-        bucket = self.free_lists.get(size)
-        if bucket:
-            addr = bucket.pop()
+        u64, put = self.m.u64, self.m.put_u64
+        if size <= SMALL:
+            at = self.heap + 32 + (size >> 4) * 8
+            addr = u64(at)
+            if addr:
+                put(at, u64(addr))
         else:
-            addr = self.heap_next
-            self.heap_next += size + 16
-            if self.heap_next > self.heap_end and not self.more_heap():
+            bucket = self.free_lists.get(size)
+            addr = bucket.pop() if bucket else 0
+        if not addr:
+            addr = u64(self.heap) + 16
+            if addr + size > u64(self.heap + 8) and not self.more_heap():
                 self.set_errno(ENOMEM)
                 return 0
-        self.alloc_sizes[addr] = size
+            put(self.heap, addr + size)
+            put(addr - 16, size)
+        put(addr - 8, MAGIC ^ addr)
         return addr
 
     def more_heap(self) -> bool:
@@ -349,13 +409,27 @@ class LibSystem:
         return False
 
     def free_(self, addr: int) -> None:
-        if self.forked is not None:
+        if self._forked is not None:
             return                                        # the parent gets its memory back: it still uses this
-        size = self.alloc_sizes.pop(addr, None)
-        if addr in self.big_blocks:
-            self.big_blocks.discard(addr)
-            self.m.unmap(addr, size)
-        elif size:
+        big = self.alloc_sizes.big.pop(addr, None)
+        if big:
+            return self.m.unmap(addr, big)
+        if not self.heap_start < addr < self.heap_next or addr & 15:
+            return
+        u64, put = self.m.u64, self.m.put_u64
+        mark = u64(addr - 8) ^ addr
+        if mark == ALIGNED:
+            put(addr - 8, 0)
+            return self.free_(u64(addr - 16))
+        if mark != MAGIC:
+            return
+        size = u64(addr - 16)
+        put(addr - 8, 0)
+        if size <= SMALL:
+            at = self.heap + 32 + (size >> 4) * 8
+            put(addr, u64(at))
+            put(at, addr)
+        else:
             self.free_lists.setdefault(size, []).append(addr)
 
     def new_cstr(self, b: bytes) -> int:
@@ -1080,7 +1154,8 @@ def _chdir(L):
 
 # ======================================================================= memory & strings
 
-@libc("malloc")
+# (tools/macrun-memory/memory.c answers these itself, and comes here with what is large)
+@libc("malloc", "mactowin_malloc")
 def _malloc(L):
     L.ret(L.malloc_(L.arg(0)))
 
@@ -1105,7 +1180,7 @@ def _realloc(L):
     L.ret(p)
 
 
-@libc("free")
+@libc("free", "mactowin_free")
 def _free(L):
     if L.arg(0):
         L.free_(L.arg(0))
@@ -1119,7 +1194,7 @@ def _posix_memalign(L):
     L.ret(0)
 
 
-@libc("malloc_size", "malloc_usable_size")
+@libc("malloc_size", "malloc_usable_size", "mactowin_malloc_size")
 def _malloc_size(L):
     L.ret(L.alloc_sizes.get(L.arg(0), 0))
 

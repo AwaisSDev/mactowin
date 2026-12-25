@@ -1004,7 +1004,7 @@ def _fnmatch(L):
 
 # ======================================================================= memory mapping
 
-PROT_WRITE, MAP_SHARED, MAP_FIXED, MAP_ANON = 2, 1, 0x10, 0x1000
+PROT_WRITE, PROT_EXEC, MAP_SHARED, MAP_FIXED, MAP_ANON = 2, 4, 1, 0x10, 0x1000
 MAP_FAILED = MASK64
 
 
@@ -1031,6 +1031,8 @@ def _mmap(L):
             return L.ret(MAP_FAILED)
         if flags & MAP_SHARED and prot & PROT_WRITE:
             L.data.setdefault("shared_maps", {})[base] = (f.name, off, length)
+    if prot & PROT_EXEC:                                  # for code the program makes
+        L.m.stores.runs(base, base + length)
     L.ret(base)
 
 
@@ -1050,8 +1052,15 @@ def _munmap(L):
     L.ret(0)
 
 
-@libc("mprotect", "madvise", "posix_madvise", "msync", "mlock", "munlock", "minherit")
+@libc("mprotect")
 def _mprotect(L):
+    if L.iarg(2) & PROT_EXEC:
+        L.m.stores.runs(L.arg(0), L.arg(0) + L.arg(1))
+    L.ret(0)
+
+
+@libc("madvise", "posix_madvise", "msync", "mlock", "munlock", "minherit")
+def _madvise(L):
     L.ret(0)
 
 

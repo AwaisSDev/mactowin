@@ -1301,6 +1301,26 @@ def test_a_thousand_threads(tmp_path):
 
 
 @needs_unicorn
+@pytest.mark.parametrize("blocks", ["", "61", "997"])
+def test_turns_of_threads(blocks):
+    """Threads that call nothing, instructions that must not run twice, code changed while it is used, the allocator, locks."""
+    r = run_mac(DATA / "turntest", env={"MACRUN_SLICE": blocks} if blocks else None)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "chased: 0 bad, all had turns", "added: 3600000", "guarded: 80000, free again: 0", "made code: 19983",
+        "allocator: 0 wrong, posix_memalign 22 22"]
+
+
+@needs_unicorn
+@pytest.mark.parametrize("how", ["read", "write"])
+def test_a_fault_far_away(how):
+    """Memory that is not there, where no hook looks: still told with its address and the callers."""
+    r = run_mac(DATA / "turntest", how)
+    assert r.returncode != 0 and r.stdout == b"about to\n"
+    assert b"invalid memory access at 0x5550000000" in r.stderr and b"_main" in r.stderr, r.stderr.decode()
+
+
+@needs_unicorn
 def test_what_a_shell_does(tmp_path):
     """Children with signal handlers of their own, news of their ends, device files, names of locales."""
     r = run_mac(DATA / "shelltest", cwd=tmp_path)

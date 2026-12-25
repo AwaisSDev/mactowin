@@ -137,3 +137,147 @@ class Memory:
                 uc.mem_write(at, quad.pack(v & 0xFFFFFFFFFFFFFFFF))
 
         return read, write, u64, u32, put_u64
+
+
+# ======================================================================= stores
+# Unicorn takes a slow way for each store to a page that could hold code, and with its usual TLB every page could. With the
+# "virtual" one a callback says what a page is for. It is these few instructions (tools/macrun-cpu): what is fetched is code,
+# what is read or written is data, but for the ranges in a table, which a program both writes and runs.
+
+_FILL_SYSV = (
+    "488931b80500000083fa127424b803000000498b104885d274174983c01048ffca493b3072ef493b700873e9b807000000894108b801000000c3")
+_FILL_WINDOWS = (
+    "498911b8050000004183f8127429b8030000004c8b4424284d8b104d85d274174983c01049ffca493b1072ef493b500873e9b80700000041894108b8"
+    "01000000c3")
+_FILL_ARM64 = (
+    "610000f9a50080525f4800718001005465008052860040f9260100b484400091c60400d1872440a93f0007eb63ffff543f0009eb22ffff54e5008052"
+    "650800b920008052c0035fd6")
+_TURN_SYSV, _TURN_WINDOWS = "48ff097401c3ff6108", "49ff097401c341ff6108"
+_TURN_ARM64 = "640040f9840400f1640000f940000054c0035fd6650440f9a0001fd6"
+MAX_RANGES = 250
+
+
+def host_code(sysv: str, windows: str, arm64: str) -> str:
+    import os
+    import platform
+
+    machine = platform.machine().lower()
+    if machine in ("arm64", "aarch64"):
+        return arm64
+    return (windows if os.name == "nt" else sysv) if machine in ("amd64", "x86_64", "x64") else ""
+
+
+def executable(code: bytes) -> tuple:
+    """Where the code is now, and what keeps it there."""
+    import os
+
+    room = None
+    if os.name == "nt":
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.VirtualAlloc.restype = ctypes.c_void_p
+        kernel.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+        at = kernel.VirtualAlloc(None, 4096, 0x3000, 0x40)                # commit and reserve; read, write and run
+        if not at:
+            raise OSError("no memory that can be run")
+    else:
+        room = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+        at = ctypes.addressof(ctypes.c_char.from_buffer(room))
+    ctypes.memmove(at, code, len(code))
+    return at, room
+
+
+class FastStores:
+    """Lets stores of an emulated processor go the quick way. `works` is False where that cannot be arranged."""
+
+    def __init__(self, uc):
+        import os
+
+        self.works, self.count = False, 0
+        code = host_code(_FILL_SYSV, _FILL_WINDOWS, _FILL_ARM64)
+        if uclib is None or not code or os.environ.get("MACTOWIN_SLOW_STORES"):
+            return
+        self.table = (ctypes.c_uint64 * (2 + 2 * MAX_RANGES))()
+        try:
+            from unicorn import unicorn_const as K
+
+            self.at, self.room = executable(bytes.fromhex(code))
+            uc.ctl_set_tlb_mode(K.UC_TLB_VIRTUAL)
+            self.hook = ctypes.c_size_t(0)
+            uclib.uc_hook_add.restype = ctypes.c_int
+            self.works = uclib.uc_hook_add(uc._uch, ctypes.byref(self.hook), K.UC_HOOK_TLB_FILL, ctypes.c_void_p(self.at),
+                                           ctypes.c_void_p(ctypes.addressof(self.table)), ctypes.c_uint64(1), ctypes.c_uint64(0)) == 0
+            if not self.works:
+                uc.ctl_set_tlb_mode(K.UC_TLB_CPU)
+        except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+            self.works = False
+        self.uc = uc
+
+    def runs(self, lo: int, hi: int) -> None:
+        """Memory the program writes code into: every store there looks for code it changes."""
+        from unicorn import unicorn_const as K
+
+        if not self.works:
+            return
+        for i in range(self.count):
+            a, b = self.table[2 + 2 * i], self.table[3 + 2 * i]
+            if a <= lo and hi <= b:
+                return
+            if lo <= b and a <= hi:                       # they touch: one
+                self.table[2 + 2 * i], self.table[3 + 2 * i] = min(a, lo), max(b, hi)
+                break
+        else:
+            if self.count == MAX_RANGES:
+                lo, hi = 0, (1 << 64) - 1                 # (more than anybody has: everything goes the slow way)
+                self.count = 0
+            self.table[2 + 2 * self.count], self.table[3 + 2 * self.count] = lo, hi
+            self.count += 1
+            self.table[0] = self.count
+        self.uc.ctl(K.UC_CTL_TLB_FLUSH, K.UC_CTL_IO_WRITE)
+
+
+# ======================================================================= time slices
+
+class Turns:
+    """Stops the processor at the beginning of a block of code after so many blocks, so that another thread of the program gets its turn.
+
+    (Unicorn can count instructions, but then it looks at each of them, and everything takes five times as long. And a stop from outside,
+    by a timer, comes in the middle of an instruction, which then runs twice.)"""
+
+    BLOCKS = 40000                                        # a turn: about 200 000 instructions
+    FEW = 40                                              # it ended where it must not: how much further
+
+    def __init__(self, uc, below: int):
+        """below: where the blocks to count end (what is above are calls of the Python layer)."""
+        import os
+
+        from unicorn import UC_HOOK_BLOCK
+
+        self.BLOCKS = int(os.environ.get("MACRUN_SLICE", self.BLOCKS))
+        self.cell = (ctypes.c_int64 * 2)()
+        code = host_code(_TURN_SYSV, _TURN_WINDOWS, _TURN_ARM64)
+        try:
+            if uclib is None or not code:
+                raise OSError
+            self.at, self.room = executable(bytes.fromhex(code))
+            self.cell[1] = ctypes.cast(uclib.uc_emu_stop, ctypes.c_void_p).value
+            self.hook = ctypes.c_size_t(0)
+            uclib.uc_hook_add.restype = ctypes.c_int
+            if uclib.uc_hook_add(uc._uch, ctypes.byref(self.hook), UC_HOOK_BLOCK, ctypes.c_void_p(self.at),
+                                 ctypes.c_void_p(ctypes.addressof(self.cell)), ctypes.c_uint64(0), ctypes.c_uint64(below - 1)):
+                raise OSError
+        except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+            def count(uc, address, size, user):           # the same, slowly
+                self.cell[0] -= 1
+                if not self.cell[0]:
+                    uc.emu_stop()
+
+            uc.hook_add(UC_HOOK_BLOCK, count, begin=0, end=below - 1)
+
+    @property
+    def left(self) -> int:
+        """Blocks until the stop; 0 or less: none is to come."""
+        return self.cell[0]
+
+    @left.setter
+    def left(self, n: int) -> None:
+        self.cell[0] = n

@@ -13,7 +13,6 @@ makes every blocked thread retry.
 
 from __future__ import annotations
 
-import os
 import struct
 import sys
 import time
@@ -52,7 +51,6 @@ class GuestThread:
 
 
 class Scheduler:
-    SLICE = int(os.environ.get("MACRUN_SLICE", "200000"))  # instructions per time slice
 
     def __init__(self, m):
         from .runtime import STACK_SIZE, STACK_TOP, TLS_BASE
@@ -64,7 +62,8 @@ class Scheduler:
         self.main = self._new_thread()
         self.main.stack_top, self.main.stack_size = STACK_TOP, STACK_SIZE
         self.current = self.main
-        self.mutexes: Dict[int, list] = {}        # addr -> [owner tid or None, depth]
+        self.mutexes: Dict[int, list] = {}        # @synchronized's: key -> [owner tid or None, depth]
+        self.depths: Dict[int, int] = {}          # locks taken more than once by the same thread: how often besides
         self.rwlocks: Dict[int, dict] = {}
         self.conds: Dict[int, List[GuestThread]] = {}
         self.sems: Dict[int, list] = {}
@@ -90,6 +89,7 @@ class Scheduler:
                 self.threads[i] = t
                 self.m.write(old.handle, bytes(0x100))
                 self.m.write(old.tls, bytes(THREAD_TLS_STRIDE))
+                self._introduce(t)
                 t.spare = old.stack_top - old.stack_size, old.stack_size
                 objc = getattr(self.m, "objc", None)
                 if objc is not None:
@@ -101,7 +101,13 @@ class Scheduler:
         t = GuestThread(self.next_tid, handle, self.m.alloc_data(8), self.tls_base + idx * THREAD_TLS_STRIDE)
         self.next_tid += 1
         self.threads.append(t)
+        self._introduce(t)
         return t
+
+    def _introduce(self, t: GuestThread) -> None:
+        """Where the thread's own code finds who it is (tools/macrun-memory/memory.c)."""
+        self.m.put_u64(t.tls, t.handle)
+        self.m.put_u64(t.tls + 24, t.tid)
 
     def by_handle(self, handle: int) -> Optional[GuestThread]:
         for t in self.threads:
@@ -113,11 +119,9 @@ class Scheduler:
     def alive(self) -> int:
         return sum(1 for t in self.threads if not t.done)
 
-    def slice_instructions(self) -> int:
-        # never an instruction count inside run_others: Unicorn keeps one count hook, and a nested
-        # counted run would delete the outer run's (its slices end at stub calls instead)
-        return self.SLICE if self.m.call_depth == 0 and not self.in_run_others and self.m.libc.forked is None \
-            and self.alive > 1 else 0
+    def sliced(self) -> bool:
+        """Do threads take turns in the run that starts now? (Not inside a callback: see run_others.)"""
+        return self.m.call_depth == 0 and not self.in_run_others and self.m.libc.forked is None and self.alive > 1
 
     def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
         t = self._new_thread()
@@ -335,15 +339,18 @@ class Scheduler:
         """Run the current thread (and any it switches to) for one time slice."""
         from .runtime import GuestExit
 
-        m = self.m
-        m.slice_armed = False
+        m, turns, outer_left = self.m, self.m.turns, self.m.turns.left
+        m.slice_armed = True
+        turns.left = turns.BLOCKS
         self.slice_deadline = time.time() + self.NESTED_SLICE
         try:
             while True:
+                if turns.left <= 0:
+                    turns.left = turns.BLOCKS
                 m.resume_pc = None
                 self.nothing_runnable = False
                 self.slice_over = None
-                m.uc.emu_start(pc, m.return_trap, count=m.nested_count())
+                m.uc.emu_start(pc, m.return_trap)
                 if m.exit_code is not None:
                     raise GuestExit(m.exit_code)
                 if self.nothing_runnable:
@@ -354,9 +361,13 @@ class Scheduler:
                 if m.resume_pc is not None:
                     pc = m.resume_pc                 # it switched threads, or a stub ran guest code: go on
                     continue
+                if self.whole(m.pc) and m.pc != m.return_trap:
+                    pc, turns.left = m.pc, turns.FEW             # (not here: a little further)
+                    continue
                 self._save(self.current, m.pc)
                 return
         finally:
+            turns.left = outer_left
             self.slice_deadline = None
 
     NESTED_SLICE = 0.02          # seconds a thread runs inside run_others before the next one gets a turn
@@ -685,26 +696,67 @@ def _unlock(L, addr: int) -> None:
             S.wake_all()
 
 
-@libc("pthread_mutex_lock")
+# --- locks that are a number in the program's memory: whose it is, and a bit for "Python has to look when it is let go". Taken and
+# let go by compiled code (tools/macrun-memory/memory.c), which comes here when somebody else has it, or its owner once more.
+
+LOOK = 1 << 31
+
+
+def _lock_word(L, addr: int, trylock: bool) -> Optional[bool]:
+    """True: acquired. False: busy (trylock). None: the thread was parked."""
+    S = _S(L)
+    word, tid = L.m.u32(addr), S.current.tid
+    owner = word & ~LOOK
+    if owner == 0:
+        L.m.write(addr, struct.pack("<I", tid))
+        return True
+    if owner == tid:                                      # lenient: a recursive mutex instead of a deadlock
+        S.depths[addr] = S.depths.get(addr, 0) + 1
+        L.m.write(addr, struct.pack("<I", tid | LOOK))
+        return True
+    if trylock:
+        return False
+    L.m.write(addr, struct.pack("<I", word | LOOK))
+    S.block()
+    return None
+
+
+def _unlock_word(L, addr: int, whole: bool = False) -> int:
+    """Let go once (or of all). How often it was taken besides the first time."""
+    S = _S(L)
+    if L.m.u32(addr) & ~LOOK != S.current.tid:
+        return 0
+    more = S.depths.get(addr, 0)
+    if more and not whole:
+        S.depths[addr] = more - 1
+        return more
+    S.depths.pop(addr, None)
+    L.m.write(addr, bytes(4))
+    S.wake_all()
+    return more
+
+
+@libc("pthread_mutex_lock", "mactowin_mutex_lock")
 def _pthread_mutex_lock(L):
-    if _lock(L, L.arg(0), False):
+    if _lock_word(L, L.arg(0) + 8, False):
         L.ret(0)
 
 
 @libc("pthread_mutex_trylock")
 def _pthread_mutex_trylock(L):
-    L.ret(0 if _lock(L, L.arg(0), True) else EBUSY)
+    L.ret(0 if _lock_word(L, L.arg(0) + 8, True) else EBUSY)
 
 
-@libc("pthread_mutex_unlock")
+@libc("pthread_mutex_unlock", "mactowin_mutex_unlock")
 def _pthread_mutex_unlock(L):
-    _unlock(L, L.arg(0))
+    _unlock_word(L, L.arg(0) + 8)
     L.ret(0)
 
 
 @libc("pthread_mutex_init", "pthread_mutex_destroy")
 def _pthread_mutex_init(L):
-    _S(L).mutexes.pop(L.arg(0), None)
+    _S(L).depths.pop(L.arg(0) + 8, None)
+    L.m.write(L.arg(0) + 8, bytes(4))
     L.ret(0)
 
 
@@ -714,19 +766,19 @@ def _pthread_mutexattr(L):
     L.ret(0)
 
 
-@libc("os_unfair_lock_lock", "os_unfair_lock_lock_with_options", "os_unfair_recursive_lock_lock_with_options")
+@libc("os_unfair_lock_lock", "os_unfair_lock_lock_with_options", "os_unfair_recursive_lock_lock_with_options", "mactowin_lock")
 def _os_unfair_lock_lock(L):
-    _lock(L, L.arg(0), False)
+    _lock_word(L, L.arg(0), False)
 
 
-@libc("os_unfair_lock_trylock", "os_unfair_recursive_lock_trylock")
+@libc("os_unfair_lock_trylock", "os_unfair_recursive_lock_trylock", "mactowin_trylock")
 def _os_unfair_lock_trylock(L):
-    L.ret(1 if _lock(L, L.arg(0), True) else 0)
+    L.ret(1 if _lock_word(L, L.arg(0), True) else 0)
 
 
-@libc("os_unfair_lock_unlock", "os_unfair_recursive_lock_unlock")
+@libc("os_unfair_lock_unlock", "os_unfair_recursive_lock_unlock", "mactowin_unlock")
 def _os_unfair_lock_unlock(L):
-    _unlock(L, L.arg(0))
+    _unlock_word(L, L.arg(0))
 
 
 @libc("os_unfair_lock_assert_owner", "os_unfair_lock_assert_not_owner")
@@ -798,9 +850,7 @@ def _cond_wait(L, cond: int, mutex: int, deadline: Optional[float]) -> None:
     t = S.current
     w = _retrying(t, "cond")
     if w is None:
-        rec = S.mutexes.get(mutex)
-        depth = rec[1] if rec and rec[0] == t.tid else 1
-        S.mutexes[mutex] = [None, 0]
+        depth = _unlock_word(L, mutex + 8, True)
         t.wait = w = {"kind": "cond", "cond": cond, "mutex": mutex, "depth": depth, "signaled": False,
                       "timedout": False, "deadline": deadline}
         S.conds.setdefault(cond, []).append(t)
@@ -814,10 +864,12 @@ def _cond_wait(L, cond: int, mutex: int, deadline: Optional[float]) -> None:
     queue = S.conds.get(cond, [])
     if t in queue:
         queue.remove(t)
-    rec = S.mutexes.get(mutex)
-    if rec and rec[0] not in (None, t.tid):
+    if L.m.u32(mutex + 8) & ~LOOK not in (0, t.tid):
+        L.m.write(mutex + 8, struct.pack("<I", L.m.u32(mutex + 8) | LOOK))
         return S.block()
-    S.mutexes[mutex] = [t.tid, w["depth"]]
+    if w["depth"]:
+        S.depths[mutex + 8] = w["depth"]
+    L.m.write(mutex + 8, struct.pack("<I", t.tid | (LOOK if w["depth"] else 0)))
     t.wait = None
     L.ret(ETIMEDOUT if w["timedout"] else 0)
 
@@ -1000,7 +1052,7 @@ def _dispatch_retain(L):
     pass
 
 
-@libc("dispatch_once_f")
+@libc("dispatch_once_f", "mactowin_dispatch_once_f")
 def _dispatch_once_f(L):
     pred = L.arg(0)
     if L.m.u64(pred) != FOREVER:
@@ -1008,7 +1060,7 @@ def _dispatch_once_f(L):
         L.m.call(L.arg(2), L.arg(1))
 
 
-@libc("dispatch_once")
+@libc("dispatch_once", "mactowin_dispatch_once")
 def _dispatch_once(L):
     pred, block = L.arg(0), L.arg(1)
     if L.m.u64(pred) != FOREVER:

@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from ..util import MacToWinError
-from .fastcpu import Memory, RegisterSet
+from .fastcpu import FastStores, Memory, RegisterSet, Turns
 from .loader import Import, MachOImage, architecture, load_macho
 from .swift import FOUNDATION_FRAMEWORK, runtime_library as swift_runtime_library
 
 try:
-    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM,
+    from unicorn import (UC_ARCH_ARM64, UC_HOOK_BLOCK, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM,
                          Uc, UcError)
     from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
                                      UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0)
@@ -28,6 +28,8 @@ PAGE = 0x4000
 _XREGS = [getattr(A, f"UC_ARM64_REG_X{i}") for i in range(31)] if Uc is not None else []
 _DREGS = [getattr(A, f"UC_ARM64_REG_D{i}") for i in range(32)] if Uc is not None else []
 _QUAD, _DOUBLE = struct.Struct("<Q"), struct.Struct("<d")
+STUB_LOW = 0xFFFF_FFFF              # (nothing is mapped below: where programs that follow nil end up)
+UNMAPPED = (6, 7, 8, 12, 13, 14)     # Unicorn's errors for memory that is not there, or not to be used so
 STUB_BASE = 0xF0_0000_0000
 STUB_SIZE = 0x10_0000
 DATA_BASE = 0xF1_0000_0000
@@ -166,8 +168,12 @@ class Machine:
         self.memory.map(STACK_TOP - STACK_SIZE, STACK_SIZE, plain=True)
         self.memory.map(TLS_BASE, TLS_SIZE, plain=True)
         self.set_tls(TLS_BASE)
-        self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
-        self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
+        # (Not UC_HOOK_CODE: while there is one, a stop in a block hook (Turns) leaves the program counter where it was long ago.)
+        self.uc.hook_add(UC_HOOK_BLOCK, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
+        self.stores, self.turns = FastStores(self.uc), Turns(self.uc, STUB_BASE)
+        # (a hook for the faults of all memory would send all stores the slow way; those elsewhere: _explain)
+        self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem, **({"begin": 0, "end": STUB_LOW} if self.stores.works else {}))
+        self.fault_told = False
         self.uc.hook_add(UC_HOOK_INTR, self._on_trap)
         self.trap_error: Optional[str] = None
 
@@ -181,7 +187,6 @@ class Machine:
         self.objc = ObjCRuntime(self)
         self.redirect_pc: Optional[int] = None
         self.second_result = 0                   # x1 after the last call() (results of two registers)
-        self.counting = False                    # the outermost run counts instructions (time slices)
         self.return_trap = self._make_stub("<return>", self._return_trap)
 
     # ------------------------------------------------------------------ the processor
@@ -539,7 +544,19 @@ class Machine:
     def _return_trap(self):
         self.uc.emu_stop()
 
+    def _explain(self) -> None:
+        """What the program stopped on, if that was not in the memory watched for it: once more, with all of it watched."""
+        hook = self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
+        try:
+            self.uc.emu_start(self.pc, 0, count=1)
+        except UcError:
+            pass
+        self.uc.hook_del(hook)
+
     def _on_bad_mem(self, uc, access, address, size, value, user):
+        if self.fault_told:
+            return False
+        self.fault_told = True
         pc = self.pc
         print(f"[macrun] invalid memory access at {address:#x} (pc={pc:#x}, {self.describe(pc)})", file=sys.stderr)
         for i, where in enumerate(self.backtrace(), 1):
@@ -699,6 +716,9 @@ class Machine:
         # Python layer answers what needs the operating system.
         libc, unwind = self.LIBRARIES / "libc.dylib", self.LIBRARIES / "libunwind.dylib"
         if libc.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
+            img = self._load_at_next_base(self.LIBRARIES / "memory.dylib")       # the allocator, uncontended locks
+            self.undivided.append((img.base + self.slides[id(img)], img.vm_end + self.slides[id(img)]))
+            self.put_u64(img.symbols["_mactowin_heap"] + self.slides[id(img)], self.libc.heap)
             self._load_at_next_base(libc)
             if unwind.is_file():           # real exception unwinding (C++ exceptions, Rust panics)
                 self._load_at_next_base(unwind)
@@ -875,27 +895,24 @@ class Machine:
         return self._make_stub(symbol, missing)
 
     # ------------------------------------------------------------------ calls
-    def nested_count(self) -> int:
-        """The instruction count for a run that is not sliced. When such a run is nested in a sliced one it
-        still needs a count (one never reached): given none, Unicorn deletes its counting hook, which the
-        outer run is in the middle of using."""
-        return 1 << 60 if self.counting else 0
-
     def _run_until_return(self, addr: int) -> None:
         """Execute guest code from addr until it returns to the trap (or the program exits)."""
         pc = addr
-        outer_armed = self.slice_armed
-        short = False
+        outer_armed, turns, outer_left = self.slice_armed, self.turns, self.turns.left
+        turns.left = 0                                     # (a run inside a sliced one is left alone)
         try:
             while True:
                 self.resume_pc = None
-                slice_n = 200 if short else self.sched.slice_instructions()
-                short = False
-                self.slice_armed = outer_armed or bool(slice_n)
-                if self.call_depth == 0:
-                    self.counting = bool(slice_n)
-                # Slices are counted in instructions (deterministic), not wall-clock time.
-                self.uc.emu_start(pc, self.return_trap, count=slice_n or self.nested_count())
+                sliced = self.sched.sliced()
+                self.slice_armed = outer_armed or sliced
+                if sliced and turns.left <= 0:
+                    turns.left = turns.BLOCKS
+                try:
+                    self.uc.emu_start(pc, self.return_trap)
+                except UcError as e:
+                    if not self.fault_told and e.errno in UNMAPPED:
+                        self._explain()
+                    raise
                 if self.trap_error is not None:
                     raise MacToWinError(self.trap_error)
                 if self.exit_code is not None:
@@ -911,10 +928,13 @@ class Machine:
                     return
                 # Stopped elsewhere: our time slice ended, or (inside a nested call) the time
                 # slice of the outer run did. Switch threads if we may; otherwise carry on.
-                short = bool(slice_n) and self.sched.whole(cur)      # (not here: a little further)
-                pc = self.sched.preempt(cur) if slice_n and not short else cur
+                if sliced and self.sched.whole(cur):
+                    pc, turns.left = cur, turns.FEW                  # (not here: a little further)
+                else:
+                    pc = self.sched.preempt(cur) if sliced else cur
         finally:
             self.slice_armed = outer_armed
+            turns.left = outer_left
 
     def call_with_floats(self, addr: int, args, fargs=()) -> int:
         """Call guest code with integer arguments in x0.. and floating-point ones in d0.."""
