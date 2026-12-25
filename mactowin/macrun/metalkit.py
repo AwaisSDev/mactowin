@@ -488,7 +488,7 @@ def _option(R: Runtime, options: int, name: str, default: int = 0) -> int:
     return R.send(found, "integerValue") if R.responds(found, "integerValue") and not R.is_kind(found, "NSString") else found
 
 
-def load_texture(R: Runtime, loader: int, picture: Optional[Tuple[int, int, bytes]], options: int, error: int) -> int:
+def load_texture(R: Runtime, loader: int, picture: Optional[Tuple[int, int, bytes]], options: int, error: int, srgb: int = 1) -> int:
     from PIL import Image
 
     if picture is None:
@@ -499,7 +499,7 @@ def load_texture(R: Runtime, loader: int, picture: Optional[Tuple[int, int, byte
         origin = py_str(R, _option(R, options, "MTKTextureLoaderOptionOrigin"))
         if "FlippedVertically" in origin or "BottomLeft" in origin:
             rgba = Image.frombytes("RGBA", (w, h), rgba).transpose(Image.FLIP_TOP_BOTTOM).tobytes()
-    srgb = _option(R, options, "MTKTextureLoaderOptionSRGB", 1)
+    srgb = _option(R, options, "MTKTextureLoaderOptionSRGB", srgb)
     d = R.send(R.send(R.host("MTLTextureDescriptor").addr, "alloc"), "init")
     mips = bool(_option(R, options, "MTKTextureLoaderOptionAllocateMipmaps") or _option(R, options, "MTKTextureLoaderOptionGenerateMipmaps"))
     props(R, d).update(width=w, height=h, pixelFormat=71 if srgb else 70, usage=_option(R, options, "MTKTextureLoaderOptionTextureUsage", 1),
@@ -540,7 +540,7 @@ def _picture(R: Runtime, sel: str) -> Optional[Tuple[int, int, bytes]]:
 def _loader_load(R, obj, sel):
     n = sel.count(":")
     options, error = R.x(n), R.x(n + 1)
-    R.ret(load_texture(R, obj, _picture(R, sel), options, error))
+    R.ret(load_texture(R, obj, _picture(R, sel), options, error, int("CGImage" not in sel)))
 
 
 @method("MTKTextureLoader", "newTextureWithCGImage:options:completionHandler:", "newTextureWithData:options:completionHandler:",
@@ -549,7 +549,7 @@ def _loader_load(R, obj, sel):
 def _loader_load_later(R, obj, sel):
     n, cell = sel.count(":"), R.m.alloc_data(8)
     block, options = R.x(n + 1), R.x(n)
-    texture = load_texture(R, obj, _picture(R, sel), options, cell)
+    texture = load_texture(R, obj, _picture(R, sel), options, cell, int("CGImage" not in sel))
     from .metal import call_later
 
     call_later(R, R.m.call(R.m.stub_for("__Block_copy"), block), texture, R.m.u64(cell))

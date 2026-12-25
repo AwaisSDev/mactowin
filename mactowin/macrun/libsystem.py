@@ -139,9 +139,9 @@ class LibSystem:
         self.rng = random.Random(1)
         self.strtok_state = 0
         self.stub_kind = ""
-        from .runtime import HEAP_BASE
+        from .runtime import HEAP_BASE, HEAP_SIZE
 
-        self.heap_next = HEAP_BASE + 0x1000
+        self.heap_next, self.heap_end = HEAP_BASE + 0x1000, HEAP_BASE + HEAP_SIZE
         self.data: Dict[str, int] = {}
         self.cloexec: set = set()                         # descriptors that programs it starts do not get
         self.forked = None                                # while a forked child runs: its parent (see forking)
@@ -320,15 +320,23 @@ class LibSystem:
         if bucket:
             addr = bucket.pop()
         else:
-            from .runtime import HEAP_BASE, HEAP_SIZE
-
             addr = self.heap_next
             self.heap_next += size + 16
-            if self.heap_next > HEAP_BASE + HEAP_SIZE:
+            if self.heap_next > self.heap_end and not self.more_heap():
                 self.set_errno(ENOMEM)
                 return 0
         self.alloc_sizes[addr] = size
         return addr
+
+    def more_heap(self) -> bool:
+        """Another stretch of memory right behind the heap's end; False when there is no room for one."""
+        from .runtime import HEAP_END, HEAP_SIZE
+
+        if self.heap_end + HEAP_SIZE > HEAP_END:
+            return False
+        self.m.memory.map(self.heap_end, HEAP_SIZE, plain=True)
+        self.heap_end += HEAP_SIZE
+        return True
 
     def parent_has(self, f) -> bool:
         """Is this open file the waiting parent's too (a child that closes it closes only its own)?"""
@@ -2368,7 +2376,7 @@ def _sscanf(L):
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("unavailable", "threads", "forking", "signals", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "stackview", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "coreanimation", "metal", "metal_draw", "metalkit", "javascriptcore", "displays", "trash", "file_icons", "appkit_small", "appkit_alert", "processes", "terminfo", "system_functions", "pixelbuffers", "webkit", "appkit_document", "commoncrypto", "cryptokit", "swift", "swift_os", "appkit_designated"):
+                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "coreanimation", "metal", "metal_draw", "metalkit", "javascriptcore", "displays", "trash", "file_icons", "appkit_small", "appkit_alert", "processes", "terminfo", "system_functions", "pixelbuffers", "coreimage", "webkit", "appkit_document", "commoncrypto", "cryptokit", "swift", "swift_os", "appkit_designated"):
     importlib.import_module("." + _module, __package__)
 
 

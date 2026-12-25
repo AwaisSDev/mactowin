@@ -61,13 +61,13 @@ def _stack_top(L, sp: int) -> int:
 def _memory(L) -> List[Tuple[int, bytes]]:
     from unicorn import UC_PROT_WRITE
 
-    from .runtime import HEAP_BASE, HEAP_SIZE
+    from .runtime import HEAP_BASE, HEAP_END
 
     m, out, total = L.m, [], 0
     for begin, end, protection in m.uc.mem_regions():
         if not protection & UC_PROT_WRITE:
             continue
-        if begin == HEAP_BASE and end >= HEAP_BASE + HEAP_SIZE - 1:
+        if HEAP_BASE <= begin < HEAP_END:
             end = min(end, L.heap_next - 1)
         size = end + 1 - begin
         if size <= 0 or total + size > MOST_MEMORY:

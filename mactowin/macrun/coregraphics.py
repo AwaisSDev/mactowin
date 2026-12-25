@@ -267,7 +267,6 @@ def _cg_draw_rect(R, L, c):
     if kind == "CGContextClearRect":
         if c.painter is not None:
             c.painter.clear_rect(transformed_rect(c.full(), r))
-            c.touched()
     elif "Fill" in kind:
         c.fill_path(path)
     else:

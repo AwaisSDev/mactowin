@@ -581,22 +581,25 @@ class Sending:
             m.write(here, bytes(self.ARENA))
             m.write(self.arena, struct.pack("<QQ", here, here + self.ARENA))
 
-    def remember(self, obj: int, c: "ObjCClass", sel: str, found, above: int = 0) -> None:
-        """The next message of this kind goes straight to its method. above: one to a superclass's method, as it is looked up."""
+    def remember(self, obj: int, c: "ObjCClass", sel: str, found, above: int = 0) -> int:
+        """The next message of this kind goes straight to its method. above: one to a superclass's method, as it is looked up.
+        Returns the machine code that answers in place of a method written in Python, if there is some, or 0."""
         m = self.m
         if not self.linked or getattr(getattr(m, "v", None), "shift", 0):
-            return                                         # (a structure comes back in memory: on Intel another function)
+            return 0                                       # (a structure comes back in memory: on Intel another function)
         isa, at = above or m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
         kind, target = found
         if kind == "guest":
-            imp = target
+            imp, native = target, 0
         else:
             place = self.everywhere.get((target, sel))
-            imp = (place if type(place) is int else self.base + self.places[place]) if place else \
-                not above and self.native.get(("+" + c.name if c.is_meta else c.name, sel)) or self.entry(target, sel)
+            native = (place if type(place) is int else self.base + self.places[place]) if place else \
+                not above and self.native.get(("+" + c.name if c.is_meta else c.name, sel)) or 0
+            imp = native or self.entry(target, sel)
         slot = self.table + ((isa >> 4 ^ at) & self.ENTRIES - 1) * 32
         m.write(slot, struct.pack("<3Q", isa, at, imp))
         self.used = True
+        return native
 
     def forget(self) -> None:
         if self.used:
@@ -1255,9 +1258,13 @@ class Runtime:
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
         if self.sending is not None:
-            self.sending.remember(obj, c, sel, found, start.addr | 4 if start is not None else 0)
+            native = self.sending.remember(obj, c, sel, found, start.addr | 4 if start is not None else 0)
+        else:
+            native = 0
         kind, target = found
-        if kind == "guest":
+        if native:
+            self.m.redirect_pc = native   # (from the first time on: both may answer differently in small things)
+        elif kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
         else:
             self.run_method(target, sel, obj)

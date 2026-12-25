@@ -1259,6 +1259,24 @@ def test_shared_collections(compiled):
 
 
 @needs_unicorn
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_core_image():
+    """Colours, pictures (cropped, moved, over one another, without end) and filters, by the pixels they give."""
+    r = run_mac(DATA / "foundation" / "citest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "foundation" / "citest.txt").read_text().splitlines()
+
+
+def test_qr_code():
+    """Version 1, level M, as another encoder gives it (compared for 32 codes of all levels and sizes when this was written)."""
+    from mactowin.macrun.qrcode import encode
+
+    rows = ["".join("#" if d else "." for d in row) for row in encode(b"HELLO", "M")]
+    assert len(rows) == 21 and rows[0][:7] == rows[6][:7] == rows[0][-7:] == "#######" and rows[3][:7] == "#.###.#"
+    assert len(encode(b"x" * 900, "L")) == 101
+
+
+@needs_unicorn
 def test_odds_and_ends(tmp_path):
     """Copies through -copyWithZone:, containers of containers, terminfo, processes, glob, media times, pixel buffers."""
     for name in ("glob-a1.txt", "glob-b.txt"):

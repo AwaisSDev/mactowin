@@ -1464,3 +1464,12 @@ def _list_marker(R, obj, sel):
                        ("upper-hexadecimal", format(n, "X"))):
         text = text.replace("{" + name + "}", mark)
     R.ret(new_string(R, text))
+
+
+@method("NSTypesetter", "baselineOffsetInLayoutManager:glyphIndex:")
+def _typesetter_baseline(R, obj, sel):
+    """How far above the bottom of its line a glyph's baseline is."""
+    lm, glyph = R.x(2), R.x(3)
+    line = R.send(lm, "lineFragmentRectForGlyphAtIndex:effectiveRange:", glyph, 0, full=True)[2]
+    place = R.send(lm, "locationForGlyphAtIndex:", glyph, full=True)[2]
+    R.ret_d(line[3] - place[1])

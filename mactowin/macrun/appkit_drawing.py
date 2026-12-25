@@ -267,6 +267,13 @@ for _name, _n in _SPACES.items():
     _cls_new("NSColorSpace", _name)(_space)
 
 
+@_new("NSColorSpace", "initWithCGColorSpace:", "initWithICCProfileData:")
+def _space_from(R, obj, sel):
+    n = R.state.get(R.x(2)) if sel == "initWithCGColorSpace:" else 3
+    R.state[obj] = {"name": "Colour space", "components": n if isinstance(n, int) else 3}
+    R.ret(obj)
+
+
 @_new("NSColorSpace", "numberOfColorComponents")
 def _space_components(R, obj, sel):
     st = R.state.get(obj)

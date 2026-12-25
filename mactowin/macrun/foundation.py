@@ -600,6 +600,8 @@ def _string_get_all_chars(R, obj, sel):
 @method("NSString", "_fastCStringContents:", "_fastCharacterContents", "_fastUTF8StringContents:")
 def _string_no_fast_path(R, obj, sel):
     """The characters where they are, if they are ASCII; otherwise callers (Swift's standard library) copy them."""
+    if sel != "_fastCharacterContents" and R.class_of(obj).name == "__NSCFConstantString" and R.m.u32(obj + 8) & 8:
+        return R.ret(R.m.u64(obj + 16))
     if sel != "_fastCharacterContents" and R.class_of(obj).name == "NSString" and R.sending is not None:
         s = py_str(R, obj)
         if len(s) < 1 << 21:

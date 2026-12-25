@@ -331,7 +331,7 @@ def _facts(R, obj, sel):
     r = rep(R, obj)
     if sel == "colorSpaceName":
         return R.ret(new_string(R, r.space))
-    f = r.fmt or Format(r.wide, r.high, 8, 32, 4 * r.wide, ALPHA_LAST, 3)
+    f = r.fmt or Format(r.wide, r.high, 8, 32, 4 * r.wide, ALPHA_PREMUL_LAST, 3)
     alpha = f.alpha not in (ALPHA_NONE,)
     samples = f.bpp // 8 if f.alpha != ALPHA_NONE else min(f.bpp // 8, f.components)
     R.ret(int({"pixelsWide": r.wide, "pixelsHigh": r.high, "bitsPerSample": f.bpc, "hasAlpha": alpha, "isOpaque": not alpha,
