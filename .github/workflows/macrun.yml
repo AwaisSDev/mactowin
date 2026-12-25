@@ -222,12 +222,10 @@ jobs:
           python tests/check_sketch.py "$env:TEMP\maclayer-Sketch.log" shots\sketch-exe.png
           if ($LASTEXITCODE -ne 0) { throw "Sketch.exe check failed" }
 
-      - name: Metal compute through metal2vulkan (Mesa's lavapipe as the Vulkan device)
+      - name: Metal computing and drawing through metal2vulkan (Mesa's lavapipe as the Vulkan device)
         if: ${{ !cancelled() }}
-        continue-on-error: true    # the Windows Metal library is opt-in while it is validated
         env:
           GH_TOKEN: ${{ github.token }}
-          MACLAYER_METAL: "1"
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force vk | Out-Null
@@ -243,17 +241,13 @@ jobs:
           Write-Host "lavapipe: $icd"
           $env:PATH = "$((Resolve-Path vk).Path);$env:PATH"
           $env:MACLAYER_METAL_DEBUG = "1"    # lists the Vulkan devices tried
-          $env:VK_LOADER_DEBUG = "error,warn,driver"
-          # the shim on its own first (no emulator), three times: a driver problem shows here
-          python tools/macrun-metal/probe.py 3
-          Write-Host "probe exit: $LASTEXITCODE"
-          $env:MACLAYER_PROBE_THREAD_STACK_MB = "64"
-          python tools/macrun-metal/probe.py 3
-          Write-Host "probe on a 64 MB stack, exit: $LASTEXITCODE"
-          $env:MACLAYER_PROBE_THREAD_STACK_MB = ""
-          $env:VK_LOADER_DEBUG = ""
-          python -m maclayer run tests/data/macrun/metal/MetalAdd
-          if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
+          python tools/macrun-metal/probe.py 3          # the library on its own first: a driver problem shows here
+          if ($LASTEXITCODE -ne 0) { throw "the Metal library alone exited with $LASTEXITCODE" }
+          pytest -v -rs tests/test_macrun.py -k "metal" | Tee-Object metal.log
+          if ($LASTEXITCODE -ne 0 -or (Select-String -Path metal.log -Pattern "SKIPPED")) { throw "the Metal tests did not pass" }
+          $env:MACLAYER_GUI_SCRIPT = "wait:2500;shot:shots\metal.png;quit"      # and in a window
+          python -m maclayer run tests/data/macrun/metal/MetalDraw tests/data/macrun/metal/draw.metallib
+          if ($LASTEXITCODE -ne 0) { throw "MetalDraw exited with $LASTEXITCODE" }
 
       - name: Wrap it as Tally.exe and run that
         if: ${{ !cancelled() }}

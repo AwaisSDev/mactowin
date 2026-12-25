@@ -12,6 +12,7 @@ import hashlib
 import json
 import lzma
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,33 @@ TARGETS = [
     ("x86_64-unknown-linux-gnu", "libmaclayer_metal.so", "linux-x86_64"),
     ("x86_64-pc-windows-gnu", "maclayer_metal.dll", "windows-x86_64"),
 ]
+
+
+def without_wrong_relocations(dll: bytes) -> bytes:
+    """MinGW's linker (binutils 2.42) lists the 32-bit offsets of thread-local variables as addresses to be moved with the library, and
+    Windows spoils them when it loads the library elsewhere. A 64-bit library has no 32-bit addresses: those entries become padding."""
+    out = bytearray(dll)
+    pe = struct.unpack_from("<I", out, 60)[0]
+    sections, optional = struct.unpack_from("<H", out, pe + 6)[0], struct.unpack_from("<H", out, pe + 20)[0]
+    assert struct.unpack_from("<H", out, pe + 24)[0] == 0x20B, "a 64-bit library is expected"
+    rva, size = struct.unpack_from("<II", out, pe + 24 + 112 + 5 * 8)
+    for i in range(sections):
+        length, start, _raw, at = struct.unpack_from("<4I", out, pe + 24 + optional + 40 * i + 8)
+        if start <= rva < start + length:
+            at += rva - start
+            break
+    else:
+        return dll
+    end, removed = at + size, 0
+    while at < end:
+        block = struct.unpack_from("<I", out, at + 4)[0]
+        for entry in range(at + 8, at + block, 2):
+            if struct.unpack_from("<H", out, entry)[0] >> 12 == 3:           # IMAGE_REL_BASED_HIGHLOW
+                struct.pack_into("<H", out, entry, 0)                        # IMAGE_REL_BASED_ABSOLUTE: nothing
+                removed += 1
+        at += block
+    print(f"{removed} wrong relocations removed")
+    return bytes(out)
 
 
 def main() -> None:
@@ -39,6 +67,8 @@ def main() -> None:
     for target, name, platform in TARGETS:
         subprocess.run(["cargo", "build", "--release", "--target", target, *config], cwd=HERE, env=env, check=True)
         data = (HERE / "target" / target / "release" / name).read_bytes()
+        if name.endswith(".dll"):
+            data = without_wrong_relocations(data)
         (OUT / f"{platform}-{name}.xz").write_bytes(lzma.compress(data, preset=9 | lzma.PRESET_EXTREME))
         manifest[platform] = {"file": name, "sha256": hashlib.sha256(data).hexdigest()}
         print(f"{platform}: {len(data) // 1024} KB")

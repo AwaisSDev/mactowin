@@ -18,7 +18,6 @@ from maclayer.macrun.metal import Backend, library_path, vulkan_loader_present  
 
 
 def main() -> int:
-    os.environ.setdefault("MACLAYER_METAL", "1")
     repeat = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     print(f"Vulkan loader present: {vulkan_loader_present()}", flush=True)
     path = library_path()

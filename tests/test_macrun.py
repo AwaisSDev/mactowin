@@ -528,7 +528,6 @@ def test_swift_appkit_app(tmp_path):
 
 
 @needs_unicorn
-@pytest.mark.skipif(sys.platform == "win32", reason="the Windows Metal library is opt-in (MACLAYER_METAL=1) while it is validated")
 def test_metal_compute_through_metal2vulkan():
     """A program's Metal compute work (default device, default.metallib, pipeline, buffers, dispatch,
     completed handler) runs on Vulkan through metal2vulkan; skipped where no Vulkan device exists."""
@@ -541,7 +540,7 @@ def test_metal_compute_through_metal2vulkan():
     assert "status 4, handler saw 4, out[1]=1.50 out[4095]=4098.50, wrong: 0" in out
 
 
-@pytest.mark.skipif(sys.platform == "win32" or not HAVE_PIL, reason="the Windows Metal library is opt-in; pictures need Pillow")
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_metal_draws(tmp_path):
     """Render passes into textures (depth, blending, textures, indices, a scissor rectangle), copies, and an MTKView."""
     shot = tmp_path / "metal.png"

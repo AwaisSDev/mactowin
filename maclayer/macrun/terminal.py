@@ -154,7 +154,7 @@ def _pipe_has_data(host_fd: int) -> bool:
         import msvcrt
 
         avail = ctypes.c_uint32()
-        h = msvcrt.get_osfhandle(host_fd)
+        h = ctypes.c_void_p(msvcrt.get_osfhandle(host_fd))
         if ctypes.windll.kernel32.PeekNamedPipe(h, None, 0, None, ctypes.byref(avail), None):  # type: ignore
             return avail.value > 0
         return True  # not a pipe (e.g. a file): ready

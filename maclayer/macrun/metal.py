@@ -61,8 +61,6 @@ def library_path() -> Optional[Path]:
         return Path(env)
     if os.environ.get("MACLAYER_METAL") == "0":
         return None
-    if sys.platform == "win32" and os.environ.get("MACLAYER_METAL") != "1":
-        return None        # the Windows build is still being validated: opt in with MACLAYER_METAL=1
     plat = _platform()
     manifest_file = PACKAGED / "MANIFEST.json"
     if plat is None or not manifest_file.is_file():
