@@ -118,8 +118,8 @@ class Backend:
 
             self._layout_pending = False
             for w in self.windows():
-                if w.visible and layout_window(self.R, w) and w.native is not None and w.content:
-                    self.update_view(w, appkit.view(self.R, w.content), layout=True)
+                if w.visible and layout_window(self.R, w) and w.native is not None and w.top:
+                    self.update_view(w, appkit.view(self.R, w.top), layout=True)
         self.after(0.0, run)
 
     def rows_soon(self) -> None:
@@ -137,8 +137,11 @@ class Backend:
             fit_all(self.R)
             for w in self.windows():
                 if w.visible and fill_all(self.R, w.obj) and w.native is not None:
-                    self.update_view(w, appkit.view(self.R, w.content), layout=True)
+                    self.update_view(w, appkit.view(self.R, w.top), layout=True)
         self.after(0.0, run)
+
+    def fonts_came(self, data: bytes, fonts) -> None:
+        """The program brought fonts of its own (fontfiles.FontFile), all in this file."""
 
     def font_families(self) -> List[str]:
         """The font families this machine has."""

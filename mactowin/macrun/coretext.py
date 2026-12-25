@@ -14,9 +14,10 @@ from bisect import bisect_left, bisect_right
 from typing import List, Optional, Tuple
 
 from . import coregraphics as cg
+from . import fontfiles
 from .appkit_fonts import _desc, _descriptor, _from_attributes
 from .attributed import AttributedText, _atext, attribute
-from .fonts import Face, font as font_of, font_face, make_font, named_font, parse_name
+from .fonts import Face, font as font_of, font_face, make_font, named_font, own_face, parse_name
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import new_dictionary
 from .graphics import ContextData, ScaledPainter, apply, scale_of
@@ -82,9 +83,16 @@ _METRICS = {"CTFontGetAscent": ASCENT, "CTFontGetDescent": DESCENT, "CTFontGetLe
             "CTFontGetUnderlineThickness": 0.05, "CTFontGetSlantAngle": 0.0}
 
 
+_OWN_METRICS = {"CTFontGetAscent": "ascent", "CTFontGetDescent": "descent", "CTFontGetLeading": "leading", "CTFontGetCapHeight": "cap_height",
+                "CTFontGetXHeight": "x_height", "CTFontGetUnderlinePosition": "line", "CTFontGetUnderlineThickness": "thick"}
+
+
 @libc(*_METRICS)
 def _font_metric(L):
-    _R(L).ret_d(font_of(_R(L), L.arg(0))[0] * _METRICS[L.stub_kind])
+    size, own = font_of(_R(L), L.arg(0))[0], font_face(_R(L), L.arg(0)).own
+    if own is not None and L.stub_kind in _OWN_METRICS:
+        return _R(L).ret_d(size * getattr(own, _OWN_METRICS[L.stub_kind]) / own.units)
+    _R(L).ret_d(size * _METRICS[L.stub_kind])
 
 
 @libc("CTFontGetMatrix")
@@ -94,13 +102,17 @@ def _font_matrix(L):
 
 @libc("CTFontGetBoundingBox")
 def _font_box(L):
-    s = font_of(_R(L), L.arg(0))[0]
+    s, own = font_of(_R(L), L.arg(0))[0], font_face(_R(L), L.arg(0)).own
+    if own is not None:
+        x0, y0, x1, y1 = (v * s / own.units for v in own.box)
+        return _R(L).ret_d(x0, y0, x1 - x0, y1 - y0)
     _R(L).ret_d(-0.3 * s, -0.3 * s, 1.6 * s, 1.3 * s)
 
 
 @libc("CTFontGetUnitsPerEm", "CGFontGetUnitsPerEm")
 def _font_units(L):
-    L.ret(2048)
+    own = font_face(_R(L), L.arg(0)).own
+    L.ret(own.units if own is not None else 2048)
 
 
 _CGFONT_METRICS = {"CGFontGetAscent": ASCENT, "CGFontGetDescent": -DESCENT, "CGFontGetLeading": 0.0,
@@ -109,6 +121,10 @@ _CGFONT_METRICS = {"CGFontGetAscent": ASCENT, "CGFontGetDescent": -DESCENT, "CGF
 
 @libc(*_CGFONT_METRICS)
 def _cgfont_metric(L):
+    own = font_face(_R(L), L.arg(0)).own
+    if own is not None:
+        n = getattr(own, _OWN_METRICS[L.stub_kind.replace("CGFont", "CTFont")])
+        return L.ret((-n if L.stub_kind.endswith("Descent") else n) & 0xFFFFFFFF)
     L.ret(int(2048 * _CGFONT_METRICS[L.stub_kind]) & 0xFFFFFFFF)
 
 
@@ -128,6 +144,8 @@ def _name(f: Face, kind: str) -> str:
         return f.family
     if "PostScript" in kind:
         return f.name
+    if f.own is not None:
+        return f.own.full
     return f.family + ("" if f.style == "Regular" else " " + f.style)
 
 
@@ -138,9 +156,19 @@ def _font_names(L):
 
 
 @libc("CTFontCopyFeatures", "CTFontCopyFeatureSettings", "CTFontCopyVariationAxes", "CTFontCopyVariation",
-      "CTFontCopyAvailableTables", "CTFontCopyTable", "CGFontCopyTableForTag")
+      "CTFontCopyAvailableTables")
 def _font_nothing(L):
     L.ret(0)
+
+
+@libc("CTFontCopyTable", "CGFontCopyTableForTag")
+def _font_table(L):
+    """A part of the font's file, as it is: only for a program's own fonts (their glyphs here are characters, but nobody compares)."""
+    from .foundation_extras import new_data
+
+    own = font_face(_R(L), L.arg(0)).own
+    data = own.table((L.arg(1) & 0xFFFFFFFF).to_bytes(4, "big")) if own is not None else b""
+    L.ret(new_data(_R(L), data) if data else 0)
 
 
 # --- a CGFont is a font without a size: here, one of size 1
@@ -231,9 +259,33 @@ def _copy_attribute(L):
     L.ret(new_string(R, text) if text is not None else 0)
 
 
-@libc("CTFontManagerCreateFontDescriptorsFromURL")
-def _descriptors_none(L):
-    L.ret(new_array(_R(L), []))
+@libc("CTFontManagerCreateFontDescriptorsFromURL", "CTFontManagerCreateFontDescriptorsFromData")
+def _descriptors_of(L):
+    from .foundation_extras import data_bytes, url_path
+
+    R = _R(L)
+    if not L.arg(0):
+        return L.ret(0)
+    found = fontfiles.register_file(R, url_path(R, L.arg(0))) if L.stub_kind.endswith("URL") else fontfiles.register(R, data_bytes(R, L.arg(0)))
+    L.ret(new_array(R, [_descriptor(R, 0.0, own_face(f)) for f in found]))
+
+
+@libc("CTFontManagerCreateFontDescriptorFromData")
+def _descriptor_of(L):
+    from .foundation_extras import data_bytes
+
+    R = _R(L)
+    found = fontfiles.register(R, data_bytes(R, L.arg(0))) if L.arg(0) else []
+    L.ret(_descriptor(R, 0.0, own_face(found[0])) if found else 0)
+
+
+@libc("CGFontCreateWithDataProvider")
+def _cgfont_of(L):
+    from .coregraphics_image import _provider_bytes
+
+    R = _R(L)
+    found = fontfiles.register(R, _provider_bytes(R, L.arg(0)) or b"") if L.arg(0) else []
+    L.ret(make_font(R, 1.0, own_face(found[0])) if found else 0)
 
 
 @libc("CTFontDescriptorCreateMatchingFontDescriptor")
@@ -241,14 +293,40 @@ def _descriptor_same(L):
     L.ret(L.arg(0))
 
 
-@libc("CTFontManagerRegisterFontsForURL", "CTFontManagerUnregisterFontsForURL", "CTFontManagerRegisterGraphicsFont")
+@libc("CTFontManagerRegisterFontsForURL")
 def _register_fonts(L):
-    L.ret(1)                                                 # a program's own fonts are drawn with the closest one here
+    from .foundation import set_error
+    from .foundation_extras import _read_file, url_path
+
+    R = _R(L)
+    path = url_path(R, L.arg(0)) if L.arg(0) else ""
+    if fontfiles.register_file(R, path):
+        return L.ret(1)
+    if L.arg(2):                                             # kCTFontManagerErrorFileNotFound, ...ErrorUnrecognizedFormat
+        there = _read_file(R, path) is not None
+        set_error(R, L.arg(2), "com.apple.CoreText.CTFontManagerErrorDomain", 103 if there else 101,
+                  "The font's format is not known." if there else "The font file could not be found.")
+    L.ret(0)
 
 
-@libc("CTFontManagerRegisterFontDescriptors", "CTFontManagerRegisterFontURLs")
+@libc("CTFontManagerUnregisterFontsForURL", "CTFontManagerRegisterGraphicsFont", "CTFontManagerUnregisterGraphicsFont")
+def _register_font(L):
+    L.ret(1)                                                 # (a font is known from the moment it is read, and stays)
+
+
+@libc("CTFontManagerRegisterFontDescriptors", "CTFontManagerRegisterFontURLs", "CTFontManagerUnregisterFontURLs")
 def _register_later(L):
-    pass
+    """(fonts, scope[, enabled], handler(errors, done) -> bool)"""
+    from .foundation_collections import _items
+    from .foundation_extras import url_path
+    from .objc import call_block
+
+    R, handler = _R(L), L.arg(2 if L.stub_kind.startswith("CTFontManagerUn") else 3)
+    if L.stub_kind == "CTFontManagerRegisterFontURLs" and L.arg(0):
+        for u in _items(R, L.arg(0)):
+            fontfiles.register_file(R, url_path(R, u))
+    if handler:
+        call_block(R, handler, new_array(R, []), 1)
 
 
 @libc("CTFontManagerCopyAvailableFontFamilyNames")
@@ -291,7 +369,16 @@ def _widths(R: Runtime, font: int, glyphs) -> List[float]:
 def _glyphs(L):
     # (font, const UniChar *characters, CGGlyph *glyphs, CFIndex count) -> bool
     out, found = [], True
-    for u in _units(L, L.arg(1), L.arg(3)):
+    units, own = _units(L, L.arg(1), L.arg(3)), font_face(_R(L), L.arg(0)).own
+    if own is not None:                                      # one of the program's: what its file says
+        chars = _characters(units)
+        for i, u in enumerate(units):
+            pair = 0xDC00 <= u < 0xE000
+            there = own.has(ord(chars[i - 1 if pair and i else i] or "\0"))
+            out.append(u if there else 0)
+            found = found and there
+        units = ()
+    for u in units:
         # none (0) for controls and unassigned code points, as a real font has no glyph for them
         missing = not 0xD800 <= u < 0xE000 and unicodedata.category(chr(u)) in ("Cc", "Cn", "Co")
         out.append(0 if missing else u)

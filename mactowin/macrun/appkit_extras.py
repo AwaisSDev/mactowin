@@ -2488,9 +2488,32 @@ def content_frame(R: Runtime, content: int, old, new) -> None:
         if found and found[0] == "guest" and tuple(old) != tuple(new):
             v.frame = tuple(old)
             v.needs_layout = True
-            return R.send(content, sel, fargs=tuple(new) if sel == "setFrame:" else tuple(new[2:]))
-    v.frame = tuple(new)
-    resize_subviews(R, content, tuple(old[2:]))
+            R.send(content, sel, fargs=tuple(new) if sel == "setFrame:" else tuple(new[2:]))
+            break
+    else:
+        v.frame = tuple(new)
+        resize_subviews(R, content, tuple(old[2:]))
+    if v.window:
+        fit_theme_frame(R, appkit.window(R, v.window))
+
+
+host_class("NSThemeFrame", "NSView")
+
+
+def fit_theme_frame(R: Runtime, w) -> None:
+    """The window's frame view, if there is one, and what stands in it beside the content, follow the content's size."""
+    if not w.frame_view or not w.content:
+        return
+    holder, size = view(R, w.frame_view), view(R, w.content).frame[2:]
+    old = holder.frame[2:]
+    if tuple(old) == tuple(size):
+        return
+    holder.frame, held = (0.0, 0.0, *size), holder.subviews
+    holder.subviews = [s for s in held if s != w.content]
+    try:
+        resize_subviews(R, holder.obj, tuple(old))
+    finally:
+        holder.subviews = held
 
 
 def _wrap_window_setter(sel: str) -> None:

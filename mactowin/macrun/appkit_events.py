@@ -641,7 +641,7 @@ def _menu_key(R, obj, sel):
 
 @method("NSWindow", "performKeyEquivalent:")
 def _win_key_equivalent(R, obj, sel):
-    content = window(R, obj).content
+    content = window(R, obj).top
     R.ret(R.send(content, "performKeyEquivalent:", R.x(2)) & 0xFF if content else 0)
 
 
@@ -674,7 +674,7 @@ def _win_key_down(R, obj, sel):
     char = e.get("plain", "")
     if char == "\t":
         return R.send(obj, "selectPreviousKeyView:" if e["flags"] & SHIFT else "selectNextKeyView:", 0)
-    content = window(R, obj).content
+    content = window(R, obj).top
     if content and char in ("\r", "\x1b"):
         for v, _r, _s in appkit.shown_views(R, content):
             if v.kind == "button" and v.enabled and py_str(R, R.send(v.obj, "keyEquivalent") or 0) == char:
@@ -686,7 +686,7 @@ def _win_key_down(R, obj, sel):
 
 
 def _key_views(R: Runtime, win: int) -> List[int]:
-    content = window(R, win).content
+    content = window(R, win).top
     return [v.obj for v, _r, _s in appkit.shown_views(R, content)
             if v.enabled and R.send(v.obj, "acceptsFirstResponder") & 0xFF] if content else []
 

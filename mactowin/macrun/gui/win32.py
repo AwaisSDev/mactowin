@@ -140,6 +140,7 @@ _sig(gdi32.SetTextColor, W.COLORREF, W.HDC, W.COLORREF)
 _sig(gdi32.SetBkMode, ctypes.c_int, W.HDC, ctypes.c_int)
 _sig(gdi32.SetBkColor, W.COLORREF, W.HDC, W.COLORREF)
 _sig(gdi32.TextOutW, W.BOOL, W.HDC, ctypes.c_int, ctypes.c_int, W.LPCWSTR, ctypes.c_int)
+_sig(gdi32.AddFontMemResourceEx, W.HANDLE, ctypes.c_char_p, W.DWORD, ctypes.c_void_p, ctypes.POINTER(W.DWORD))
 _sig(gdi32.CreateFontW, W.HFONT, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.DWORD,
      W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.DWORD, W.LPCWSTR)
 _sig(gdi32.EnumFontFamiliesW, ctypes.c_int, W.HDC, W.LPCWSTR, ctypes.c_void_p, W.LPARAM)
@@ -444,6 +445,11 @@ def _font(size: float, bold):
     key = (round(size, 1), bold)
     f = _FONTS.get(key)
     if f is None:
+        own = getattr(bold, "own", None)
+        if own is not None:                                  # (a face of the program's: GDI knows it by the family's name for Windows)
+            f = _FONTS[key] = gdi32.CreateFontW(-int(round(size)), 0, 0, 0, max(own.weight, 700) if bold else own.weight,
+                                                int(getattr(bold, "italic", False)), 0, 0, 1, 0, 0, 5, 0, own.gdi[:31])
+            return f
         family = getattr(bold, "family", "")
         name, scale = _FACES.get(family, (family, 1.0)) if family and family[0] != "." else ("Segoe UI", 96 / 72 * 0.92)
         mono, serif = getattr(bold, "mono", False), getattr(bold, "serif", False)
@@ -1202,14 +1208,16 @@ class Win32Backend(Backend):
             cw, ch = lparam & 0xFFFF, (lparam >> 16) & 0xFFFF
             ch = max(0, ch - int(w.bar))
             if cw and ch and w.content:
+                from ..appkit_extras import fit_theme_frame
                 from ..autolayout import layout_window
 
                 w.frame = (w.frame[0], w.frame[1], float(cw), float(ch))
                 self._moved(hwnd, w)                     # (its lower edge, which a Mac counts from, may have moved)
                 if (w.frame[2], w.frame[3]) != tuple(appkit.view(R, w.content).frame[2:]):
                     R.send(w.content, "setFrameSize:", fargs=(float(cw), float(ch)))
+                    fit_theme_frame(R, w)
                 layout_window(R, w)
-                self.update_view(w, appkit.view(R, w.content), layout=True)
+                self.update_view(w, appkit.view(R, w.top), layout=True)
                 from ..appkit_windows import resized
 
                 resized(R, w.obj)
@@ -1406,6 +1414,12 @@ class Win32Backend(Backend):
         finally:
             user32.ReleaseDC(None, hdc)
         return sorted(found)
+
+    def fonts_came(self, data, fonts):
+        """For this process alone, until it ends."""
+        count = W.DWORD(0)
+        gdi32.AddFontMemResourceEx(data, len(data), None, ctypes.byref(count))
+        _FONTS.clear()
 
     def font_file(self, size, face):
         """GDI gives a font's file whatever it chose for the name; a collection's fonts one at a time."""

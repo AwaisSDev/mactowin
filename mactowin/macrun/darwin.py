@@ -264,21 +264,15 @@ def _mach_self(L):
     L.ret(0x103)
 
 
-@libc("mach_port_deallocate", "mach_port_mod_refs", "thread_policy_set", "task_policy_set")
+@libc("thread_policy_set", "task_policy_set")
 def _mach_ok(L):
     L.ret(KERN_SUCCESS)
 
 
 @libc("task_info", "thread_info", "host_statistics", "host_statistics64", "host_info", "task_threads",
-      "mach_port_allocate", "task_get_exception_ports", "task_set_exception_ports", "thread_get_state")
+      "task_get_exception_ports", "task_set_exception_ports", "thread_get_state")
 def _mach_fail(L):
     L.ret(KERN_FAILURE)
-
-
-@libc("mach_port_type")
-def _mach_port_type(L):
-    L.m.write(L.arg(2), struct.pack("<I", 0x10000))       # MACH_PORT_TYPE_SEND
-    L.ret(KERN_SUCCESS)
 
 
 @libc("task_get_special_port", "task_get_bootstrap_port")
@@ -516,12 +510,12 @@ def _notify_get_state(L):
 
 # ======================================================================= logging and misc
 
-@libc("os_log_type_enabled", "os_signpost_enabled", "os_trace_info_enabled")
+@libc("os_signpost_enabled", "os_trace_info_enabled")
 def _os_log_enabled(L):
     L.ret(0)
 
 
-@libc("_os_log_error_impl", "_os_log_debug_impl", "_os_log_fault_impl", "_os_signpost_emit_with_name_impl",
+@libc("_os_signpost_emit_with_name_impl",
       "os_release", "os_retain", "_os_activity_initiate", "os_activity_scope_enter", "os_activity_scope_leave",
       "voucher_mach_msg_set")
 def _os_log_noop(L):

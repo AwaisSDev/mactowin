@@ -1312,6 +1312,17 @@ def test_turns_of_threads(blocks):
 
 
 @needs_unicorn
+def test_mach_ports():
+    r = run_mac(DATA / "porttest")
+    assert r.returncode == 0, r.stderr.decode()
+    lines = r.stdout.decode().splitlines()
+    assert lines[0] == "made 0, different 1" and lines[1] == "worker 0: 1 one from a"
+    assert sorted(lines[2:4]) == ["worker 0: 2 two from b", "worker 0: 3 three from a"]
+    assert lines[4:] == ["nothing 10004003, nobody 10000003", "full 0 10000004", "small 10004004", "quiet 0",
+                         "queue 1: 9 for the queue, 64 bytes, mine 77", "gone 10000003"]
+
+
+@needs_unicorn
 @pytest.mark.parametrize("how", ["read", "write"])
 def test_a_fault_far_away(how):
     """Memory that is not there, where no hook looks: still told with its address and the callers."""
@@ -1454,6 +1465,31 @@ def test_swift_services():
                          "keys typed number typed", "order true true", "notes 6", "sealed secret", "marks false", "cookies theme=dark; id=7 0",
                          "guide (0.0, 90.0, 120.0, 10.0) (120.0, 0.0, 180.0, 90.0)", "client preparing"]
     assert sorted(said[11:]) == sorted(["client ready", "sent true", "client got echo hello", "server sees the end", "client cancelled"])
+
+
+@needs_unicorn
+def test_beside_the_content(tmp_path):
+    """The view that holds a window's content, and what a program puts there; a font it brings along; its log."""
+    from PIL import ImageFont
+
+    font = tmp_path / "aileron.ttf"
+    font.write_bytes(ImageFont.load_default(12).font_bytes)
+    r = run_mac(DATA / "swift" / "Beside", str(font), env={"MACTOWIN_GUI": "image", "MACTOWIN_LOG": "beside",
+                                                          "MACTOWIN_GUI_SCRIPT": "wait:100;clickat:300,100;clickat:50,100;quit"})
+    assert r.returncode == 0, r.stderr.decode()
+    assert [line for line in r.stdout.decode().splitlines() if not line.startswith("[gui]")] == [
+        "order true true true", "places 200,0 200x300 0,0 400x300", "larger 200,0 300x350 0,0 500x350", "exchanged true true 0,0 500x350 2",
+        "before true", "registered true", "font Aileron Aileron-Regular true", "has true false", "measures true true 1000",
+        "from data Aileron-Regular", "no font false 101", "clicked red", "clicked blue"]
+    assert "[log] error org.example.beside/test: seven is 7, a word: word, 2.50" in r.stderr.decode()
+
+
+def test_login_starts_the_command():
+    """Terminals start shells by /usr/bin/login, which asks nobody anything."""
+    from mactowin.macrun.process import login, user_shell
+
+    assert login(["-flp", "me", "/bin/bash", "-c", "exec -l /bin/sh"]) == ["/bin/bash", "-c", "exec -l /bin/sh"]
+    assert login(["-fp", "me"]) == [user_shell(), "-l"] and login(["-p", "-h", "host", "me", "ls"]) == ["ls"]
 
 
 def test_ciphers_and_cookies():

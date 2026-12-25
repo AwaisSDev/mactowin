@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from . import appkit
 from .appkit_extras import APPKIT_MODULES
+from . import fontfiles
 from .fonts import (FAMILIES, SYSTEM, Face, compact, font, font_face, font_size, make_font, mono_family, named_font,
-                    parse_name)
+                    own_face, parse_name)
 from .foundation import method, new_array, new_number, new_string, py_str, py_value
 from .foundation_collections import _cls_new, _new, new_dictionary
 from .objc import Runtime, classmethod_, host_class
@@ -54,7 +55,7 @@ def _font_user(R, cls, sel):
 
 
 def known_family(R: Runtime, family: str) -> bool:
-    return family in FAMILIES or family == SYSTEM or family in installed(R)
+    return family in FAMILIES or family == SYSTEM or family.lower() in fontfiles.by_family or family in installed(R)
 
 
 def installed(R: Runtime) -> list:
@@ -66,6 +67,7 @@ def installed(R: Runtime) -> list:
 
 @classmethod_("NSFont", "fontWithName:size:")
 def _font_named(R, cls, sel):
+    fontfiles.bundled(R)
     f = parse_name(py_str(R, R.x(2))) if R.x(2) else None
     if f is None or not f.family:
         return R.ret(0)
@@ -140,6 +142,11 @@ def _font_with_size(R, obj, sel):
 @_new("NSFont", "ascender", "descender", "capHeight", "xHeight", "leading", "underlinePosition",
       "underlineThickness", "italicAngle")
 def _font_metric(R, obj, sel):
+    own = font_face(R, obj).own
+    if own is not None and sel != "italicAngle":
+        n = {"ascender": own.ascent, "descender": -own.descent, "capHeight": own.cap_height, "xHeight": own.x_height, "leading": own.leading,
+             "underlinePosition": own.line, "underlineThickness": own.thick}[sel]
+        return R.ret_d(n / own.units * font_size(R, obj))
     R.ret_d({"ascender": 0.95, "descender": -0.24, "capHeight": 0.70, "xHeight": 0.52, "leading": 0.0,
              "underlinePosition": -0.12, "underlineThickness": 0.05, "italicAngle": 0.0}[sel] * font_size(R, obj))
 
@@ -190,6 +197,7 @@ def _font_from_descriptor(R, cls, sel):
 
 
 def _from_attributes(R: Runtime, attrs: int, base=None) -> dict:
+    fontfiles.bundled(R)
     d = dict(base or {"size": 0.0, "face": Face(), "extra": {}})
     d["extra"] = dict(d["extra"])
     values = {py_str(R, k): v for k, v in (R.state.get(attrs) or {}).values()} if attrs else {}
@@ -323,10 +331,13 @@ def _desc_matching(R, obj, sel):
 # ======================================================================= NSFontManager
 
 def families(R: Runtime) -> list:
-    return sorted(set(FAMILIES) | set(installed(R)), key=str.lower)
+    fontfiles.bundled(R)
+    return sorted(set(FAMILIES) | set(installed(R)) | {f[0].family for f in fontfiles.by_family.values()}, key=str.lower)
 
 
 def _faces(family: str):
+    if family.lower() in fontfiles.by_family:
+        return [own_face(f) for f in fontfiles.by_family[family.lower()]]
     return [Face(family, bold, italic) for italic in (False, True) for bold in (False, True)]
 
 

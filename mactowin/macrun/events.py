@@ -13,7 +13,7 @@ from typing import Dict, Optional, Tuple
 from .libsystem import EBADF, GuestFile, libc
 from .threads import _retrying
 
-EVFILT_READ, EVFILT_WRITE, EVFILT_USER, EVFILT_TIMER = -1, -2, -10, -7
+EVFILT_READ, EVFILT_WRITE, EVFILT_USER, EVFILT_TIMER, EVFILT_MACHPORT = -1, -2, -10, -7, -8
 EV_ADD, EV_DELETE, EV_ENABLE, EV_DISABLE, EV_ONESHOT, EV_CLEAR, EV_RECEIPT, EV_ERROR = (
     0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x4000)
 NOTE_TRIGGER = 0x01000000
@@ -39,7 +39,7 @@ def _kqueue(L):
     L.ret(fd)
 
 
-def _apply(L, q: Queue, ident: int, filt: int, flags: int, fflags: int, data: int, udata: int) -> int:
+def _apply(L, q: Queue, ident: int, filt: int, flags: int, fflags: int, data: int, udata: int, *ext: int) -> int:
     key = (ident, filt)
     if flags & EV_DELETE:
         return 0 if q.watches.pop(key, None) is not None else 2  # ENOENT
@@ -62,6 +62,8 @@ def _apply(L, q: Queue, ident: int, filt: int, flags: int, fflags: int, data: in
         w["enabled"] = False
     if flags & EV_ENABLE:
         w["enabled"] = True
+    if filt == EVFILT_MACHPORT and flags & EV_ADD:
+        w["fflags"], w["ext"] = fflags, ext                 # (MACH_RCV_MSG: receive it too, into ext[0], ext[1] bytes)
     if filt == EVFILT_USER:
         w["fflags"] |= fflags & 0x00FFFFFF
         if fflags & NOTE_TRIGGER:
@@ -92,9 +94,24 @@ def _collect(L, q: Queue, limit: int):
         elif filt == EVFILT_TIMER:
             ready = w["deadline"] is not None and now >= w["deadline"]
             data = 1
+        elif filt == EVFILT_MACHPORT:
+            from . import mach_ports
+
+            port = mach_ports.waiting(L, ident)
+            ready = port is not None
         else:
             ready = False
         if not ready:
+            continue
+        if filt == EVFILT_MACHPORT:
+            result, ext = 0, (0, 0)
+            if w["fflags"] & mach_ports.RCV and len(w["ext"]) == 2 and w["ext"][0]:
+                size = len(port.queue[0])
+                result = mach_ports.receive(L, ident, *w["ext"], w["fflags"])
+                ext = w["ext"][0], size
+            out.append((ident, filt, w["flags"] & (EV_CLEAR | EV_ONESHOT), result, port.name, w["udata"], *ext))
+            if w["flags"] & EV_ONESHOT:
+                q.watches.pop((ident, filt), None)
             continue
         out.append((ident, filt, w["flags"] & (EV_CLEAR | EV_ONESHOT) | (0x8000 if ended else 0), w["fflags"], data, w["udata"]))
         if filt == EVFILT_USER and w["flags"] & EV_CLEAR:
@@ -105,6 +122,10 @@ def _collect(L, q: Queue, limit: int):
         if w["flags"] & EV_ONESHOT:
             q.watches.pop((ident, filt), None)
     return out
+
+
+def _pack(rec: struct.Struct, ev: tuple) -> bytes:
+    return rec.pack(*(ev + (0, 0))[:8 if rec is KEVENT64 else 6])
 
 
 def _next_timer(q: Queue) -> Optional[float]:
@@ -126,15 +147,15 @@ def _kevent_common(L, wide: bool) -> None:
     if st is None:
         receipts = []
         for i in range(nchanges):
-            ident, filt, flags, fflags, data, udata = rec.unpack(L.m.read(changes + rec.size * i, rec.size))[:6]
-            err = _apply(L, q, ident, filt, flags, fflags, data, udata)
+            ident, filt, flags, fflags, data, udata, *ext = rec.unpack(L.m.read(changes + rec.size * i, rec.size))
+            err = _apply(L, q, ident, filt, flags, fflags, data, udata, *ext)
             if err or flags & EV_RECEIPT:
                 receipts.append((ident, filt, EV_ERROR, 0, err, udata))
             if filt == EVFILT_USER and fflags & NOTE_TRIGGER:
                 S.wake_all()  # a thread may be waiting on this queue
         if receipts and nevents:
             for i, ev in enumerate(receipts[:nevents]):
-                L.m.write(events + rec.size * i, rec.pack(*ev, *((0, 0) if wide else ())))
+                L.m.write(events + rec.size * i, _pack(rec, ev))
             return L.ret(min(len(receipts), nevents))
         if nevents == 0:
             return L.ret(0)
@@ -147,7 +168,7 @@ def _kevent_common(L, wide: bool) -> None:
     if found or (st["deadline"] is not None and time.time() >= st["deadline"]):
         t.wait = None
         for i, ev in enumerate(found):
-            L.m.write(events + rec.size * i, rec.pack(*ev, *((0, 0) if wide else ())))
+            L.m.write(events + rec.size * i, _pack(rec, ev))
         return L.ret(len(found))
     wake = st["deadline"]
     timer = _next_timer(q)
@@ -165,7 +186,7 @@ def _kevent_common(L, wide: bool) -> None:
         found = _collect(L, q, nevents)
         if found or (wake is not None and time.time() >= wake):
             for i, ev in enumerate(found):
-                L.m.write(events + rec.size * i, rec.pack(*ev, *((0, 0) if wide else ())))
+                L.m.write(events + rec.size * i, _pack(rec, ev))
             t.wait = None
             return L.ret(len(found))
 

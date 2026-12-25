@@ -128,8 +128,18 @@ def _delivered(R: Runtime, obj: int, s: Source) -> None:
     elif s.kind == "signal" and s.merged:
         s.data, s.merged = s.merged, 0
         _deliver(R, obj, s)
+    elif s.kind == "mach_recv":
+        _message(R, obj, s)                                # (another one, or the handler left it there)
     else:
         watcher(R).pause = SOON
+
+
+def _message(R: Runtime, obj: int, s: Source) -> None:
+    """A Mach port's source: its handler runs as long as there are messages."""
+    from .mach_ports import waiting as next_message
+
+    if s.active and not s.cancelled and not s.busy and s.handler is not None and next_message(R.m.libc, s.handle) is not None:
+        _deliver(R, obj, s)
 
 
 def _file_state(L, fd: int):
@@ -169,6 +179,14 @@ def arm(R: Runtime, obj: int, s: Source) -> None:
 
         signals(L).listen(s.handle, 2)
         return
+    if s.kind == "mach_recv":
+        from .mach_ports import ports
+
+        port = ports(L).get(s.handle)
+        if port is not None and not s.watched:
+            s.watched = True
+            port.sources.append(lambda: _message(R, obj, s))
+        return _message(R, obj, s)
     if s.kind not in ("read", "write", "proc", "vnode") or s.watched:
         return
     s.watched = True

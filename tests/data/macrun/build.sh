@@ -23,6 +23,7 @@ build spawntest.c spawntest
 build ptytest.c ptytest
 build manythreads.c manythreads
 build turntest.c turntest
+build porttest.c porttest
 build shelltest.c shelltest
 build intelnames.c intelnames
 # C++: libc++ headers from tools/macrun-libcxx (run its build.py first)

@@ -201,7 +201,7 @@ def new_foundation(toolchain: Path, res: Path, folder: Path):
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "signals", "forking", "ttys", "watchers", "posix_more", "system_functions", "processes",
-                                                 "libsystem", "darwin", "threads", "net", "process",
+                                                 "libsystem", "unified_log", "darwin", "mach_ports", "threads", "net", "process",
                                                  "terminal", "events", "swift", "dispatch", "cryptokit", "icu", "icu_formats", "swift_os:mactowin", "nw:mactowin", "xpc:mactowin", "*:OS_os"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",

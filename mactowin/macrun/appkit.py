@@ -85,6 +85,7 @@ class WindowState:
         self.style = style
         self.title = ""
         self.content = 0
+        self.frame_view = 0                 # what holds the content, once somebody asked for it (see theme_frame)
         self.visible = False
         self.delegate = 0
         self.native = None
@@ -92,6 +93,11 @@ class WindowState:
         self.background: Optional[tuple] = None
         self.bar = 0.0                      # the height of the toolbar, above the content
         self.bar_view = 0                   # and the view that holds its items
+
+    @property
+    def top(self) -> int:
+        """The view all others are in, but the toolbar's."""
+        return self.frame_view or self.content
 
 
 class Drawing:
@@ -195,7 +201,19 @@ def window_rect(R: Runtime, v: ViewState) -> Rect:
 
 def roots(w: WindowState) -> List[int]:
     """The views a window shows, each with its subviews: the toolbar's, the content."""
-    return [r for r in (w.bar_view if w.bar else 0, w.content) if r]
+    return [r for r in (w.bar_view if w.bar else 0, w.top) if r]
+
+
+def theme_frame(R: Runtime, w: WindowState) -> int:
+    """The content view's superview: programs put views of their own beside the content. (Here it is as large as the content; on macOS it
+    has the title bar as well, which is the same for windows whose content reaches under that.) Most windows never need it."""
+    if not w.frame_view and w.content:
+        content = view(R, w.content)
+        frame = view(R, R.alloc(R.host("NSThemeFrame")))
+        frame.frame, frame.window, frame.subviews = (0.0, 0.0, *content.frame[2:]), w.obj, [w.content]
+        frame.translates = True
+        content.superview = w.frame_view = frame.obj
+    return w.frame_view
 
 
 def _place(parent: ViewState, v: ViewState) -> Tuple[float, float]:
@@ -549,10 +567,19 @@ def _window_set_content(R, obj, sel):
     from .appkit_tree import enter
 
     w = window(R, obj)
+    at = 0
     if w.content and w.content != R.x(2):
+        if w.frame_view:
+            holder = view(R, w.frame_view)
+            at = holder.subviews.index(w.content) if w.content in holder.subviews else 0
+            holder.subviews = [s for s in holder.subviews if s != w.content]
+            view(R, w.content).superview = 0
         enter(R, view(R, w.content), 0)
     w.content = R.x(2)
     v = view(R, w.content)
+    if w.content and w.frame_view and v.superview != w.frame_view:
+        view(R, w.frame_view).subviews.insert(at, w.content)
+        v.superview = w.frame_view
     if w.content:
         from .appkit_extras import content_frame
 
@@ -746,7 +773,10 @@ def _view_subviews(R, obj, sel):
 
 @method("NSView", "superview")
 def _view_superview(R, obj, sel):
-    R.ret(view(R, obj).superview)
+    v = view(R, obj)
+    if not v.superview and v.window and window(R, v.window).content == obj:
+        return R.ret(theme_frame(R, window(R, v.window)))
+    R.ret(v.superview)
 
 
 @method("NSView", "window")
@@ -1103,6 +1133,19 @@ def _color(R: Runtime, rgba) -> int:
     obj = R.alloc(R.host("NSColor"))
     R.state[obj] = tuple(float(c) for c in rgba)
     return obj
+
+
+@method("NSColor", "isEqual:")
+def _color_equal(R, obj, sel):
+    other = R.x(2)
+    mine = R.state.get(obj)
+    R.ret(1 if obj == other or other and isinstance(mine, tuple) and R.is_kind(other, "NSColor") and R.state.get(other) == mine else 0)
+
+
+@method("NSColor", "hash")
+def _color_hash(R, obj, sel):
+    mine = R.state.get(obj)
+    R.ret(hash(mine) & 0x7FFFFFFFFFFFFFFF if isinstance(mine, tuple) else obj >> 4)
 
 
 @classmethod_("NSColor", "colorWithCalibratedRed:green:blue:alpha:", "colorWithRed:green:blue:alpha:",

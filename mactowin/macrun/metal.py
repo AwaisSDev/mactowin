@@ -926,7 +926,7 @@ def _texture_replace(R, obj, sel):
 def texture_bytes(R: Runtime, st: TextureState, area: List[int], level: int, piece: int, row: int, image: int = 0) -> Optional[bytes]:
     n = _picture_bytes(st.props["pixelFormat"], area, row, image)
     out = ctypes.create_string_buffer(n)
-    if not _check(R, backend(R).words("m2v_texture_read", [st.handle], area + [level, piece, row, image], out, ctypes.c_size_t(n)), "getBytes"):
+    if not _check(R, backend(R).words("m2v_texture_read", [st.handle], [*area, level, piece, row, image], out, ctypes.c_size_t(n)), "getBytes"):
         return None
     return out.raw
 

@@ -172,9 +172,9 @@ def _backtrace_async(L):
     L.ret(0)
 
 
-@libc("host_get_clock_service", "clock_alarm", "mach_port_set_attributes", "mach_port_destroy")
+@libc("host_get_clock_service", "clock_alarm")
 def _no_clock(L):
-    L.ret(5 if L.stub_kind in ("host_get_clock_service", "clock_alarm") else 0)      # KERN_FAILURE
+    L.ret(5)                                              # KERN_FAILURE
 
 
 # ======================================================================= the network's settings (SystemConfiguration)

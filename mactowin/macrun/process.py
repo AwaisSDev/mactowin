@@ -100,6 +100,17 @@ def _tool(name: str, args: List[str]) -> List[str]:
     return [sys.executable, "-m", "mactowin.macrun.tools", name] + args
 
 
+def login(args: List[str]) -> List[str]:
+    """What /usr/bin/login of a Mac starts ("login -flp user command..."; terminals do): nobody is asked for a password here."""
+    at = 0
+    while at < len(args) and args[at].startswith("-") and args[at] != "-":
+        at += 2 if args[at] in ("-h", "-P") else 1
+        if args[at - 1] == "--":
+            break
+    command = args[at + 1:]                                # (after the user's name)
+    return command or [user_shell(), "-l"]
+
+
 def resolve(map_path, name: str, argv: List[str], search: bool, env: Dict[str, str], depth: int = 0) -> Optional[List[str]]:
     """The command of the host that runs a program a Mac program asked for: a Mac's own tool (see tools), a
     script's interpreter, a Mac program in a new emulator, or a native one. None: there is no such program."""
@@ -109,6 +120,9 @@ def resolve(map_path, name: str, argv: List[str], search: bool, env: Dict[str, s
     folder, base = name.rpartition("/")[::2]
     system = folder in ("/bin", "/usr/bin", "/usr/sbin", "/sbin")
     args = argv[1:]
+    if base == "login" and (system or not folder) and depth < 4:
+        command = login(args)
+        return resolve(map_path, command[0], command, True, env, depth + 1)
     host = _found(map_path, name, search, env)
     if base in MAC_ONLY and (system or host is None or os.path.dirname(host) in ("/bin", "/usr/bin", "/usr/sbin", "/sbin")):
         if provided(base, False):

@@ -1921,7 +1921,7 @@ def _objc_pool(L):
 
 # ======================================================================= more POSIX / Darwin
 
-@libc("__chkstk_darwin", "___chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize", "_os_log_impl")
+@libc("__chkstk_darwin", "___chkstk_darwin", "flockfile", "funlockfile", "__cxa_finalize")
 def _noop(L):
     pass
 
@@ -2486,7 +2486,7 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("unavailable", "threads", "forking", "signals", "posix", "darwin", "terminal", "process", "events", "net", "filelocks", "ttys", "objc", "objc_dynamic", "foundation",
+for _module in ("unavailable", "unified_log", "threads", "forking", "signals", "posix", "darwin", "mach_ports", "terminal", "process", "events", "net", "filelocks", "ttys", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "stackview", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "dispatch", "watchers",
                 "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "icu_formats", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "coreanimation", "metal", "metal_draw", "metalkit", "javascriptcore", "displays", "appkit_switch", "view_effects", "gestures", "colorspaces", "runloop_observers", "swiftui_host", "trash", "file_icons", "appkit_small", "appkit_alert", "touchbar", "processes", "terminfo", "system_functions", "pixelbuffers", "coreimage", "webkit", "appkit_document", "commoncrypto", "certificates", "cookies", "storekit", "usernotifications", "xpc", "iosurface", "system_later", "nw", "signing_in", "video", "cryptokit", "swift", "swift_os", "appkit_designated", "properties"):
     importlib.import_module("." + _module, __package__)

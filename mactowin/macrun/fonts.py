@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Tuple
 
+from . import fontfiles
+
 SYSTEM = ".AppleSystemUIFont"
 
 # the families every Mac has, and whether they are monospaced
@@ -64,8 +66,14 @@ class Face:
         return f"Face({self.name})"
 
     @property
+    def own(self):
+        """The program's own font this is (see fontfiles), or None."""
+        return fontfiles.best(self.family, self.bold, self.italic, self.weight) if fontfiles.by_family else None
+
+    @property
     def mono(self) -> bool:
-        return mono_family(self.family)
+        own = self.own
+        return own.fixed if own is not None else mono_family(self.family)
 
     @property
     def serif(self) -> bool:
@@ -73,6 +81,9 @@ class Face:
 
     @property
     def style(self) -> str:
+        own = self.own
+        if own is not None:
+            return own.style
         if self.weight:
             return self.weight + (" Italic" if self.italic else "")
         slanted = "Oblique" if self.family in ("Helvetica", "Courier", "Avenir") else "Italic"
@@ -81,6 +92,9 @@ class Face:
     @property
     def name(self) -> str:
         """The PostScript name."""
+        own = self.own
+        if own is not None:
+            return own.name
         n = self.bold + 2 * self.italic
         if self.family in _NAMES and not self.weight:
             return _NAMES[self.family][n]
@@ -98,9 +112,20 @@ def compact(f: Face):
     return f.bold if f.family == SYSTEM and not f.italic and not f.weight else f
 
 
+def own_face(f) -> Face:
+    """The face that means this font of the program's."""
+    plain = f.style.lower() in ("regular", "bold", "italic", "bold italic", "roman", "book", "normal", "oblique", "bold oblique")
+    return Face(f.family, f.bold, f.italic, "" if plain else f.style)
+
+
 def parse_name(name: str) -> Face:
     """The face a PostScript, full or family name means."""
     plain = name.strip()
+    own = fontfiles.by_name.get(plain.lower())
+    if own is not None:
+        return own_face(own)
+    if plain.lower() in fontfiles.by_family:
+        return Face(fontfiles.by_family[plain.lower()][0].family)
     base, _, style = plain.partition("-")
     if not style:                                    # "Menlo Bold", ".AppleSystemUIFontBold"
         got = re.match(r"(.+?)[ ]?((?:Semi|Demi|Extra)?[ ]?(?:Bold|Italic|Oblique)(?: ?(?:Italic|Oblique))?)$", plain)
@@ -146,4 +171,5 @@ def make_font(R, size: float, f) -> int:
 
 
 def named_font(R, name: str, size: float) -> int:
+    fontfiles.bundled(R)
     return make_font(R, size, parse_name(name))

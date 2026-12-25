@@ -1,10 +1,16 @@
-// mactowin's Swift overlay of the os module: log objects, Logger and the unfair lock. What programs log ends here: macOS
-// puts it into its log store, which nothing reads. (The messages themselves go through os_log's C functions.)
+// mactowin's Swift overlay of the os module: log objects, Logger and the unfair lock. What programs log is shown on request
+// (MACTOWIN_LOG, see mactowin/macrun/unified_log.py). Logger's messages go through os_log's C functions: programs have those parts inside.
 @_exported import os
 @_exported import Darwin
 
 @_silgen_name("mactowin_os_log")
 private func mactowin_os_log(_ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>) -> UnsafeRawPointer
+
+@_silgen_name("mactowin_os_log_named")
+private func mactowin_os_log_named(_ log: UnsafeRawPointer, _ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>)
+
+@_silgen_name("os_log_type_enabled")
+private func wanted(_ log: UnsafeRawPointer, _ type: UInt8) -> Bool
 
 private func log(_ subsystem: String, _ category: String) -> OSLog {
   return Unmanaged<OSLog>.fromOpaque(mactowin_os_log(subsystem, category)).takeUnretainedValue()
@@ -14,10 +20,9 @@ extension OSLog {
   public static var `default`: OSLog { return log("", "") }
   public static var disabled: OSLog { return log("", "disabled") }
   public convenience init(subsystem: String, category: String) {
-    self.init(name: log(subsystem, category))
+    self.init()
+    mactowin_os_log_named(Unmanaged.passUnretained(self).toOpaque(), subsystem, category)
   }
-  /// The same names give the same object.
-  private convenience init(name: OSLog) { self.init() }
   public struct Category {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -26,7 +31,7 @@ extension OSLog {
     public static let dynamicStackTracing = Category(rawValue: "DynamicStackTracing")
   }
   public convenience init(subsystem: String, category: Category) { self.init(subsystem: subsystem, category: category.rawValue) }
-  public func isEnabled(type: OSLogType) -> Bool { return false }
+  public func isEnabled(type: OSLogType) -> Bool { return wanted(Unmanaged.passUnretained(self).toOpaque(), type.rawValue) }
   public var signpostsEnabled: Bool { return false }
 }
 
@@ -39,9 +44,17 @@ extension OSLogType {
 }
 
 public func os_log(_ message: StaticString, dso: UnsafeRawPointer? = #dsohandle, log: OSLog = .default, type: OSLogType = .default,
-                   _ args: CVarArg...) {}
+                   _ args: CVarArg...) { say(message, log, type, args) }
 public func os_log(_ type: OSLogType, dso: UnsafeRawPointer = #dsohandle, log: OSLog = .default, _ message: StaticString,
-                   _ args: CVarArg...) {}
+                   _ args: CVarArg...) { say(message, log, type, args) }
+
+@_silgen_name("mactowin_os_logv")
+private func mactowin_os_logv(_ log: UnsafeRawPointer, _ type: UInt8, _ format: UnsafePointer<UInt8>, _ arguments: CVaListPointer)
+
+private func say(_ message: StaticString, _ log: OSLog, _ type: OSLogType, _ args: [CVarArg]) {
+  guard log.isEnabled(type: type) else { return }
+  withVaList(args) { mactowin_os_logv(Unmanaged.passUnretained(log).toOpaque(), type.rawValue, message.utf8Start, $0) }
+}
 
 public struct Logger: @unchecked Sendable {
   public let logObject: OSLog

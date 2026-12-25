@@ -33,7 +33,15 @@ def _font(size: float, bold=False):
     """The font for a size and a face (see fonts.py)."""
     from PIL import ImageFont
 
-    italic = getattr(bold, "italic", False)
+    italic, own = getattr(bold, "italic", False), getattr(bold, "own", None)
+    if own is not None:
+        import io
+
+        f = ImageFont.truetype(io.BytesIO(own.data), max(1.0, size), own.index)
+        weight = [i for i, a in enumerate(own.axes) if a[0] == b"wght"]
+        if weight and bold and not own.bold:                   # one file for all weights
+            f.set_variation_by_axes([min(700.0, a[3]) if i in weight else a[2] for i, a in enumerate(own.axes)])
+        return f
     if getattr(bold, "mono", False):                 # as wide as Menlo: 0.602 of the size
         names = ["DejaVuSansMono" + {(0, 0): "", (1, 0): "-Bold", (0, 1): "-Oblique", (1, 1): "-BoldOblique"}[
             int(bool(bold)), int(italic)] + ".ttf", "DejaVuSansMono.ttf", "cour.ttf"]
@@ -291,7 +299,13 @@ class ImageBackend(Backend):
         self.real_time = bool(os.environ.get("MACTOWIN_GUI_REALTIME")) or not windows and not self.script
         self.started = time.monotonic()
 
+    def fonts_came(self, data, fonts):
+        _font.cache_clear()
+
     def font_file(self, size, face):
+        own = getattr(face, "own", None)
+        if own is not None:
+            return own.name, lambda: own.data, float(size), own.ascent / own.units * size
         f = _font(size, face)
         return f.path, lambda: open(f.path, "rb").read(), float(f.size), float(f.getmetrics()[0])
 

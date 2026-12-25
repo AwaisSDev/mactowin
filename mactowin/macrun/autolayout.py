@@ -370,8 +370,8 @@ def _window_update(R, obj, sel):
     w = window(R, obj)
     if sel == "layoutIfNeeded":
         layout_window(R, w)
-    elif w.content:
-        update_constraints(R, view(R, w.content))
+    elif w.top:
+        update_constraints(R, view(R, w.top))
 
 
 @classmethod_("NSView", "requiresConstraintBasedLayout")
@@ -717,7 +717,7 @@ def layout_window(R: Runtime, w) -> bool:
     done = False
     try:
         for _ in range(3):                               # -layout may change constraints
-            root = view(R, w.content)
+            root = view(R, w.top)
             update_constraints(R, root)
             R.data_cells["layout_dirty"] = False
             done |= _solve(R, w)
@@ -760,7 +760,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
     from .appkit_grid import absent, grid_constraints, in_grid
     from .stackview import detached, in_stack, stack_constraints
 
-    root = view(R, w.content)
+    root = view(R, w.top)
     views: List[ViewState] = []
 
     def walk(v):
@@ -826,6 +826,10 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         if v is root:
             continue
         vv = var[v.obj]
+        if v.obj == w.content:                           # (beside other views in the window's frame view)
+            for e in (vv.left == rv.left, vv.top == rv.top, vv.width == rv.width, vv.height == rv.height):
+                solver.addConstraint(e | "required")
+            continue
         x, y, fw, fh = abs_frame[v.obj]
         solver.addConstraint((vv.width >= 0) | "required")
         solver.addConstraint((vv.height >= 0) | "required")
