@@ -149,7 +149,7 @@ mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everythin
 
 Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
 Objective-C runtime for Apple's arm64 ABI and a growing part of Foundation and AppKit (windows,
-views, buttons, text fields, pop-up buttons, menus, alerts, timers, user defaults, custom drawing).
+views, controls, tables and outlines, scroll and text views, menus, documents, printing, sound, drag and drop).
 Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
 app's own code and paints with GDI.
 
@@ -204,10 +204,30 @@ mactowin run MyApp.app            # opens its windows
 mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
 ```
 
-This is not full AppKit yet. Table and outline views, scroll and text views, Core Animation,
-Metal and SwiftUI apps do not run yet, and Swift's Foundation layer covers bridging but not yet
-`URL`, `Data`, `Date`, `JSONEncoder` and the other Swift value types; a nib object of a class mactowin does not implement
-is replaced by a plain view and named in a `[nib] stand-ins for ...` message.
+#### Real apps
+
+These are the unmodified arm64 apps as their makers publish them. Each one is used for what it is for, not only
+opened:
+
+| App | What was done with it |
+|---|---|
+| [Transmission](https://transmissionbt.com) | adds a torrent, downloads it completely (checksum compared) and seeds it |
+| [TextMate](https://macromates.com) | opens source files with its own bundles: colours, line numbers, folding; prints them; changes the font |
+| [Skim](https://skim-app.sourceforge.io) | reads PDFs, thumbnails, notes; prints |
+| [Vienna](https://www.vienna-rss.com) | subscribes to feeds, shows and prints articles |
+| [Quicksilver](https://qsapp.com) | its setup assistant, its global key, searching |
+| [Hammerspoon](https://www.hammerspoon.org) | runs Lua scripts and global hot keys |
+| [Hex Fiend](https://hexfiend.com) | edits and saves files, binary templates |
+| [Itsycal](https://www.mowglii.com/itsycal/) | its calendar and settings |
+| SelfControl, KeepingYouAwake, Mounty | their windows, menus and settings |
+
+They were tested with mactowin's own off-screen display on Linux, and the Windows parts (dialogs, hot keys, the
+tray, fonts, printing) under Wine. **They have not been tried on a real Windows PC yet**, only the test apps above
+have. Expect rough edges, and please report them.
+
+What does not work yet: SwiftUI apps, drawing with Metal, Intel-only apps, video, microphone and MIDI, AppleScript beyond
+dialogs and notifications, and Core Image. A program that needs something mactowin lacks stops with a message that
+names it.
 
 `mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
@@ -230,8 +250,8 @@ Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `
 | `Counter.app`, `Tally.app`, `Quartz.app` (test apps) | **AppKit** GUI: Win32 windows; nibs, storyboard, Auto Layout, CoreGraphics, CoreText | ✅ clicked and screenshot-checked |
 | `Sketch.app` (test app) | **Swift** AppKit app on the real Swift runtime | ✅ clicked and screenshot-checked |
 
-Limits: Programs can start others with `posix_spawn` (each macOS child gets its own emulator),
-but `fork` is not supported. Emulation is slower
+Limits: Programs can start others with `posix_spawn` and with `fork` followed by `exec` (each macOS child gets its
+own emulator); a forked child that goes on running beside its parent is not supported. Emulation is slower
 than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
 `mactowin wrap` bundles it, and its license applies to the folders it makes. The Swift runtime
 mactowin ships is swift.org's (Apache License 2.0 with Runtime Library Exception).
@@ -243,8 +263,8 @@ mactowin ships is swift.org's (Apache License 2.0 with Runtime Library Exception
 | v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app on Windows | ✅ |
 | v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ |
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ |
-| v0.4 | ten real, unmodified third-party macOS GUI apps | next |
-| v0.5 | Intel (x86-64) binaries | planned |
+| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven (off-screen and under Wine) |
+| v0.5 | Intel (x86-64) binaries | next |
 | v1.0 | Metal translation (compute done, via metal2vulkan), audio and broader system services | in progress |
 
 ## Install
