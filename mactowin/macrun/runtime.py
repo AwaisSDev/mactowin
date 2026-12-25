@@ -128,6 +128,10 @@ class Machine:
         self.search_paths = [Path(p) for p in (search_paths or [])]
         self.lenient_seen: set = set()   # MACTOWIN_LENIENT: what was missing
         self.path_map = dict(path_map or {})
+        from .process import shared_paths
+
+        for guest, host in shared_paths().items():
+            self._show_as(guest, host)
         self._install_in_applications()
         self.homebrew = homebrew          # homebrew.Homebrew: finds (and fetches) libraries
         self.images: List[MachOImage] = []
@@ -153,6 +157,7 @@ class Machine:
         self.next_base = DYLIB_BASE
         self.loaded: set = set()
 
+        self.undivided: List[tuple] = []                 # ranges of code in which threads are not switched
         self.memory = Memory(self.uc, self.PAGE.bit_length() - 1)
         self.read, self.write, self.u64, self.u32, self.put_u64 = self.memory.readers()
         self.memory.map(STUB_BASE, STUB_SIZE)
@@ -700,7 +705,8 @@ class Machine:
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
         deps = list(exe.dylibs)
         if any(d.startswith("/System/Library/Frameworks/") for d in deps) and self.objc.sending is not None:
-            self._load_at_next_base(self.LIBRARIES / "collections.dylib")        # (see containers.py)
+            img = self._load_at_next_base(self.LIBRARIES / "collections.dylib")  # (see containers.py)
+            self.undivided.append((img.base + self.slides[id(img)], img.vm_end + self.slides[id(img)]))
         if any(d.startswith("/usr/lib/swift/") for d in deps) and FOUNDATION_FRAMEWORK in deps:
             deps.append("/usr/lib/swift/libswiftFoundation.dylib")   # Foundation's Swift layer
         self._load_dependencies([(d, self.exe_path.parent) for d in deps])
@@ -878,10 +884,12 @@ class Machine:
         """Execute guest code from addr until it returns to the trap (or the program exits)."""
         pc = addr
         outer_armed = self.slice_armed
+        short = False
         try:
             while True:
                 self.resume_pc = None
-                slice_n = self.sched.slice_instructions()
+                slice_n = 200 if short else self.sched.slice_instructions()
+                short = False
                 self.slice_armed = outer_armed or bool(slice_n)
                 if self.call_depth == 0:
                     self.counting = bool(slice_n)
@@ -902,7 +910,8 @@ class Machine:
                     return
                 # Stopped elsewhere: our time slice ended, or (inside a nested call) the time
                 # slice of the outer run did. Switch threads if we may; otherwise carry on.
-                pc = self.sched.preempt(cur) if slice_n else cur
+                short = bool(slice_n) and self.sched.whole(cur)      # (not here: a little further)
+                pc = self.sched.preempt(cur) if slice_n and not short else cur
         finally:
             self.slice_armed = outer_armed
 
@@ -1012,7 +1021,7 @@ class Machine:
     def _install_in_applications(self) -> None:
         """An app bundle is seen by its program at /Applications/<Name>.app, where macOS apps live (some
         refuse to run anywhere else); host paths inside the bundle are shown under it."""
-        from .libsystem import GUEST_ALIASES
+        from .process import share_path
 
         parts = Path(self.exe_path).resolve().parts
         if len(parts) < 4 or parts[-2] != "MacOS" or parts[-3] != "Contents" or not parts[-4].endswith(".app") \
@@ -1020,6 +1029,14 @@ class Machine:
             return
         host = str(Path(*parts[:-3]))
         guest = "/Applications/" + parts[-4]
+        if any(host == h or host.startswith(h + os.sep) for h in self.path_map.values()):
+            return                                        # (a helper inside an app that has its place)
+        self._show_as(guest, host)
+        share_path(guest, host)
+
+    def _show_as(self, guest: str, host: str) -> None:
+        from .libsystem import GUEST_ALIASES
+
         self.path_map.setdefault(guest, host)
         GUEST_ALIASES[:] = [(h, g) for h, g in GUEST_ALIASES if g != guest] + [(host.replace("\\", "/"), guest)]
 

@@ -1,6 +1,6 @@
 """Unix-domain sockets, for programs that talk to one another on this computer through a name in the file system.
 
-They are loopback connections underneath (Python has none of its own on Windows). The file that stands for
+Where the host has them, they are its own (Native). On Windows, where Python has none, they are loopback connections underneath. The file that stands for
 the socket holds the port and a secret, and only its owner can read it: whoever connects sends the secret
 first, so that being able to open the file is still what it takes to connect."""
 
@@ -15,6 +15,39 @@ import struct
 from typing import Optional
 
 MARK, SECRET = b"mactowin socket ", 16
+NATIVE = hasattr(socket, "AF_UNIX") and os.name != "nt" and os.environ.get("MACTOWIN_UNIX_SOCKETS") != "loopback"
+
+
+def new_socket(kind: int = socket.SOCK_STREAM):
+    """One without a name yet."""
+    return Native(socket.AF_UNIX, kind) if NATIVE else UnixSocket()
+
+
+class Native(socket.socket):
+    """The host's. A name may be longer than its addresses have room for: then it goes through the folder's descriptor."""
+
+    def _near(self, path: str, then):
+        if len(os.fsencode(path)) < 104 or not os.path.isdir("/proc/self/fd"):
+            return then(path)
+        folder = os.open(os.path.dirname(path) or ".", os.O_RDONLY)
+        try:
+            return then(f"/proc/self/fd/{folder}/{os.path.basename(path)}")
+        finally:
+            os.close(folder)
+
+    def bind(self, path) -> None:
+        self._near(path, super().bind)
+        self._path = path
+
+    def connect_ex(self, path) -> int:
+        try:
+            return self._near(path, super().connect_ex)
+        except OSError as e:
+            return e.errno or errno.ENOENT
+
+    def accept(self):
+        fd, _address = self._accept()                     # type: ignore[attr-defined]
+        return Native(self.family, self.type, fileno=fd), ""
 
 
 class UnixSocket:

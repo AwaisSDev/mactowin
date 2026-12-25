@@ -612,6 +612,37 @@ def _run(c, command: List[str], env: Optional[Dict[str, str]] = None) -> int:
     return start_command(command, dict(c.env if env is None else env), c.path_map)
 
 
+@tool("login")
+def login(c, argv):
+    """As terminals start it: login -f[lpq] user [program arguments]. This computer has let the user in already."""
+    from ..process import child_environment, resolve, unix_map, user_shell
+
+    flags, words = options(argv, "fh:lpq")
+    have = {o for o, _v in flags}
+    shell, home = user_shell(), c.env.get("HOME") or c.guest(os.path.expanduser("~"))
+    user = words[0] if words else c.env.get("USER", "user")
+    command = words[1:] or [shell]
+    values = dict(c.env) if "-p" in have else {"TERM": c.env.get("TERM", "xterm-256color"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+    values.update(HOME=home, SHELL=shell, USER=user, LOGNAME=user)
+    c.path_map = {**c.path_map, **unix_map()}
+    cmd = resolve(c.host, command[0], command, False, values)
+    if cmd is None:
+        c.complain(f"{command[0]}: No such file or directory")
+        return 1
+    called = command[0]
+    if "-l" not in have:                                  # a login shell: at home, and told so by its name
+        called = "-" + called.rpartition("/")[2]
+        try:
+            os.chdir(c.host(home))
+        except OSError:
+            pass
+    c.stdout.flush()
+    env = child_environment(cmd, [called] + command[1:], values)
+    if os.name == "nt":
+        return subprocess.call(cmd, env=env)
+    os.execve(cmd[0], ([called] if cmd[0] != sys.executable else cmd[:1]) + cmd[1:], env)
+
+
 @tool("env", "printenv")
 def env(c, argv):
     if c.name == "printenv" and argv:

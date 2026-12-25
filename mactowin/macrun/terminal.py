@@ -87,31 +87,6 @@ def _apply_windows(fd: int, raw: bool, echo: bool, isig: bool) -> None:
         pass
 
 
-@libc("tcgetattr")
-def _tcgetattr(L):
-    fd = L.iarg(0)
-    if not _host_is_tty(L, fd):
-        L.set_errno(ENOTTY if fd in L.fds else EBADF)
-        return L.ret(-1)
-    L.m.write(L.arg(1), TERMIOS.pack(*_state(L, fd)))
-    L.ret(0)
-
-
-@libc("tcsetattr")
-def _tcsetattr(L):
-    fd = L.iarg(0)
-    if not _host_is_tty(L, fd):
-        L.set_errno(ENOTTY if fd in L.fds else EBADF)
-        return L.ret(-1)
-    values = TERMIOS.unpack(L.m.read(L.arg(2), TERMIOS.size))
-    L.data.setdefault("termios", {})[fd] = values
-    iflag, oflag, _cflag, lflag, cc = values[:5]
-    _apply(L, fd, iflag, oflag, lflag, cc)
-    if "termios_restore" not in L.data:
-        L.data["termios_restore"] = fd
-    L.ret(0)
-
-
 @libc("cfmakeraw")
 def _cfmakeraw(L):
     iflag, oflag, cflag, lflag, cc, isp, osp = TERMIOS.unpack(L.m.read(L.arg(0), TERMIOS.size))
@@ -125,7 +100,10 @@ def _cfmakeraw(L):
 
 def restore_terminal(L) -> None:
     """Put the terminal back the way the program found it (called at exit)."""
-    fd = L.data.get("termios_restore")
+    from . import ttys
+
+    ttys.put_back(L)
+    fd = L.data.get("termios_restore")                    # (Windows)
     if fd is not None:
         iflag, oflag, _c, lflag, cc = DEFAULT[:5]
         _apply(L, fd, iflag, oflag, lflag, cc)
@@ -170,20 +148,35 @@ def _pipe_has_data(host_fd: int) -> bool:
         return True
 
 
-def _wait(L, ready, timeout_s) -> int:
-    """Poll ready() until it reports something or the timeout passes."""
-    deadline = None if timeout_s is None else time.time() + timeout_s
+def _wait(L, ready, seconds, write) -> None:
+    """For select and poll: once ready() counts something, or the time has passed, write() what came of it and return the
+    count. Until then the thread is parked, and makes its call again."""
+    from .signals import interrupts
+    from .threads import _retrying
+
+    S, t = L.m.sched, L.m.sched.current
+    w = _retrying(t, "ready") or {"kind": "ready", "deadline": None if seconds is None else time.time() + seconds}
     while True:
-        n = ready()
-        if n or (deadline is not None and time.time() >= deadline):
-            return n
-        if L.m.sched.alive > 1:
-            return n  # let other threads run instead of sleeping here
-        time.sleep(0.005 if deadline is None else max(0.0, min(0.01, deadline - time.time())))
+        n, now = ready(), time.time()
+        if n or w["deadline"] is not None and now >= w["deadline"]:
+            t.wait = None
+            write()
+            return L.ret(n)
+        if interrupts(L):
+            t.wait = None
+            L.set_errno(4)                                # EINTR
+            return L.ret(-1)
+        soon = min(now + 0.005, w["deadline"] or now + 1)
+        if S.alive > 1 and L.forked is None:
+            t.wait = w
+            return S.block(soon)
+        time.sleep(max(0.0, soon - now))
 
 
 @libc("select", "__select", "select$DARWIN_EXTSN", "pselect")
 def _select(L):
+    from .watchers import writable
+
     nfds = L.iarg(0)
     rset, wset, eset, tv = L.arg(1), L.arg(2), L.arg(3), L.arg(4)
     nbytes = (max(nfds, 0) + 31) // 32 * 4
@@ -206,18 +199,20 @@ def _select(L):
 
     def ready():
         out["r"] = {fd for fd in want_r if _readable(L, fd)}
-        out["w"] = {fd for fd in want_w if fd in L.fds}
+        out["w"] = {fd for fd in want_w if writable(L, fd)}
         return len(out["r"]) + len(out["w"])
 
-    n = _wait(L, ready, timeout)
-    for addr, chosen in ((rset, out["r"]), (wset, out["w"]), (eset, set())):
-        if addr and nbytes:
-            L.m.write(addr, sum(1 << fd for fd in chosen).to_bytes(nbytes, "little"))
-    L.ret(n)
+    def write():
+        for addr, chosen in ((rset, out["r"]), (wset, out["w"]), (eset, set())):
+            if addr and nbytes:
+                L.m.write(addr, sum(1 << fd for fd in chosen).to_bytes(nbytes, "little"))
+    _wait(L, ready, timeout, write)
 
 
 @libc("poll")
 def _poll(L):
+    from .watchers import waiting, writable
+
     fds, n, timeout_ms = L.arg(0), L.iarg(1), L.iarg(2)
     entries = [struct.unpack("<ih", L.m.read(fds + 8 * i, 6)) for i in range(n)]
     result = {}
@@ -232,15 +227,18 @@ def _poll(L):
                 else:
                     if events & 0x1 and _readable(L, fd):
                         rev |= 0x1  # POLLIN
-                    rev |= events & 0x4  # POLLOUT: always writable
+                    if events & 0x4 and writable(L, fd):
+                        rev |= 0x4  # POLLOUT
+                    if rev & 0x1 and waiting(L, fd) == 0:
+                        rev |= 0x10  # POLLHUP: the other end is closed
             result[i] = rev
             count += 1 if rev else 0
         return count
 
-    count = _wait(L, ready, None if timeout_ms < 0 else timeout_ms / 1000)
-    for i in range(n):
-        L.m.write(fds + 8 * i + 6, struct.pack("<h", result.get(i, 0)))
-    L.ret(count)
+    def write():
+        for i in range(n):
+            L.m.write(fds + 8 * i + 6, struct.pack("<h", result.get(i, 0)))
+    _wait(L, ready, None if timeout_ms < 0 else timeout_ms / 1000, write)
 
 
 @libc("__darwin_check_fd_set_overflow")
@@ -257,6 +255,15 @@ def _ioctl(L):
 
 
 def do_ioctl(L, fd: int, req: int, argp: int) -> None:
+    from . import ttys
+
+    try:
+        done = ttys.ioctl(L, L.fds.get(fd), req, argp) if ttys.UNIX and ttys.is_terminal(L.fds.get(fd)) else None
+    except OSError as e:
+        L.errno_from(e)
+        return L.ret(-1)
+    if done is not None:
+        return L.ret(done)
     if req == 0x40087468:  # TIOCGWINSZ
         if not _host_is_tty(L, fd) and not os.environ.get("COLUMNS"):
             L.set_errno(ENOTTY)
@@ -264,7 +271,7 @@ def do_ioctl(L, fd: int, req: int, argp: int) -> None:
         cols, rows = shutil.get_terminal_size((80, 24))
         L.m.write(argp, struct.pack("<HHHH", rows, cols, 0, 0))
         return L.ret(0)
-    if req in (0x2000741E, 0x80087467):  # TIOCSCTTY, TIOCSWINSZ
+    if req in (0x20007461, 0x80087467):  # TIOCSCTTY, TIOCSWINSZ
         return L.ret(0)
     if req in (0x20006601, 0x20006602, 0x8004667E):  # FIOCLEX, FIONCLEX, FIONBIO
         if fd not in L.fds:

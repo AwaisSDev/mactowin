@@ -20,7 +20,9 @@ IGNORED_BY_DEFAULT = {16, 17, 18, 19, 20, 21, 22, 23, 28, 29}      # urgent data
 SIGINFO, RESETHAND, NODEFER, ONSTACK = 0x40, 0x4, 0x10, 0x1
 # what the host can tell us of, by Darwin's number
 FROM_HOST = {n: getattr(host_signal, name) for n, name in (
-    (HUP, "SIGHUP"), (INT, "SIGINT"), (TERM, "SIGTERM"), (WINCH, "SIGWINCH")) if hasattr(host_signal, name)}
+    (HUP, "SIGHUP"), (INT, "SIGINT"), (3, "SIGQUIT"), (TERM, "SIGTERM"), (18, "SIGTSTP"), (19, "SIGCONT"), (21, "SIGTTIN"), (22, "SIGTTOU"),
+    (WINCH, "SIGWINCH"), (30, "SIGUSR1"), (31, "SIGUSR2")) if hasattr(host_signal, name)}
+STOPS = (17, 18, 21, 22)                                             # SIGSTOP, and those from the terminal
 
 
 class Signals:
@@ -52,6 +54,11 @@ class Signals:
 
     def deliver_all(self) -> None:
         self.m.interrupted = False
+        if "signal-sources" in self.m.libc.data:
+            from .watchers import signal_came
+
+            for sig in list(self.pending):                # (these come whether the signal is blocked or ignored)
+                signal_came(self.m.libc, sig)
         for sig in [s for s in self.pending if not self.blocked(s)]:
             if sig in self.pending:
                 self.pending.remove(sig)
@@ -64,12 +71,20 @@ class Signals:
 
         handler, mask, flags = self.handlers.get(sig, (0, 0, 0))
         L = self.m.libc
+        if handler == 0 and sig in STOPS and os.name != "nt" and L.forked is None:
+            L.flush_all()
+            os.kill(os.getpid(), host_signal.SIGSTOP)
+            return
         if handler == 1 or handler == 0 and sig in IGNORED_BY_DEFAULT:
             return
         if handler == 0 or sig == KILL:
             L.flush_all()
             if sig == ABRT:
                 L.err.write(b"Abort trap: 6\n")
+            real = to_host_signal(sig) if os.name != "nt" and os.environ.get("MACTOWIN_CHILD") and L.forked is None else None
+            if real is not None and sig not in (4, 5, 8, 10, 11):    # (another Mac program waits: it wants to know what ended this one)
+                host_signal.signal(real, host_signal.SIG_DFL)
+                os.kill(os.getpid(), real)
             raise GuestExit(128 + sig)
         if flags & RESETHAND:
             self.handlers[sig] = (0, 0, 0)
@@ -105,11 +120,18 @@ class Signals:
         self.m.uc.emu_stop()
 
     # ---------------------------------------------------------------- from the host
-    def listen(self, sig: int) -> None:
-        """The program handles this one now: pass on what the user does (control-C, a new window size)."""
+    def listen(self, sig: int, handler: int = 2) -> None:
+        """The program handles this one now: pass on what the user does (control-C, a new window size). Or it ignores it, as do the
+        programs it starts; or it is as before."""
         if sig in FROM_HOST and threading.current_thread() is threading.main_thread():
+            from .watchers import watches_signal
+
+            if handler < 2 and watches_signal(self.m.libc, sig):
+                handler = 2
+            before = host_signal.default_int_handler if sig == INT else host_signal.SIG_DFL
             try:
-                host_signal.signal(FROM_HOST[sig], lambda _n, _f: self.arrived(sig))
+                host_signal.signal(FROM_HOST[sig], host_signal.SIG_IGN if handler == 1 else before if handler == 0 else
+                                   lambda _n, _f: self.arrived(sig))
             except (ValueError, OSError):
                 pass
 
@@ -118,7 +140,9 @@ class Signals:
         def wait():
             proc.wait()
             self.arrived(CHLD)
-        if self.handlers.get(CHLD, (0,))[0] > 1:
+        from .watchers import watches_signal
+
+        if self.handlers.get(CHLD, (0,))[0] > 1 or watches_signal(self.m.libc, CHLD):
             threading.Thread(target=wait, daemon=True).start()
 
     def set_timer(self, seconds: float, again: float = 0.0) -> float:
@@ -167,8 +191,7 @@ def _signal(L):
         return L.ret(-1)
     old = s.handlers.get(sig, (0, 0, 0))[0]
     s.handlers[sig] = (handler, 0, 2)
-    if handler:
-        s.listen(sig)
+    s.listen(sig, handler)
     L.ret(old)
 
 
@@ -180,8 +203,7 @@ def _sigaction(L):
     handler = s.handlers.get(sig, (0, 0, 0))
     if new:
         s.handlers[sig] = struct.unpack("<QII", L.m.read(new, 16))
-        if s.handlers[sig][0]:
-            s.listen(sig)
+        s.listen(sig, s.handlers[sig][0])
     if old:
         L.m.write(old, struct.pack("<QII", *handler))
     L.ret(0)
@@ -336,6 +358,21 @@ def _exists(pid: int) -> int:
         return EPERM
 
 
+_NAMES = {HUP: "SIGHUP", INT: "SIGINT", 3: "SIGQUIT", 4: "SIGILL", 5: "SIGTRAP", ABRT: "SIGABRT", 8: "SIGFPE", KILL: "SIGKILL", 10: "SIGBUS",
+          11: "SIGSEGV", 12: "SIGSYS", 13: "SIGPIPE", ALRM: "SIGALRM", TERM: "SIGTERM", 16: "SIGURG", 17: "SIGSTOP", 18: "SIGTSTP", 19: "SIGCONT",
+          20: "SIGCHLD", 21: "SIGTTIN", 22: "SIGTTOU", 24: "SIGXCPU", 25: "SIGXFSZ", 26: "SIGVTALRM", 27: "SIGPROF", WINCH: "SIGWINCH",
+          30: "SIGUSR1", 31: "SIGUSR2"}
+
+
+def to_host_signal(sig: int):
+    """The host's number for one of macOS's signals, or None."""
+    return getattr(host_signal, _NAMES.get(sig, ""), None)
+
+
+def from_host_signal(number: int) -> int:
+    return next((ours for ours, name in _NAMES.items() if getattr(host_signal, name, None) == number), number)
+
+
 def signal_child(proc, sig: int) -> None:
     if proc.poll() is not None:
         return
@@ -343,9 +380,7 @@ def signal_child(proc, sig: int) -> None:
         if sig in (HUP, INT, 3, ABRT, KILL, TERM):
             proc.terminate()
         return
-    names = {HUP: "SIGHUP", INT: "SIGINT", 3: "SIGQUIT", ABRT: "SIGABRT", KILL: "SIGKILL", TERM: "SIGTERM", 13: "SIGPIPE",
-             ALRM: "SIGALRM", 17: "SIGSTOP", 18: "SIGTSTP", 19: "SIGCONT", 30: "SIGUSR1", 31: "SIGUSR2", WINCH: "SIGWINCH"}
-    number = getattr(host_signal, names.get(sig, ""), None)
+    number = to_host_signal(sig)
     if number is not None:
         proc.send_signal(number)
 
@@ -359,6 +394,18 @@ def _kill(L):
     if not 0 <= sig < 32:
         return _fail(L, EINVAL)
     child = kids.get(abs(pid)) if pid not in (0, -1) else None
+    if os.name != "nt" and (pid < -1 or L.stub_kind == "killpg" and pid > 1):
+        group = abs(pid)
+        try:                                              # a group of this session (a shell's job), or a child's own
+            if child is None and os.getsid(group) != os.getsid(0):
+                raise PermissionError(1, "Operation not permitted")
+            if group != os.getpgrp():
+                os.killpg(group, to_host_signal(sig) or 0)
+                return L.ret(0)
+        except ProcessLookupError:
+            return _fail(L, 3)
+        except OSError as e:
+            return _fail(L, e.errno)
     if child is not None:
         if sig:
             signal_child(child, sig)

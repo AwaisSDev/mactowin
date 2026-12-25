@@ -70,7 +70,7 @@ def _apply(L, q: Queue, ident: int, filt: int, flags: int, fflags: int, data: in
 
 
 def _collect(L, q: Queue, limit: int):
-    from .terminal import _readable
+    from .watchers import waiting, writable
 
     out = []
     now = time.time()
@@ -79,14 +79,15 @@ def _collect(L, q: Queue, limit: int):
             break
         if not w["enabled"]:
             continue
-        data = 0
+        data, ended = 0, False
         if filt == EVFILT_USER:
             ready = w["triggered"]
         elif filt == EVFILT_READ:
-            ready = _readable(L, ident)
-            data = 1
+            data = waiting(L, ident)
+            ready = data is not None
+            ended = data == 0
         elif filt == EVFILT_WRITE:
-            ready = ident in L.fds
+            ready = writable(L, ident)
             data = 65536
         elif filt == EVFILT_TIMER:
             ready = w["deadline"] is not None and now >= w["deadline"]
@@ -95,7 +96,7 @@ def _collect(L, q: Queue, limit: int):
             ready = False
         if not ready:
             continue
-        out.append((ident, filt, w["flags"] & (EV_CLEAR | EV_ONESHOT), w["fflags"], data, w["udata"]))
+        out.append((ident, filt, w["flags"] & (EV_CLEAR | EV_ONESHOT) | (0x8000 if ended else 0), w["fflags"], data, w["udata"]))
         if filt == EVFILT_USER and w["flags"] & EV_CLEAR:
             w["triggered"] = False
             w["fflags"] = 0

@@ -1277,6 +1277,42 @@ def test_qr_code():
 
 
 @needs_unicorn
+@pytest.mark.skipif(os.name == "nt", reason="the host's pseudo-terminals")
+def test_terminals(tmp_path):
+    """Pseudo-terminals with a child in a session of its own, their settings and sizes; files sent through sockets; locks; stops."""
+    r = run_mac(DATA / "ptytest", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "openpty: 0 1 1 same name", "size: 100x30", "through it: 5 13", "by name: 1 1", "closed: 0", "ptmx: 1 0 0 1",
+        "child: tty 111 leader 1 front 1 name 1 size 80x24", "hello", "child: read 6: hello",
+        "child: canonical 1 echo 1 signals 1 eof 4 intr 3 erase 127", "child: raw 0 0 min 1", "child: key 1 113", "child: now 132x24",
+        "child's status: 3", "sent: 1 got: 1 x, a new descriptor 1", "the pipe says: by another way",
+        "a child sent: y, from the child 4", "locks: 1 -1 35 0 -1 35 0",
+        "stopped: 127 17, then ended: 5"]
+
+
+@needs_unicorn
+def test_a_thousand_threads(tmp_path):
+    """Threads that are over give their place to new ones, and let go of what they kept."""
+    r = run_mac(DATA / "manythreads")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode() == "1000 5000\n"
+
+
+@needs_unicorn
+def test_event_sources(tmp_path):
+    """Dispatch sources of every kind, poll's waiting, Core Foundation's file descriptors and sockets."""
+    r = run_mac(DATA / "foundation" / "sourcetest", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr.decode()
+    lines = r.stdout.decode().splitlines()
+    assert [n.strip() for n in lines] == [
+        "read: 3 3 one", "read: 5 5 three", "read: 0 0", "cancelled", "process: 80000000 7 1", "signal: 1", "file: written longer",
+        "file: deleted", "sum: 60", "poll: 0 after its time 1", "poll: 1 1", "descriptor: 1 first with its info",
+        "descriptor: 1 second with its info", "the loop was stopped: 1", "accepted: 1, address of 16 bytes", "data: hello",
+        "data: (the end)"]
+
+
+@needs_unicorn
 def test_odds_and_ends(tmp_path):
     """Copies through -copyWithZone:, containers of containers, terminfo, processes, glob, media times, pixel buffers."""
     for name in ("glob-a1.txt", "glob-b.txt"):

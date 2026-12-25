@@ -16,7 +16,7 @@ MAC_ONLY = {"tar", "bsdtar", "ditto", "hdiutil", "open", "defaults", "sw_vers", 
             "osascript", "launchctl", "killall", "arch", "uname", "installer", "softwareupdate", "xcode-select", "gktool",
             "spctl", "codesign", "dscacheutil", "say", "sysctl", "mdfind", "mdls", "caffeinate", "screencapture", "lsregister",
             "scutil", "networksetup", "system_profiler", "ioreg", "xed", "SetFile", "GetFileInfo", "diskutil", "tccutil",
-            "aa", "yaa", "pkgutil", "xcrun", "nvram", "pmset", "qlmanage", "sips", "textutil", "automator"}
+            "aa", "yaa", "pkgutil", "xcrun", "nvram", "pmset", "qlmanage", "sips", "textutil", "automator", "login"}
 FOLDERS = ("/bin", "/usr/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/libexec")
 
 
@@ -36,10 +36,12 @@ def tool(*names: str):
 
 def default_map() -> Dict[str, str]:
     """Where a Mac's own folders are on this computer (Windows has no /tmp)."""
+    from ..process import shared_paths
+
     if os.name != "nt":
-        return {}
+        return shared_paths()
     tmp = tempfile.gettempdir()
-    return {p: tmp for p in ("/tmp", "/private/tmp", "/var/tmp")}
+    return {**{p: tmp for p in ("/tmp", "/private/tmp", "/var/tmp")}, **shared_paths()}
 
 
 class Context:

@@ -166,13 +166,43 @@ def _from_elsewhere(name: str, args: List[str]) -> Optional[List[str]]:
     return None
 
 
+PATHS = "MACTOWIN_PATHS"                                  # where programs further down find an app that is "in /Applications"
+
+
+def user_shell() -> str:
+    """The user's login shell as the password database has it: a Mac's, or on another Unix one that is there."""
+    if own_unix() or os.path.isfile("/bin/zsh"):
+        return "/bin/zsh"
+    mine = os.environ.get("SHELL", "")
+    return mine if os.path.isfile(mine) else "/bin/bash" if os.path.isfile("/bin/bash") else "/bin/sh"
+
+
+def shared_paths() -> Dict[str, str]:
+    """The apps of the programs that started this one: their place on a Mac, and here."""
+    import json
+
+    try:
+        return {str(k): str(v) for k, v in json.loads(os.environ.get(PATHS, "{}")).items()}
+    except (ValueError, AttributeError):
+        return {}
+
+
+def share_path(guest: str, host: str) -> None:
+    import json
+
+    os.environ[PATHS] = json.dumps({**shared_paths(), guest: host})
+
+
 def child_environment(cmd: List[str], argv: List[str], env: Dict[str, str]) -> Dict[str, str]:
     host_env = host_environment(env)
     if cmd[0] == sys.executable:
+        if PATHS in os.environ:
+            host_env[PATHS] = os.environ[PATHS]
         if argv and cmd[2] == "mactowin.macrun" and argv[0] != Path(cmd[3]).name:
             host_env["MACTOWIN_ARGV0"] = argv[0]
         # the child emulator is a host Python process: it needs mactowin itself
         root = str(Path(__file__).resolve().parent.parent.parent)
+        host_env["MACTOWIN_CHILD"] = "1"
         host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
     return host_env
 
@@ -305,13 +335,21 @@ def _sa_binpref(L):
     L.ret(0)
 
 
-@libc("posix_spawnattr_setpgroup", "posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
+@libc("posix_spawnattr_setpgroup")
+def _sa_group(L):
+    _attrs(L).setdefault(L.m.u64(L.arg(0)), {})["group"] = L.iarg(1)
+    L.ret(0)
+
+
+@libc("posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
       "posix_spawnattr_setqos_class_np", "posix_spawnattr_set_qos_class_np")
 def _sa_ok(L):
     L.ret(0)
 
 
-def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool, more_files: bool = True):
+def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool, more_files: bool = True,
+          wishes: Optional[Dict[str, object]] = None):
+    """Starts a program: (its process id, 0) or (None, the error). wishes: its session, group and terminal (see ttys)."""
     cmd = resolve(L.m.map_path, path_arg, argv or [path_arg], search, env)
     if cmd is None:
         return None, ENOENT
@@ -350,9 +388,10 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
 
     L.flush_all()
     host_env = child_environment(cmd, argv, env)
+    from . import ttys
     from .inherit import hand_over, inherited
 
-    cmd, extra, more_env = hand_over(inherited(L, fds) if more_files else {}, cmd[0] == sys.executable, cmd)
+    cmd, extra, more_env = hand_over(inherited(L, fds) if more_files else {}, cmd[0] == sys.executable, cmd, ttys.as_text(wishes))
     host_env.update(more_env)
     try:
         proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd, **extra)
@@ -373,8 +412,9 @@ def _posix_spawn(L):
     acts = _actions(L).get(L.m.u64(L.arg(2)), []) if L.arg(2) else []
     flags = _attrs(L).get(L.m.u64(L.arg(3)), {}).get("flags", 0) if L.arg(3) else 0
     # (0x4000: POSIX_SPAWN_CLOEXEC_DEFAULT, only what the actions name is passed on)
+    wishes = {"session": bool(flags & 0x400), "group": _attrs(L).get(L.m.u64(L.arg(3)), {}).get("group", 0) if flags & 2 else None}
     pid, err = spawn(L, path, _argv(L, L.arg(4)), _env_list(L, L.arg(5)), acts,
-                     search=L.stub_kind == "posix_spawnp", more_files=not flags & 0x4000)
+                     search=L.stub_kind == "posix_spawnp", more_files=not flags & 0x4000, wishes=wishes if flags & 0x402 else None)
     if pid is None:
         return L.ret(err)
     if flags & POSIX_SPAWN_SETEXEC:
@@ -390,8 +430,27 @@ def _posix_spawn(L):
 
 def _status(code: int) -> int:
     if code < 0:  # killed by a signal
-        return (-code) & 0x7F
+        from .signals import from_host_signal
+
+        return from_host_signal(-code) & 0x7F
     return (code & 0xFF) << 8
+
+
+def _stopped(proc) -> int:
+    """The status of a child that a signal has stopped (told once), or 0. One that has ended is noted as such."""
+    if getattr(proc, "returncode", 0) is not None:
+        return 0
+    try:
+        pid, status = os.waitpid(proc.pid, os.WNOHANG | os.WUNTRACED)
+    except ChildProcessError:
+        return 0
+    if pid and os.WIFSTOPPED(status):
+        from .signals import from_host_signal
+
+        return from_host_signal(os.WSTOPSIG(status)) << 8 | 0x7F
+    if pid:
+        proc.returncode = -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+    return 0
 
 
 @libc("waitpid", "wait4", "wait", "wait3")
@@ -409,10 +468,16 @@ def _waitpid(L):
         L.set_errno(ECHILD)
         return L.ret(-1)
     others = L.m.sched.alive > 1 and L.forked is None
+    stops = bool(options & 2) and os.name != "nt"          # WUNTRACED
     while True:
         for p, proc in candidates:
+            stopped = _stopped(proc) if stops else 0
+            if stopped:
+                if status_ptr:
+                    L.m.write(status_ptr, struct.pack("<i", stopped))
+                return L.ret(p)
             code = proc.poll()
-            if code is not None or (not options & WNOHANG and len(candidates) == 1 and not others):
+            if code is not None or (not options & WNOHANG and len(candidates) == 1 and not others and not stops):
                 if code is None:
                     code = proc.wait()
                 kids.pop(p, None)

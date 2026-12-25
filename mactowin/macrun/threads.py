@@ -45,6 +45,10 @@ class GuestThread:
         self.tlv: Dict[int, int] = {}
         self.stack_top = 0
         self.stack_size = 0
+        self.detached = False                # nobody will join it
+        self.joined = False
+        self.spare = (0, 0)                  # the stack of the thread whose place it took
+        self.at_exit: List[tuple] = []       # (function, argument) for its end
 
 
 class Scheduler:
@@ -79,8 +83,20 @@ class Scheduler:
     # ------------------------------------------------------------------ threads
     def _new_thread(self) -> GuestThread:
         idx = len(self.threads)
+        for i, old in enumerate(self.threads):                    # the place of one that is over and forgotten
+            if old.done and (old.detached or old.joined) and old is not self.current and old not in self.parked:
+                t = GuestThread(self.next_tid, old.handle, old.errno_addr, old.tls)
+                self.next_tid += 1
+                self.threads[i] = t
+                self.m.write(old.handle, bytes(0x100))
+                self.m.write(old.tls, bytes(THREAD_TLS_STRIDE))
+                t.spare = old.stack_top - old.stack_size, old.stack_size
+                objc = getattr(self.m, "objc", None)
+                if objc is not None:
+                    objc.data_cells.get("threads", {}).pop(old.handle, None)       # (its NSThread)
+                return t
         if idx >= 256:
-            raise MacToWinError("the program started more than 256 threads")
+            raise MacToWinError("the program has more than 256 threads at the same time")
         handle = self.m.alloc_data(0x100)
         t = GuestThread(self.next_tid, handle, self.m.alloc_data(8), self.tls_base + idx * THREAD_TLS_STRIDE)
         self.next_tid += 1
@@ -106,7 +122,11 @@ class Scheduler:
     def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
         t = self._new_thread()
         stack_size = max(stack_size, 0x10_0000)
-        base = self.m.map_anon(stack_size)
+        base, size = t.spare
+        if size != stack_size:
+            if size:
+                self.m.unmap(base, size)
+            base = self.m.map_anon(stack_size)
         t.stack_top, t.stack_size = base + stack_size, stack_size
         t.start = (fn, arg)
         self.schedule_tick()
@@ -147,9 +167,14 @@ class Scheduler:
         return MacToWinError("deadlock: every thread of the program is waiting")
 
     def _pick(self, after: GuestThread) -> GuestThread:
+        now = time.time()
+        if self.m.libc.forked is not None:                # a forked child has this one thread: it waits by itself
+            if after.blocked:
+                time.sleep(0.005 if after.deadline is None else min(0.005, max(0.0, after.deadline - now)))
+                after.blocked = False
+            return after
         n = len(self.threads)
         start = self.threads.index(after)
-        now = time.time()
         for t in self.threads:
             if t.blocked and t.deadline is not None and t.deadline <= now:
                 t.blocked = False
@@ -225,9 +250,16 @@ class Scheduler:
             return
         self._switch(self.current, self.m.take_return(), returned=True)
 
+    def whole(self, pc: int) -> bool:
+        """Is this in machine code of mactowin's own that has to run to its end before another thread does (a change to a
+        collection, the making of an object)? None of it takes long, and none waits for anything."""
+        return any(lo <= pc < hi for lo, hi in self.m.undivided)
+
     def preempt(self, pc: int) -> int:
         """Time slice expired at pc (outside any stub): returns where to continue."""
         t = self.current
+        if self.m.libc.forked is not None:
+            return pc
         self._save(t, pc)
         nxt = self._pick(t)
         if nxt is t:
@@ -331,7 +363,7 @@ class Scheduler:
 
     def slice_check(self, lr: int) -> bool:
         """At a stub call inside run_others: has this thread had its turn? Then park it at lr."""
-        if self.slice_deadline is None or time.time() < self.slice_deadline:
+        if self.slice_deadline is None or time.time() < self.slice_deadline or self.m.libc.forked is not None:
             return False
         self.slice_over = lr
         return True
@@ -383,6 +415,7 @@ class Scheduler:
 
     def finish(self, value: int) -> None:
         t = self.current
+        self._last_words(t)
         t.done = True
         t.retval = value
         self.wake_all()
@@ -391,6 +424,22 @@ class Scheduler:
 
             raise GuestExit(0)
         self._switch(t, None)
+
+    def _last_words(self, t: GuestThread) -> None:
+        """What a thread asked to be called at its end: C++'s destructors, then those of its pthread keys' values."""
+        while t.at_exit:
+            fn, arg = t.at_exit.pop()
+            self.m.call(fn, arg)
+        for _round in range(4):                                   # (they may set values again)
+            found = [(fn, 8 * key, v) for key, fn in list(self.keys.items()) if fn and (v := self.m.u64(t.tls + 8 * key))]
+            for fn, at, v in found:
+                self.m.put_u64(t.tls + at, 0)
+                self.m.call(fn, v)
+            if not found:
+                break
+        for block in t.tlv.values():
+            self.m.libc.free_(block)
+        t.tlv = {}
 
     # ------------------------------------------------------------------ TLV (macOS thread-local variables)
     def tlv_address(self, key: int, offset: int) -> int:
@@ -449,7 +498,16 @@ def _pthread_join(L):
         return S.block()
     if L.arg(1):
         L.m.put_u64(L.arg(1), t.retval)
+    t.joined = True
     L.ret(0)
+
+
+@libc("pthread_detach")
+def _pthread_detach(L):
+    t = _S(L).by_handle(L.arg(0))
+    if t is not None:
+        t.detached = True
+    L.ret(0 if t is not None else ESRCH)
 
 
 @libc("pthread_exit")
@@ -457,7 +515,7 @@ def _pthread_exit(L):
     _S(L).finish(L.arg(0))
 
 
-@libc("pthread_detach", "pthread_kill", "pthread_sigmask", "pthread_setname_np", "pthread_attr_destroy",
+@libc("pthread_kill", "pthread_sigmask", "pthread_setname_np", "pthread_attr_destroy",
       "pthread_attr_setguardsize", "pthread_attr_setscope", "pthread_attr_setschedparam",
       "pthread_attr_setinheritsched", "pthread_mutexattr_destroy", "pthread_mutexattr_setpshared",
       "pthread_condattr_init", "pthread_condattr_destroy", "pthread_condattr_setclock",
@@ -1027,7 +1085,7 @@ def _tlv_bootstrap(L):
 
 @libc("_tlv_atexit")
 def _tlv_atexit(L):
-    pass
+    _S(L).current.at_exit.append((L.arg(0), L.arg(1)))
 
 
 @libc("qos_class_self", "qos_class_main")

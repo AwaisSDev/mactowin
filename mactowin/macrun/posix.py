@@ -495,7 +495,7 @@ def _lock_bytes(L):
     L.ret(0)
 
 
-@libc("fsync", "fdatasync", "fcntl_nocancel", "flock")
+@libc("fsync", "fdatasync", "fcntl_nocancel")
 def _fsync(L):
     f = L.fds.get(L.iarg(0))
     if f is not None:
@@ -851,7 +851,7 @@ def _getfsstat(L):
 
 
 @libc("getattrlist", "fgetattrlist", "sendfile",
-      "chroot", "mkfifo", "mknod", "socketpair", "sendmsg", "recvmsg")
+      "chroot", "mknod")
 def _unsupported(L):
     L.set_errno(ENOTSUP)
     L.ret(-1)
@@ -1064,15 +1064,15 @@ def _getrlimit(L):
     L.ret(0)
 
 
-@libc("setrlimit", "setpriority", "setpgid", "setsid", "setuid", "setgid", "seteuid", "setegid",
+@libc("setrlimit", "setpriority", "setuid", "setgid", "seteuid", "setegid",
       "setreuid", "setregid", "setgroups", "initgroups", "nice")
 def _set_ok(L):
     L.ret(0)
 
 
-@libc("getpriority", "getpgrp", "getsid", "getpgid")
+@libc("getpriority")
 def _get_zero(L):
-    L.ret(0 if L.stub_kind == "getpriority" else os.getpid())
+    L.ret(0)
 
 
 def parent_pid() -> int:
@@ -1114,14 +1114,6 @@ def _times(L):
     if L.arg(0):
         L.m.write(L.arg(0), struct.pack("<QQQQ", t, 0, 0, 0))
     L.ret(int(time.monotonic() * 100))
-
-
-@libc("ttyname")
-def _ttyname(L):
-    key = "ttyname"
-    if key not in L.data:
-        L.data[key] = L.new_cstr(b"/dev/ttys000")
-    L.ret(L.data[key])
 
 
 @libc("ctermid")
@@ -1282,7 +1274,9 @@ def _sysconf(L):
 # ======================================================================= users and groups
 
 def _put_passwd(L, buf: int, name: bytes, uid: int, home: bytes) -> int:
-    strs = [name, b"*", b"", home, b"/bin/zsh", name]
+    from .process import user_shell
+
+    strs = [name, b"*", b"", home, user_shell().encode(), name]
     ptrs = []
     for s in strs:
         p = L.new_cstr(s)
@@ -1691,28 +1685,6 @@ def _fpurge(L):
 @libc("ttyslot")
 def _ttyslot(L):
     L.ret(0)
-
-
-@libc("isatty")
-def _isatty(L):
-    f = L.fds.get(L.iarg(0))
-    try:
-        ok = f is not None and f.fh is not None and f.fh.isatty()
-    except (OSError, AttributeError, ValueError):
-        ok = False
-    if not ok:
-        L.set_errno(ENOTTY)
-    L.ret(1 if ok else 0)
-
-
-@libc("tcflush", "tcdrain", "tcsendbreak", "tcflow", "cfsetispeed", "cfsetospeed", "cfsetspeed")
-def _termios(L):
-    L.ret(0)
-
-
-@libc("cfgetispeed", "cfgetospeed")
-def _cfget(L):
-    L.ret(38400)
 
 
 # ======================================================================= <err.h>: err, warn and friends

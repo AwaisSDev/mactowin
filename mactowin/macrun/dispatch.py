@@ -14,7 +14,7 @@ import collections
 import heapq
 import struct
 import time
-from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
+from typing import Callable, Deque, Dict, List, NamedTuple, Optional, Tuple
 
 from .libsystem import libc
 from .objc import Runtime, data_provider, host_class
@@ -39,6 +39,7 @@ class Item(NamedTuple):
     is_block: bool = False                 # ctx is a copied block, released afterwards
     barrier: bool = False                  # runs alone, even on a concurrent queue
     waiter: Optional[dict] = None          # instead of code: a dispatch_sync waiting for its turn
+    done: Optional[Callable[[], None]] = None       # called when it has run
 
 
 class Queue:
@@ -101,8 +102,14 @@ class Group:
 
 
 class Source:
-    def __init__(self, kind: int, queue: int):
-        self.kind, self.queue = kind, queue
+    def __init__(self, kind: str, queue: int, handle: int = 0, mask: int = 0):
+        self.kind, self.queue, self.handle, self.mask = kind, queue, handle, mask
+        self.data = 0                                  # what the handler is told
+        self.merged: Optional[int] = None              # what came while it was busy or not started
+        self.busy = False                              # the handler is queued or runs
+        self.watched = False                           # (see watchers)
+        self.state: object = None
+        self.next_look = 0.0
         self.handler: Optional[Item] = None
         self.cancel_handler: Optional[Item] = None
         self.interval = 0.0
@@ -159,6 +166,8 @@ def _concurrent_attr_symbol(R):
 
 def _finished(R: Runtime, item: Item) -> None:
     """An item has run: its group is told, and its block let go."""
+    if item.done is not None:
+        item.done()
     if item.group:
         _group_leave(R, item.group)
     if item.is_block:
@@ -252,7 +261,7 @@ def _start_thread(R: Runtime, stub: str, arg: int) -> None:
     S = m.sched
     if S.base_ctx is None:
         S.base_ctx = m.uc.context_save()
-    S.create(m.stub_for(stub), arg, 0x40_0000)
+    S.create(m.stub_for(stub), arg, 0x40_0000).detached = True
     if m.call_depth == 0 and m.current_stub is not None:
         m.restart_after_stub()                       # so time slicing includes the new thread
 
@@ -679,7 +688,7 @@ def _source_create(L):
     R = _R(L)
     kind = R.data_cells.get("dispatch_source_kind", {}).get(L.arg(0), "other")
     obj = R.alloc(R.host("OS_dispatch_source"), 32)
-    R.state[obj] = Source(kind, L.arg(3) or main_queue(R))
+    R.state[obj] = Source(kind, L.arg(3) or main_queue(R), L.arg(1), L.arg(2))
     L.ret(obj)
 
 
@@ -720,6 +729,11 @@ def _source_set_handler_f(L):
 
 
 def _arm(R: Runtime, obj: int, s: Source) -> None:
+    if s.kind != "timer" and not s.cancelled:
+        from .watchers import _flush, arm
+
+        arm(R, obj, s)
+        _flush(R, obj, s)
     if s.kind != "timer" or s.handler is None or s.cancelled or s.start < 0:
         return
     gen = s.generation
@@ -777,12 +791,6 @@ def _source_cancel(L):
 def _source_testcancel(L):
     s = _source(_R(L), L.arg(0))
     L.ret(1 if s is not None and s.cancelled else 0)
-
-
-@libc("dispatch_source_get_data", "dispatch_source_get_handle", "dispatch_source_get_mask",
-      "dispatch_source_merge_data")
-def _source_data(L):
-    L.ret(0)
 
 
 # ======================================================================= data
@@ -1201,16 +1209,6 @@ def _queue_qos(L):
     if L.arg(1):
         L.m.write(L.arg(1), b"\0\0\0\0")
     L.ret(0x15)                           # QOS_CLASS_DEFAULT
-
-
-@libc("dispatch_source_set_registration_handler")
-def _source_registration(L):
-    # the source is registered when it is resumed; mactowin's are at once, so run the handler soon
-    R = _R(L)
-    handler = _copy_block(R, L.arg(1))
-    if handler:
-        from .objc import call_block
-        _call_later(R, lambda: call_block(R, handler))
 
 
 @libc("dispatch_async_swift_job")

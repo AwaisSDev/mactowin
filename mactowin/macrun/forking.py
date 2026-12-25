@@ -12,7 +12,8 @@ from typing import Dict, List, Optional, Tuple
 from .libsystem import libc
 
 MASK64 = (1 << 64) - 1
-MOST_MEMORY = 400 << 20
+MOST_MEMORY = 4 << 30
+CHUNK = 1 << 20
 
 
 class Finished:
@@ -40,6 +41,8 @@ class Parent:
     """All there is to put back."""
 
     outer: Optional["Parent"] = None
+    wishes: Optional[dict] = None                         # the session, group and terminal the child asked for (see ttys)
+    closes: tuple = ()                                    # descriptors only the child is to have
 
     def __init__(self, L, memory: bool):
         m = L.m
@@ -70,10 +73,13 @@ def _memory(L) -> List[Tuple[int, bytes]]:
         if HEAP_BASE <= begin < HEAP_END:
             end = min(end, L.heap_next - 1)
         size = end + 1 - begin
-        if size <= 0 or total + size > MOST_MEMORY:
+        if size <= 0:
             continue
         total += size
-        out.append((begin, bytes(m.uc.mem_read(begin, size))))
+        if total > MOST_MEMORY:                           # (a part of it would be worse than none)
+            raise MemoryError
+        for at in range(begin, begin + size, CHUNK):
+            out.append((at, bytes(m.read(at, min(CHUNK, begin + size - at)))))
     return out
 
 
@@ -81,7 +87,11 @@ def _memory(L) -> List[Tuple[int, bytes]]:
 def _fork(L):
     L.flush_all()
     waiting = L.forked                                    # (a child's own child: its parent waits for the outer one)
-    L.forked = Parent(L, memory=L.stub_kind == "fork")
+    try:
+        L.forked = Parent(L, memory=L.stub_kind == "fork")
+    except MemoryError:
+        L.set_errno(12)                                   # ENOMEM
+        return L.ret(-1)
     L.forked.outer = waiting
     L.ret(0)
 
@@ -99,6 +109,10 @@ def resume_parent(L, pid: int) -> None:
             except OSError:
                 pass
     L.fds, L.files, L.cloexec = p.fds, p.files, p.cloexec
+    for fd in p.closes:
+        f = L.fds.pop(fd, None)
+        if f is not None and f.fh is not None:
+            f.fh.close()
     L.m.env.clear()
     L.m.env.update(p.env)
     try:
@@ -107,7 +121,8 @@ def resume_parent(L, pid: int) -> None:
         pass
     for at, data in p.memory:
         try:
-            L.m.write(at, data)
+            if L.m.read(at, len(data)) != data:
+                L.m.write(at, data)
         except Exception:  # noqa: BLE001 - unmapped meanwhile
             pass
     L.m.objc.state.reload()
@@ -119,7 +134,7 @@ def exec_child(L, path: str, argv: List[str], env: Dict[str, str], search: bool)
     """The child's exec. False: there is no such program (the child goes on)."""
     from .process import spawn
 
-    pid, err = spawn(L, path, argv, env, [], search)
+    pid, err = spawn(L, path, argv, env, [], search, wishes=L.forked.wishes)
     if pid is None:
         L.set_errno(err)
         L.ret(-1)

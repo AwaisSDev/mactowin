@@ -12,7 +12,7 @@ import struct
 from typing import Optional, Tuple
 
 from .libsystem import EBADF, GuestFile, guest_path, libc
-from .unix_sockets import UnixSocket
+from .unix_sockets import NATIVE, Native, UnixSocket, new_socket
 
 AF_UNSPEC, AF_UNIX, AF_INET, AF_INET6 = 0, 1, 2, 30
 SOCK_STREAM, SOCK_DGRAM = 1, 2
@@ -56,6 +56,9 @@ class SocketFile:
             self.sock.close()
 
 
+UNIX_FAMILIES = (UnixSocket.family, *([socket.AF_UNIX] if hasattr(socket, "AF_UNIX") else []))
+
+
 def _host_family(fam: int) -> int:
     return {AF_INET: socket.AF_INET, AF_INET6: socket.AF_INET6}.get(fam, -1)
 
@@ -83,8 +86,8 @@ def read_sockaddr(L, addr: int) -> Tuple[int, tuple]:
 
 
 def sockaddr_bytes(host_fam: int, address) -> bytes:
-    if host_fam == UnixSocket.family:
-        path = guest_path(address)[:103] if address else b""
+    if host_fam in UNIX_FAMILIES:
+        path = guest_path(address if isinstance(address, str) else "")[:103] if address else b""
         return struct.pack("<BB", len(path) + 3, AF_UNIX) + path + b"\0"
     if host_fam == socket.AF_INET:
         return struct.pack("<BB", 16, AF_INET) + struct.pack(">H", address[1]) + socket.inet_aton(address[0]) + bytes(8)
@@ -154,8 +157,8 @@ def _new_fd(L, sock: socket.socket) -> int:
 @libc("socket")
 def _socket(L):
     fam, typ = _host_family(L.iarg(0)), L.iarg(1) & 0xFFFF
-    if L.iarg(0) == AF_UNIX and typ == SOCK_STREAM:
-        return L.ret(_new_fd(L, UnixSocket()))
+    if L.iarg(0) == AF_UNIX and (typ == SOCK_STREAM or NATIVE):
+        return L.ret(_new_fd(L, new_socket(socket.SOCK_STREAM if typ == SOCK_STREAM else socket.SOCK_DGRAM)))
     if fam < 0:
         L.set_errno(47)   # EAFNOSUPPORT
         return L.ret(-1)
@@ -253,6 +256,103 @@ def _recv(L):
     except OSError as e:
         return _fail(L, e)
     L.m.write(L.arg(1), data)
+    L.ret(len(data))
+
+
+@libc("socketpair")
+def _socketpair(L):
+    if L.iarg(0) != AF_UNIX:
+        L.set_errno(45)                                    # EOPNOTSUPP
+        return L.ret(-1)
+    if NATIVE:
+        kind = socket.SOCK_STREAM if L.iarg(1) & 0xFFFF == SOCK_STREAM else socket.SOCK_DGRAM
+        pair = [Native(s.family, s.type, fileno=s.detach()) for s in socket.socketpair(socket.AF_UNIX, kind)]
+    else:
+        pair = [UnixSocket(s) for s in socket.socketpair()]
+    L.m.write(L.arg(3), struct.pack("<2i", *(_new_fd(L, s) for s in pair)))
+    L.ret(0)
+
+
+# ======================================================================= messages: several buffers, and open files along with them
+
+def _message(L, at: int) -> tuple:
+    """struct msghdr: name, its length, the buffers as (address, length), control data, its length."""
+    name, name_size, vectors, count, control, control_size = struct.unpack("<QI4xQi4xQI", L.m.read(at, 44))
+    pairs = [struct.unpack("<QQ", L.m.read(vectors + 16 * i, 16)) for i in range(max(0, count))]
+    return name, name_size, pairs, control, control_size
+
+
+@libc("sendmsg")
+def _sendmsg(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    name, _n, pairs, control, size = _message(L, L.arg(1))
+    data, files, at = b"".join(L.m.read(a, n) for a, n in pairs if n), [], 0
+    while control and at + 12 <= size:                    # struct cmsghdr: its length, level, type; then descriptors
+        length, level, kind = struct.unpack("<Iii", L.m.read(control + at, 12))
+        if length < 12:
+            break
+        if level == 0xFFFF and kind == 1:                 # SOL_SOCKET, SCM_RIGHTS
+            files += struct.unpack(f"<{(length - 12) // 4}i", L.m.read(control + at + 12, (length - 12) // 4 * 4))
+        at += length + 3 & ~3
+    try:
+        if not files:
+            n = s.sendto(data, read_sockaddr(L, name)[1]) if name else s.send(data)
+            return L.ret(n)
+        hosts = []
+        for fd in files:
+            f = L.fds.get(fd)
+            if f is None or f.fh is None:
+                L.set_errno(EBADF)
+                return L.ret(-1)
+            f.fh.flush()
+            hosts.append(f.fh.fileno())
+        if not isinstance(s, Native):
+            L.set_errno(45)
+            return L.ret(-1)
+        L.ret(socket.send_fds(s, [data], hosts))
+    except OSError as e:
+        _fail(L, e)
+
+
+@libc("recvmsg")
+def _recvmsg(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    if not L.iarg(2) & 0x80 and lets_others_run(L, s):
+        return
+    name, name_size, pairs, control, size = _message(L, L.arg(1))
+    room, flags = sum(n for _a, n in pairs), socket.MSG_PEEK if L.iarg(2) & MSG_PEEK else 0
+    files, address = [], None
+    try:
+        if isinstance(s, Native) and control:
+            data, files, _flags, address = socket.recv_fds(s, room, 16, flags)
+        elif name:
+            data, address = s.recvfrom(room, flags)
+        else:
+            data = s.recv(room, flags)
+    except OSError as e:
+        return _fail(L, e)
+    rest = data
+    for a, n in pairs:
+        L.m.write(a, rest[:n])
+        rest = rest[n:]
+    said, told = 0, 0
+    if files:
+        from .ttys import new_descriptor
+
+        numbers = [new_descriptor(L, fd) for fd in files]
+        block = struct.pack(f"<Iii{len(numbers)}i", 12 + 4 * len(numbers), 0xFFFF, 1, *numbers)
+        told = 0x20 if len(block) > size else 0           # MSG_CTRUNC
+        L.m.write(control, block[:size])
+        said = min(len(block), size)
+    if name and address:
+        out = sockaddr_bytes(s.family, address)
+        L.m.write(name, out[:name_size])
+        L.m.write(L.arg(1) + 8, struct.pack("<I", len(out)))
+    L.m.write(L.arg(1) + 40, struct.pack("<Ii", said, told))
     L.ret(len(data))
 
 

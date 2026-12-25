@@ -20,6 +20,8 @@ build libctest.c libctest
 LIBS=../../../mactowin/macrun            # (what tools/macrun-syslibs builds)
 build libstest.c libstest $LIBS/libsqlite3.dylib $LIBS/libz.1.dylib $LIBS/libbz2.1.0.dylib
 build spawntest.c spawntest
+build ptytest.c ptytest
+build manythreads.c manythreads
 build intelnames.c intelnames
 # C++: libc++ headers from tools/macrun-libcxx (run its build.py first)
 CXXB=../../../tools/macrun-libcxx/build
@@ -45,6 +47,7 @@ objc foundation/foundationtest.m foundation/foundationtest
 objc foundation/citest.m foundation/citest
 objc foundation/sharedtest.m foundation/sharedtest
 objc foundation/oddstest.m foundation/oddstest
+objc foundation/sourcetest.m foundation/sourcetest
 objc foundation/objcxxtest.mm foundation/objcxxtest
 objc foundation/exceptiontest.mm foundation/exceptiontest libc++.tbd
 objc foundation/operationtest.m foundation/operationtest

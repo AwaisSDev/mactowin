@@ -22,7 +22,7 @@ from .libsystem import libc
 from .objc import Runtime, call_block, data_provider, host_class
 
 for _n in ("__CFRunLoop", "__CFRunLoopTimer", "__CFRunLoopSource", "__CFRunLoopObserver", "__CFUUID",
-           "__CFNotificationCenter", "__CFBundle", "__CFAllocator", "__CFMachPort", "__CFSocket"):
+           "__CFNotificationCenter", "__CFBundle", "__CFAllocator", "__CFMachPort", "__CFSocket", "__CFFileDescriptor"):
     host_class(_n, "NSObject")
 
 REFERENCE = 978307200.0
@@ -2239,7 +2239,10 @@ def _rl_add_source(L):
     R = _R(L)
     st = R.state.get(L.arg(1))
     if isinstance(st, Source) and not st.added:
+        from .watchers import source_added
+
         st.added = True
+        source_added(R, L.arg(1))
         if st.schedule:
             R.m.call(st.schedule, st.info, L.arg(0), L.arg(2))
         if st.signaled:
@@ -2252,7 +2255,10 @@ def _rl_remove_source(L):
     s = L.arg(1) if L.stub_kind == "CFRunLoopRemoveSource" else L.arg(0)
     st = R.state.get(s)
     if isinstance(st, Source) and st.added:
+        from .watchers import source_removed
+
         st.added = False
+        source_removed(R, s)
         if st.cancel:
             R.m.call(st.cancel, st.info, _main_loop(R), 0)
         if L.stub_kind == "CFRunLoopSourceInvalidate":
@@ -2306,9 +2312,8 @@ def _observer_noop(L):
     pass
 
 
-@libc("CFMachPortCreate", "CFMachPortCreateWithPort", "CFMachPortCreateRunLoopSource", "CFSocketCreate",
-      "CFSocketCreateWithNative", "CFSocketCreateRunLoopSource", "CFFileDescriptorCreate",
-      "CFFileDescriptorCreateRunLoopSource", "CFMessagePortCreateLocal", "CFMessagePortCreateRemote",
+@libc("CFMachPortCreate", "CFMachPortCreateWithPort", "CFMachPortCreateRunLoopSource",
+      "CFMessagePortCreateLocal", "CFMessagePortCreateRemote",
       "CFMessagePortCreateRunLoopSource")
 def _ports(L):
     R = _R(L)
@@ -2317,8 +2322,7 @@ def _ports(L):
     L.ret(s)
 
 
-@libc("CFMachPortInvalidate", "CFSocketInvalidate", "CFFileDescriptorInvalidate", "CFFileDescriptorEnableCallBacks",
-      "CFFileDescriptorDisableCallBacks", "CFMessagePortInvalidate", "CFMessagePortSetDispatchQueue")
+@libc("CFMachPortInvalidate", "CFMessagePortInvalidate", "CFMessagePortSetDispatchQueue")
 def _ports_noop(L):
     L.ret(0)
 

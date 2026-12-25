@@ -480,24 +480,6 @@ def _md4(data: bytes) -> bytes:
 
 # ======================================================================= terminals, users one by one, locales
 
-@libc("tcgetpgrp")
-def _tcgetpgrp(L):
-    f = L.fds.get(L.iarg(0))
-    try:
-        if f is not None and f.fh.isatty():
-            return L.ret(L.__dict__.get("foreground", os.getpid()))
-    except (OSError, ValueError, AttributeError):
-        pass
-    L.set_errno(25)                                       # ENOTTY
-    L.ret(-1)
-
-
-@libc("tcsetpgrp")
-def _tcsetpgrp(L):
-    L.__dict__["foreground"] = L.iarg(1)
-    L.ret(0)
-
-
 @libc("getpwent", "getgrent")
 def _entries(L):
     """The one user (or group) there is here, then no more."""

@@ -484,6 +484,7 @@ class Sending:
         self.base = m.alloc_data(len(code), 16)
         self.table = m.alloc_data(32 * self.ENTRIES, 32)
         m.write(self.base, code)
+        m.undivided.append((self.base, self.base + len(code)))
         R.arc["_objc_msgSend"] = self.base + self.places["msg_send"]
         R.arc["_object_getClass"] = self.base + self.places["get_class"]
         R.arc["_objc_opt_isKindOfClass"] = self.base + self.places["is_kind_opt"]
@@ -597,8 +598,9 @@ class Sending:
                 not above and self.native.get(("+" + c.name if c.is_meta else c.name, sel)) or 0
             imp = native or self.entry(target, sel)
         slot = self.table + ((isa >> 4 ^ at) & self.ENTRIES - 1) * 32
-        m.write(slot, struct.pack("<3Q", isa, at, imp))
-        self.used = True
+        if not _MSG_TRACE or not any(t in f"{c.name} {sel}" for t in _MSG_TRACE):         # (those are to come by here each time)
+            m.write(slot, struct.pack("<3Q", isa, at, imp))
+            self.used = True
         return native
 
     def forget(self) -> None:
@@ -634,7 +636,7 @@ class Runtime:
         # metaclass address -> (class address, function): Swift classes whose layout is only known at run time
         self.uninitialized: Dict[int, Tuple[int, int]] = {}
         self.arc = _arc_code(m)
-        self.sending: Optional[Sending] = Sending(m, self) if not (_MSG_TRACE or os.environ.get("MACTOWIN_NO_FAST_SEND")) else None
+        self.sending: Optional[Sending] = Sending(m, self) if not os.environ.get("MACTOWIN_NO_FAST_SEND") else None
         self.swift_retain = 0             # set once libswiftCore is loaded
         self.held: set = set()            # Swift objects kept alive because mactowin has a reference
         self.swift_counted: Dict[int, bool] = {}               # class address -> does it use Swift's counts
