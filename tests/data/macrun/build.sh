@@ -56,3 +56,4 @@ build signaltest.c signaltest
 build nestedwait.c nestedwait
 objc foundation/oldtest.m foundation/oldtest
 objc foundation/jstest.m foundation/jstest
+objc foundation/layertest.m foundation/layertest

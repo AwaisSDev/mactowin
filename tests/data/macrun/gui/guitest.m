@@ -1397,6 +1397,121 @@ static void tie(NSView *a, NSInteger x, NSView *b, NSInteger y, CGFloat c) {
 @end
 
 // ----------------------------------------------------------------
+// ---------------------------------------------------------------- layers: views with layers, layers of their own
+@interface CALayer : NSObject
++ (instancetype)layer;
+@property NSRect frame, bounds;
+@property NSPoint position;
+@property CGFloat cornerRadius, borderWidth, shadowRadius, contentsScale;
+@property float opacity, shadowOpacity;
+@property NSSize shadowOffset;
+@property BOOL masksToBounds;
+@property CGColorRef backgroundColor, borderColor, shadowColor;
+@property (strong) id contents, delegate;
+@property (copy) NSString *contentsGravity;
+- (void)addSublayer:(CALayer *)l;
+- (void)setNeedsDisplay;
+- (void)setAffineTransform:(CGAffineTransform)t;
+@end
+@interface CATextLayer : CALayer
+@property (strong) id string;
+@property CGFloat fontSize;
+@property CGColorRef foregroundColor;
+@property (copy) NSString *alignmentMode;
+@end
+@interface CAGradientLayer : CALayer
+@property (copy) NSArray *colors;
+@end
+@interface CAShapeLayer : CALayer
+@property CGPathRef path;
+@property CGColorRef fillColor, strokeColor;
+@property CGFloat lineWidth;
+@end
+@interface NSView (Layers)
+@property BOOL wantsLayer;
+@property (strong) CALayer *layer;
+@end
+extern CGPathRef CGPathCreateWithEllipseInRect(NSRect r, const CGAffineTransform *m);
+extern CGAffineTransform CGAffineTransformMakeRotation(CGFloat a);
+
+@interface LayerCard : NSView @end
+@implementation LayerCard
+- (BOOL)wantsUpdateLayer { return YES; }
+- (void)updateLayer {
+    self.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.9 green:0.95 blue:1 alpha:1].CGColor;
+    say(@"updateLayer");
+}
+@end
+@interface Layers : NSObject @end
+@implementation Layers { CALayer *moving; }
+static CGColorRef ink(double r, double g, double b, double a) { return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:a].CGColor; }
+- (void)press:(id)sender {
+    moving.position = NSMakePoint(330, 40);
+    say(@"moved to %g", moving.position.x);
+}
+- (void)start {
+    NSView *card = [[LayerCard alloc] initWithFrame:NSMakeRect(20, 150, 170, 120)];
+    say(@"layer %d", card.layer != nil);
+    card.wantsLayer = YES;
+    card.layer.cornerRadius = 14;
+    card.layer.borderWidth = 2;
+    card.layer.borderColor = ink(0.2, 0.4, 0.8, 1);
+    card.layer.shadowOpacity = 0.6; card.layer.shadowRadius = 5; card.layer.shadowOffset = NSMakeSize(3, -4);
+    [root addSubview:card];
+    NSTextField *label = [NSTextField labelWithString:@"On a card"];
+    label.frame = NSMakeRect(20, 80, 130, 20);
+    [card addSubview:label];
+    NSButton *b = [NSButton buttonWithTitle:@"Press" target:self action:@selector(press:)];
+    b.frame = NSMakeRect(40, 20, 90, 28);
+    [card addSubview:b];
+    say(@"label's %d", label.layer != nil);
+
+    NSView *clip = [[NSView alloc] initWithFrame:NSMakeRect(210, 150, 170, 120)];
+    clip.wantsLayer = YES;
+    clip.layer.cornerRadius = 30; clip.layer.masksToBounds = YES;
+    clip.layer.backgroundColor = ink(1, 0.85, 0.4, 1);
+    [root addSubview:clip];
+    CAGradientLayer *shade = [CAGradientLayer layer];
+    shade.frame = NSMakeRect(0, 60, 170, 60);
+    shade.colors = @[(__bridge id)ink(0.8, 0.1, 0.3, 1), (__bridge id)ink(0.3, 0.1, 0.7, 1)];
+    [clip.layer addSublayer:shade];
+    CATextLayer *text = [CATextLayer layer];
+    text.frame = NSMakeRect(0, 75, 170, 30);
+    text.string = @"Text layer"; text.fontSize = 20; text.alignmentMode = @"center";
+    [clip.layer addSublayer:text];
+    CAShapeLayer *ring = [CAShapeLayer layer];
+    ring.path = CGPathCreateWithEllipseInRect(NSMakeRect(60, 8, 44, 44), 0);
+    ring.fillColor = ink(1, 1, 1, 0.8); ring.strokeColor = ink(0.8, 0.3, 0, 1); ring.lineWidth = 4;
+    [clip.layer addSublayer:ring];
+
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 130)];
+    host.layer = [CALayer layer];
+    host.wantsLayer = YES;
+    [root addSubview:host];
+    moving = [CALayer layer];
+    moving.frame = NSMakeRect(20, 20, 60, 40);
+    moving.backgroundColor = ink(0, 0.6, 0.3, 1);
+    [host.layer addSublayer:moving];
+    CALayer *turned = [CALayer layer];
+    turned.frame = NSMakeRect(170, 40, 60, 40);
+    turned.backgroundColor = ink(0.8, 0.2, 0.2, 1); turned.opacity = 0.6;
+    [turned setAffineTransform:CGAffineTransformMakeRotation(0.5)];
+    [host.layer addSublayer:turned];
+    CALayer *own = [CALayer layer];
+    own.frame = NSMakeRect(270, 80, 100, 30);
+    own.delegate = self;
+    [own setNeedsDisplay];
+    [host.layer addSublayer:own];
+}
+- (void)drawLayer:(CALayer *)l inContext:(CGContextRef)c {
+    say(@"drawn %gx%g", l.bounds.size.width, l.bounds.size.height);
+    CGContextSetRGBFillColor(c, 0, 0, 0.6, 1);
+    CGContextFillRect(c, NSMakeRect(0, 0, 100, 30));
+    CGContextSetRGBFillColor(c, 1, 1, 0, 1);
+    CGContextFillRect(c, NSMakeRect(5, 5, 20, 10));
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

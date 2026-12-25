@@ -1877,12 +1877,11 @@ def _tracking_init(R, obj, sel):
 
 
 @_new("NSView", "addTrackingArea:", "removeTrackingArea:", "updateTrackingAreas", "addCursorRect:cursor:",
-      "discardCursorRects", "resetCursorRects", "setWantsLayer:", "setLayerContentsRedrawPolicy:",
-      "setCanDrawSubviewsIntoLayer:", "setAppearance:",
+      "discardCursorRects", "resetCursorRects", "setCanDrawSubviewsIntoLayer:", "setAppearance:",
       "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
       "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
       "setShadow:", "setCompositingFilter:", "setContentFilters:", "setBackgroundFilters:",
-      "setUserInterfaceLayoutDirection:", "setClipsToBounds:", "setLayer:", "setMenu:", "scrollRectToVisible:",
+      "setUserInterfaceLayoutDirection:", "setClipsToBounds:", "setMenu:", "scrollRectToVisible:",
       "setBoundsOrigin:", "setBoundsSize:", "setFrameRotation:", "setBoundsRotation:")
 def _view_noop2(R, obj, sel):
     if sel == "setToolTip:":
@@ -1908,7 +1907,7 @@ def _view_tooltip(R, obj, sel):
     R.ret(new_string(R, t) if t else 0)
 
 
-@_new("NSView", "wantsLayer", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsDisplay")
+@_new("NSView", "isOpaque", "inLiveResize", "canBecomeKeyView", "needsDisplay")
 def _view_no(R, obj, sel):
     R.ret(0)
 
@@ -1922,11 +1921,6 @@ def _view_set_alpha(R, obj, sel):
 @_new("NSView", "alphaValue")
 def _view_alpha(R, obj, sel):
     R.ret_d(R.state.get(("props", obj), {}).get("alphaValue", (0, 1.0))[1])
-
-
-@_new("NSView", "layer")
-def _view_layer(R, obj, sel):
-    R.ret(0)
 
 
 @_new("NSView", "userInterfaceLayoutDirection", "focusRingType")
@@ -2095,160 +2089,7 @@ __all__ = ["named_image", "image_rgba", "draw_image", "draw_image_view", "status
            "status_item_visible", "bag_value"]
 
 
-# ======================================================================= Core Animation (kept, not drawn)
-
-for _name, _super in (("CALayer", "NSObject"), ("CAShapeLayer", "CALayer"), ("CATextLayer", "CALayer"),
-                      ("CAGradientLayer", "CALayer"), ("CAReplicatorLayer", "CALayer"),
-                      ("CAMetalLayer", "CALayer"), ("CATransaction", "NSObject"), ("CAAnimation", "NSObject"),
-                      ("CAPropertyAnimation", "CAAnimation"), ("CABasicAnimation", "CAPropertyAnimation"),
-                      ("CAKeyframeAnimation", "CAPropertyAnimation"), ("CASpringAnimation", "CABasicAnimation"),
-                      ("CAAnimationGroup", "CAAnimation"), ("CATransition", "CAAnimation"),
-                      ("CAMediaTimingFunction", "NSObject"), ("CADisplayLink", "NSObject")):
-    if _name not in _HOST_CLASSES:
-        host_class(_name, _super)
-APPKIT_MODULES.add("appkit_extras")
-
-
-class LayerState:
-    def __init__(self):
-        self.frame = (0.0, 0.0, 0.0, 0.0)
-        self.sublayers: List[int] = []
-        self.superlayer = 0
-        self.animations = {}
-
-
-def _layer(R: Runtime, obj: int) -> LayerState:
-    st = R.state.get(obj)
-    if not isinstance(st, LayerState):
-        st = R.state[obj] = LayerState()
-    return st
-
-
-@_cls_new("CALayer", "layer")
-@_cls_new("CAAnimation", "animation")
-def _layer_new(R, cls, sel):
-    obj = R.alloc(R.by_addr[cls])
-    R.ret(R.send(obj, "init"))
-
-
-@_new("CALayer", "init", "initWithLayer:")
-def _layer_init(R, obj, sel):
-    _layer(R, obj)
-    R.ret(obj)
-
-
-@_new("CALayer", "frame", "bounds")
-def _layer_frame(R, obj, sel):
-    x, y, w, h = _layer(R, obj).frame
-    R.ret_d(*(x, y, w, h) if sel == "frame" else (0.0, 0.0, w, h))
-
-
-@_new("CALayer", "setFrame:", "setBounds:")
-def _layer_set_frame(R, obj, sel):
-    st = _layer(R, obj)
-    if sel == "setFrame:":
-        st.frame = (R.d(0), R.d(1), R.d(2), R.d(3))
-    else:
-        st.frame = (st.frame[0], st.frame[1], R.d(2), R.d(3))
-
-
-@_new("CALayer", "addSublayer:", "insertSublayer:atIndex:", "insertSublayer:above:", "insertSublayer:below:")
-def _layer_add(R, obj, sel):
-    st = _layer(R, obj)
-    child = R.x(2)
-    if child in st.sublayers:
-        st.sublayers.remove(child)
-    st.sublayers.append(child)
-    _layer(R, child).superlayer = obj
-
-
-@_new("CALayer", "removeFromSuperlayer")
-def _layer_remove(R, obj, sel):
-    st = _layer(R, obj)
-    if st.superlayer:
-        parent = _layer(R, st.superlayer)
-        if obj in parent.sublayers:
-            parent.sublayers.remove(obj)
-        st.superlayer = 0
-
-
-@_new("CALayer", "sublayers")
-def _layer_sublayers(R, obj, sel):
-    R.ret(new_array(R, list(_layer(R, obj).sublayers)))
-
-
-@_new("CALayer", "superlayer")
-def _layer_superlayer(R, obj, sel):
-    R.ret(_layer(R, obj).superlayer)
-
-
-@_new("CALayer", "addAnimation:forKey:")
-def _layer_add_animation(R, obj, sel):
-    _layer(R, obj).animations[py_str(R, R.x(3)) if R.x(3) else str(R.x(2))] = R.x(2)
-
-
-@_new("CALayer", "removeAllAnimations", "removeAnimationForKey:")
-def _layer_remove_animations(R, obj, sel):
-    st = _layer(R, obj)
-    if sel == "removeAllAnimations":
-        st.animations.clear()
-    else:
-        st.animations.pop(py_str(R, R.x(2)), None)
-
-
-@_new("CALayer", "animationForKey:")
-def _layer_animation(R, obj, sel):
-    R.ret(_layer(R, obj).animations.get(py_str(R, R.x(2)), 0))
-
-
-@_new("CALayer", "setNeedsDisplay", "setNeedsLayout", "layoutIfNeeded", "displayIfNeeded", "display",
-      "layoutSublayers")
-def _layer_noop(R, obj, sel):
-    pass
-
-
-@_new("CALayer", "contentsScale", "opacity")
-def _layer_scalar(R, obj, sel):
-    v = bag_value(R, obj, sel, None)
-    if v is None:
-        return R.ret_f(1.0) if sel == "opacity" else R.ret_d(1.0)
-    R.ret_d(R.state[("props", obj)][sel][1])       # (a float's bits, as they were set)
-
-
-@_cls_new("CATransaction", "begin", "commit", "flush", "lock", "unlock", "setDisableActions:",
-          "setAnimationDuration:", "setAnimationTimingFunction:", "setCompletionBlock:", "setValue:forKey:")
-def _transaction(R, cls, sel):
-    if sel == "setCompletionBlock:" and R.x(2):
-        call_block(R, R.x(2))
-
-
-@_cls_new("CATransaction", "disableActions")
-def _transaction_disabled(R, cls, sel):
-    R.ret(0)
-
-
-@_cls_new("CATransaction", "animationDuration")
-def _transaction_duration(R, cls, sel):
-    R.ret_d(0.25)
-
-
-@_cls_new("CAPropertyAnimation", "animationWithKeyPath:")
-def _animation_with_key_path(R, cls, sel):
-    obj = R.alloc(R.by_addr[cls])
-    R.state[("props", obj)] = {"keyPath": (R.x(2), 0.0)}
-    R.ret(obj)
-
-
-@_cls_new("CAMediaTimingFunction", "functionWithName:", "functionWithControlPoints::::")
-def _timing_function(R, cls, sel):
-    R.ret(R.alloc(R.by_addr[cls]))
-
-
-@libc("CACurrentMediaTime")
-def _media_time(L):
-    import time as _time
-
-    L.m.set_d(0, _time.monotonic())
+host_class("CADisplayLink", "NSObject")
 
 
 # ======================================================================= dynamic and named colors
@@ -2504,7 +2345,7 @@ for _cls in ("NSView", "NSWindow", "NSMenuItem", "NSMenu"):
         R.ret(bag_value(R, obj, sel))
 
 
-for _what, _default in (("wantsLayer", 0), ("autoresizesSubviews", 1), ("focusRingType", 0), ("appearance", 0),
+for _what, _default in (("autoresizesSubviews", 1), ("focusRingType", 0), ("appearance", 0),
                         ("accessibilityLabel", 0)):
     @_new("NSView", _what)
     def _view_kept(R, obj, sel, _default=_default):

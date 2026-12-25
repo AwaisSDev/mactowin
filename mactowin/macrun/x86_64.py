@@ -185,6 +185,12 @@ class Frame:
         self.hosted = False
 
 
+# NSTextAlignment: an Intel Mac counts right as 1 and center as 2, one with Apple silicon the other way round
+ALIGNMENT = {"alignment", "setAlignment:", "setAlignment:range:", "initWithTextAlignment:location:options:"}
+ALIGNED = ("NSControl", "NSCell", "NSText", "NSParagraphStyle", "NSTextTab", "NSMutableAttributedString")
+ALIGNMENT_HERE = {1: 2, 2: 1}
+
+
 class MachineX86(Machine):
     ARCH = "x86_64"
     PAGE = 0x1000
@@ -408,7 +414,15 @@ class MachineX86(Machine):
         elif sel in VARIADIC_METHODS:
             self.v.named = 2 + sel.count(":")
         self.v.hosted = True
-        fn(self.objc, self.x(0) if obj is None else obj, sel)
+        obj = self.x(0) if obj is None else obj
+        if sel in ALIGNMENT and any(self.objc.is_kind(obj, k) for k in ALIGNED):
+            if ":" in sel:
+                self.v.x[2] = ALIGNMENT_HERE.get(self.x(2), self.x(2))
+                return fn(self.objc, obj, sel)
+            fn(self.objc, obj, sel)
+            self.v.x[0] = ALIGNMENT_HERE.get(self.v.x.get(0), self.v.x.get(0, 0))
+            return None
+        fn(self.objc, obj, sel)
 
     def _enter(self, p: Plan) -> None:
         """Reads the arguments where this processor has them and remembers them where arm64 would."""

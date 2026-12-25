@@ -8,6 +8,7 @@ Win32 windows and controls on Windows, or offscreen images for tests. Custom vie
 
 from __future__ import annotations
 
+import time
 import struct
 from contextlib import contextmanager
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
@@ -138,6 +139,7 @@ def gui(R: Runtime):
         from .gui import make_backend
 
         st.backend = make_backend(R)
+        R.data_cells["media-time"] = time.monotonic() - st.backend.clock()    # (see coreanimation.now)
         from .dispatch import on_backend_ready
 
         on_backend_ready(R)                # main-queue work queued before the run loop existed
@@ -228,6 +230,15 @@ def shown_views(R: Runtime, root: int) -> Iterator[Tuple[ViewState, Rect, Rect]]
             yield from visit(sv, x + px, y + py, box)
     top = view(R, root)
     yield from visit(top, 0.0, -top.above, (-1e6, -1e6, 2e6, 2e6))
+
+
+def within(R: Runtime, v: Optional[ViewState], over: int) -> bool:
+    """Whether a view lies in another, or in one of its subviews."""
+    while v is not None and v.superview:
+        if v.superview == over:
+            return True
+        v = view(R, v.superview)
+    return False
 
 
 def visible_rect(R: Runtime, v: ViewState) -> Rect:
@@ -750,6 +761,7 @@ def _view_needs_display(R, obj, sel):
     v = view(R, obj)
     if sel == "setNeedsDisplay:" and not R.x(2) & 0xFF:
         return
+    R.state.pop(("layer-updated", obj), None)
     _changed(R, v)
 
 

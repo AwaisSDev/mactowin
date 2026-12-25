@@ -989,6 +989,19 @@ def test_gui_printing(tmp_path):
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_layers(tmp_path):
+    """Views with layers, a layer tree of the program's own; the label under the view with one has a layer too."""
+    shot = tmp_path / "layers.png"
+    assert gui_test("layers", f"wait:100;shot:{shot};click:Press;wait:600;shot:{shot}") == [
+        "layer 0", "label's 1", "updateLayer", "drawn 100x30", "moved to 330"]
+    from PIL import Image
+
+    img = Image.open(shot).convert("RGB")
+    for at, want in (((100, 100), (230, 242, 255)), ((212, 60), (236, 236, 236)), ((292, 147), (255, 247, 224)),
+                     ((330, 285), (0, 153, 76)), ((50, 285), (236, 236, 236)), ((280, 238), (255, 255, 0))):
+        assert max(abs(a - b) for a, b in zip(img.getpixel(at), want)) < 4, (at, img.getpixel(at))
+
+
 def test_gui_sounds():
     assert gui_test("sounds", "wait:15000") == [
         "found 1 same 1 none 1", "play 1 again 0 playing 1 volume 0.5", "in the middle 1", "finished 1 playing 0",
@@ -1207,6 +1220,14 @@ def test_javascriptcore():
         "a point; 4; 9; hello you, x now 4, same 1", "exception: ReferenceError: nothing is not defined",
         "handler: RangeError: too far", "undefined 1, still works 2",
         '{"sum":6.5,"re":"a<1>b<22>","big":"1180591620717411303424"} 0']
+
+
+@needs_unicorn
+def test_core_animation():
+    """Layers: geometry, key paths, the tree, what they draw (rows of pixels as letters), animations, transactions."""
+    r = run_mac(DATA / "foundation" / "layertest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "foundation" / "layertest.txt").read_text().splitlines()
 
 
 @needs_unicorn

@@ -178,15 +178,38 @@ class Backend:
             return
         fill_all(self.R, w.obj)
         fit_all(self.R)
+        from ..coreanimation import begin_view, clip_view, end_view, layer_of
+
+        open_layers = []                                  # [(view, its layer, its rect, whether it clips)]
+
+        def close(until) -> None:
+            """Finish the layers of views this one does not lie in."""
+            while open_layers and not appkit.within(self.R, until, open_layers[-1][0].obj):
+                over, st, (x, y, _w, _h), clips = open_layers.pop()
+                if clips:
+                    p.restore()
+                p.push(x, y, None)
+                try:
+                    end_view(self.R, over, st, p)
+                finally:
+                    p.pop()
         for v, rect, seen in (s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(self.R, root)):
+            close(v)
             if skip(v) or within is not None and not all(appkit.overlap(seen, within)[2:]):
                 continue
             whole = all(abs(a - b) < 0.5 for a, b in zip(rect, seen))
+            st = layer_of(self.R, v)
             p.push(rect[0], rect[1], None if whole and not v.custom_draw else seen)
             try:
-                draw_view(self, self.R, v, p)
+                if st is not None:
+                    begin_view(self.R, v, p)
+                if st is None or not self.R.state.get(("update-layer", v.obj)):
+                    draw_view(self, self.R, v, p)
             finally:
                 p.pop()
+            if st is not None:
+                open_layers.append((v, st, rect, clip_view(self.R, v, st, rect, p)))
+        close(None)
         if "drag" in self.R.data_cells:
             from ..appkit_drag import draw_dragged
 

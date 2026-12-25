@@ -5,11 +5,13 @@
 //! buffer bytes live in the emulator: macrun copies them into a buffer before each commit
 //! (`m2v_buffer_write`) and back after completion (`m2v_buffer_read`).
 
-use metal2vulkan::library::Function;
+mod draw;
+
+use metal2vulkan::library::{FunctionConstantValue, FunctionConstantValues};
 use metal2vulkan_runtime::{
-    Block, Buffer, CommandBuffer, CommandQueue, ComputeCommandEncoder, ComputePipelineDescriptor,
-    ComputePipelineState, Device, DeviceOptions, DispatchType, FunctionDescriptor, Instance, Library,
-    MemoryClass, StageSource,
+    BlitCommandEncoder, Block, Buffer, CommandBuffer, CommandQueue, ComputeCommandEncoder, ComputePipelineDescriptor,
+    ComputePipelineState, DepthStencilState, Device, DeviceOptions, DispatchType, FunctionDescriptor, IndexClass, Instance,
+    Library, MemoryClass, RenderCommandEncoder, RenderPipelineState, SamplerState, StageSource, Texture,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,21 +23,68 @@ enum Obj {
     Device(Device),
     Buffer(Buffer, Block),
     Library(Library),
-    Function(Function),
+    Function(FunctionDescriptor),
     Pipeline(ComputePipelineState),
     Queue(CommandQueue),
     CommandBuffer(CommandBuffer),
     Encoder(Option<ComputeCommandEncoder>),
+    Texture(Texture, Option<u32>),
+    Sampler(SamplerState, u32),
+    DepthStencil(DepthStencilState),
+    RenderPipeline(RenderPipelineState),
+    Render(Option<RenderCommandEncoder>),
+    Blit(Option<BlitCommandEncoder>),
+}
+
+/// The indices of one class (textures or samplers): granted by the device all at once, given out here.
+struct Indices {
+    class: IndexClass,
+    granted: bool,
+    next: u32,
+    free: Vec<u32>,
+}
+
+impl Indices {
+    const fn new(class: IndexClass) -> Indices {
+        Indices { class, granted: false, next: 1, free: Vec::new() }
+    }
+
+    fn take(&mut self, device: &Device) -> Result<u32, String> {
+        let range = self.class.range();
+        if !self.granted {
+            device.grant_indices(self.class, range.start, range.end - range.start).map_err(|e| format!("{e}"))?;
+            self.granted = true;
+            self.next = range.start;
+        }
+        if let Some(index) = self.free.pop() {
+            return Ok(index);
+        }
+        if self.next >= range.end {
+            return Err("too many textures or samplers".into());
+        }
+        self.next += 1;
+        Ok(self.next - 1)
+    }
 }
 
 struct Table {
     next: u64,
     objects: HashMap<u64, Obj>,
     instance: Option<Instance>,
+    textures: Indices,
+    samplers: Indices,
 }
 
 static TABLE: LazyLock<Mutex<Table>> =
-    LazyLock::new(|| Mutex::new(Table { next: 1, objects: HashMap::new(), instance: None }));
+    LazyLock::new(|| {
+        Mutex::new(Table {
+            next: 1,
+            objects: HashMap::new(),
+            instance: None,
+            textures: Indices::new(IndexClass::Texture),
+            samplers: Indices::new(IndexClass::Sampler),
+        })
+    });
 
 thread_local! {
     static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
@@ -65,6 +114,7 @@ fn keep(table: &mut Table, obj: Obj) -> u64 {
     h
 }
 
+#[macro_export]
 macro_rules! get {
     ($table:expr, $h:expr, $variant:ident) => {
         match $table.objects.get(&$h) {
@@ -246,7 +296,37 @@ pub extern "C" fn m2v_new_function(library: u64, name: *const c_char) -> u64 {
         // SAFETY: a NUL-terminated name.
         let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
         let function = lib.function(&name).map_err(|e| format!("{e}"))?;
-        Ok(keep(t, Obj::Function(function)))
+        Ok(keep(t, Obj::Function(FunctionDescriptor::new(function))))
+    })
+}
+
+/// `newFunctionWithName:constantValues:error:`. `values` holds, for each constant, its MTLDataType, its
+/// index (or 0xFFFFFFFF, for one given by name), its size in bytes and its name's (u32 each), its bytes and its name.
+#[no_mangle]
+pub extern "C" fn m2v_specialize_function(function: u64, values: *const u8, len: usize) -> u64 {
+    guarded(|t| {
+        let mut descriptor = get!(t, function, Function).clone();
+        // SAFETY: the caller gives `len` bytes.
+        let mut data = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(values, len) } };
+        let mut constants = FunctionConstantValues::defaults();
+        while data.len() >= 16 {
+            let word = |i: usize| u32::from_le_bytes([data[4 * i], data[4 * i + 1], data[4 * i + 2], data[4 * i + 3]]);
+            let (ty, index, size, name) = (word(0), word(1), word(2) as usize, word(3) as usize);
+            if data.len() < 16 + size + name {
+                return Err("function constants cut short".into());
+            }
+            let ty = ty.try_into().map_err(|e| format!("{e}"))?;
+            let value = FunctionConstantValue::new(ty, data[16..16 + size].to_vec());
+            constants = if index != u32::MAX {
+                constants.with_index(index, value)
+            } else {
+                constants.with_name(String::from_utf8_lossy(&data[16 + size..16 + size + name]), value)
+            };
+            data = &data[16 + size + name..];
+        }
+        descriptor.constants = constants;
+        descriptor.specialized = true;
+        Ok(keep(t, Obj::Function(descriptor)))
     })
 }
 
@@ -256,8 +336,10 @@ pub extern "C" fn m2v_new_compute_pipeline(device: u64, function: u64, max_threa
     guarded(|t| {
         let d = get!(t, device, Device).clone();
         let f = get!(t, function, Function).clone();
-        let descriptor = ComputePipelineDescriptor::new(StageSource::Function(FunctionDescriptor::new(f)));
-        let state = d.new_compute_pipeline_state(&descriptor, |_| Ok(Vec::new())).map_err(|e| format!("{e}"))?;
+        let descriptor = ComputePipelineDescriptor::new(StageSource::Function(f));
+        let ids = draw::SamplerIds::of(t, &d)?;
+        let state = d.new_compute_pipeline_state(&descriptor, |wanted| ids.take(wanted)).map_err(|e| format!("{e}"))?;
+        ids.done(t);
         // SAFETY: optional out-pointers.
         unsafe {
             if !max_threads.is_null() {
@@ -414,8 +496,45 @@ pub extern "C" fn m2v_wait(command_buffer: u64) -> u32 {
     }
 }
 
-/// Releases an object (the program's last release).
+/// Whether the command buffer's commands may write the buffer (asked before the commit).
+#[no_mangle]
+pub extern "C" fn m2v_writes_buffer(command_buffer: u64, buffer: u64) -> u32 {
+    guarded(|t| {
+        let cb = get!(t, command_buffer, CommandBuffer);
+        match t.objects.get(&buffer) {
+            Some(Obj::Buffer(_, block)) => Ok(cb.wrote_block(block.id) as u32),
+            _ => Err(format!("handle {buffer} is not a Buffer")),
+        }
+    })
+}
+
+/// The buffer's `gpuAddress`.
+#[no_mangle]
+pub extern "C" fn m2v_buffer_address(buffer: u64) -> u64 {
+    guarded(|t| match t.objects.get(&buffer) {
+        Some(Obj::Buffer(b, _)) => Ok(b.gpu_address()),
+        _ => Err(format!("handle {buffer} is not a Buffer")),
+    })
+}
+
+/// Releases an object (the program's last release). Nothing runs on the GPU then: macrun waits for each commit.
 #[no_mangle]
 pub extern "C" fn m2v_release(handle: u64) -> u32 {
-    guarded(|t| Ok(t.objects.remove(&handle).map(|_| 1).unwrap_or(0)))
+    guarded(|t| match t.objects.remove(&handle) {
+        Some(Obj::Texture(texture, index)) => {
+            drop(texture);
+            t.textures.free.extend(index);
+            Ok(1)
+        }
+        Some(Obj::Sampler(sampler, index)) => {
+            drop(sampler);
+            t.samplers.free.push(index);
+            Ok(1)
+        }
+        Some(Obj::Buffer(buffer, _block)) => {
+            drop(buffer);
+            Ok(1)
+        }
+        found => Ok(found.is_some() as u32),
+    })
 }
