@@ -482,10 +482,19 @@ def _apply_f(L):
         L.m.call(fn, ctx, i)
 
 
-def _delay(when: int) -> float:
+def _delay(L, when: int) -> float:
     if when == FOREVER:
         return -1.0
-    return max(0.0, dispatch_deadline(when) - time.time())
+    return max(0.0, dispatch_deadline(L.m, when) - time.time())
+
+
+def aside(fn):
+    """What the host's loop does for other threads of the program: on a Mac the main thread's run loop sleeps meanwhile, so its observers
+    are not told of it."""
+    def run():
+        fn()
+    run.aside = True                                       # type: ignore[attr-defined]
+    return run
 
 
 def later(R: Runtime, seconds: float, fn) -> None:
@@ -530,7 +539,7 @@ def _enqueue_later(R: Runtime, seconds: float, qobj: int, item: Item) -> None:
 @libc("dispatch_after")
 def _after(L):
     R = _R(L)
-    seconds = _delay(L.arg(0))
+    seconds = _delay(L, L.arg(0))
     if seconds >= 0:
         _enqueue_later(R, seconds, L.arg(1), _block_item(R, L.arg(2)))
 
@@ -538,7 +547,7 @@ def _after(L):
 @libc("dispatch_after_f")
 def _after_f(L):
     R = _R(L)
-    seconds = _delay(L.arg(0))
+    seconds = _delay(L, L.arg(0))
     if seconds >= 0:
         _enqueue_later(R, seconds, L.arg(1), Item(L.arg(3), L.arg(2)))
 
@@ -650,7 +659,7 @@ def _group_wait(L):
     timeout = L.arg(1)
     if timeout == 0:
         return L.ret(49)                               # KERN_OPERATION_TIMED_OUT
-    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
+    deadline = None if timeout == FOREVER else dispatch_deadline(L.m, timeout)
     if deadline is not None and time.time() >= deadline:
         return L.ret(49)
     if L.m.sched.current is L.m.sched.main and _queue(R, main_queue(R)).items:
@@ -697,7 +706,7 @@ def _source_set_timer(L):
     R = _R(L)
     s = _source(R, L.arg(0))
     if s is not None:
-        s.start = _delay(L.arg(1)) if L.arg(1) else 0.0      # (-1: never)
+        s.start = _delay(L, L.arg(1)) if L.arg(1) else 0.0      # (-1: never)
         s.interval = L.arg(2) / 1e9 if L.arg(2) != FOREVER else 0.0
         s.generation += 1
         if s.active:
@@ -994,7 +1003,7 @@ def _block_wait(L):
     if _block_state(L, L.arg(0))["done"]:
         return L.ret(0)
     timeout = L.arg(1)
-    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
+    deadline = None if timeout == FOREVER else dispatch_deadline(L.m, timeout)
     if deadline is not None and time.time() >= deadline:
         return L.ret(49)                               # KERN_OPERATION_TIMED_OUT
     R = _R(L)

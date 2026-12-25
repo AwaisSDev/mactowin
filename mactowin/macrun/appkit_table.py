@@ -1995,3 +1995,10 @@ def install() -> None:
 
 
 install()
+
+
+@method("NSView", "prepareForReuse")
+def _reuse(R, obj, sel):
+    """A cell's or row's view is about to show something else: a program's own class takes back what it changed."""
+    view(R, obj).hidden = False
+    R.state.setdefault(("props", obj), {})["alphaValue"] = (0, 1.0)

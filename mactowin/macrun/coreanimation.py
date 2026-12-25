@@ -1230,6 +1230,18 @@ def draw_box(R: Runtime, c: ContextData, st: Layer, flipped: bool, now_: Optiona
     draw_border(c, now_)
 
 
+def view_picture(R: Runtime, st: Layer, n: int, k: int, dx: float = 0.0, dy: float = 0.0):
+    """What the view of a layer shows, with all in it, in n by k points of the layer it masks (y down), which begins at dx, dy."""
+    from PIL import Image
+
+    from .appkit_bitmaps import picture_of
+
+    (x, y), (_bx, _by, w, h), (ax, ay) = st["position"], st["bounds"], st["anchorPoint"]
+    left, top = x - ax * w + dx, y - ay * h + dy
+    wide, high, rgba = picture_of(R, st.view, (-left, -top, float(n), float(k)))
+    return Image.frombytes("RGBA", (wide, high), rgba)
+
+
 def draw_masked(R: Runtime, c: ContextData, st: Layer, now_: Layer, flipped: bool) -> None:
     """Through another layer: only where that one shows something."""
     from PIL import Image, ImageChops
@@ -1249,8 +1261,12 @@ def draw_masked(R: Runtime, c: ContextData, st: Layer, now_: Layer, flipped: boo
             draw_sublayers(R, d.ctx, st, now_, flipped)
             draw_border(d.ctx, now_)
         else:
-            d.ctx.gs.ctm = concat(inner(now_), d.ctx.gs.ctm)
-            draw_layer(R, d.ctx, layer(R, now_["mask"]), flipped != bool(now_["geometryFlipped"]))
+            shape = layer(R, now_["mask"])
+            if shape.view:                                 # a view's: what shows is in its subviews too
+                img = view_picture(R, shape, n, k)
+            else:
+                d.ctx.gs.ctm = concat(inner(now_), d.ctx.gs.ctm)
+                draw_layer(R, d.ctx, shape, flipped != bool(now_["geometryFlipped"]))
         d.ctx.finish()
         pictures.append(img)
     out = pictures[0].convert("RGBA")

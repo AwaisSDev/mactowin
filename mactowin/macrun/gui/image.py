@@ -349,7 +349,7 @@ class ImageBackend(Backend):
     worked = True
 
     def _do(self, fn) -> None:
-        self.worked = True
+        self.worked = self.worked or not getattr(fn, "aside", False)
         guarded(self.R, fn)
 
     def run(self, until: Optional[float] = None) -> None:

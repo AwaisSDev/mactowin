@@ -1833,12 +1833,12 @@ def _clock_gettime(L):
 
 @libc("mach_absolute_time")
 def _mach_absolute_time(L):
-    L.ret(time.monotonic_ns())
+    L.ret(L.m.ticks())
 
 
 @libc("mach_timebase_info")
 def _mach_timebase_info(L):
-    L.m.write(L.arg(0), struct.pack("<II", 1, 1))
+    L.m.write(L.arg(0), struct.pack("<II", *L.m.TIMEBASE))
     L.ret(0)
 
 

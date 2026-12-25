@@ -1631,26 +1631,34 @@ def _default_center(R, cls, sel):
     R.ret(R.data_cells.get("nc") or R.data_cells.setdefault("nc", R.alloc(R.by_addr[cls])))
 
 
-def _observers(R: Runtime) -> list:
-    return R.data_cells.setdefault("observers", [])
+def _observers(R: Runtime, center: int = 0) -> list:
+    """Who listens: to the default center (and the system's others, whose news come by it), or to one the program made for itself."""
+    own = center and center not in (R.data_cells.get("nc"), R.data_cells.get("workspace_nc")) and \
+        not R.is_kind(center, "NSDistributedNotificationCenter")
+    return R.data_cells.setdefault(("observers", center) if own else "observers", [])
 
 
 @method("NSNotificationCenter", "addObserver:selector:name:object:")
 def _nc_add(R, obj, sel):
-    _observers(R).append((R.x(2), R.sel_name(R.x(3)), py_str(R, R.x(4)) if R.x(4) else None, R.x(5), 0))
+    _observers(R, obj).append((R.x(2), R.sel_name(R.x(3)), py_str(R, R.x(4)) if R.x(4) else None, R.x(5), 0))
 
 
 @method("NSNotificationCenter", "addObserverForName:object:queue:usingBlock:")
 def _nc_add_block(R, obj, sel):
     block = R.m.call(R.m.stub_for("__Block_copy"), R.x(5))
     token = R.alloc(R.host("NSObject"))
-    _observers(R).append((token, None, py_str(R, R.x(2)) if R.x(2) else None, R.x(3), block))
+    _observers(R, obj).append((token, None, py_str(R, R.x(2)) if R.x(2) else None, R.x(3), block))
     R.ret(token)
 
 
 @method("NSNotificationCenter", "removeObserver:", "removeObserver:name:object:")
 def _nc_remove(R, obj, sel):
-    R.data_cells["observers"] = [o for o in _observers(R) if o[0] != R.x(2)]
+    who, name, about = R.x(2), 0, 0
+    if "name" in sel:
+        name, about = R.x(3), R.x(4)
+    text = py_str(R, name) if name else None
+    held = _observers(R, obj)
+    held[:] = [o for o in held if o[0] != who or name and o[2] != text or about and o[3] != about]
 
 
 # fn(R, name, sender, user_info): other observers of NSNotificationCenter's posts (CFNotificationCenter's)
@@ -1663,29 +1671,29 @@ def new_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0)
     return note
 
 
-def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0) -> None:
+def post_notification(R: Runtime, name: str, sender: int = 0, user_info: int = 0, center: int = 0) -> None:
     from .objc import call_block
 
     note = new_notification(R, name, sender, user_info)
-    for observer, selector, want, want_obj, block in list(_observers(R)):
+    for observer, selector, want, want_obj, block in list(_observers(R, center)):
         if (want is None or want == name) and (not want_obj or want_obj == sender):
             if block:
                 call_block(R, block, note)
             else:
                 R.send(observer, selector, note)
-    for hook in NOTIFICATION_HOOKS:
+    for hook in NOTIFICATION_HOOKS if _observers(R, center) is _observers(R) else ():
         hook(R, name, sender, user_info)
 
 
 @method("NSNotificationCenter", "postNotificationName:object:", "postNotificationName:object:userInfo:")
 def _nc_post(R, obj, sel):
-    post_notification(R, py_str(R, R.x(2)), R.x(3), R.x(4) if "userInfo" in sel else 0)
+    post_notification(R, py_str(R, R.x(2)), R.x(3), R.x(4) if "userInfo" in sel else 0, obj)
 
 
 @method("NSNotificationCenter", "postNotification:")
 def _nc_post_note(R, obj, sel):
     name, sender, info = R.state.get(R.x(2), (0, 0, 0))
-    post_notification(R, py_str(R, name), sender, info)
+    post_notification(R, py_str(R, name), sender, info, obj)
 
 
 @method("NSNotification", "initWithName:object:userInfo:")

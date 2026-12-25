@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -108,6 +109,8 @@ class Machine:
     processor does differently.)"""
 
     ARCH = "arm64"
+    TIMEBASE = 125, 3                                    # nanoseconds to a tick of the host's clock, as a fraction: 24 MHz on Apple silicon,
+                                                         # which programs for it take for granted
     PAGE = PAGE                                          # memory pages: 16 KB on Apple silicon
     RETURN = struct.pack("<I", 0xD65F03C0)               # RET, which a stub consists of
     LIBRARIES = Path(__file__).resolve().parent          # where mactowin's own builds of system libraries are
@@ -902,6 +905,15 @@ class Machine:
         return self._make_stub(symbol, missing)
 
     # ------------------------------------------------------------------ calls
+    def ticks(self, ns: Optional[int] = None) -> int:
+        """Nanoseconds in ticks of the host's clock (mach_absolute_time); by default those since the start."""
+        a, b = self.TIMEBASE
+        return (time.monotonic_ns() if ns is None else ns) * b // a
+
+    def nanoseconds(self, ticks: int) -> int:
+        a, b = self.TIMEBASE
+        return ticks * a // b
+
     def _run_until_return(self, addr: int) -> None:
         """Execute guest code from addr until it returns to the trap (or the program exits)."""
         pc = addr

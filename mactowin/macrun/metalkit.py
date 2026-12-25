@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple
 from . import appkit
 from .appkit import app_state, view
 from .coreanimation import KINDS, Layer, _define, layer, now, touched
-from .dispatch import later
+from .dispatch import aside, later
 from .foundation import py_str
 from .libsystem import libc
 from .metal import TextureState, _error_out, default_device, new_texture, props, texture_bytes
@@ -560,8 +560,8 @@ def _loader_load_later(R, obj, sel):
 class Link:
     """Something that wants to be called for every picture of the screen."""
 
-    def __init__(self, call):
-        self.call, self.running, self.interval = call, False, FRAME
+    def __init__(self, call, main: bool = True):
+        self.call, self.running, self.interval, self.main = call, False, FRAME, main      # main: called on the main thread
         self.last = self.next = 0.0
         self.turn = 0
 
@@ -578,7 +578,7 @@ class Link:
                 self.next = self.last + self.interval
                 self.call(self)
                 self._wait(R, turn)
-        later(R, self.interval, due)
+        later(R, self.interval, due if self.main else aside(due))
 
     def stop(self) -> None:
         self.running = False
@@ -590,7 +590,7 @@ def _time_stamp(R: Runtime, seconds: float) -> int:
     cell[2] ^= 1
     at = cell[cell[2]]
     ticks = 24_000_000
-    R.m.write(at, struct.pack("<IiqQdqQ", 0, ticks, int(seconds * ticks), int(seconds * 1e9), 1.0, ticks // 60, 0) + bytes(16) +
+    R.m.write(at, struct.pack("<IiqQdqQ", 0, ticks, int(seconds * ticks), R.m.ticks(int(seconds * 1e9)), 1.0, ticks // 60, 0) + bytes(16) +
               struct.pack("<QQ", 1 | 2 | 8 | 16, 0))
     return at
 
@@ -609,7 +609,7 @@ def _link_create(L):
             _off_main(R, st["fn"], obj, at, then, 0, flags, st["info"])
         elif st["block"]:
             _off_main(R, R.m.u64(st["block"] + 16), st["block"], obj, at, then, 0, flags)
-    R.state[obj]["link"] = Link(call)
+    R.state[obj]["link"] = Link(call, False)
     L.m.put_u64(L.arg({"CVDisplayLinkCreateWithActiveCGDisplays": 0, "CVDisplayLinkCreateWithCGDisplays": 2}.get(L.stub_kind, 1)), obj)
     L.ret(0)
 
@@ -703,12 +703,12 @@ def _link_time(L):
 
 @libc("CVGetCurrentHostTime")
 def _host_time(L):
-    L.ret(int(now(L.m.objc) * 1e9))
+    L.ret(L.m.ticks(int(now(L.m.objc) * 1e9)))
 
 
 @libc("CVGetHostClockFrequency")
 def _host_frequency(L):
-    L.m.objc.ret_d(1e9)
+    L.m.objc.ret_d(float(L.m.ticks(10 ** 9)))
 
 
 # ---- CADisplayLink: a message to a target, on the main thread

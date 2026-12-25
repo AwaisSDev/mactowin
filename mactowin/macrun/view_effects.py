@@ -353,20 +353,26 @@ class Group:
         from PIL import ImageChops
 
         from .appkit_drawing import bitmap_drawing
-        from .coreanimation import concat, draw_layer, fit, in_flipped_view, inner, layer, layer_of, shown_in_view
+        from .coreanimation import concat, draw_layer, fit, in_flipped_view, inner, layer, layer_of, shown_in_view, view_picture
 
         st = layer_of(self.R, self.v)
         if st is None or not st["mask"]:
             return img
         fit(self.R, self.v, st)
+        x, y, _w, h = self.rect
+        shape = layer(self.R, st["mask"])
+        if shape.view:                                     # a view's: what shows is in its subviews too
+            out = img.copy()
+            seen = view_picture(self.R, shape, *self.size, x - self.at[0], y - self.at[1])
+            out.putalpha(ImageChops.multiply(img.getchannel("A"), seen.getchannel("A")))
+            return out
         ctx = bitmap_drawing(self.R, *self.size).ctx
         mask = ctx.bitmap.img
-        x, y, _w, h = self.rect
         # the view's box in this picture: 0,0 is its lower left corner
         ctx.gs.ctm = concat((1.0, 0.0, 0.0, 1.0, x - self.at[0], self.size[1] - (y + h - self.at[1])), ctx.gs.ctm)
         now_ = shown_in_view(self.R, self.v, st)
         ctx.gs.ctm = concat(inner(now_), ctx.gs.ctm)
-        draw_layer(self.R, ctx, layer(self.R, st["mask"]), bool(now_["geometryFlipped"]) or in_flipped_view(self.R, self.v))
+        draw_layer(self.R, ctx, shape, bool(now_["geometryFlipped"]) or in_flipped_view(self.R, self.v))
         ctx.finish()
         out = img.copy()
         out.putalpha(ImageChops.multiply(img.getchannel("A"), mask.getchannel("A")))

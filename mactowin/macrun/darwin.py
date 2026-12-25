@@ -326,7 +326,7 @@ def _vm_deallocate(L):
 
 @libc("mach_continuous_time", "mach_approximate_time", "mach_continuous_approximate_time")
 def _mach_continuous_time(L):
-    L.ret(time.monotonic_ns())
+    L.ret(L.m.ticks())
 
 
 @libc("clock_gettime_nsec_np")

@@ -76,6 +76,7 @@ class Scheduler:
         self.nothing_runnable = False
         self.in_run_others = 0
         self.tick_pending = False
+        self.wake_up: Optional[tuple] = None      # (when, its timer): for the first of the threads that sleep
         self.slice_deadline: Optional[float] = None
         self.slice_over: Optional[int] = None
 
@@ -403,6 +404,8 @@ class Scheduler:
         backend = app_state(self.m.objc).backend if getattr(self.m, "objc", None) is not None else None
         if backend is None:
             return
+        from .dispatch import aside
+
         self.tick_pending = True
 
         def tick():
@@ -422,8 +425,17 @@ class Scheduler:
                 if timed:
                     # a wake-up for the sleepers; it does not count as the pending tick, so work that
                     # arrives meanwhile (a new thread, a queued item) still gets one right away
-                    backend.after(max(0.0, min(timed) - time.time()), tick)
-        backend.after(0.01, tick)
+                    first = min(timed)
+                    if self.wake_up is not None:
+                        if self.wake_up[0] <= first + 0.0005:
+                            return                         # (one will come in time)
+                        backend.cancel(self.wake_up[1])
+
+                    def wake():
+                        self.wake_up = None
+                        tick()
+                    self.wake_up = first, backend.after(max(0.0, first - time.time()), aside(wake))
+        backend.after(0.01, aside(tick))
 
     def _thread_exit(self) -> None:
         self.finish(self.m.returned)
@@ -977,20 +989,20 @@ MONOTONIC = 1 << 63                          # how a dispatch_time_t says which 
 WALL = 1 << 62                               # as it is, or with this bit; the time of day: a negative number, both bits set
 
 
-def _dispatch_clock(when: int):
-    """A dispatch_time_t as (its clock's bits, its nanoseconds on that clock)."""
+def _dispatch_clock(m, when: int):
+    """A dispatch_time_t as (its clock's bits, its nanoseconds on that clock). (Times since the start are in ticks of the host's clock.)"""
     if when in (0, MONOTONIC):
         return when, time.monotonic_ns()
     if when == WALL_NOW:
         return MONOTONIC | WALL, time.time_ns()
     if when & MONOTONIC and when & WALL:
         return MONOTONIC | WALL, (1 << 64) - when
-    return when & MONOTONIC, when & ~MONOTONIC
+    return when & MONOTONIC, m.nanoseconds(when & ~MONOTONIC)
 
 
-def dispatch_deadline(when: int) -> float:
+def dispatch_deadline(m, when: int) -> float:
     """The time (as time.time() gives it) of a dispatch_time_t other than DISPATCH_TIME_FOREVER."""
-    clock, ns = _dispatch_clock(when)
+    clock, ns = _dispatch_clock(m, when)
     if clock & WALL:
         return ns / 1e9
     return time.time() + (ns - time.monotonic_ns()) / 1e9
@@ -1007,11 +1019,11 @@ def _dispatch_time(L):
             when = WALL_NOW
     elif when == FOREVER:
         return L.ret(FOREVER)
-    clock, ns = _dispatch_clock(when)
+    clock, ns = _dispatch_clock(L.m, when)
     ns = max(1, ns + delta)
     if ns >= WALL:
         return L.ret(FOREVER)
-    L.ret((1 << 64) - ns if clock & WALL else clock | ns)
+    L.ret((1 << 64) - ns if clock & WALL else clock | L.m.ticks(ns))
 
 
 @libc("dispatch_semaphore_create")
@@ -1043,7 +1055,7 @@ def _dispatch_semaphore_wait(L):
     timeout = L.arg(1)
     if timeout == 0:
         return L.ret(KERN_OPERATION_TIMED_OUT)
-    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
+    deadline = None if timeout == FOREVER else dispatch_deadline(L.m, timeout)
     if deadline is not None and time.time() >= deadline:
         t.wait = None
         return L.ret(KERN_OPERATION_TIMED_OUT)

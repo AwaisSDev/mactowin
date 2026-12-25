@@ -10,7 +10,7 @@ import struct
 import time
 from typing import Callable, Optional
 
-from .dispatch import Item, Source, _copy_block, _R, _source, enqueue, later
+from .dispatch import Item, Source, _copy_block, _R, _source, aside, enqueue, later
 from .libsystem import libc
 from .objc import Runtime
 
@@ -88,7 +88,7 @@ class Watcher:
     def plan(self) -> None:
         if not self.planned and self.looks:
             self.planned = True
-            later(self.R, self.pause, self.turn)
+            later(self.R, self.pause, aside(self.turn))
 
     def turn(self) -> None:
         self.planned = False

@@ -541,7 +541,6 @@ def picture_of(R: Runtime, obj: int, rect) -> Tuple[int, int, bytes]:
     """A part of a view with everything in it, as pixels."""
     from PIL import Image, ImageDraw
 
-    from .gui.draw import draw_view
     from .gui.image import PilPainter
 
     v = view(R, obj)
@@ -549,14 +548,7 @@ def picture_of(R: Runtime, obj: int, rect) -> Tuple[int, int, bytes]:
     if not v.flipped:
         y = v.frame[3] - y - h                            # from the top
     im = Image.new("RGBA", (max(1, int(round(w))), max(1, int(round(h)))), (0, 0, 0, 0))
-    p = PilPainter(ImageDraw.Draw(im), 0, 0)
-    y -= v.above
-    for sub, place, seen in appkit.shown_views(R, obj):
-        p.push(place[0] - x, place[1] - y, (seen[0] - x, seen[1] - y, seen[2], seen[3]))
-        try:
-            draw_view(appkit.gui(R), R, sub, p)
-        finally:
-            p.pop()
+    appkit.gui(R).compose_views(list(appkit.shown_views(R, obj)), PilPainter(ImageDraw.Draw(im), -x, v.above - y))
     return im.width, im.height, im.tobytes()
 
 

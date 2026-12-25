@@ -1468,6 +1468,30 @@ def test_swift_services():
 
 
 @needs_unicorn
+def test_swiftui_masks(tmp_path):
+    """Seen through a column of clear, a gradient and black: drawn views, one of AppKit's; and through a circle."""
+    from PIL import Image
+
+    _texts, picture = gallery("masks", "texts", tmp_path)
+    img = Image.open(picture).convert("RGB")
+    top = img.height - 200
+    for x, color in ((50, (255, 59, 48)), (150, (0, 0, 255)), (380, (255, 149, 0))):
+        assert img.getpixel((x, top + 10)) == (255, 255, 255) and img.getpixel((x, top + 100)) == color
+        half = img.getpixel((x, top + 40))
+        assert all(min(c, 255) - 6 <= h <= 255 for c, h in zip(color, half)) and half not in (color, (255, 255, 255))
+    assert img.getpixel((205, top + 5)) == (255, 255, 255) and img.getpixel((250, top + 100)) == (52, 199, 89)
+
+
+@needs_unicorn
+def test_clocks_and_centers():
+    r = run_mac(DATA / "swift" / "Sleeps")
+    assert r.returncode == 0, r.stderr.decode()
+    base = "1 1" if os.environ.get("MACTOWIN_ARCH") == "x86_64" else "125 3"
+    assert r.stdout.decode().splitlines() == ["sleep right", "sleep ns right", "clock right", "after right", "semaphore true right",
+                                              f"ticks {base} true", 'mine ["a", "b", "a"] main ["a", "b"]']
+
+
+@needs_unicorn
 def test_beside_the_content(tmp_path):
     """The view that holds a window's content, and what a program puts there; a font it brings along; its log."""
     from PIL import ImageFont

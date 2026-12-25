@@ -221,6 +221,39 @@ struct Watching: View {
   }
 }
 
+/// Things shown through others: a column of clear, a gradient and black, over drawn views and over one of AppKit's.
+struct Masks: View {
+  struct Fade: View {
+    var body: some View {
+      VStack(spacing: 0) {
+        Color.clear.frame(height: 20)
+        LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 40)
+        Rectangle().fill(Color.black)
+      }
+    }
+  }
+  struct Field: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+      let v = NSView(), inner = NSTextField(labelWithString: "inside")
+      v.wantsLayer = true
+      v.layer?.backgroundColor = NSColor.blue.cgColor
+      inner.frame = NSRect(x: 10, y: 10, width: 80, height: 20)
+      v.addSubview(inner)
+      return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {}
+  }
+  var body: some View {
+    HStack(spacing: 0) {
+      Color.red.frame(width: 100, height: 200).mask(Fade())
+      Field().frame(width: 100, height: 200).mask(Fade())
+      Color.green.frame(width: 100, height: 200).mask(Circle())
+      VStack { Text("row") }.frame(width: 100, height: 200).background(Color.orange).mask { Fade() }
+    }
+    .background(Color.white)
+  }
+}
+
 @main
 struct GalleryApp: App {
   var body: some Scene {
@@ -235,6 +268,7 @@ struct GalleryApp: App {
       case "canvas": Painting()
       case "reading": Reading()
       case "watching": Watching()
+      case "masks": Masks()
       default: Controls()
       }
     }

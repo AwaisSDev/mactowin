@@ -172,7 +172,6 @@ class Backend:
         """Draw a window's content with painter p (its origin at the content's top left corner): every
         view that shows, back to front, except those skip() leaves to native controls."""
         from .. import appkit
-        from .draw import draw_view
 
         from ..appkit_table import fill_all
         from ..appkit_textview import fit_all
@@ -181,6 +180,17 @@ class Backend:
             return
         fill_all(self.R, w.obj)
         fit_all(self.R)
+        self.compose_views([s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(self.R, root)], p, skip, within)
+        if "drag" in self.R.data_cells:
+            from ..appkit_drag import draw_dragged
+
+            draw_dragged(self.R, w, p)
+
+    def compose_views(self, every, p, skip=lambda v: False, within=None) -> None:
+        """Draw views (what appkit.shown_views lists) with their layers and effects."""
+        from .. import appkit
+        from .draw import draw_view
+
         from ..coreanimation import begin_view, clip_view, end_view, layer_of
         from ..view_effects import Group, effects
 
@@ -214,7 +224,6 @@ class Backend:
                     break
                 x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + w), max(y1, y + h)
             return x0, y0, x1 - x0, y1 - y0
-        every = [s for root in reversed(appkit.roots(w)) for s in appkit.shown_views(R, root)]
         for i, (v, rect, seen) in enumerate(every):
             close(v)
             grouped = effects(R, v)
@@ -237,11 +246,6 @@ class Backend:
             if st is not None:
                 open_layers.append((v, st, rect, clip_view(R, v, st, rect, p)))
         close(None)
-        p = painters[0]
-        if "drag" in self.R.data_cells:
-            from ..appkit_drag import draw_dragged
-
-            draw_dragged(self.R, w, p)
 
     def read_text(self, v) -> str:
         return v.text

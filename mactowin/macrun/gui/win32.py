@@ -1237,11 +1237,13 @@ class Win32Backend(Backend):
         return tid
 
     timer_call = None
+    worked = True
 
     def _fire(self, tid) -> None:
         fn = self.timers.pop(tid, None)
         user32.KillTimer(None, tid)
         if fn is not None and self.error is None:
+            self.worked = self.worked or not getattr(fn, "aside", False)
             try:
                 guarded(self.R, fn)
             except BaseException as e:   # noqa: BLE001 - (it cannot pass through Windows: the loop raises it)
@@ -1313,13 +1315,13 @@ class Win32Backend(Backend):
 
         self.start_script()
         self.loop_depth += 1
-        msg, worked = W.MSG(), True
+        msg, self.worked = W.MSG(), True
         try:
             while not self.quitting:
                 if ready is not None and ready():
                     break
-                if worked and not user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0):   # (nothing waits: the loop's observers are told)
-                    worked = False
+                if self.worked and not user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0):   # (nothing waits: the loop's observers are told)
+                    self.worked = False
                     try:
                         guarded(self.R, lambda: about_to_wait(self.R))
                     except BaseException as e:   # noqa: BLE001
@@ -1333,7 +1335,8 @@ class Win32Backend(Backend):
                         continue
                 elif user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
                     break
-                worked = True
+                if msg.message != 0x113 or msg.hWnd:              # (WM_TIMER of after(): _fire says)
+                    self.worked = True
                 if msg.message == 0x312 and not msg.hWnd:             # WM_HOTKEY
                     try:
                         guarded(self.R, lambda number=msg.wParam: self._hot_key_pressed(number))

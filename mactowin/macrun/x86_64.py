@@ -207,6 +207,7 @@ def _low_halves(uc) -> Callable[[int], int]:
 
 class MachineX86(Machine):
     ARCH = "x86_64"
+    TIMEBASE = 1, 1
     PAGE = 0x1000
     RETURN = b"\xC3\x90\x90\x90"
     LIBRARIES = Machine.LIBRARIES / "x86_64"
