@@ -1214,12 +1214,14 @@ _MIB = {(6, 3): "hw.ncpu", (6, 25): "hw.activecpu", (6, 24): "hw.memsize", (6, 7
 def _sysctl(L):
     mib, n = L.arg(0), L.iarg(1)
     key = tuple(struct.unpack(f"<{n}i", L.m.read(mib, 4 * n))) if 0 < n <= 8 else ()
-    if key[:2] == (1, 14):  # KERN_PROC: report "not being debugged"
-        if L.arg(2):
-            L.m.write(L.arg(2), b"\0" * min(L.m.u64(L.arg(3)), 648))
-        return L.ret(0)
-    if key[:2] == (1, 49):  # KERN_PROCARGS2
-        return _fail(L, EINVAL)
+    if key[:2] == (1, 14):  # KERN_PROC
+        from .processes import list_processes
+
+        return list_processes(L, key, L.arg(2), L.arg(3))
+    if key[:2] == (1, 49) and len(key) > 2:  # KERN_PROCARGS2
+        from .processes import arguments
+
+        return arguments(L, key[2], L.arg(2), L.arg(3))
     name = _MIB.get(key[:2])
     value = _sysctl_value(name, L.m.ARCH) if name else None
     if value is None:

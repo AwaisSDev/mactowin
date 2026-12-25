@@ -1021,6 +1021,13 @@ def test_gui_layers(tmp_path):
         assert max(abs(a - b) for a, b in zip(img.getpixel(at), want)) < 4, (at, img.getpixel(at))
 
 
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_alerts():
+    """An alert with a view of the program's and a checkbox is a panel; one as a sheet; one of text alone is the host's dialog."""
+    assert gui_test("alerts", "wait:800;keys:Second;click:Always do this;click:Rename;wait:300;answer:No;click:Cancel;wait:300") == [
+        "answered 1000 name Second always 1", "sheet 1001", "plain 1001"]
+
+
 def test_gui_sounds():
     assert gui_test("sounds", "wait:15000") == [
         "found 1 same 1 none 1", "play 1 again 0 playing 1 volume 0.5", "in the middle 1", "finished 1 playing 0",
@@ -1239,6 +1246,21 @@ def test_javascriptcore():
         "a point; 4; 9; hello you, x now 4, same 1", "exception: ReferenceError: nothing is not defined",
         "handler: RangeError: too far", "undefined 1, still works 2",
         '{"sum":6.5,"re":"a<1>b<22>","big":"1180591620717411303424"} 0']
+
+
+@needs_unicorn
+def test_odds_and_ends(tmp_path):
+    """Copies through -copyWithZone:, containers of containers, terminfo, processes, glob, media times, pixel buffers."""
+    for name in ("glob-a1.txt", "glob-b.txt"):
+        (tmp_path / name).touch()
+    r = run_mac(DATA / "foundation" / "oddstest", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "copies: 1 1 2", "sets: 1 1 0", "lists: 1 0", "json: 2", "plist: 1 A",
+        "terminfo: 0 1 colors 256 am 1 up ESCOA none 1 nothing 1", "unknown terminal: -1 0", "processes: 136 1 1 oddstest 1",
+        "sysctl: 0 648 1 1 oddstest", "glob: 0 2 glob-b.txt glob-a1.txt 1", "no match: -3", "sorted: 9 7 5 3 1",
+        "times: 7/12 -0.9167 21/1000 1 1", "invalid: 0 583", "pixels: 1 2 5", "block: 11 0 data", "clusters: 1+2 3+5",
+        "entities: <b> AB &none;"]
 
 
 @needs_unicorn

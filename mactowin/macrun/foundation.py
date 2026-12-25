@@ -11,12 +11,13 @@ import json
 import os
 import re
 import struct
+import zlib
 import time
 from typing import List, Optional
 
 from . import encodings as _encodings
 from .libsystem import libc
-from .objc import Runtime, classmethod_, data_provider, host_class, method
+from .objc import Items, Runtime, classmethod_, data_provider, host_class, method
 
 # ======================================================================= helpers used everywhere
 
@@ -41,7 +42,7 @@ def py_str(R: Runtime, obj: int) -> str:
     if not obj:
         return ""
     v = R.state.get(obj)
-    if isinstance(v, str):
+    if type(v) is str:
         return v
     c = R.class_of(obj)
     if c.name == "__NSCFConstantString":
@@ -109,7 +110,7 @@ def bool_number(R: Runtime, value) -> int:
 
 def new_array(R: Runtime, items: List[int], mutable: bool = False) -> int:
     obj = R.alloc(R.host("NSMutableArray" if mutable else "NSArray"))
-    R.state[obj] = list(items)
+    dict.__setitem__(R.state, obj, Items(items, R.m, obj))
     return obj
 
 
@@ -329,9 +330,17 @@ def _is_subclass(R, cls, sel):
     R.ret(0)
 
 
-@method("NSObject", "init", "self", "retain", "autorelease", "copy", "mutableCopy", "copyWithZone:")
+@method("NSObject", "init", "self", "retain", "autorelease", "copyWithZone:", "mutableCopyWithZone:")
 def _init(R, obj, sel):
     R.ret(obj)
+
+
+@method("NSObject", "copy", "mutableCopy")
+def _copy(R, obj, sel):
+    """The copy is what the class's own -copyWithZone: makes."""
+    zoned = sel + "WithZone:"
+    found = R.lookup(R.class_of(obj), zoned)
+    R.ret(R.send(obj, zoned, 0) if found is not None and found[1] is not _init else obj)
 
 
 @method("NSObject", "release", "dealloc")
@@ -587,7 +596,14 @@ def _string_get_all_chars(R, obj, sel):
 
 @method("NSString", "_fastCStringContents:", "_fastCharacterContents", "_fastUTF8StringContents:")
 def _string_no_fast_path(R, obj, sel):
-    R.ret(0)   # no interior pointer: callers (the Swift standard library) copy the characters instead
+    """The characters where they are, if they are ASCII; otherwise callers (Swift's standard library) copy them."""
+    if sel != "_fastCharacterContents" and R.class_of(obj).name == "NSString" and R.sending is not None:
+        s = py_str(R, obj)
+        if len(s) < 1 << 21:
+            lay_out(R, obj, s.encode("utf-16-le", "surrogatepass"))
+            if R.m.u32(obj + 8) & 8:
+                return R.ret(R.m.u64(obj + 16))
+    R.ret(0)
 
 
 @method("NSString", "fastestEncoding", "_fastestEncodingInSwift", "smallestEncoding")
@@ -615,9 +631,10 @@ def lay_out(R: Runtime, obj: int, u: bytes) -> None:
     m = R.m
     if R.sending is None or len(u) > 1 << 22 or R.class_of(obj).name != "NSString" or m.u32(obj + 8):
         return
-    at = m.libc.malloc_(max(16, len(u)))
-    m.write(at, u)
-    m.write(obj + 8, struct.pack("<QQQ", 0x7D0, at, len(u) // 2))
+    text = u[::2] + b"\0" if not any(u[1::2]) and (u[::2].isascii()) and 0 not in u[::2] else None
+    at = m.libc.malloc_(max(16, len(text or u)))
+    m.write(at, text or u)
+    m.write(obj + 8, struct.pack("<QQQ", 0x7C8 if text else 0x7D0, at, len(u) // 2))
 
 
 @method("NSString", "isEqualToString:", "isEqual:")
@@ -628,7 +645,13 @@ def _string_equal(R, obj, sel):
 
 @method("NSString", "hash")
 def _string_hash(R, obj, sel):
-    R.ret(hash(py_str(R, obj)) & 0xFFFFFFFFFFFFFFFF)
+    R.ret(string_hash(py_str(R, obj)))
+
+
+def string_hash(s: str) -> int:
+    """The same in every run, unlike Python's (what a program does should not depend on chance)."""
+    data = s.encode("utf-8", "surrogatepass")
+    return (zlib.crc32(data) << 32 | zlib.adler32(data)) * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF
 
 
 @method("NSString", "compare:", "caseInsensitiveCompare:", "localizedCompare:", "localizedCaseInsensitiveCompare:")
@@ -921,21 +944,29 @@ def _array_with_array(R, cls, sel):
     R.ret(new_array(R, list(R.state.get(R.x(2), [])), R.by_addr[cls].name == "NSMutableArray"))
 
 
+def hold_items(R: Runtime, obj: int, items=()) -> None:
+    """Gives an array its elements."""
+    R.state[obj] = Items(items, R.m, obj) if R.class_of(obj).name in ("NSArray", "NSMutableArray") and R.sending else list(items)
+
+
 @method("NSArray", "init")
 def _array_init(R, obj, sel):
-    R.state.setdefault(obj, [])
+    if not isinstance(R.state.get(obj), list):
+        hold_items(R, obj)
     R.ret(obj)
 
 
 @method("NSMutableArray", "initWithCapacity:")
 def _array_init_cap(R, obj, sel):
-    R.state.setdefault(obj, [])
-    R.ret(obj)
+    _array_init(R, obj, sel)
 
 
 @method("NSArray", "count")
 def _array_count(R, obj, sel):
-    R.ret(len(R.state.get(obj, [])))
+    items = R.state.get(obj, [])
+    R.ret(len(items))
+    if type(items) is Items:
+        items.lay_out()
 
 
 @method("NSArray", "objectAtIndex:", "objectAtIndexedSubscript:")
@@ -948,6 +979,8 @@ def _array_at(R, obj, sel):
         throw(R, "NSRangeException", f"*** -[__NSArrayM {sel}]: index {i} beyond bounds "
               + (f"[0 .. {len(items) - 1}]" if items else "for empty array"))
     R.ret(items[i])
+    if type(items) is Items:
+        items.lay_out()
 
 
 @method("NSArray", "firstObject")
@@ -962,24 +995,109 @@ def _array_last(R, obj, sel):
     R.ret(items[-1] if items else 0)
 
 
+def _same_items(R: Runtime, mine: list, other: int) -> bool:
+    theirs = dict.get(R.state, other)
+    if theirs is None and other and R.is_kind(other, "NSArray"):
+        theirs = R.state.get(other, [])                    # (an array class of the program's own)
+    if not isinstance(theirs, list) or len(theirs) != len(mine) or not R.is_kind(other, "NSArray"):
+        return False
+    return all(a == b or equals(R, a)(b) for a, b in zip(mine, list(theirs)))
+
+
+def _same_entries(R: Runtime, mine: dict, other: int, kind: str) -> bool:
+    """Sets and dictionaries, whose entries are kept by their elements' or keys' values."""
+    theirs = dict.get(R.state, other)
+    if theirs is None and other and R.is_kind(other, kind):
+        theirs = R.state.get(other, {})
+    if kind == "NSSet" and isinstance(theirs, dict):
+        signature(R, other)                                # (known from now on)
+    if not isinstance(theirs, dict) or len(theirs) != len(mine) or not R.is_kind(other, kind):
+        return False
+    if theirs.keys() != mine.keys():
+        return False
+    return kind == "NSSet" or all(v[1] == theirs[k][1] or equals(R, v[1])(theirs[k][1]) for k, v in mine.items())
+
+
+def equals(R: Runtime, target: int):
+    """What tells whether an object equals this one, as isEqual: of the class it is of does."""
+    if not target:
+        return lambda o: not o
+    if R.is_kind(target, "NSString"):
+        text = py_str(R, target)
+
+        def same_text(o: int) -> bool:
+            v = dict.get(R.state, o)
+            return v == text if type(v) is str else o == target or R.is_kind(o, "NSString") and py_str(R, o) == text
+        return same_text
+    own = R.lookup(R.class_of(target), "isEqual:")
+    if own is not None and own[0] == "guest":
+        return lambda o: o == target or bool(R.send(target, "isEqual:", o) & 0xFF)
+    mine = dict.get(R.state, target)
+    if isinstance(mine, list) and R.is_kind(target, "NSArray"):
+        return lambda o: o == target or _same_items(R, mine, o)
+    if isinstance(mine, dict) and (R.is_kind(target, "NSSet") or R.is_kind(target, "NSDictionary")):
+        kind = "NSSet" if R.is_kind(target, "NSSet") else "NSDictionary"
+        return lambda o: o == target or _same_entries(R, mine, o, kind)
+    value = py_value(R, target)
+    if value[0] == "o":
+        return lambda o: o == target
+    return lambda o: o == target or py_value(R, o) == value
+
+
+def signature(R: Runtime, obj: int):
+    """For a set that cannot change: a number that is the same for equal sets, kept once it is known. None for others."""
+    known = R.data_cells.setdefault("set_signatures", {})
+    if obj not in known:
+        st = dict.get(R.state, obj)
+        fixed = isinstance(st, dict) and R.class_of(obj).name == "NSSet"
+        if not fixed:
+            return None
+        known[obj] = hash(frozenset(_canonical(R, k) for k in st))
+    return known[obj]
+
+
+def _canonical(R: Runtime, key):
+    """A key of a set as something quick to compare: for an object of the program's own class a number that equal objects share.
+    (An object may not change its equality while it is in a set; a changed hash is noticed all the same.)"""
+    if type(key) is not tuple or key[0] != "g" or type(key[1]) is not GuestKey:
+        return key
+    k = key[1]
+    known = R.data_cells.setdefault("canonical_objects", ({}, {}))
+    number = known[0].get((k.obj, k._hash))
+    if number is None:
+        number = known[1].setdefault(k, len(known[1]))
+        if not R.is_swift_object(k.obj):                   # (whose memory may be another object's later)
+            known[0][(k.obj, k._hash)] = number
+    return number
+
+
+def place_of(R: Runtime, items: list, target: int) -> int:
+    """The index of the first element equal to an object, or -1."""
+    mine = signature(R, target) if target else None
+    if mine is None:
+        same = equals(R, target)
+        return next((i for i, o in enumerate(list(items)) if same(o)), -1)
+    known, same = R.data_cells["set_signatures"].get, equals(R, target)
+    return next((i for i, o in [(i, o) for i, o in enumerate(items) if known(o, mine) == mine] if same(o)), -1)
+
+
 @method("NSArray", "containsObject:")
 def _array_contains(R, obj, sel):
-    target = py_value(R, R.x(2))
-    R.ret(1 if any(py_value(R, o) == target for o in R.state.get(obj, [])) else 0)
+    items = R.state.get(obj, [])
+    R.ret(1 if R.x(2) in items or place_of(R, items, R.x(2)) >= 0 else 0)
 
 
 @method("NSArray", "indexOfObject:")
 def _array_index(R, obj, sel):
-    target = py_value(R, R.x(2))
-    for i, o in enumerate(R.state.get(obj, [])):
-        if py_value(R, o) == target:
-            return R.ret(i)
-    R.ret(0x7FFFFFFFFFFFFFFF)   # NSNotFound
+    at = place_of(R, R.state.get(obj, []), R.x(2))
+    R.ret(at if at >= 0 else 0x7FFFFFFFFFFFFFFF)   # NSNotFound
 
 
 @method("NSArray", "copy", "copyWithZone:")
 def _array_copy(R, obj, sel):
-    R.ret(new_array(R, list(R.state.get(obj, []))))
+    if R.class_of(obj).name == "NSArray":
+        return R.ret(obj)       # one that cannot change is its own copy
+    R.ret(new_array(R, R.state.get(obj, [])))
 
 
 @method("NSArray", "mutableCopy")
@@ -1022,7 +1140,7 @@ def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int)
     m = R.m
     start = m.u64(state)   # state->state: how many were handed out
     lent = R.data_cells.setdefault("enumeration_buffers", {})
-    if not buf or not cap:               # Swift's loops bring no buffer: they read from the collection's storage
+    if not buf or not cap or len(items) > cap:       # Swift's loops bring no buffer: they read from the collection's storage
         if state in lent:
             m.libc.free_(lent.pop(state))
         cap = len(items) - start if start < len(items) else 0
@@ -1032,8 +1150,7 @@ def fast_enumerate(R: Runtime, items: List[int], state: int, buf: int, cap: int)
     batch = items[start:start + cap]
     if not batch:
         return R.ret(0)
-    for i, o in enumerate(batch):
-        m.put_u64(buf + 8 * i, o)
+    m.write(buf, struct.pack(f"<{len(batch)}Q", *batch))
     m.put_u64(state, start + len(batch))
     m.put_u64(state + 8, buf)          # itemsPtr
     m.put_u64(state + 16, state + 32)  # mutationsPtr: into the state's own spare words
@@ -1069,9 +1186,10 @@ def _marray_remove_last(R, obj, sel):
 
 @method("NSMutableArray", "removeObject:")
 def _marray_remove(R, obj, sel):
-    target = py_value(R, R.x(2))
-    items = R.state.setdefault(obj, [])
-    items[:] = [o for o in items if py_value(R, o) != target]
+    items, same = R.state.setdefault(obj, []), equals(R, R.x(2))
+    kept = [o for o in list(items) if not same(o)]
+    if len(kept) < len(items):
+        items[:] = kept
 
 
 @method("NSMutableArray", "removeAllObjects")

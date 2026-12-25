@@ -11,11 +11,12 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from ..util import MacToWinError
+from .fastcpu import Memory, RegisterSet
 from .loader import Import, MachOImage, architecture, load_macho
 from .swift import FOUNDATION_FRAMEWORK, runtime_library as swift_runtime_library
 
 try:
-    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM, UC_PROT_ALL,
+    from unicorn import (UC_ARCH_ARM64, UC_HOOK_CODE, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_MODE_ARM,
                          Uc, UcError)
     from unicorn.arm64_const import (UC_ARM64_REG_CPACR_EL1, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
                                      UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0)
@@ -25,6 +26,8 @@ except ImportError:  # pragma: no cover - reported at run time
 
 PAGE = 0x4000
 _XREGS = [getattr(A, f"UC_ARM64_REG_X{i}") for i in range(31)] if Uc is not None else []
+_DREGS = [getattr(A, f"UC_ARM64_REG_D{i}") for i in range(32)] if Uc is not None else []
+_QUAD, _DOUBLE = struct.Struct("<Q"), struct.Struct("<d")
 STUB_BASE = 0xF0_0000_0000
 STUB_SIZE = 0x10_0000
 DATA_BASE = 0xF1_0000_0000
@@ -149,11 +152,13 @@ class Machine:
         self.next_base = DYLIB_BASE
         self.loaded: set = set()
 
-        self.uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
-        self.uc.mem_map(DATA_BASE, DATA_SIZE, UC_PROT_ALL)
-        self.uc.mem_map(HEAP_BASE, HEAP_SIZE, UC_PROT_ALL)
-        self.uc.mem_map(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_ALL)
-        self.uc.mem_map(TLS_BASE, TLS_SIZE, UC_PROT_ALL)
+        self.memory = Memory(self.uc, self.PAGE.bit_length() - 1)
+        self.read, self.write, self.u64, self.u32, self.put_u64 = self.memory.readers()
+        self.memory.map(STUB_BASE, STUB_SIZE)
+        self.memory.map(DATA_BASE, DATA_SIZE)
+        self.memory.map(HEAP_BASE, HEAP_SIZE, plain=True)
+        self.memory.map(STACK_TOP - STACK_SIZE, STACK_SIZE, plain=True)
+        self.memory.map(TLS_BASE, TLS_SIZE, plain=True)
         self.set_tls(TLS_BASE)
         self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
@@ -181,6 +186,8 @@ class Machine:
         self.uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)
         self._fast_registers(_XREGS[9])
         self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
+        # what call() puts back: the frame pointer first, then the stack's, where to return to, where it was, x1 to x28
+        self.kept_over_calls = RegisterSet(self.uc, [_XREGS[29], UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC, *_XREGS[1:29]])
 
     def set_tls(self, addr: int) -> None:
         self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, addr)
@@ -216,29 +223,20 @@ class Machine:
         return self.sp
 
     # ------------------------------------------------------------------ memory
-    def read(self, addr: int, size: int) -> bytes:
-        return bytes(self.uc.mem_read(addr, size))
-
-    def write(self, addr: int, data: bytes) -> None:
-        self.uc.mem_write(addr, bytes(data))
-
-    def u64(self, addr: int) -> int:
-        return struct.unpack("<Q", self.read(addr, 8))[0]
+    read: Callable[[int, int], bytes] = None              # type: ignore[assignment]  # (these are functions made by
+    write: Callable[[int, bytes], None] = None            # type: ignore[assignment]  #  fastcpu.Memory, one set a machine)
+    u64: Callable[[int], int] = None                      # type: ignore[assignment]
+    u32: Callable[[int], int] = None                      # type: ignore[assignment]
+    put_u64: Callable[[int, int], None] = None            # type: ignore[assignment]
 
     def u8(self, addr: int) -> int:
-        return self.uc.mem_read(addr, 1)[0]
+        return self.read(addr, 1)[0]
 
     def f64(self, addr: int) -> float:
         return struct.unpack("<d", self.read(addr, 8))[0]
 
     def u16(self, addr: int) -> int:
         return int.from_bytes(self.read(addr, 2), "little")
-
-    def u32(self, addr: int) -> int:
-        return struct.unpack("<I", self.read(addr, 4))[0]
-
-    def put_u64(self, addr: int, v: int) -> None:
-        self.write(addr, struct.pack("<Q", v & 0xFFFFFFFFFFFFFFFF))
 
     def cstr(self, addr: int, limit: int = 1 << 20) -> bytes:
         if not addr:
@@ -266,13 +264,13 @@ class Machine:
                 self.mmap_free[i] = (base + size, length - size)
                 if length == size:
                     self.mmap_free.pop(i)
-                self.uc.mem_map(base, size, UC_PROT_ALL)
+                self.memory.map(base, size)
                 return base
         base = self.mmap_next
         if base + size > MMAP_END:
             raise MacToWinError("out of emulated address space")
         self.mmap_next = base + size + self.PAGE  # leave a guard gap
-        self.uc.mem_map(base, size, UC_PROT_ALL)
+        self.memory.map(base, size)
         return base
 
     def unmap(self, addr: int, size: int) -> None:
@@ -280,7 +278,7 @@ class Machine:
         for b, e, _p in list(self.uc.mem_regions()):
             lo, hi = max(b, start), min(e + 1, end)
             if lo < hi:
-                self.uc.mem_unmap(lo, hi - lo)
+                self.memory.unmap(lo, hi)
                 if MMAP_BASE <= lo < MMAP_END:
                     self.mmap_free.append((lo, hi - lo))
 
@@ -325,11 +323,10 @@ class Machine:
             pass
 
     def d(self, i: int) -> float:
-        raw = self.uc.reg_read(getattr(A, f"UC_ARM64_REG_D{i}"))
-        return struct.unpack("<d", struct.pack("<Q", raw & 0xFFFFFFFFFFFFFFFF))[0]
+        return _DOUBLE.unpack(_QUAD.pack(self._reg_read(_DREGS[i])))[0]
 
     def set_d(self, i: int, v: float) -> None:
-        self.uc.reg_write(getattr(A, f"UC_ARM64_REG_D{i}"), struct.unpack("<Q", struct.pack("<d", v))[0])
+        self._reg_write(_DREGS[i], _QUAD.unpack(_DOUBLE.pack(v))[0])
 
     def set_s(self, i: int, v: float) -> None:
         self.uc.reg_write(getattr(A, f"UC_ARM64_REG_S{i}"), struct.unpack("<I", struct.pack("<f", v))[0])
@@ -341,39 +338,39 @@ class Machine:
     @property
     def sp(self) -> int:
         """Where the arguments that are not in registers are."""
-        return self.uc.reg_read(UC_ARM64_REG_SP)
+        return self._reg_read(UC_ARM64_REG_SP)
 
     @sp.setter
     def sp(self, v: int) -> None:
-        self.uc.reg_write(UC_ARM64_REG_SP, v)
+        self._reg_write(UC_ARM64_REG_SP, v)
 
     stack = sp                                            # the stack pointer itself
 
     @property
     def pc(self) -> int:
-        return self.uc.reg_read(UC_ARM64_REG_PC)
+        return self._reg_read(UC_ARM64_REG_PC)
 
     @pc.setter
     def pc(self, v: int) -> None:
-        self.uc.reg_write(UC_ARM64_REG_PC, v)
+        self._reg_write(UC_ARM64_REG_PC, v)
 
     @property
     def fp(self) -> int:
         """The frame the program is in (its frame pointer)."""
-        return self.uc.reg_read(A.UC_ARM64_REG_X29)
+        return self._reg_read(A.UC_ARM64_REG_X29)
 
     # Where the current host function returns to. take_return() takes that address away (an Intel processor
     # keeps it on the stack), return_to() puts another one there; between the two there is none.
     def take_return(self) -> int:
-        return self.uc.reg_read(UC_ARM64_REG_LR)
+        return self._reg_read(UC_ARM64_REG_LR)
 
     _pop_return = take_return                             # (once the function's results are in place)
 
     def return_to(self, addr: int) -> None:
-        self.uc.reg_write(UC_ARM64_REG_LR, addr)
+        self._reg_write(UC_ARM64_REG_LR, addr)
 
     def return_address(self) -> int:
-        return self.uc.reg_read(UC_ARM64_REG_LR)
+        return self._reg_read(UC_ARM64_REG_LR)
 
     @property
     def returned(self) -> int:
@@ -605,6 +602,9 @@ class Machine:
                     a += slide
                     if a <= pc and (best is None or a > best[1]):
                         best = (name, a)
+                method = self.objc.method_at(pc) if hasattr(self, "objc") else None
+                if method is not None and method[1] >= max(img.base + slide, best[1] if best else 0):
+                    best = method                          # (a program without symbols still names its methods)
                 where = f"{best[0]}+{pc - best[1]:#x}" if best else f"+{pc - img.base - slide:#x}"
                 return f"{Path(img.path).name}`{where}"
         if STUB_BASE <= pc < STUB_BASE + STUB_SIZE:
@@ -637,7 +637,7 @@ class Machine:
                 for b, _e in mapped:
                     if addr < b < nxt:
                         nxt = b
-                self.uc.mem_map(addr, nxt - addr, UC_PROT_ALL)
+                self.memory.map(addr, nxt - addr)
                 mapped.append((addr, nxt - 1))
                 addr = nxt
             else:
@@ -911,32 +911,28 @@ class Machine:
 
     def call(self, addr: int, *args: int) -> int:
         """Call guest code at addr from a host function (qsort comparators, atexit handlers...)."""
-        regs = (UC_ARM64_REG_SP, UC_ARM64_REG_LR, UC_ARM64_REG_PC,
-                *[getattr(A, f"UC_ARM64_REG_X{i}") for i in range(1, 31)])
-        saved = {r: self.uc.reg_read(r) for r in regs}
+        saved = self.kept_over_calls.read()
         saved_resume, saved_stub = self.resume_pc, self.current_stub
         if self.call_depth >= MAX_CALL_DEPTH:            # before the emulator itself runs out of stack
             raise MacToWinError(f"calls between the program and mactowin's macOS layer nest endlessly "
                                 f"(in {self.describe(addr)})")
         for i, a in enumerate(args):
             self.set_x(i, a)
-        self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
+        self._reg_write(UC_ARM64_REG_LR, self.return_trap)
         self.nested_calls += 1
         self.call_depth += 1
-        outer_fp, self.boundary_fp = self.boundary_fp, saved[A.UC_ARM64_REG_X29]
+        outer_fp, self.boundary_fp = self.boundary_fp, _QUAD.unpack_from(saved, 0)[0]
         try:
             self._run_until_return(addr)
         except Thrown:
-            for r, v in saved.items():
-                self.uc.reg_write(r, v)
+            self.kept_over_calls.write(saved)
             self.resume_pc, self.current_stub = saved_resume, saved_stub
             raise
         finally:
             self.call_depth -= 1
             self.boundary_fp = outer_fp
         result, self.second_result = self.x(0), self.x(1)
-        for r, v in saved.items():
-            self.uc.reg_write(r, v)
+        self.kept_over_calls.write(saved)
         self.resume_pc, self.current_stub = saved_resume, saved_stub      # (a blocked call is retried by its stub)
         if self.exit_code is not None:
             raise GuestExit(self.exit_code)

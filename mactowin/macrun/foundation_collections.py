@@ -9,7 +9,7 @@ from __future__ import annotations
 import functools
 from typing import Callable, Dict, List, Optional
 
-from .foundation import (_set, fast_enumerate, new_array, new_enumerator, new_number, new_set, new_string, py_str,
+from .foundation import (_set, fast_enumerate, hold_items, new_array, new_enumerator, new_number, new_set, new_string, py_str,
                          py_value)
 from .objc import _HOST_METHODS, Runtime, call_block, host_class
 
@@ -334,7 +334,7 @@ def _arr_new(R, cls, sel):
 
 
 def _init_items(R: Runtime, obj: int, items: List[int]) -> None:
-    R.state[obj] = list(items)
+    hold_items(R, obj, items)
     R.ret(obj)
 
 
@@ -361,7 +361,7 @@ def _arr_init_set(R, obj, sel):
 @_new("NSMutableArray", "init", "initWithCapacity:")
 def _marr_init(R, obj, sel):
     if not isinstance(R.state.get(obj), list):
-        R.state[obj] = []
+        hold_items(R, obj)
     R.ret(obj)
 
 

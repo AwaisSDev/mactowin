@@ -126,14 +126,19 @@ def parse_openstep(text: str):
             raw = re.sub(r"\s+", "", text[pos[0] + 1:end])
             pos[0] = end + 1
             return bytes.fromhex(raw)
-        if ch == '"':
+        if ch in ('"', "'"):
             out = []
             i = pos[0] + 1
-            while text[i] != '"':
+            while text[i] != ch:
                 if text[i] == "\\":
                     i += 1
                     esc = text[i]
-                    out.append({"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}.get(esc, esc))
+                    code = re.compile(r"U([0-9A-Fa-f]{1,4})|([0-7]{1,3})").match(text, i)
+                    if code:
+                        out.append(chr(int(code[1], 16)) if code[1] else bytes([int(code[2], 8) & 0xFF]).decode("mac-roman"))
+                        i = code.end() - 1
+                    else:
+                        out.append({"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "f": "\f", "v": "\v"}.get(esc, esc))
                 else:
                     out.append(text[i])
                 i += 1

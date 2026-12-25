@@ -1454,40 +1454,6 @@ def menu_activated(R: Runtime, item_obj: int) -> None:
 
 # ======================================================================= alerts, screens, misc
 
-@method("NSAlert", "init")
-def _alert_init(R, obj, sel):
-    R.state[obj] = {"message": "", "info": "", "buttons": []}
-    R.ret(obj)
-
-
-@method("NSAlert", "setMessageText:")
-def _alert_message(R, obj, sel):
-    R.state.setdefault(obj, {"message": "", "info": "", "buttons": []})["message"] = py_str(R, R.x(2))
-
-
-@method("NSAlert", "setInformativeText:")
-def _alert_info(R, obj, sel):
-    R.state.setdefault(obj, {"message": "", "info": "", "buttons": []})["info"] = py_str(R, R.x(2))
-
-
-@method("NSAlert", "addButtonWithTitle:")
-def _alert_button(R, obj, sel):
-    R.state.setdefault(obj, {"message": "", "info": "", "buttons": []})["buttons"].append(py_str(R, R.x(2)))
-    R.ret(0)
-
-
-@method("NSAlert", "setAlertStyle:", "setIcon:", "setShowsSuppressionButton:")
-def _alert_noop(R, obj, sel):
-    pass
-
-
-@method("NSAlert", "runModal")
-def _alert_run(R, obj, sel):
-    a = R.state.get(obj, {"message": "", "info": "", "buttons": []})
-    index = gui(R).message_box(a["message"], a["info"], a["buttons"] or ["OK"])
-    R.ret(1000 + index)   # NSAlertFirstButtonReturn + n
-
-
 @method("NSScreen", "backingScaleFactor")
 def _screen_scale(R, obj, sel):
     R.ret_d(1.0)

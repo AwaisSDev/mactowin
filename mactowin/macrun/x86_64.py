@@ -20,6 +20,7 @@ import re
 import struct
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .fastcpu import RegisterSet, uclib
 from .loader import MachOImage
 from .runtime import Machine
 
@@ -191,6 +192,26 @@ ALIGNED = ("NSControl", "NSCell", "NSText", "NSParagraphStyle", "NSTextTab", "NS
 ALIGNMENT_HERE = {1: 2, 2: 1}
 
 
+def _quad(data: bytes, i: int) -> int:
+    return struct.unpack_from("<Q", data, 8 * i)[0]
+
+
+def _low_halves(uc) -> Callable[[int], int]:
+    """What reads the lower 64 bits of an xmm register."""
+    if uclib is None:
+        return lambda i: uc.reg_read(XMM[i]) & MASK
+    import ctypes
+
+    buffer = (ctypes.c_uint64 * 2)()
+    place, get, handle = ctypes.byref(buffer), uclib.uc_reg_read, uc._uch
+
+    def read(i: int) -> int:
+        get(handle, XMM[i], place)
+        return buffer[0]
+
+    return read
+
+
 class MachineX86(Machine):
     ARCH = "x86_64"
     PAGE = 0x1000
@@ -204,13 +225,15 @@ class MachineX86(Machine):
         self.uc = Uc(UC_ARCH_X86, UC_MODE_64)
         self.uc.ctl_set_cpu_model(X.UC_CPU_X86_NEHALEM)   # what every 64 bit Mac since 10.14 has: SSE 4.2, no AVX
         self._fast_registers(X.UC_X86_REG_RBX)
+        self.xmm_set, self.all_set = RegisterSet(self.uc, XMM, 16), RegisterSet(self.uc, ALL)
+        self._xmm = _low_halves(self.uc)
         self._reg_write(X.UC_X86_REG_CR0, self._reg_read(X.UC_X86_REG_CR0) & ~4 | 2)      # SSE is allowed
         self._reg_write(X.UC_X86_REG_CR4, self._reg_read(X.UC_X86_REG_CR4) | 0x600)
         self.v = Frame()
         self.scratch = self.scratch_at = 0
         self.known: Dict[str, tuple] = {}
         self.result: Dict[int, int] = {}                  # what the last call() gave in xmm registers
-        self.kept_xmm: Optional[list] = None              # what they held before arguments were put there
+        self.kept_xmm: Optional[bytes] = None             # what they held before arguments were put there
         self.uc.hook_add(UC_HOOK_INSN_INVALID, self._on_invalid)
         self.uc.hook_add(UC_HOOK_INSN, self._on_syscall, None, 1, 0, X.UC_X86_INS_SYSCALL)
 
@@ -272,7 +295,7 @@ class MachineX86(Machine):
 
     def _bits(self, i: int) -> int:
         known = self.v.d.get(i)
-        return known if known is not None else self.uc.reg_read(XMM[i]) & MASK
+        return known if known is not None else self._xmm(i)
 
     def d(self, i: int) -> float:
         return struct.unpack("<d", struct.pack("<Q", self._bits(i)))[0]
@@ -441,7 +464,7 @@ class MachineX86(Machine):
                     stack[there[0][1]:there[0][1] + 8] = struct.pack("<Q", sp + here[0][1])
                 continue
             data = b"".join(self.read(sp + i, n) if k == "m" else
-                            struct.pack("<Q", self._reg_read(GP[i]) if k == "g" else self.uc.reg_read(XMM[i]) & MASK)[:n]
+                            struct.pack("<Q", self._reg_read(GP[i]) if k == "g" else self._xmm(i))[:n]
                             for k, i, n in here)
             at = 0
             for kind, i, n in there:
@@ -471,7 +494,7 @@ class MachineX86(Machine):
             elif i < 8 and n != self._stacked(j - 5):
                 self.put_u64(self._reg_read(RSP) + 8 * (j - 5), n)
         for i, n in v.d.items():
-            if i < 8 and self.uc.reg_read(XMM[i]) & MASK != n:
+            if i < 8 and self._xmm(i) != n:
                 self.uc.reg_write(XMM[i], n)
 
     def _results(self) -> None:
@@ -582,7 +605,7 @@ class MachineX86(Machine):
 
     def call_with_floats(self, addr: int, args, fargs=()) -> int:
         if fargs:
-            self.kept_xmm = [(i, self.uc.reg_read(r)) for i, r in enumerate(XMM)]
+            self.kept_xmm = self.xmm_set.read()
         for i, f in enumerate(fargs):
             self.uc.reg_write(XMM[i], struct.unpack("<Q", struct.pack("<d", f))[0])
         return self._call(addr, args)
@@ -594,14 +617,14 @@ class MachineX86(Machine):
         if self.call_depth >= MAX_CALL_DEPTH:
             raise MacToWinError(f"calls between the program and mactowin's macOS layer nest endlessly "
                                 f"(in {self.describe(addr)})")
-        saved = [(r, self._reg_read(r)) for r in ALL]
-        saved_xmm = self.kept_xmm if self.kept_xmm is not None else [(i, self.uc.reg_read(r)) for i, r in enumerate(XMM)]
+        saved = self.all_set.read()
+        saved_xmm = self.kept_xmm if self.kept_xmm is not None else self.xmm_set.read()
         self.kept_xmm = None
         saved_resume, saved_stub, saved_pc = self.resume_pc, self.current_stub, self.pc
         regs = ((sret,) if sret else ()) + tuple(args)
         if len(regs) > 6:
             stack = struct.pack(f"<{len(regs) - 6}Q", *(a & MASK for a in regs[6:])) + stack
-        sp = (saved[7][1] - 256 - len(stack)) & ~15       # (below what a leaf function may keep there)
+        sp = (_quad(saved, ALL.index(RSP)) - 256 - len(stack)) & ~15       # (below what a leaf function may keep there)
         if stack:
             self.write(sp, stack)
         self.put_u64(sp - 8, self.return_trap)
@@ -611,15 +634,13 @@ class MachineX86(Machine):
         self._reg_write(RSP, sp - 8)
         self.nested_calls += 1
         self.call_depth += 1
-        outer_fp, self.boundary_fp = self.boundary_fp, saved[6][1]
+        outer_fp, self.boundary_fp = self.boundary_fp, _quad(saved, ALL.index(RBP))
         outer_v, self.v = self.v, Frame()
         try:
             self._run_until_return(addr)
         except Thrown:
-            for r, n in saved:
-                self._reg_write(r, n)
-            for i, n in saved_xmm:
-                self.uc.reg_write(XMM[i], n)
+            self.all_set.write(saved)
+            self.xmm_set.write(saved_xmm)
             self.pc = saved_pc
             self.resume_pc, self.current_stub = saved_resume, saved_stub
             raise
@@ -629,11 +650,9 @@ class MachineX86(Machine):
             self.v = outer_v
         result, self.second_result = self._reg_read(RAX), self._reg_read(RDX)
         # (kept apart: the arguments of the function that calls stay what they were)
-        self.result = {i: self.uc.reg_read(XMM[i]) & MASK for i in (0, 1)}
-        for i, n in saved_xmm:
-            self.uc.reg_write(XMM[i], n)
-        for r, n in saved:
-            self._reg_write(r, n)
+        self.result = {i: self._xmm(i) for i in (0, 1)}
+        self.xmm_set.write(saved_xmm)
+        self.all_set.write(saved)
         self.pc = saved_pc
         self.resume_pc, self.current_stub = saved_resume, saved_stub
         if self.exit_code is not None:
@@ -660,7 +679,7 @@ class MachineX86(Machine):
     def call_typed(self, addr: int, p: Plan, values: List[bytes]) -> int:
         """Calls code of the program with the values of its arguments; a result in memory stays there (big_result)."""
         stack, regs = bytearray(p.stack_here), [0] * 6
-        self.kept_xmm = [(i, self.uc.reg_read(r)) for i, r in enumerate(XMM)]
+        self.kept_xmm = self.xmm_set.read()
         for (here, _there, _size, _n), data in zip(p.pieces, values):
             at = 0
             for k, i, n in here:
@@ -690,7 +709,7 @@ class MachineX86(Machine):
     def capture_message(self, p: Plan) -> List[bytes]:
         sp = self._reg_read(RSP) + 8
         return [b"".join(self.read(sp + i, n) if k == "m" else
-                         struct.pack("<Q", self._reg_read(GP[i]) if k == "g" else self.uc.reg_read(XMM[i]) & MASK)[:n]
+                         struct.pack("<Q", self._reg_read(GP[i]) if k == "g" else self._xmm(i))[:n]
                          for k, i, n in here) for here, _there, _size, _n in p.pieces]
 
     def send_message(self, p: Plan, values: List[bytes]) -> bytes:

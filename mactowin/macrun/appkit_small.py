@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from . import appkit
 from .appkit import _item, _menu, gui, view
-from .appkit_extras import APPKIT_MODULES, bag_value
+from .appkit_extras import APPKIT_MODULES, _new, bag_value
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _items
 from .objc import Runtime, classmethod_, host_class, method
@@ -541,3 +541,19 @@ def _value_get_transform3d(R, obj, sel):
     import struct
 
     R.m.write(R.x(8), struct.pack("<16d", *R.state[obj][1]))
+
+
+@_new("NSResponder", "invalidateRestorableState", "encodeRestorableStateWithCoder:", "restoreStateWithCoder:", "encodeRestorableStateWithCoder:backgroundQueue:")
+def _no_restoring(R, obj, sel):
+    pass
+
+
+def _by_default(cls: str, value: int, *selectors: str) -> None:
+    """Properties a program may ask for before it has set them (setting is what the property bag of appkit_extras does)."""
+    for name in selectors:
+        @_new(cls, name)
+        def get(R, obj, sel, value=value):
+            R.ret(bag_value(R, obj, sel[2].lower() + sel[3:] if sel.startswith("is") else sel, value))
+
+
+_by_default("NSWindow", 0, "titlebarSeparatorStyle", "toolbarStyle", "tabbingMode", "colorSpace", "sharingType", "occlusionStatus")

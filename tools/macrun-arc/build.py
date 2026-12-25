@@ -9,6 +9,10 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE.parent.parent / "mactowin" / "macrun" / "send_code.py"
 
 
+NAMES = ("msg_send", "length", "char_at", "get_class", "same", "fast_cstring", "count", "object_at", "is_kind", "is_kind_opt", "is_meta",
+         "send_super2", "alloc", "alloc_init", "get_property", "set_property", "string_equal")
+
+
 def assemble(source: str, triple: str):
     with tempfile.TemporaryDirectory() as d:
         obj, text = Path(d) / "a.o", Path(d) / "a.bin"
@@ -18,8 +22,8 @@ def assemble(source: str, triple: str):
         assert "R_" not in relocations, relocations
         subprocess.run(["llvm-objcopy-18", "-O", "binary", "--only-section=.text", str(obj), str(text)], check=True)
         names = subprocess.run(["llvm-nm-18", str(obj)], capture_output=True, text=True, check=True).stdout
-        places = {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]+) t (\w+)$", names, re.M)}
-        return text.read_bytes(), {n: places[n] for n in ("msg_send", "length", "char_at", "get_class")}
+        places = {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]+) [tT] (\w+)$", names, re.M)}
+        return text.read_bytes(), {n: places[n] for n in NAMES}
 
 
 lines = ['"""Machine code for sending messages: made by tools/macrun-arc/build.py from send.s and send-x86_64.s there."""', ""]

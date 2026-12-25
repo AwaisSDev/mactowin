@@ -1146,7 +1146,7 @@ def _json_read(R, cls, sel):
         text = raw.decode("utf-8-sig") if not raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw.decode("utf-16")
         if opts & 16 and not text.lstrip().startswith(("{", "[")):   # NSJSONReadingTopLevelDictionaryAssumed
             text = "{" + text + "}"
-        value = json5_loads(text) if opts & 8 else json.loads(text)   # NSJSONReadingJSON5Allowed
+        value = json5_loads(text) if opts & 8 else json_loads(text)   # NSJSONReadingJSON5Allowed
     except (UnicodeDecodeError, ValueError) as e:
         _json_error(R, R.x(4), f"The data couldn't be read because it isn't in the correct format. ({e})")
         return R.ret(0)
@@ -1186,6 +1186,17 @@ def _json5_string(tok: str) -> str:
             out.append(_JSON5_ESCAPES.get(e, e))
             i += 2
     return "".join(out)
+
+
+def json_loads(text: str):
+    """JSON as Apple reads it: a comma after the last element is let through."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        plain = re.sub(r'("(?:[^"\\]|\\.)*")|,(?=\s*[\]}])', lambda m: m[1] or "", text)
+        if plain == text:
+            raise
+        return json.loads(plain)
 
 
 def json5_loads(text: str):

@@ -65,6 +65,7 @@ EXTRA_FUNCTIONS = {
     "NSDecimalCompare": "q^^", "CGPointApplyAffineTransform": "PPT", "CGSizeApplyAffineTransform": "PPT",
     "__CGPointApplyAffineTransform": "PPT", "__CGSizeApplyAffineTransform": "PPT", "__CGAffineTransformMake": "Tdddddd",
     "CFUUIDCreateFromUUIDBytes": "@@U", "CFUUIDGetUUIDBytes": "U@", "CATransform3DIsAffine": "BA", "CATransform3DGetAffineTransform": "TA",
+    "CAFrameRateRangeMake": "{=fff}fff",
 }
 SHORT = {"R": "{={=dd}{=dd}}", "P": "{=dd}", "N": "{=QQ}", "T": "{=dddddd}", "U": "{=[16C]}", "A": "{=dddddddddddddddd}"}
 

@@ -1512,6 +1512,48 @@ static CGColorRef ink(double r, double g, double b, double a) { return [NSColor 
 }
 @end
 
+@interface NSAlert : NSObject
+@property (copy) NSString *messageText, *informativeText;
+@property (strong) NSView *accessoryView;
+@property BOOL showsSuppressionButton;
+@property (readonly, strong) NSButton *suppressionButton;
+@property (readonly, copy) NSArray *buttons;
+- (NSButton *)addButtonWithTitle:(NSString *)t;
+- (NSInteger)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^)(NSInteger))h;
+@end
+@interface Alerts : NSObject @end
+@implementation Alerts                   /* an alert with a text field and a checkbox, then one as a sheet, then a plain one */
+- (void)start { [self performSelector:@selector(ask) withObject:nil afterDelay:0.5]; }
+- (void)ask {
+    NSAlert *a = [NSAlert new];
+    a.messageText = @"Rename the session?";
+    a.informativeText = @"A new name for it, which is shown in its tab and in the title of its window.";
+    [a addButtonWithTitle:@"Rename"];
+    [a addButtonWithTitle:@"Cancel"];
+    NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, 24)];
+    name.stringValue = @"";
+    a.accessoryView = name;
+    a.showsSuppressionButton = YES;
+    a.suppressionButton.title = @"Always do this";
+    NSInteger code = [a runModal];
+    say(@"answered %ld name %@ always %ld", (long)code, name.stringValue, (long)a.suppressionButton.state);
+    NSAlert *b = [NSAlert new];
+    b.messageText = @"Close it?";
+    [b addButtonWithTitle:@"Close"];
+    [b addButtonWithTitle:@"Cancel"];
+    b.showsSuppressionButton = YES;
+    [b beginSheetModalForWindow:win completionHandler:^(NSInteger c) {
+        say(@"sheet %ld", (long)c);
+        NSAlert *d = [NSAlert new];
+        d.messageText = @"Plain";
+        [d addButtonWithTitle:@"Yes"];
+        [d addButtonWithTitle:@"No"];
+        say(@"plain %ld", (long)[d runModal]);
+    }];
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

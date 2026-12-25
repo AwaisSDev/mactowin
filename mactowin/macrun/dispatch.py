@@ -22,7 +22,7 @@ from .threads import dispatch_deadline
 
 for _n in ("OS_dispatch_object", ):
     host_class(_n, "NSObject")
-for _n in ("OS_dispatch_queue", "OS_dispatch_group", "OS_dispatch_source", "OS_dispatch_data"):
+for _n in ("OS_dispatch_queue", "OS_dispatch_group", "OS_dispatch_semaphore", "OS_dispatch_source", "OS_dispatch_data"):
     host_class(_n, "OS_dispatch_object")
 host_class("OS_dispatch_queue_main", "OS_dispatch_queue")
 

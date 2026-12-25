@@ -100,8 +100,8 @@ class Scheduler:
     def slice_instructions(self) -> int:
         # never an instruction count inside run_others: Unicorn keeps one count hook, and a nested
         # counted run would delete the outer run's (its slices end at stub calls instead)
-        return self.SLICE if self.alive > 1 and self.m.call_depth == 0 and not self.in_run_others \
-            and self.m.libc.forked is None else 0
+        return self.SLICE if self.m.call_depth == 0 and not self.in_run_others and self.m.libc.forked is None \
+            and self.alive > 1 else 0
 
     def create(self, fn: int, arg: int, stack_size: int) -> GuestThread:
         t = self._new_thread()
@@ -902,7 +902,8 @@ def _dispatch_time(L):
 
 @libc("dispatch_semaphore_create")
 def _dispatch_semaphore_create(L):
-    h = L.malloc_(64)
+    R = L.m.objc
+    h = R.alloc(R.host("OS_dispatch_semaphore"), 56)       # (an object: programs retain it)
     _S(L).sems[h] = [L.sarg(0)]
     L.ret(h)
 

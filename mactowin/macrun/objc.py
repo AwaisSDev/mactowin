@@ -63,6 +63,51 @@ def classmethod_(cls: str, *selectors: str):
 host_class("NSObject", None, 8)   # just isa
 
 
+class Items(list):
+    """The elements of an array made here. While it does not change, the program may read them itself: they are then laid out in
+    its memory (see Sending), which every change of the list takes back."""
+
+    __slots__ = ("m", "obj", "laid", "buffer", "room", "reads")
+
+    def __init__(self, items=(), m=None, obj: int = 0):
+        super().__init__(items)
+        self.m, self.obj, self.laid, self.buffer, self.room, self.reads = m, obj, False, 0, 0, 0
+
+    def lay_out(self) -> None:
+        self.reads += 1
+        if self.laid or not self.obj or self.reads < 2:
+            return
+        n = len(self)
+        if n > self.room or not self.buffer:
+            if self.buffer:
+                self.m.libc.free_(self.buffer)
+            self.room = n + (n >> 1) + 2
+            self.buffer = self.m.libc.malloc_(8 * self.room)
+        self.m.write(self.buffer, struct.pack(f"<{n}Q", *self))
+        self.m.write(self.obj + 8, struct.pack("<QQQ", 1, self.buffer, n))
+        self.laid = True
+
+    def take_back(self) -> None:
+        self.laid, self.reads = False, 0
+        self.m.put_u64(self.obj + 8, 0)
+
+
+def _changes(name: str):
+    plain = getattr(list, name)
+
+    def change(self, *args, **kw):
+        if self.laid:
+            self.take_back()
+        return plain(self, *args, **kw)
+
+    change.__name__ = name
+    return change
+
+
+for _name in ("append", "extend", "insert", "pop", "remove", "clear", "sort", "reverse", "__setitem__", "__delitem__", "__iadd__", "__imul__"):
+    setattr(Items, _name, _changes(_name))
+
+
 class ObjectState(dict):
     """Python state of host objects, by address. A collection object the program made itself (Swift's
     bridged arrays and dictionaries, NSArray subclasses) has none: asking for it reads the collection
@@ -74,6 +119,18 @@ class ObjectState(dict):
         super().__init__()
         self.R = runtime
         self.reading = set()
+
+    def __setitem__(self, obj, value):
+        old = dict.get(self, obj)
+        if type(old) is Items and old.laid:
+            old.take_back()
+        dict.__setitem__(self, obj, value)
+
+    def pop(self, obj, *default):
+        old = dict.get(self, obj)
+        if type(old) is Items and old.laid:
+            old.take_back()
+        return dict.pop(self, obj, *default)
 
     def _foreign(self, obj):
         if not isinstance(obj, int) or obj < 0x1000 or obj in self.reading:
@@ -425,6 +482,9 @@ class MethodCache(dict):
             self.R.sending.forget()
 
 
+_LAID_OUT = {"NSString", "NSArray", "NSMutableArray"}
+
+
 class Sending:
     """objc_msgSend as machine code (see tools/macrun-arc/send.s): what the host found once is found there next time."""
 
@@ -440,6 +500,15 @@ class Sending:
         m.write(self.base, code)
         R.arc["_objc_msgSend"] = self.base + self.places["msg_send"]
         R.arc["_object_getClass"] = self.base + self.places["get_class"]
+        R.arc["_objc_opt_isKindOfClass"] = self.base + self.places["is_kind_opt"]
+        R.arc["_class_isMetaClass"] = self.base + self.places["is_meta"]
+        self.replaced = {"_objc_msgSendSuper2": "send_super2", "_objc_alloc": "alloc", "_objc_alloc_init": "alloc_init",
+                         "_objc_getProperty": "get_property", "_objc_setProperty_atomic": "set_property",
+                         "_objc_setProperty_nonatomic": "set_property"}
+        for name, place in self.replaced.items():
+            R.arc[name] = self.base + self.places[place]
+        self.arena = m.libc.malloc_(16)                    # (not beside the code: writing there would undo its translation)
+        m.write(self.arena, bytes(16))
         self.linked = False
         self.imps: Dict[Tuple[object, str], int] = {}
         self.native: Dict[Tuple[str, str], int] = {}       # (class, selector) -> machine code for it
@@ -448,16 +517,37 @@ class Sending:
         """The addresses of the slow ways, once there are stubs."""
         self.linked = True
         R, m = self.R, self.m
-        string = R.host("NSString")
+        strings, arrays = ("NSString", "__NSCFConstantString"), ("NSArray", "NSMutableArray")
         slow = [m._make_stub("_objc_msgSend", m.libc.lookup("_objc_msgSend"))]
-        for sel, place in (("length", "length"), ("characterAtIndex:", "char_at")):
-            found = R.lookup(string, sel)
+        for names, sel, place in ((strings, "length", "length"), (strings, "characterAtIndex:", "char_at"),
+                                  (strings, "_fastCStringContents:", "fast_cstring"), (arrays, "count", "count"),
+                                  (arrays, "objectAtIndex:", "object_at")):
+            found = R.lookup(R.host(names[0]), sel)
             slow.append(self.entry(found[1], sel))
-            for name in ("NSString", "__NSCFConstantString"):
+            for name in names:
                 if R.lookup(R.host(name), sel) == found:
                     self.native[(name, sel)] = self.base + self.places[place]
-        del m.stub_index["_objc_msgSend"]                  # (the program is given the machine code)
-        m.write(self.base, struct.pack("<4Q", self.table, *slow))
+        self.native[("NSArray", "objectAtIndexedSubscript:")] = self.native[("NSArray", "objectAtIndex:")]
+        self.native[("NSMutableArray", "objectAtIndexedSubscript:")] = self.native[("NSMutableArray", "objectAtIndex:")]
+        for name in strings:
+            for sel in ("copy", "copyWithZone:", "self", "retain", "autorelease"):
+                self.native[(name, sel)] = self.base + self.places["same"]
+        equal = R.lookup(R.host("NSString"), "isEqualToString:")
+        for name in strings:
+            for sel in ("isEqualToString:", "isEqual:"):
+                if R.lookup(R.host(name), sel) == equal:
+                    self.native[(name, sel)] = self.base + self.places["string_equal"]
+        ways = ("_class_isMetaClass", "_objc_msgSendSuper2", "_objc_alloc", "_objc_alloc_init")
+        slow += [m._make_stub(name, m.libc.lookup(name)) for name in ways]
+        slow += [self.entry(equal[1], "isEqualToString:"), R.arc["_objc_storeStrong"], R.sel("init"), R.host("NSString").addr,
+                 R.host("__NSCFConstantString").addr, self.arena]
+        root = R.host("NSObject")
+        self.everywhere = {(R.lookup(root, "class")[1], "class"): "get_class", (R.lookup(root.meta, "class")[1], "class"): "same",
+                           (R.lookup(root, "isKindOfClass:")[1], "isKindOfClass:"): "is_kind",
+                           (R.lookup(root, "init")[1], "init"): "same"}
+        for name in ("_objc_msgSend", *ways):
+            del m.stub_index[name]                         # (the program is given the machine code)
+        m.write(self.base, struct.pack(f"<{len(slow) + 1}Q", self.table, *slow))
 
     def entry(self, target, sel: str) -> int:
         """A stub that runs one method written in Python."""
@@ -467,14 +557,40 @@ class Sending:
             self.imps[key] = self.m._make_stub(f"-[{sel}] in {getattr(target, '__name__', '?')}", lambda: R.run_method(target, sel))
         return self.imps[key]
 
-    def remember(self, obj: int, c: "ObjCClass", sel: str, found) -> None:
+    ARENA = 1 << 18
+
+    def remember_size(self, c: "ObjCClass") -> None:
+        """Objects of this class can be made without the host, if there is nothing to it but clear memory. (These are never
+        freed, like all that do not have Swift's reference counts; those that have need the host to know them.)"""
+        R, m = self.R, self.m
+        if not self.linked or not c.guest or c.is_meta or c.addr not in R.initialized or R._is_swift_class(c.addr) \
+                or c.meta is not None and c.meta.addr in R.uninitialized or R._cxx_constructors(c) or c.meta is None \
+                or any((R.lookup(c.meta, s) or ("host",))[0] == "guest" for s in ("alloc", "allocWithZone:")):
+            return
+        size = (max(c.instance_size, 8) + 15) & ~15
+        if size > 4096:
+            return
+        slot = self.table + ((c.addr >> 4 ^ 1) & self.ENTRIES - 1) * 32
+        m.write(slot, struct.pack("<4Q", c.addr, 1, 0, size))
+        self.used = True
+        here, end = struct.unpack("<QQ", m.read(self.arena, 16))
+        if here + size > end:
+            here = m.libc.malloc_(self.ARENA)
+            m.write(here, bytes(self.ARENA))
+            m.write(self.arena, struct.pack("<QQ", here, here + self.ARENA))
+
+    def remember(self, obj: int, c: "ObjCClass", sel: str, found, isa: int = 0) -> None:
         """The next message of this kind goes straight to its method."""
         m = self.m
         if not self.linked or getattr(getattr(m, "v", None), "shift", 0):
             return                                         # (a structure comes back in memory: on Intel another function)
-        isa, at = m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
+        isa, at = isa or m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
         kind, target = found
-        imp = target if kind == "guest" else self.native.get((c.name, sel)) or self.entry(target, sel)
+        if kind == "guest":
+            imp = target
+        else:
+            place = self.everywhere.get((target, sel))
+            imp = self.base + self.places[place] if place else (not c.is_meta and self.native.get((c.name, sel))) or self.entry(target, sel)
         slot = self.table + ((isa >> 4 ^ at) & self.ENTRIES - 1) * 32
         m.write(slot, struct.pack("<3Q", isa, at, imp))
         self.used = True
@@ -542,6 +658,9 @@ class Runtime:
         if counted:
             self.m.call(self.swift_retain, obj)
         return counted
+
+    def is_swift_object(self, obj: int) -> bool:
+        return self._is_swift_class(self.m.u64(obj) & 0x00007FFFFFFFFFF8)
 
     def _is_swift_class(self, cls: int) -> bool:
         return bool(self.m.u64(cls + 32) & 2) and bool(self.m.u64(cls + 40) & USES_SWIFT_REFCOUNT)
@@ -815,6 +934,18 @@ class Runtime:
         self.cache.clear()
         return c
 
+    def method_at(self, pc: int) -> Optional[Tuple[str, int]]:
+        """The program's method that begins last before an address, as (its name, where it begins)."""
+        import bisect
+
+        known = self.data_cells.get("method_places")
+        if known is None or known[0] != len(self.by_addr):
+            places = sorted({(f[1], f"{'+' if c.is_meta else '-'}[{c.name} {sel}]") for c in list(self.by_addr.values())
+                             for sel, f in c.methods.items() if f[0] == "guest"})
+            known = self.data_cells["method_places"] = (len(self.by_addr), [a for a, _n in places], [n for _a, n in places])
+        i = bisect.bisect_right(known[1], pc) - 1
+        return (known[2][i], known[1][i]) if i >= 0 else None
+
     def class_at(self, addr: int) -> ObjCClass:
         return self._class_at(addr)
 
@@ -999,7 +1130,7 @@ class Runtime:
     def alloc(self, c: ObjCClass, extra: int = 0) -> int:
         if self.uninitialized and c.guest:
             self.initialize_swift(c.meta)
-        size = max(c.instance_size, 8) + (extra or (24 if c.name == "NSString" else 0))     # (see Sending)
+        size = max(c.instance_size, 8) + (extra or (24 if c.name in _LAID_OUT else 0))     # (see Sending)
         p = self.m.libc.malloc_(size)
         self.m.write(p, bytes(size))
         self.m.put_u64(p, c.addr)
@@ -1083,8 +1214,8 @@ class Runtime:
             self.ret_d(0.0, 0.0, 0.0, 0.0)   # nil, a zero NSRange or a zero NSRect
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
-        if start is None and self.sending is not None:
-            self.sending.remember(obj, c, sel, found)
+        if self.sending is not None:
+            self.sending.remember(obj, c, sel, found, start.addr if start is not None else 0)
         kind, target = found
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
@@ -1266,13 +1397,19 @@ def _objc_msgSend_variants(L):
 @libc("objc_alloc", "objc_allocWithZone")
 def _objc_alloc(L):
     R = _R(L)
-    L.ret(R.send(L.arg(0), "alloc"))
+    cls = L.arg(0)
+    L.ret(R.send(cls, "alloc"))
+    if R.sending is not None and cls:
+        R.sending.remember_size(R.class_at(cls))
 
 
 @libc("objc_alloc_init")
 def _objc_alloc_init(L):
     R = _R(L)
-    obj = R.send(L.arg(0), "alloc")
+    cls = L.arg(0)
+    obj = R.send(cls, "alloc")
+    if R.sending is not None and cls:
+        R.sending.remember_size(R.class_at(cls))
     L.ret(R.send(obj, "init"))
 
 

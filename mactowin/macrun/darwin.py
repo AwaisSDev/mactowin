@@ -518,13 +518,6 @@ def _cxa_guard_abort(L):
     pass
 
 
-@libc("proc_pidpath")
-def _proc_pidpath(L):
-    p = guest_path(Path(L.m.exe_path).resolve())[:L.arg(2) - 1]
-    L.m.write(L.arg(1), p + b"\0")
-    L.ret(len(p))
-
-
 # ======================================================================= C++ runtime support
 
 @libc("_dyld_find_unwind_sections")
