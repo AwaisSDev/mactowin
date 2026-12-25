@@ -59,6 +59,8 @@ def library_path() -> Optional[Path]:
     env = os.environ.get("MACTOWIN_METAL_LIB")
     if env:
         return Path(env)
+    if os.environ.get("MACTOWIN_METAL") == "0":
+        return None
     if sys.platform == "win32" and os.environ.get("MACTOWIN_METAL") != "1":
         return None        # the Windows build is still being validated: opt in with MACTOWIN_METAL=1
     plat = _platform()

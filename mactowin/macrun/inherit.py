@@ -9,11 +9,17 @@ import sys
 from typing import Dict, List, Tuple
 
 VARIABLE = "MACTOWIN_FDS"
+SOCKETS = "MACTOWIN_SOCKETS"                              # Windows: a pipe that tells of the sockets
 
 
 def inherited(L, fds: Dict[int, object], named=()) -> Dict[int, object]:
-    return {n: f for n, f in fds.items() if n > 2 and f is not None and (n not in L.cloexec or n in named) and
-            getattr(f, "fh", None) is not None and (os.name != "nt" or not hasattr(f.fh, "sock"))}
+    def goes(n: int, f) -> bool:
+        if f is None or getattr(f, "fh", None) is None:
+            return False
+        if n <= 2:                                        # (Windows gives a program only plain files as its standard three)
+            return os.name == "nt" and (hasattr(f.fh, "sock") or hasattr(f.fh, "handles"))
+        return n not in L.cloexec or n in named
+    return {n: f for n, f in fds.items() if goes(n, f)}
 
 
 def _way(f) -> str:
@@ -31,6 +37,35 @@ def hand_over(files: Dict[int, object], emulated: bool, cmd: List[str], settings
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         cmd = [sys.executable, "-c", f"import sys,os\nsys.path.insert(0,{root!r})\nfrom mactowin.macrun.ttys import start_as\n"
                "sys.path.pop(0)\nstart_as(sys.argv[1])\nos.execvp(sys.argv[2],sys.argv[2:])", settings] + cmd
+    if os.name == "nt":
+        import subprocess
+
+        from . import winfiles
+
+        told = {n: d for n, f in files.items() if (d := winfiles.describe(f)) is not None} if emulated else {}
+        if not told:                                      # (Windows programs know nothing of such numbers)
+            return cmd, {}, said
+        sockets = {n: told.pop(n) for n in list(told) if told[n]["kind"] in ("unix", "socket")}
+        all_handles = sorted({h for d in told.values() for h in winfiles.handles(d)})
+        after = None
+        if sockets:                                       # these are given to a process that exists: it reads what it needs for them
+            import msvcrt
+
+            theirs, ours = os.pipe()
+            all_handles.append(msvcrt.get_osfhandle(theirs))                         # type: ignore[attr-defined]
+            said[SOCKETS] = str(all_handles[-1])
+
+            def tell(pid: int) -> None:
+                os.close(theirs)
+                with os.fdopen(ours, "wb") as pipe:
+                    if pid:
+                        pipe.write(",".join(f"{n}:{winfiles.pack(winfiles.for_process(d, pid))}" for n, d in sockets.items()).encode())
+            after = tell
+        for h in all_handles:
+            os.set_handle_inheritable(h, True)            # type: ignore[attr-defined]
+        info = subprocess.STARTUPINFO()                   # type: ignore[attr-defined]
+        info.lpAttributeList = {"handle_list": all_handles}
+        return cmd, {"startupinfo": info, "after": after}, {VARIABLE: ",".join(f"{n}:{winfiles.pack(d)}" for n, d in told.items()), **said}
     host = {}
     for n, f in files.items():
         try:
@@ -40,18 +75,6 @@ def hand_over(files: Dict[int, object], emulated: bool, cmd: List[str], settings
             pass
     if not host:
         return cmd, {}, said
-    if os.name == "nt":
-        if not emulated:
-            return cmd, {}, {}                            # Windows programs know nothing of such numbers
-        import msvcrt
-        import subprocess
-
-        handles = {n: msvcrt.get_osfhandle(fd) for n, fd in host.items()}
-        for h in handles.values():
-            os.set_handle_inheritable(h, True)            # type: ignore[attr-defined]
-        info = subprocess.STARTUPINFO()                   # type: ignore[attr-defined]
-        info.lpAttributeList = {"handle_list": sorted(set(handles.values()))}
-        return cmd, {"startupinfo": info}, {VARIABLE: ",".join(f"{n}:{h}:{_way(files[n])}" for n, h in handles.items()), **said}
     more = {"pass_fds": sorted(set(host.values()))}
     if emulated:
         return cmd, more, {VARIABLE: ",".join(f"{n}:{fd}:{_way(files[n])}" for n, fd in host.items()), **said}
@@ -69,7 +92,6 @@ def hand_over(files: Dict[int, object], emulated: bool, cmd: List[str], settings
 
 def take_over(L) -> None:
     """In the new process: its session and terminal, and the files where the program expects them."""
-    from .libsystem import GuestFile
     from .ttys import SETTINGS, UNIX, adopted, start_as
 
     settings = L.m.env.pop(SETTINGS, "")
@@ -84,30 +106,28 @@ def take_over(L) -> None:
                     L.fds[n] = f
             except OSError:
                 pass
-    for part in filter(None, L.m.env.pop(VARIABLE, "").split(",")):
-        n, number, way = part.split(":")
-        fd = int(number)
-        if UNIX:
-            try:
-                f = adopted(fd, f"/dev/fd/{n}", "r" in way, "w" in way)
-            except OSError:
-                continue
-            f.fd = int(n)
-            L.fds[int(n)] = f
-            continue
-        try:
-            if os.name == "nt":
-                import msvcrt
+    parts, pipe = L.m.env.pop(VARIABLE, "").split(","), L.m.env.pop(SOCKETS, "")
+    if pipe:
+        import msvcrt
 
-                fd = msvcrt.open_osfhandle(fd, os.O_RDONLY if way == "r" else os.O_WRONLY if way == "w" else os.O_RDWR)
-            fh = os.fdopen(fd, {"r": "rb", "w": "wb"}.get(way, "r+b"), 0)
-        except OSError:
-            continue
-        f = GuestFile(fh, f"/dev/fd/{n}", "r" in way, "w" in way, int(n))
+        with os.fdopen(msvcrt.open_osfhandle(int(pipe), os.O_RDONLY), "rb") as f:    # type: ignore[attr-defined]
+            parts += f.read().decode().split(",")
+    for part in filter(None, parts):
+        n, said = part.split(":", 1)
         try:
-            f.stream = not stat.S_ISREG(os.fstat(fd).st_mode)
-        except OSError:
-            f.stream = True
+            if UNIX:
+                number, way = said.split(":")
+                f = adopted(int(number), f"/dev/fd/{n}", "r" in way, "w" in way)
+            else:
+                from . import winfiles
+
+                f = winfiles.together(winfiles.unpack(said))
+        except OSError as e:
+            from .cli import _log
+
+            _log(L.m.argv, f"open file {n} did not arrive: {e}")
+            continue
+        f.fd = int(n)
         L.fds[int(n)] = f
 
 

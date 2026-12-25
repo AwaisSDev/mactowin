@@ -119,9 +119,11 @@ def _readable(L, fd: int) -> bool:
         return True
     if fd != 0 and not getattr(f, "stream", False):
         return True  # regular files are always ready
+    if hasattr(getattr(f.fh, "sock", None), "pending"):
+        return f.fh.sock.pending() is not None
     try:
         if os.name == "nt" and not hasattr(f.fh, "sock"):
-            if f.fh.isatty():
+            if f.fh.isatty() and not hasattr(f.fh, "tty"):
                 import msvcrt
 
                 return bool(msvcrt.kbhit())
@@ -132,6 +134,18 @@ def _readable(L, fd: int) -> bool:
         return bool(r)
     except (OSError, ValueError, AttributeError, ImportError):
         return True
+
+
+def pipe_waiting(host_fd: int):
+    """How much there is to read in a pipe on Windows; 0: its other end is closed; None: nothing yet."""
+    import ctypes
+    import msvcrt
+
+    there = ctypes.c_uint32()
+    peek = ctypes.windll.kernel32.PeekNamedPipe                                  # type: ignore[attr-defined]
+    if peek(ctypes.c_void_p(msvcrt.get_osfhandle(host_fd)), None, 0, None, ctypes.byref(there), None):    # type: ignore[attr-defined]
+        return there.value or None
+    return 0
 
 
 def _pipe_has_data(host_fd: int) -> bool:
@@ -258,7 +272,7 @@ def do_ioctl(L, fd: int, req: int, argp: int) -> None:
     from . import ttys
 
     try:
-        done = ttys.ioctl(L, L.fds.get(fd), req, argp) if ttys.UNIX and ttys.is_terminal(L.fds.get(fd)) else None
+        done = ttys.ioctl(L, L.fds.get(fd), req, argp) if ttys.is_terminal(L.fds.get(fd)) else None
     except OSError as e:
         L.errno_from(e)
         return L.ret(-1)

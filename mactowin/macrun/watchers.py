@@ -23,7 +23,7 @@ DELETE, WRITE, EXTEND, ATTRIB, LINK, RENAME = 1, 2, 4, 8, 0x10, 0x20
 
 def waiting(L, fd: int) -> Optional[int]:
     """How many bytes can be read right now (0: the end; for a listening socket: connections), or None: nothing yet."""
-    from .terminal import _readable
+    from .terminal import _readable, pipe_waiting
 
     f = L.fds.get(fd)
     if f is None or f.fh is None:
@@ -36,10 +36,14 @@ def waiting(L, fd: int) -> Optional[int]:
     if not _readable(L, fd):
         return None
     try:
+        if os.name == "nt" and not hasattr(f.fh, "sock") and (hasattr(f.fh, "tty") or not f.fh.isatty()):
+            return pipe_waiting(f.fh.fileno())
         if hasattr(f.fh, "sock"):
             import socket
 
             sock = f.fh.sock
+            if hasattr(sock, "pending"):
+                return sock.pending()
             if sock.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN):
                 return 1
             if os.name == "nt":

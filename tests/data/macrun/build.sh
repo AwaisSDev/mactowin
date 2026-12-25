@@ -22,6 +22,7 @@ build libstest.c libstest $LIBS/libsqlite3.dylib $LIBS/libz.1.dylib $LIBS/libbz2
 build spawntest.c spawntest
 build ptytest.c ptytest
 build manythreads.c manythreads
+build shelltest.c shelltest
 build intelnames.c intelnames
 # C++: libc++ headers from tools/macrun-libcxx (run its build.py first)
 CXXB=../../../tools/macrun-libcxx/build

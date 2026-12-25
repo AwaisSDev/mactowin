@@ -99,7 +99,7 @@ def guest_name(host: str) -> str:
 
 def host_name(name: str) -> str:
     m = re.fullmatch(r"/dev/ttys(\d+)", name)
-    return f"/dev/pts/{int(m[1])}" if m and os.path.isdir("/dev/pts") else name
+    return f"/dev/pts/{int(m[1])}" if m and UNIX and os.path.isdir("/dev/pts") else name
 
 
 def new_descriptor(L, fd: int, name: str = "", wanted: Optional[int] = None) -> int:
@@ -143,8 +143,12 @@ def set_size(fd: int, size: bytes) -> None:
 def _pair(L, settings: int, size: int) -> Optional[Tuple[int, int, str]]:
     """(master, slave, its name), as descriptors of the program's."""
     if not UNIX:
-        L.set_errno(6)                                          # ENXIO
-        return None
+        rows, cols = struct.unpack("<HH", L.m.read(size, 4)) if size else (24, 80)
+        try:
+            return _windows_pair(L, cols, rows)
+        except OSError as e:
+            L.errno_from(e)
+            return None
     try:
         master, slave = os.openpty()
     except OSError as e:
@@ -158,6 +162,25 @@ def _pair(L, settings: int, size: int) -> Optional[Tuple[int, int, str]]:
     s = new_descriptor(L, slave, name)
     L.data.setdefault("pty-names", {})[id(L.fds[m])] = name
     return m, s, name
+
+
+def _windows_pair(L, cols: int, rows: int, both: bool = True) -> Tuple[int, int, str]:
+    from . import conpty
+
+    numbers = []
+    ends = conpty.pair(cols, rows)
+    L.data.setdefault("ptys", {})[ends[0].tty] = ends[1]          # (to be opened by its name)
+    for end in ends if both else ends[:1]:
+        n = L._next_fd()
+        f = L.fds[n] = GuestFile(end, end.tty if numbers else "/dev/ptmx", True, True, n)
+        f.stream = True
+        numbers.append(n)
+    return numbers[0], numbers[-1], ends[0].tty
+
+
+def slave_named(L, name: str):
+    """On Windows: the slave of a pseudo-terminal of this program by its name, or None."""
+    return L.data.get("ptys", {}).get(name)
 
 
 @libc("openpty")
@@ -224,8 +247,11 @@ def _login_tty(L):
 @libc("posix_openpt", "getpt")
 def _posix_openpt(L):
     if not UNIX:
-        L.set_errno(6)
-        return L.ret(-1)
+        try:
+            return L.ret(_windows_pair(L, 80, 24, both=False)[0])
+        except OSError as e:
+            L.errno_from(e)
+            return L.ret(-1)
     try:
         fd = os.open("/dev/ptmx", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
     except OSError as e:
@@ -239,6 +265,8 @@ def _slave_of(f) -> str:
     """The name of a master's other end."""
     if not is_terminal(f):
         raise OSError(ENOTTY, "Inappropriate ioctl for device")
+    if not UNIX:
+        return f.fh.tty
     if hasattr(os, "ptsname"):
         return guest_name(os.ptsname(f.fh.fileno()))
     number = struct.unpack("<i", fcntl.ioctl(f.fh.fileno(), 0x80045430, bytes(4)))[0]          # TIOCGPTN
@@ -251,7 +279,7 @@ def _grantpt(L):
     if not is_terminal(f):
         L.set_errno(ENOTTY if f else EBADF)
         return L.ret(-1)
-    if L.stub_kind == "unlockpt" and os.path.isdir("/dev/pts"):
+    if UNIX and L.stub_kind == "unlockpt" and os.path.isdir("/dev/pts"):
         try:
             fcntl.ioctl(f.fh.fileno(), 0x40045431, struct.pack("<i", 0))                       # TIOCSPTLCK
         except OSError as e:
@@ -287,6 +315,8 @@ def _ptsname_r(L):
 
 
 def name_of(f) -> str:
+    if not UNIX:
+        return getattr(f.fh, "tty", "") or os.environ.get("MACTOWIN_TTY", "/dev/ttys000")
     try:
         return guest_name(os.ttyname(f.fh.fileno()))
     except (OSError, ValueError, AttributeError):
@@ -507,6 +537,8 @@ def _tcsetattr(L):
     values = TERMIOS.unpack(L.m.read(L.arg(2), TERMIOS.size))
     if not UNIX:
         L.data.setdefault("termios", {})[fd] = values
+        if hasattr(f.fh, "tty"):                                # (one of a pair: the program in it sets the console itself)
+            return L.ret(0)
         terminal._apply(L, fd, values[0], values[1], values[3], values[4])
         L.data.setdefault("termios_restore", fd)
         return L.ret(0)
@@ -563,7 +595,20 @@ def ioctl(L, f, request: int, at: int) -> Optional[int]:
             return None
         raise OSError(ENOTTY, "Inappropriate ioctl for device")
     if not UNIX:
-        return None
+        if not hasattr(f.fh, "tty"):
+            return None
+        if what == "size":
+            L.m.write(at, struct.pack("<4H", f.fh.size[1], f.fh.size[0], 0, 0))
+        elif what == "resize":
+            rows, cols = struct.unpack("<HH", L.m.read(at, 4))
+            f.fh.resize(cols, rows)
+        elif what == "slave":
+            L.m.write(at, f.fh.tty.encode().ljust(128, b"\0"))
+        elif what in ("take", "leave", "to front", "grant", "unlock", "flush"):
+            pass
+        else:
+            return None
+        return 0
     fd = f.fh.fileno()
     if what == "get":
         L.m.write(at, TERMIOS.pack(*read_settings(fd)))

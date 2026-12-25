@@ -7,6 +7,7 @@ work on them through the existing layers.
 
 from __future__ import annotations
 
+import os
 import socket
 import struct
 from typing import Optional, Tuple
@@ -138,7 +139,10 @@ def lets_others_run(L, sock) -> bool:
     if L.m.sched.alive < 2 or sock.gettimeout() == 0.0:
         return False
     try:
-        if select.select([sock.fileno()], [], [], 0)[0]:
+        if isinstance(sock, UnixSocket):
+            if sock.pending() is not None:
+                return False
+        elif select.select([sock.fileno()], [], [], 0)[0]:
             return False
     except (OSError, ValueError):
         return False
@@ -268,7 +272,7 @@ def _socketpair(L):
         kind = socket.SOCK_STREAM if L.iarg(1) & 0xFFFF == SOCK_STREAM else socket.SOCK_DGRAM
         pair = [Native(s.family, s.type, fileno=s.detach()) for s in socket.socketpair(socket.AF_UNIX, kind)]
     else:
-        pair = [UnixSocket(s) for s in socket.socketpair()]
+        pair = [UnixSocket(s, peer_pid=os.getpid()) for s in socket.socketpair()]
     L.m.write(L.arg(3), struct.pack("<2i", *(_new_fd(L, s) for s in pair)))
     L.ret(0)
 
@@ -300,6 +304,14 @@ def _sendmsg(L):
         if not files:
             n = s.sendto(data, read_sockaddr(L, name)[1]) if name else s.send(data)
             return L.ret(n)
+        if isinstance(s, UnixSocket) and os.name == "nt":
+            from . import winfiles
+
+            said = [winfiles.describe(L.fds[fd]) if fd in L.fds else None for fd in files]
+            if None in said:
+                L.set_errno(EBADF)
+                return L.ret(-1)
+            return L.ret(s.send(data, [winfiles.for_process(d, s.who()) for d in said if d is not None]))
         hosts = []
         for fd in files:
             f = L.fds.get(fd)
@@ -325,9 +337,11 @@ def _recvmsg(L):
         return
     name, name_size, pairs, control, size = _message(L, L.arg(1))
     room, flags = sum(n for _a, n in pairs), socket.MSG_PEEK if L.iarg(2) & MSG_PEEK else 0
-    files, address = [], None
+    files, said_files, address = [], [], None
     try:
-        if isinstance(s, Native) and control:
+        if isinstance(s, UnixSocket):
+            data, said_files = s.recv_files(room, flags)
+        elif isinstance(s, Native) and control:
             data, files, _flags, address = socket.recv_fds(s, room, 16, flags)
         elif name:
             data, address = s.recvfrom(room, flags)
@@ -340,10 +354,16 @@ def _recvmsg(L):
         L.m.write(a, rest[:n])
         rest = rest[n:]
     said, told = 0, 0
-    if files:
+    if files or said_files:
         from .ttys import new_descriptor
 
         numbers = [new_descriptor(L, fd) for fd in files]
+        for d in said_files:
+            from . import winfiles
+
+            f = winfiles.together(d, L._next_fd())
+            L.fds[f.fd] = f
+            numbers.append(f.fd)
         block = struct.pack(f"<Iii{len(numbers)}i", 12 + 4 * len(numbers), 0xFFFF, 1, *numbers)
         told = 0x20 if len(block) > size else 0           # MSG_CTRUNC
         L.m.write(control, block[:size])

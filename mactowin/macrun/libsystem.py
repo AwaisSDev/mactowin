@@ -200,7 +200,7 @@ class LibSystem:
         self.data["___progname"] = m.alloc_data(8)
         self.data["_environ"] = m.alloc_data(8)
         self.data["___mb_cur_max"] = m.alloc_data(8)
-        m.write(self.data["___mb_cur_max"], struct.pack("<i", 1))
+        m.write(self.data["___mb_cur_max"], struct.pack("<i", 4))      # (text is UTF-8 here)
         # _DefaultRuneLocale: runetype[256] at +60, maplower at +1084, mapupper at +2108
         rl = m.alloc_data(3200)
         m.write(rl, b"RuneMagA".ljust(8, b"\0") + b"NONE".ljust(32, b"\0"))
@@ -757,6 +757,8 @@ def _getline(L):
 
 @libc("fopen")
 def _fopen(L):
+    from .filelocks import device, share_open
+
     path, mode = L.path(0), L.s(1).decode()
     pymode = mode.replace("t", "")
     if "b" not in pymode:
@@ -769,7 +771,7 @@ def _fopen(L):
             fp = L._new_file(own)
             return L.ret(fp)
     try:
-        fh = open(path, pymode)
+        fh = device(path) or open(path, pymode, opener=share_open)
     except OSError as e:
         L.errno_from(e)
         return L.ret(0)
@@ -780,6 +782,8 @@ def _fopen(L):
 @libc("freopen")
 def _freopen(L):
     """Another file for a stream that is open: stdout into a log, say."""
+    from .filelocks import share_open
+
     path, mode, fp = L.path(0) if L.arg(0) else "", L.s(1).decode(), L.arg(2)
     old = L.files.get(fp)
     if old is None or not path:
@@ -787,7 +791,7 @@ def _freopen(L):
         return L.ret(0)
     try:
         old.fh.flush()
-        fh = open(path, mode.replace("t", "").replace("b", "") + "b")
+        fh = open(path, mode.replace("t", "").replace("b", "") + "b", opener=share_open)
     except (OSError, ValueError) as e:
         if isinstance(e, OSError):
             L.errno_from(e)
@@ -917,8 +921,14 @@ def _open(L):
     path, flags = L.path(0), L.iarg(1)
     acc = flags & 3
     if L.s(0).startswith(b"/dev/"):
-        from .ttys import host_name
+        from .ttys import host_name, slave_named
 
+        slave = slave_named(L, L.s(0).decode("utf-8", "replace"))
+        if slave is not None:
+            n = L._next_fd()
+            f = L.fds[n] = GuestFile(slave, slave.tty, True, True, n)
+            f.stream = True
+            return L.ret(n)
         path = host_name(path)
         from .inherit import own_descriptor
 
@@ -969,8 +979,10 @@ def _lseek(L):
 
 @libc("remove", "unlink")
 def _remove(L):
+    from .filelocks import remove_file
+
     try:
-        os.remove(L.path(0))
+        remove_file(L.path(0))
         L.ret(0)
     except OSError as e:
         L.errno_from(e)
@@ -979,8 +991,10 @@ def _remove(L):
 
 @libc("rename")
 def _rename(L):
+    from .filelocks import replace_file
+
     try:
-        os.replace(L.path(0), L.path(1))
+        replace_file(L.path(0), L.path(1))
         L.ret(0)
     except OSError as e:
         L.errno_from(e)
@@ -1624,9 +1638,29 @@ def _getuid(L):
 
 @libc("setlocale")
 def _setlocale(L):
-    if "locale:C" not in L.data:
-        L.data["locale:C"] = L.new_cstr(b"C")
-    L.ret(L.data["locale:C"])
+    """(category or 0 for all, name; "": what the environment says; NULL: only ask)"""
+    now = L.data.setdefault("locales", ["C"] * 7)             # [all], collate, ctype, monetary, numeric, time, messages
+    category, name = L.iarg(0), L.s(1).decode("utf-8", "replace") if L.arg(1) else None
+    if not 0 <= category <= 6:
+        return L.ret(0)
+    which = range(1, 7) if category == 0 else (category,)
+    if name is not None:
+        parts = name.split("/")
+        chosen = dict(zip(range(1, 7), parts)) if len(parts) == 6 and category == 0 else dict.fromkeys(which, name)
+        for i, n in chosen.items():
+            if not n:
+                own = ("", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES")[i]
+                n = L.m.env.get("LC_ALL") or L.m.env.get(own) or L.m.env.get("LANG") or "C"
+            if not re.fullmatch(r"C|POSIX|C\.UTF-8|UTF-8|[a-z]{2,3}(_[A-Z]{2})?(\.[\w-]+)?(@\w+)?", n):
+                return L.ret(0)
+            chosen[i] = n
+        for i, n in chosen.items():
+            now[i] = n
+    told = now[category] if category else now[1] if len(set(now[1:])) == 1 else "/".join(now[1:])
+    key = "locale:" + told
+    if key not in L.data:
+        L.data[key] = L.new_cstr(told.encode())
+    L.ret(L.data[key])
 
 
 @libc("sysconf")
@@ -1882,9 +1916,9 @@ def _availability(L):
     L.ret(1)     # "is this OS at least version x?": yes (mactowin presents a current macOS)
 
 
-@libc("___mb_cur_max", "___mb_cur_max_l", "__mb_cur_max", "__mb_cur_max_l")
+@libc("___mb_cur_max", "___mb_cur_max_l")
 def _mb_cur_max(L):
-    L.ret(1)
+    L.ret(4)
 
 
 @libc("fcntl")
@@ -1901,7 +1935,15 @@ def _getprogname(L):
 def _nl_langinfo(L):
     key = "langinfo:%d" % L.iarg(0)
     if key not in L.data:
-        L.data[key] = L.new_cstr(b"UTF-8" if L.iarg(0) == 0 else b"")
+        days = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split()
+        months = "January February March April May June July August September October November December".split()
+        said = {0: "UTF-8", 1: "%a %b %e %H:%M:%S %Y", 2: "%m/%d/%y", 3: "%H:%M:%S", 4: "%I:%M:%S %p", 5: "AM", 6: "PM", 50: ".",
+                52: "^[yY]", 53: "^[nN]", 56: "-", 57: "md"}
+        said.update({7 + i: d for i, d in enumerate(days)})
+        said.update({14 + i: d[:3] for i, d in enumerate(days)})
+        said.update({21 + i: m for i, m in enumerate(months)})
+        said.update({33 + i: m[:3] for i, m in enumerate(months)})
+        L.data[key] = L.new_cstr(said.get(L.iarg(0), "").encode())
     L.ret(L.data[key])
 
 

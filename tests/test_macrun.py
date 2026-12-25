@@ -1300,6 +1300,15 @@ def test_a_thousand_threads(tmp_path):
 
 
 @needs_unicorn
+def test_what_a_shell_does(tmp_path):
+    """Children with signal handlers of their own, news of their ends, device files, names of locales."""
+    r = run_mac(DATA / "shelltest", cwd=tmp_path)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == ["told 1, status 5", "told 2, status 6", "devices: 3 2 00 1 0", "locale: C de_DE.UTF-8 C/"
+                                              "de_DE.UTF-8/C/C/C/C UTF-8 4"]
+
+
+@needs_unicorn
 def test_event_sources(tmp_path):
     """Dispatch sources of every kind, poll's waiting, Core Foundation's file descriptors and sockets."""
     r = run_mac(DATA / "foundation" / "sourcetest", cwd=tmp_path)

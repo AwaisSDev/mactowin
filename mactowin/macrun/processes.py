@@ -58,7 +58,9 @@ def table() -> Dict[int, Process]:
 
 def _own() -> Dict[int, Process]:
     path, argv = as_mac_program(sys.executable, getattr(sys, "orig_argv", sys.argv))
-    parent = os.getppid()
+    from .posix import parent_pid
+
+    parent = parent_pid()
     return {os.getpid(): Process(os.getpid(), parent, os.getpid(), path, argv, time.time() - time.process_time()),
             parent: Process(parent, 1, parent, "/sbin/launchd", ["launchd"], 0.0)}
 
@@ -93,6 +95,34 @@ def _linux() -> Dict[int, Process]:
     return out
 
 
+def _command_line(pid: int) -> List[str]:
+    """Another process's arguments, if Windows tells them."""
+    import ctypes
+
+    kernel, nt = ctypes.windll.kernel32, ctypes.windll.ntdll     # type: ignore[attr-defined]
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x1000, False, pid)              # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return []
+    try:
+        room, size = ctypes.create_string_buffer(70000), ctypes.c_uint32()
+        if nt.NtQueryInformationProcess(ctypes.c_void_p(handle), 60, room, len(room), ctypes.byref(size)):
+            return []                                            # ProcessCommandLineInformation: a UNICODE_STRING, then its text
+        length = int.from_bytes(room.raw[:2], "little")
+        at = int.from_bytes(room.raw[8:16], "little") - ctypes.addressof(room)
+        text = room.raw[at:at + length].decode("utf-16-le", "replace")
+        count = ctypes.c_int()
+        split = ctypes.windll.shell32.CommandLineToArgvW         # type: ignore[attr-defined]
+        split.restype, split.argtypes = ctypes.POINTER(ctypes.c_wchar_p), (ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int))
+        words = split(text, ctypes.byref(count))
+        out = [words[i] for i in range(count.value)]
+        kernel.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel.LocalFree(words)
+        return out
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
 def _windows() -> Dict[int, Process]:
     import ctypes
     from ctypes import wintypes as W
@@ -110,9 +140,32 @@ def _windows() -> Dict[int, Process]:
     more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
     while more:
         if entry.pid not in out:
-            out[entry.pid] = Process(entry.pid, entry.parent, entry.pid, entry.exe, [entry.exe], 0.0)
+            path, argv = entry.exe, [entry.exe]
+            if entry.exe.lower().startswith("python"):           # (it may be one of ours that runs a Mac program)
+                argv = _command_line(entry.pid) or argv
+                path, argv = as_mac_program(path, argv)
+            out[entry.pid] = Process(entry.pid, entry.parent, entry.pid, path, argv, 0.0)
+        elif entry.pid != os.getpid():
+            out[entry.pid] = out[entry.pid]._replace(parent=entry.parent, path=entry.exe, argv=[entry.exe])
         more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
     kernel.CloseHandle(snapshot)
+    return as_tree(out)
+
+
+def as_tree(found: Dict[int, Process]) -> Dict[int, Process]:
+    """Windows does not say when a parent has ended, and gives its number to another process: whoever has no parent any more, or is
+    its own ancestor, belongs to launchd."""
+    out = {pid: p for pid, p in found.items() if pid > 1}
+    out[1] = Process(1, 0, 1, "/sbin/launchd", ["launchd"], 0.0)
+    for pid in list(out):
+        seen = {pid}
+        at = out[pid].parent
+        while at in out and at != 1 and at not in seen:
+            seen.add(at)
+            at = out[at].parent
+        if at != 1 and pid != 1:
+            if out[pid].parent not in out or at == pid:
+                out[pid] = out[pid]._replace(parent=1)
     return out
 
 

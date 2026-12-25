@@ -345,10 +345,14 @@ def _exists(pid: int) -> int:
     if os.name == "nt":
         import ctypes
 
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)              # type: ignore[attr-defined]
-        if handle:
-            ctypes.windll.kernel32.CloseHandle(handle)                               # type: ignore[attr-defined]
-        return 0 if handle else ESRCH
+        k = ctypes.windll.kernel32                                                   # type: ignore[attr-defined]
+        k.OpenProcess.restype = ctypes.c_void_p
+        handle = k.OpenProcess(0x101000, False, pid)                                 # (SYNCHRONIZE as well)
+        if not handle:
+            return ESRCH if k.GetLastError() != 5 else EPERM
+        over = k.WaitForSingleObject(ctypes.c_void_p(handle), 0) == 0                # one that has ended is there as long as somebody
+        k.CloseHandle(ctypes.c_void_p(handle))                                       # has it open
+        return ESRCH if over else 0
     try:
         os.kill(pid, 0)
         return 0

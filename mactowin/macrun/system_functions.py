@@ -13,6 +13,7 @@ from .corefoundation import _ret_range, _utf16
 from .foundation import new_array, new_number, new_string, py_str
 from .foundation_collections import new_dictionary
 from .foundation_extras import charset, new_data
+from .filelocks import replace_file
 from .libsystem import libc
 from .objc import _R, host_class
 
@@ -256,7 +257,7 @@ def _renamex(L):
             os.rename(old, new)
             os.rename(between, old)
         else:
-            os.replace(old, new)
+            replace_file(old, new)
         L.ret(0)
     except OSError as e:
         _oserr(L, e)

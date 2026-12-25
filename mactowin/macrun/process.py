@@ -228,6 +228,11 @@ def shell_command(L, text: str) -> tuple:
     return cmd, child_environment(cmd, argv, dict(L.m.env))
 
 
+# a program may start another with nothing but its own variables; on Windows hardly anything starts then
+_WINDOWS_NEEDS = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+                  "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "USERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
+
+
 def host_environment(env: Dict[str, str]) -> Dict[str, str]:
     """The program's environment as a host process needs it: every variable the program did not
     change gets its original host value back (Windows needs SYSTEMROOT, LOCALAPPDATA... as
@@ -239,7 +244,7 @@ def host_environment(env: Dict[str, str]) -> Dict[str, str]:
     out = {}
     for k, v in env.items():
         out[k] = original[k] if k in original and shown.get(k) == v else v
-    for k in ("PYTHONPATH", "PYTHONHOME"):
+    for k in ("PYTHONPATH", "PYTHONHOME") + (_WINDOWS_NEEDS if os.name == "nt" else ()):
         if k in original:
             out.setdefault(k, original[k])
     return out
@@ -378,8 +383,7 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
         elif act[0] == "open":
             flags = act[3]
             try:
-                where = "NUL" if os.name == "nt" and act[2] == "/dev/null" else ttys.host_name(act[2])
-                fh, _waits = open_file(where, flags, act[4])
+                fh, _waits = open_file(ttys.host_name(act[2]), flags, act[4])
             except OSError as e:
                 return None, L.errno_from(e)
             opened.append(fh)
@@ -390,8 +394,8 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
 
     def stream(i):
         f = fds.get(i)
-        if f is None or f.fh is None:
-            return subprocess.DEVNULL
+        if f is None or f.fh is None or os.name == "nt" and (hasattr(f.fh, "sock") or hasattr(f.fh, "handles")):
+            return subprocess.DEVNULL                     # (what those are goes along with the other files)
         try:
             f.fh.flush()
         except (OSError, ValueError, AttributeError):
@@ -406,15 +410,28 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
     files = {n: f for n, f in inherited(L, fds, named).items() if more_files or n in named}
     cmd, extra, more_env = hand_over(files, cmd[0] == sys.executable, cmd, ttys.as_text(wishes))
     host_env.update(more_env)
+    after = extra.pop("after", None)
+    ends = [f.fh for f in (fds.get(0), fds.get(1), fds.get(2)) if hasattr(getattr(f, "fh", None), "master")]
     try:
-        proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd, **extra)
+        if ends:                                          # (Windows: in a pseudo-terminal, see conpty)
+            from .conpty import ATTACH
+
+            host_env[ATTACH] = ends[0].tty
+            passed = extra["startupinfo"].lpAttributeList["handle_list"] if "startupinfo" in extra else []
+            proc = ends[0].console.start(cmd, host_env, cwd, passed)
+        else:
+            proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd, **extra)
+        if after is not None:
+            after(proc.pid)
     except OSError as e:
+        if after is not None:
+            after(0)
         return None, L.errno_from(e)
     finally:
         for fh in opened:
             fh.close()
     _children(L)[proc.pid] = proc
-    if L.m.__dict__.get("signals") is not None:
+    if L.m.__dict__.get("signals") is not None and L.forked is None:
         L.m.signals.watch(proc)
     return proc.pid, 0
 

@@ -2232,6 +2232,31 @@ def _view_visible_rect(R, obj, sel):
     R.ret_d(*appkit.visible_rect(R, view(R, obj)))
 
 
+@_new("NSView", "getRectsBeingDrawn:count:")
+def _rects_drawn(R, obj, sel):
+    """A view is always drawn as far as it can be seen."""
+    cells = R.data_cells.setdefault("rects-drawn", {})
+    if obj not in cells:
+        cells[obj] = R.m.alloc_data(32)
+    R.m.write(cells[obj], struct.pack("<4d", *appkit.visible_rect(R, view(R, obj))))
+    if R.x(2):
+        R.m.put_u64(R.x(2), cells[obj])
+    if R.x(3):
+        R.m.put_u64(R.x(3), 1)
+
+
+@_new("NSView", "needsToDrawRect:")
+def _needs_to_draw(R, obj, sel):
+    x, y, w, h = appkit.visible_rect(R, view(R, obj))
+    a, b, c, d = (R.d(i) for i in range(4))
+    R.ret(int(a < x + w and x < a + c and b < y + h and y < b + d))
+
+
+@_new("NSView", "wantsDefaultClipping")
+def _clips(R, obj, sel):
+    R.ret(1)
+
+
 @_new("NSView", "enclosingScrollView")
 def _view_enclosing_scroll(R, obj, sel):
     cur = view(R, obj).superview

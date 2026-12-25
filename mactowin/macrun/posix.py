@@ -13,6 +13,7 @@ import sys
 import subprocess
 import time
 
+from .filelocks import remove_file, replace_file
 from .libsystem import EBADF, EINVAL, ENOENT, GuestFile, _write_stat, guest_path, libc
 
 ENOTSUP, ECHILD, EPERM, ENOTTY, EEXIST = 45, 10, 1, 25, 17
@@ -739,7 +740,7 @@ def _faccessat(L):
 def _unlinkat(L):
     path = _at_path(L, 0, 1)
     try:
-        (os.rmdir if L.iarg(2) & AT_REMOVEDIR else os.remove)(path)
+        (os.rmdir if L.iarg(2) & AT_REMOVEDIR else remove_file)(path)
         L.ret(0)
     except OSError as e:
         _oserr(L, e)
@@ -768,7 +769,7 @@ def _readlinkat(L):
 @libc("renameat")
 def _renameat(L):
     try:
-        os.replace(_at_path(L, 0, 1), _at_path(L, 2, 3))
+        replace_file(_at_path(L, 0, 1), _at_path(L, 2, 3))
         L.ret(0)
     except OSError as e:
         _oserr(L, e)

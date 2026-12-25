@@ -281,8 +281,11 @@ def _characters(glyphs) -> List[str]:
 
 
 def _widths(R: Runtime, font: int, glyphs) -> List[float]:
-    adv = styles(R).advances(font_of(R, font))
-    return [adv[c] if c else 0.0 for c in _characters(glyphs)]
+    size, *face = font_of(R, font)
+    # (a graphics font has size 1, and Windows measures in whole pixels: so it is measured large)
+    scale = 256.0 if size < 4 else 1.0
+    adv = styles(R).advances((size * scale, *face))
+    return [adv[c] / scale if c else 0.0 for c in _characters(glyphs)]
 
 
 @libc("CTFontGetGlyphsForCharacters")

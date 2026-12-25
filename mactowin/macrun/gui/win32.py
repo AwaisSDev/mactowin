@@ -32,6 +32,7 @@ kernel32 = ctypes.WinDLL("kernel32")
 
 LRESULT = ctypes.c_ssize_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+TIMERPROC = ctypes.WINFUNCTYPE(None, W.HWND, W.UINT, ctypes.c_size_t, W.DWORD)
 
 
 class WNDCLASSEXW(ctypes.Structure):
@@ -94,7 +95,7 @@ _sig(user32.GetMessageW, W.BOOL, ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT)
 _sig(user32.PeekMessageW, W.BOOL, ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT)
 _sig(user32.TranslateMessage, W.BOOL, ctypes.POINTER(W.MSG))
 _sig(user32.DispatchMessageW, LRESULT, ctypes.POINTER(W.MSG))
-_sig(user32.SetTimer, ctypes.c_size_t, W.HWND, ctypes.c_size_t, W.UINT, W.LPVOID)
+_sig(user32.SetTimer, ctypes.c_size_t, W.HWND, ctypes.c_size_t, W.UINT, TIMERPROC)
 _sig(user32.RegisterHotKey, W.BOOL, W.HWND, ctypes.c_int, W.UINT, W.UINT)
 _sig(user32.UnregisterHotKey, W.BOOL, W.HWND, ctypes.c_int)
 _sig(user32.VkKeyScanW, ctypes.c_short, W.WCHAR)
@@ -182,7 +183,7 @@ _sig(shell32.DragQueryPoint, W.BOOL, W.HANDLE, ctypes.POINTER(W.POINT))
 _sig(shell32.DragFinish, None, W.HANDLE)
 WM_DROPFILES = 0x233
 WM_DESTROY, WM_SIZE, WM_PAINT, WM_CLOSE, WM_ERASEBKGND = 0x2, 0x5, 0xF, 0x10, 0x14
-WM_COMMAND, WM_TIMER, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x113, 0x201, 0x202, 0x200
+WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE = 0x111, 0x201, 0x202, 0x200
 WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MOUSEWHEEL, WM_MOUSEHWHEEL = 0x204, 0x205, 0x20A, 0x20E
 WM_KEYDOWN, WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN, WM_MOVE, WM_ACTIVATE = 0x100, 0x101, 0x102, 0x104, 0x3, 0x6
 WM_CTLCOLORSTATIC, WM_SETFONT, WM_USER, WM_SETFOCUS = 0x138, 0x30, 0x400, 0x7
@@ -676,11 +677,11 @@ class Win32Backend(Backend):
         if w.native is None:
             return
         if v is None:
-            user32.InvalidateRect(w.native, None, False)
+            self._to_paint(w, None)
             return
         x, y, vw, vh = self._client_rect(v)
         rc = W.RECT(int(x) - 2, int(y) - 2, int(x + vw) + 3, int(y + vh) + 3)
-        user32.InvalidateRect(w.native, ctypes.byref(rc), False)
+        self._to_paint(w, rc)
 
     def show_window(self, w) -> None:
         if w.native is None:
@@ -1003,7 +1004,45 @@ class Win32Backend(Backend):
             user32.PostQuitMessage(0)
             return 0
 
+    def _painting(self, hwnd) -> dict:
+        """rects: what is still to be asked for; next: when that may be; busy: it is being drawn, or the time is waited for."""
+        return self.__dict__.setdefault("painting", {}).setdefault(hwnd, {"next": 0.0, "busy": False, "rects": []})
+
+    def _to_paint(self, w, rc) -> None:
+        """A part of a window (None: all of it) is to be drawn again: soon, but not before everything else had as much time as the
+        last drawing took. (Windows lets drawing go before timers, and there are views that ask for more while they draw.)"""
+        state = self._painting(w.native)
+        if not state["busy"] and time.monotonic() >= state["next"]:
+            user32.InvalidateRect(w.native, ctypes.byref(rc) if rc is not None else None, False)
+            return
+        if rc is None or len(state["rects"]) > 20:
+            state["rects"] = [None]
+        elif state["rects"] != [None]:
+            state["rects"].append(W.RECT(rc.left, rc.top, rc.right, rc.bottom))
+        if not state["busy"]:
+            self._paint_later(w.native, state)
+
+    def _paint_later(self, hwnd, state: dict) -> None:
+        state["busy"] = True
+
+        def ask():
+            state["busy"], rects, state["rects"] = False, state["rects"], []
+            for r in rects if hwnd in self.windows_by_hwnd else ():
+                user32.InvalidateRect(hwnd, ctypes.byref(r) if r is not None else None, False)
+        self.after(max(state["next"] - time.monotonic(), 0.001), ask)
+
     def _paint(self, hwnd, w) -> None:
+        state, began = self._painting(hwnd), time.monotonic()
+        waits, state["busy"] = state["busy"], True        # (what is asked for meanwhile comes after this)
+        try:
+            self._draw(hwnd, w)
+        finally:
+            now = time.monotonic()
+            state["busy"], state["next"] = waits, now + max(1 / 60, now - began)
+            if state["rects"] and not waits:
+                self._paint_later(hwnd, state)
+
+    def _draw(self, hwnd, w) -> None:
         ps = PAINTSTRUCT()
         hdc = user32.BeginPaint(hwnd, ctypes.byref(ps))
         rc = W.RECT()
@@ -1181,10 +1220,25 @@ class Win32Backend(Backend):
 
     # ---------------------------------------------------------------- loop
     def after(self, seconds: float, fn: Callable[[], None]):
-        # a thread timer: Windows picks the id, which comes back as WM_TIMER's wParam
-        tid = user32.SetTimer(None, 0, max(1, int(seconds * 1000)), None)
+        # a thread timer: Windows picks the id. It calls _fire, whoever's loop runs just then: a menu that is open, a window that
+        # is being moved and a dialog of Windows' own each have one
+        if self.timer_call is None:
+            self.timer_call = TIMERPROC(lambda _hwnd, _msg, tid, _time: self._fire(tid))
+        tid = user32.SetTimer(None, 0, max(1, int(seconds * 1000)), self.timer_call)
         self.timers[tid] = fn
         return tid
+
+    timer_call = None
+
+    def _fire(self, tid) -> None:
+        fn = self.timers.pop(tid, None)
+        user32.KillTimer(None, tid)
+        if fn is not None and self.error is None:
+            try:
+                guarded(self.R, fn)
+            except BaseException as e:   # noqa: BLE001 - (it cannot pass through Windows: the loop raises it)
+                self.error = e
+                user32.PostThreadMessageW(kernel32.GetCurrentThreadId(), 0, 0, 0)
 
     def cancel(self, handle) -> None:
         self.timers.pop(handle, None)
@@ -1262,16 +1316,6 @@ class Win32Backend(Backend):
                         continue
                 elif user32.GetMessageW(ctypes.byref(msg), None, 0, 0) <= 0:
                     break
-                if msg.message == WM_TIMER and not msg.hWnd:
-                    fn = self.timers.pop(msg.wParam, None)
-                    user32.KillTimer(None, msg.wParam)
-                    if fn is not None:
-                        try:
-                            guarded(self.R, fn)
-                        except BaseException as e:   # noqa: BLE001
-                            self.error = e
-                            break
-                    continue
                 if msg.message == 0x312 and not msg.hWnd:             # WM_HOTKEY
                     try:
                         guarded(self.R, lambda number=msg.wParam: self._hot_key_pressed(number))

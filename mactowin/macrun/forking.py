@@ -49,6 +49,8 @@ class Parent:
         self.registers = m.kept_registers()
         self.fds, self.files, self.cloexec = dict(L.fds), dict(L.files), set(L.cloexec)
         self.cwd, self.env = os.getcwd(), dict(m.env)
+        s = m.__dict__.get("signals")
+        self.signals = (dict(s.handlers), s.mask, list(s.pending)) if s is not None else None
         self.memory: List[Tuple[int, bytes]] = _memory(L) if memory else []
         self.depth = m.call_depth
         if not memory:                                    # vfork's child shares memory, but not what it does to the
@@ -125,6 +127,14 @@ def resume_parent(L, pid: int) -> None:
                 L.m.write(at, data)
         except Exception:  # noqa: BLE001 - unmapped meanwhile
             pass
+    s = L.m.__dict__.get("signals")
+    if s is not None:                                     # (a shell's child has the handlers it was started with)
+        mine, (s.handlers, s.mask, s.pending) = s.handlers, p.signals or ({}, 0, [])
+        for sig in {*mine, *s.handlers}:
+            now = s.handlers.get(sig, (0,))[0]
+            if mine.get(sig, (0,))[0] != now:
+                s.listen(sig, now)
+        L.m.interrupted = s.deliverable()
     L.m.objc.state.reload()
     L.m.restore_registers(p.registers)
     L.ret(pid)
@@ -139,7 +149,11 @@ def exec_child(L, path: str, argv: List[str], env: Dict[str, str], search: bool)
         L.set_errno(err)
         L.ret(-1)
         return False
+    from .process import _children
+
     resume_parent(L, pid)
+    if L.m.__dict__.get("signals") is not None:
+        L.m.signals.watch(_children(L)[pid])              # (now that the parent's handlers are back)
     return True
 
 
@@ -149,6 +163,8 @@ def exit_child(L, code: int) -> None:
     child = Finished(code)
     _children(L)[child.pid] = child
     resume_parent(L, child.pid)
+    if L.m.__dict__.get("signals") is not None:
+        L.m.signals.arrived(20)                           # SIGCHLD
 
 
 @libc("execl", "execlp", "execle")

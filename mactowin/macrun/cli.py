@@ -378,10 +378,15 @@ class _Quiet(io.TextIOWrapper):
 
 def main(argv: Optional[List[str]] = None) -> int:
     """python -m mactowin.macrun <program> [args...]"""
+    from .conpty import attach
+
     argv = list(sys.argv[1:] if argv is None else argv)
+    attach()
     _ensure_stdio(argv[0] if argv else "mactowin")
     if isinstance(sys.stderr, io.TextIOWrapper):
-        sys.stderr = _Quiet(sys.stderr.buffer, encoding="utf-8", errors="backslashreplace", line_buffering=True)
+        before = sys.stderr
+        sys.stderr = _Quiet(before.buffer, encoding="utf-8", errors="backslashreplace", line_buffering=True)
+        sys.stderr.before = before                        # type: ignore[attr-defined] - (it would close the file when it goes)
     if not argv:
         print("usage: python -m mactowin.macrun <macOS program> [args...]", file=sys.stderr)
         return 2

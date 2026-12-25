@@ -148,8 +148,8 @@ EXPORT int mbtowc_l(wchar_t *w, const char *s, size_t n, locale_t l) { (void)l; 
 EXPORT size_t mbrtowc_l(wchar_t *w, const char *s, size_t n, mbstate_t *st, locale_t l) { (void)l; return mbrtowc(w, s, n, st); }
 EXPORT size_t wcrtomb_l(char *s, wchar_t w, mbstate_t *st, locale_t l) { (void)l; return wcrtomb(s, w, st); }
 EXPORT int wcwidth_l(wchar_t w, locale_t l) { (void)l; return wcwidth(w); }
-EXPORT int __mb_cur_max_l(locale_t l) { (void)l; return 4; }
-EXPORT int __mb_cur_max(void) { return 4; }
+EXPORT int ___mb_cur_max_l(locale_t l) { (void)l; return 4; }
+EXPORT int ___mb_cur_max(void) { return 4; }   /* (__mb_cur_max is a variable: see _setup_data in libsystem.py) */
 
 /* ------------------------------------------------------------------ Darwin <ctype.h> internals */
 EXPORT int __tolower(int c) { return c < 0 ? c : (int)towlower((wint_t)c); }
