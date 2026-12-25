@@ -9,7 +9,11 @@ typedef struct objc_class *Class;
 typedef struct objc_object { Class isa; } *id;
 typedef struct objc_selector *SEL;
 typedef id (*IMP)(id, SEL, ...);
+#ifdef __x86_64__
+typedef signed char BOOL;            /* as on an Intel Mac */
+#else
 typedef bool BOOL;
+#endif
 #define OBJC_BOOL_IS_BOOL 1
 #define YES __objc_yes
 #define NO __objc_no

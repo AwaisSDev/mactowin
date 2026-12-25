@@ -88,8 +88,9 @@ def sibling_kegs(exe: Path) -> List[Path]:
 
 def make_homebrew(exe: Path, allow_fetch: bool = True):
     from .homebrew import Homebrew
+    from .loader import architecture
 
-    return Homebrew(allow_fetch=allow_fetch and not os.environ.get("MACTOWIN_NO_FETCH"),
+    return Homebrew(arch=architecture(str(exe)), allow_fetch=allow_fetch and not os.environ.get("MACTOWIN_NO_FETCH"),
                     extra_kegs=sibling_kegs(exe))
 
 

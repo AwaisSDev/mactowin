@@ -7,9 +7,9 @@ ABI: the same libraries macOS ships in /usr/lib/swift. They are Apache-2.0 with 
 Library Exception.
 
 The installer payload is large (gigabytes), so this streams it: xar heap ->
-cpio (the payload is gzip or pbzx), keeping only the dylibs, each thinned to its arm64 slice.
+cpio (the payload is gzip or pbzx), keeping only the dylibs, each thinned to the code for one processor.
 
-    python tools/macrun-swift/extract.py swift-6.4.4-RELEASE-osx.pkg mactowin/macrun/swift
+    python tools/macrun-swift/extract.py swift-6.4.4-RELEASE-osx.pkg runtime/ [x86_64]
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import zlib
 from pathlib import Path
 
 WANT_DIR = "usr/lib/swift/macosx/"
-CPU_TYPE_ARM64 = 0x0100000C
+CPU_TYPES = {"arm64": 0x0100000C, "x86_64": 0x01000007}
 
 
 def xar_payloads(pkg: Path):
@@ -111,7 +111,7 @@ def cpio_files(chunks, want=WANT_DIR):
         yield name.lstrip("./"), mode, data, ino
 
 
-def thin_arm64(data: bytes) -> bytes:
+def thin(data: bytes, wanted: int) -> bytes:
     magic = struct.unpack_from(">I", data)[0]
     if magic not in (0xCAFEBABE, 0xCAFEBABF):
         return data
@@ -122,12 +122,12 @@ def thin_arm64(data: bytes) -> bytes:
             cpu, _sub, off, size = struct.unpack_from(">iiQQ", data, 8 + i * 32)
         else:
             cpu, _sub, off, size = struct.unpack_from(">iiII", data, 8 + i * 20)
-        if cpu == CPU_TYPE_ARM64:
+        if cpu == wanted:
             return data[off:off + size]
-    raise ValueError("no arm64 slice")
+    raise ValueError("no code for this processor")
 
 
-def main(pkg: str, dest: str) -> None:
+def main(pkg: str, dest: str, arch: str = "arm64") -> None:
     out = Path(dest)
     out.mkdir(parents=True, exist_ok=True)
     links = []
@@ -146,9 +146,9 @@ def main(pkg: str, dest: str) -> None:
                     by_inode.setdefault(ino, []).append(rel)
                     if not data:
                         continue
-                    thin = thin_arm64(data)
-                    (out / rel).write_bytes(thin)
-                    print(f"  {rel}: {len(thin) // 1024} KB")
+                    one = thin(data, CPU_TYPES[arch])
+                    (out / rel).write_bytes(one)
+                    print(f"  {rel}: {len(one) // 1024} KB")
     for names in by_inode.values():
         have = [n for n in names if (out / n).exists()]
         for n in names:
@@ -187,4 +187,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "--tree":      # --tree PKG PREFIX DEST
         extract_tree(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
-        main(sys.argv[1], sys.argv[2])
+        main(*sys.argv[1:4])

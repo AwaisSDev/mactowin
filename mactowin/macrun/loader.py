@@ -136,19 +136,19 @@ def architecture(path: str) -> str:
     return wanted[0] if wanted else "arm64"
 
 
-def slice_for(data: bytes, arch: str) -> bytes:
+def slice_for(data: bytes, arch: str, path: str = "") -> bytes:
     have = slices(data)
     if CPUS[arch] in have:
         return have[CPUS[arch]]
     kinds = {CPU_ARM64: "Apple silicon", CPU_X86_64: "Intel"}
-    raise MacToWinError(f"This file has no code for {arch} ({', '.join(kinds.get(c, hex(c)) for c in have)} only)")
+    raise MacToWinError(f"{path or 'This file'} has no code for {arch} ({', '.join(kinds.get(c, hex(c)) for c in have)} only)")
 
 
 def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> MachOImage:
     if data is None:
         with open(path, "rb") as f:
             data = f.read()
-    data = slice_for(data, arch)
+    data = slice_for(data, arch, path)
     _magic, _cpu, sub, filetype, ncmds, _size, _flags, _res = struct.unpack_from("<IiiIIIII", data, 0)
     if arch == "arm64" and sub & 0xFF == 2:
         raise MacToWinError("arm64e (pointer-authenticated) binaries are not supported yet")

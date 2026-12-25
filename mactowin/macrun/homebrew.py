@@ -19,6 +19,7 @@ from ..util import Log, MacToWinError, safe_extract_tar
 FORMULA_API = "https://formulae.brew.sh/api/formula/{}.json"
 BOTTLE_TAGS = ("arm64_tahoe", "arm64_sequoia", "arm64_sonoma", "arm64_ventura", "arm64_monterey",
                "arm64_big_sur", "all")
+INTEL_TAGS = ("tahoe", "sequoia", "sonoma", "ventura", "monterey", "big_sur", "all")
 # Where a keg's files are expected: real prefixes, and the placeholders that raw (not yet
 # installed) bottles contain in place of them.
 PREFIXES = ("/opt/homebrew", "/usr/local", "@@HOMEBREW_PREFIX@@")
@@ -56,18 +57,18 @@ _OPT_RE = re.compile(r"^(?:(?:/opt/homebrew|/usr/local|@@HOMEBREW_PREFIX@@)/opt/
 class Homebrew:
     """Fetches bottles on demand (cached) and finds libraries in them."""
 
-    def __init__(self, allow_fetch: bool = True, extra_kegs: Optional[List[Path]] = None):
-        self.allow_fetch = allow_fetch
+    def __init__(self, allow_fetch: bool = True, extra_kegs: Optional[List[Path]] = None, arch: str = "arm64"):
+        self.allow_fetch, self.arch = allow_fetch, arch
         self.kegs: Dict[str, Path] = {}
         for keg in extra_kegs or []:
             self.kegs.setdefault(keg.parent.name, keg)
 
     # ------------------------------------------------------------------ kegs
     @staticmethod
-    def kegs_dir() -> Path:
+    def kegs_dir(arch: str = "arm64") -> Path:
         from ..download import cache_dir
 
-        d = cache_dir() / "homebrew"
+        d = cache_dir() / ("homebrew" if arch == "arm64" else f"homebrew-{arch}")
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -76,11 +77,11 @@ class Homebrew:
             return self.kegs[formula]
         if not re.match(r"^[\w.+@-]+$", formula):
             return None
-        local = sorted(p for p in (self.kegs_dir() / formula).glob("*/.mactowin-complete"))
+        local = sorted(p for p in (self.kegs_dir(self.arch) / formula).glob("*/.mactowin-complete"))
         if local:
             keg = local[-1].parent
         elif self.allow_fetch:
-            keg = fetch_keg(formula)
+            keg = fetch_keg(formula, self.arch)
         else:
             return None
         self.kegs[formula] = keg
@@ -121,8 +122,8 @@ def keg_path_map(keg: Path) -> Dict[str, str]:
     return mapping
 
 
-def bottle_info(formula: str) -> Tuple[str, str, str]:
-    """(version, url, sha256) of the newest arm64 bottle of a formula."""
+def bottle_info(formula: str, arch: str = "arm64") -> Tuple[str, str, str]:
+    """(version, url, sha256) of the newest bottle of a formula for a processor."""
     from ..download import fetch_json
 
     try:
@@ -130,25 +131,55 @@ def bottle_info(formula: str) -> Tuple[str, str, str]:
     except MacToWinError as e:
         raise MacToWinError(f"Homebrew has no formula named {formula!r} ({e})") from None
     files = (meta.get("bottle") or {}).get("stable", {}).get("files", {})
-    tag = next((t for t in BOTTLE_TAGS if t in files), None)
+    tag = next((t for t in (BOTTLE_TAGS if arch == "arm64" else INTEL_TAGS) if t in files), None)
+    if tag is None and arch != "arm64":
+        older = _older_bottle(formula)
+        if older is not None:
+            return older
     if tag is None:
-        raise MacToWinError(f"Homebrew has no Apple Silicon bottle for {formula}")
+        raise MacToWinError(f"Homebrew has no {'Apple Silicon' if arch == 'arm64' else 'Intel'} bottle for {formula}")
     version = meta["versions"]["stable"]
     if meta.get("revision"):
         version += f"_{meta['revision']}"
     return version, files[tag]["url"], files[tag]["sha256"]
 
 
-def fetch_keg(formula: str) -> Path:
-    """Download (once) and unpack a formula's arm64 bottle; returns <cache>/homebrew/<name>/<version>."""
+REGISTRY = "https://ghcr.io/v2/homebrew/core/{}/"
+ANYONE = {"Authorization": "Bearer QQ=="}                 # what Homebrew's registry accepts for public bottles
+
+
+def _older_bottle(formula: str) -> Optional[Tuple[str, str, str]]:
+    """The last bottle that was built for Intel, of a formula that is no longer built for it."""
+    from ..download import fetch_json
+
+    base = REGISTRY.format(formula.replace("@", "/").replace("+", "x"))
+    slug = re.sub(r"\W+", "-", formula)
+    tags = fetch_json(base + "tags/list?n=1000", cache_name=f"brew-{slug}-tags.json", headers=ANYONE).get("tags") or []
+
+    def order(tag: str):
+        return [int(n) for n in re.findall(r"\d+", tag)]
+    for tag in sorted(tags, key=order, reverse=True)[:40]:
+        index = fetch_json(f"{base}manifests/{tag}", cache_name=f"brew-{slug}-{tag}.json", max_age=None,
+                           headers={**ANYONE, "Accept": "application/vnd.oci.image.index.v1+json"})
+        for wanted in INTEL_TAGS[:-1]:
+            for m in index.get("manifests", ()):
+                about = m.get("annotations", {})
+                name = about.get("org.opencontainers.image.ref.name", "")
+                digest = about.get("sh.brew.bottle.digest")
+                if digest and re.search(rf"\.{wanted}(\.\d+)?$", name):
+                    return tag.partition("-")[0], f"{base}blobs/sha256:{digest}", digest
+    return None
+
+
+def fetch_keg(formula: str, arch: str = "arm64") -> Path:
+    """Download (once) and unpack a formula's bottle; returns <cache>/homebrew/<name>/<version>."""
     from ..download import download
 
-    version, url, sha = bottle_info(formula)
-    base = Homebrew.kegs_dir()
+    version, url, sha = bottle_info(formula, arch)
+    base = Homebrew.kegs_dir(arch)
     Log.info(f"Fetching Homebrew bottle {formula} {version}")
-    # Homebrew's GitHub Container Registry accepts this anonymous token for public bottles.
-    tgz = download(url, filename=f"{formula}-{version}.arm64.bottle.tar.gz", sha256=sha, subdir="bottles",
-                   headers={"Authorization": "Bearer QQ=="})
+    tgz = download(url, filename=f"{formula}-{version}.{arch}.bottle.tar.gz", sha256=sha, subdir="bottles",
+                   headers=ANYONE)
     with tarfile.open(tgz) as tf:
         safe_extract_tar(tf, base)
         links = [(m.name, m.linkname) for m in tf.getmembers() if m.issym()]

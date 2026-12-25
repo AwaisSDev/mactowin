@@ -70,13 +70,14 @@ def _open(url: str, headers=None, method="GET", timeout=60, retries=3):
     raise MacToWinError(f"Download failed for {url}: {last}")
 
 
-def fetch_bytes(url: str, cache_name: Optional[str] = None, max_age: Optional[float] = None) -> bytes:
+def fetch_bytes(url: str, cache_name: Optional[str] = None, max_age: Optional[float] = None,
+                headers: Optional[Dict[str, str]] = None) -> bytes:
     """GET a small resource (JSON, checksum list), optionally cached on disk."""
     path = cache_dir() / "meta" / cache_name if cache_name else None
     if path and path.exists() and (max_age is None or time.time() - path.stat().st_mtime < max_age):
         return path.read_bytes()
     try:
-        with _open(url) as r:
+        with _open(url, headers=headers) as r:
             data = r.read()
     except MacToWinError:
         if path and path.exists():
@@ -88,8 +89,9 @@ def fetch_bytes(url: str, cache_name: Optional[str] = None, max_age: Optional[fl
     return data
 
 
-def fetch_json(url: str, cache_name: Optional[str] = None, max_age: Optional[float] = 24 * 3600):
-    return json.loads(fetch_bytes(url, cache_name, max_age).decode("utf-8"))
+def fetch_json(url: str, cache_name: Optional[str] = None, max_age: Optional[float] = 24 * 3600,
+               headers: Optional[Dict[str, str]] = None):
+    return json.loads(fetch_bytes(url, cache_name, max_age, headers).decode("utf-8"))
 
 
 def url_exists(url: str) -> bool:
@@ -114,7 +116,7 @@ def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = N
             return dest
         dest.unlink()
     Log.info(f"Downloading {url}")
-    tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp = dest.with_suffix(f"{dest.suffix}.{os.getpid()}.part")          # (another process may want it too)
     try:
         with _open(url, headers=headers, timeout=120) as r, open(tmp, "wb") as out:
             total = int(r.headers.get("Content-Length") or 0)
@@ -245,7 +247,7 @@ class RemoteZip:
         (Log.debug if quiet else Log.info)(
             f"Fetching {name} ({human_size(csize)}) from {self.url.split('?')[0].rsplit('/', 1)[-1]}")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(dest.suffix + ".part")
+        tmp = dest.with_suffix(f"{dest.suffix}.{os.getpid()}.part")          # (another process may want it too)
         dec = zlib.decompressobj(-15) if method == 8 else None
         if method not in (0, 8):
             raise MacToWinError(f"Unsupported compression method {method} for {name}")

@@ -247,12 +247,18 @@ class MachineX86(Machine):
         if j < 6:
             return self._reg_read(GP[j])
         if i < 8:
-            return self.u64(self._reg_read(RSP) + 8 * (j - 5))
+            return self._stacked(j - 5)
         if i == 8:
             return v.sret or self._reg_read(RAX)
         if i == 30:
             return self.return_address()
         return self._reg_read(OTHERS[i]) if i in OTHERS else 0
+
+    def _stacked(self, i: int) -> int:
+        try:
+            return self.u64(self._reg_read(RSP) + 8 * i)
+        except UcError:                                   # (above the first frame of a thread there is nothing)
+            return 0
 
     def set_x(self, i: int, v: int) -> None:
         self.v.x[i] = v & MASK
@@ -447,7 +453,7 @@ class MachineX86(Machine):
             j = i + v.shift
             if j < 6:
                 self._reg_write(GP[j], n)
-            elif i < 8 and n != self.u64(self._reg_read(RSP) + 8 * (j - 5)):
+            elif i < 8 and n != self._stacked(j - 5):
                 self.put_u64(self._reg_read(RSP) + 8 * (j - 5), n)
         for i, n in v.d.items():
             if i < 8 and self.uc.reg_read(XMM[i]) & MASK != n:

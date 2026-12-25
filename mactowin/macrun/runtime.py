@@ -723,12 +723,17 @@ class Machine:
                 continue
             if name in BUNDLED and (self.LIBRARIES / BUNDLED[name]).is_file():
                 path = self.LIBRARIES / BUNDLED[name]
-            elif name.startswith(("/usr/lib/swift/", "/System/Library/Frameworks/")) and swift_runtime_library(name) is not None:
-                path = swift_runtime_library(name)     # the Swift project's runtime (see swift.py)
+            elif name.startswith(("/usr/lib/swift/", "/System/Library/Frameworks/")) and swift_runtime_library(name, self.ARCH) is not None:
+                path = swift_runtime_library(name, self.ARCH)     # the Swift project's runtime (see swift.py)
             elif name.startswith(("/usr/lib/", "/System/")):
                 # libSystem is answered by Python; other system libraries may have a Homebrew build.
                 path = self.homebrew.library(name) if self.homebrew is not None else None
                 if path is None:
+                    continue
+            elif name.startswith("@rpath/libswift"):
+                # the system's, by another name (the copy in an app is for Macs from before there was one)
+                path = swift_runtime_library("/usr/lib/swift/" + name[len("@rpath/"):], self.ARCH)
+                if path is None:                          # one of those mactowin answers itself
                     continue
             else:
                 path = self._find_dylib(name, loader_dir)

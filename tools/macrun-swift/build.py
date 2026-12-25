@@ -28,6 +28,7 @@ REPO = HERE.parent.parent
 SDK = HERE / "sdk"
 OUT = REPO / "mactowin" / "macrun" / "swift"
 BUILD = REPO / "build" / "swift-sdk"
+ARCH = "arm64"                                           # (--arch x86_64: the overlays for Intel programs)
 TARGET = "arm64-apple-macos13"
 LD = os.environ.get("LD64", shutil.which("ld64.lld-18") or shutil.which("ld64.lld") or "ld64.lld")
 
@@ -76,21 +77,21 @@ LIBRARIES = {
                                                  "terminal", "events", "swift", "dispatch"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
-    "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"coregraphics:CG", "coregraphics_image:CG"}),
-    "CoreText": ("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", {"coregraphics:CT", "coregraphics:kCT"}),
+    "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"*:CG"}),
+    "CoreText": ("/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText", {"*:CT", "coregraphics:kCT"}),
     "CoreFoundation": ("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
-                       {"coregraphics:CF", "attributed:CF", "corefoundation"}),
+                       {"*:CF", "corefoundation"}),
 }
 
 
 def _in(modules, module: str, name: str) -> bool:
-    """module "m" takes everything from m; "m:Prefix" only names starting with Prefix."""
+    """module "m" takes everything from m; "m:Prefix" only names starting with Prefix; "*" is every module."""
     for spec in modules:
         mod, _, prefix = spec.partition(":")
-        if mod == module and name.lstrip("_").startswith(prefix):
+        if mod in (module, "*") and name.lstrip("_").startswith(prefix):
             return True
     return False
 LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp", "_optind", "_opterr", "_optopt",
@@ -105,8 +106,8 @@ LIBSYSTEM_DATA = ["___stack_chk_guard", "___stdinp", "___stdoutp", "___stderrp",
 def _tbd(path: Path, install: str, symbols, classes=()) -> None:
     def wrap(items):
         return ", ".join(sorted(set(items)))
-    lines = ["--- !tapi-tbd", "tbd-version:     4", "targets:         [ arm64-macos ]", f"install-name:    '{install}'",
-             "exports:", "  - targets:         [ arm64-macos ]", f"    symbols:         [ {wrap(symbols)} ]"]
+    lines = ["--- !tapi-tbd", "tbd-version:     4", "targets:         [ arm64-macos, x86_64-macos ]", f"install-name:    '{install}'",
+             "exports:", "  - targets:         [ arm64-macos, x86_64-macos ]", f"    symbols:         [ {wrap(symbols)} ]"]
     if classes:
         lines.append(f"    objc-classes:    [ {wrap(classes)} ]")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -120,15 +121,15 @@ def write_sdk_libraries() -> None:
     from mactowin.macrun.libsystem import FUNC_MODULES
     from mactowin.macrun.loader import load_macho
     from mactowin.macrun.objc import _HOST_CLASSES, DATA_MODULES
-    from mactowin.macrun.runtime import LIBC_PATH, LIBUNWIND_PATH
+    from mactowin.macrun.runtime import Machine
 
     for lib, (install, modules) in LIBRARIES.items():
         syms = ["_" + n for n, m in FUNC_MODULES.items() if _in(modules, m, n) and not n.startswith("$")]
         syms += [d for d, m in DATA_MODULES.items() if _in(modules, m, d)]
         classes = [c for c, spec in _HOST_CLASSES.items() if _in(modules, spec.get("module"), c) and not spec.get("missing")]
         if lib == "libSystem":
-            for dylib in (LIBC_PATH, LIBUNWIND_PATH):
-                syms += [n for n in load_macho(str(dylib)).symbols if n.startswith("_")]
+            for dylib in (Machine.LIBRARIES / "libc.dylib", Machine.LIBRARIES / "libunwind.dylib"):
+                syms += [n for n in load_macho(str(dylib)).symbols if n.startswith("_")] + ["___bzero"]
             syms += LIBSYSTEM_DATA
         if lib == "Foundation":
             # string constants the SDK header declares (provided at run time by the constant fallback)
@@ -175,7 +176,7 @@ def swiftc(toolchain: Path, res: Path):
 
 
 def link_flags(res: Path):
-    return ["-arch", "arm64", "-platform_version", "macos", "13.0", "13.0", "-L", res / "macosx", "-L", OUT,
+    return ["-arch", ARCH, "-platform_version", "macos", "13.0", "13.0", "-L", res / "macosx", "-L", OUT,
             "-L", BUILD / "lib", "-F", BUILD / "Frameworks", "-lSystem", "-lobjc"]
 
 
@@ -220,7 +221,16 @@ def main() -> None:
     ap.add_argument("-o", type=Path, help="program to write (with --compile)")
     ap.add_argument("--lib", action="append", default=[], help="extra .tbd/.dylib to link (with --compile)")
     ap.add_argument("--only", nargs="*", default=[], help="build only these overlays")
+    ap.add_argument("--arch", default="arm64", choices=("arm64", "x86_64"))
     a = ap.parse_args()
+    if a.arch != "arm64":
+        global ARCH, TARGET, OUT, BUILD
+        shared = BUILD / "resource-dir"
+        ARCH, TARGET = a.arch, f"{a.arch}-apple-macos13"
+        OUT, BUILD = REPO / "mactowin" / "macrun" / a.arch / "swift", REPO / "build" / f"swift-sdk-{a.arch}"
+        BUILD.mkdir(parents=True, exist_ok=True)
+        if shared.is_dir() and not (BUILD / "resource-dir").exists():       # (the modules are for both processors)
+            (BUILD / "resource-dir").symlink_to(shared)
     res = BUILD / "resource-dir"
     if a.macos_pkg:
         res = resource_dir(a.toolchain, a.macos_pkg)
