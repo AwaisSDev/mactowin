@@ -1827,3 +1827,8 @@ def _tv_set_delegate(R, obj, sel):
 def _tv_none(R, obj, sel):
     R.ret(0)
 
+
+
+@method("NSTextView", "attributedString")
+def _tv_attributed(R, obj, sel):
+    R.ret(text_view(R, obj).storage or new_attributed(R, AttributedText()))

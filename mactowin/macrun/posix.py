@@ -1054,11 +1054,6 @@ def _mprotect(L):
     L.ret(0)
 
 
-@libc("vm_page_size")
-def _vm_page_size(L):
-    L.ret(0x4000)
-
-
 # ======================================================================= signals, limits, priorities
 
 @libc("getrlimit")
@@ -1138,7 +1133,22 @@ def _ctermid(L):
 
 # ======================================================================= system information
 
-def _sysctl_value(name: str):
+# what an Intel Mac says instead (the emulated processor has no AVX)
+_INTEL = {"hw.pagesize": 4096, "hw.cachelinesize": 64, "hw.cpufamily": 0x6B5A4CD2, "hw.cputype": 7, "hw.cpusubtype": 4,
+          "hw.cpu64bit_capable": 1, "hw.optional.x86_64": 1, "hw.optional.mmx": 1, "hw.optional.sse": 1, "hw.optional.sse2": 1,
+          "hw.optional.sse3": 1, "hw.optional.supplementalsse3": 1, "hw.optional.sse4_1": 1, "hw.optional.sse4_2": 1,
+          "hw.optional.floatingpoint": 1, "hw.machine": b"x86_64", "hw.model": b"MacPro5,1",
+          "machdep.cpu.brand_string": b"Intel(R) Xeon(R) CPU (emulated by mactowin)", "machdep.cpu.vendor": b"GenuineIntel",
+          "machdep.cpu.features": b"FPU TSC CX8 SEP CMOV MMX FXSR SSE SSE2 SSE3 SSSE3 CX16 SSE4.1 SSE4.2 POPCNT"}
+
+
+def _sysctl_value(name: str, arch: str = "arm64"):
+    if arch == "x86_64":
+        if name in _INTEL:
+            v = _INTEL[name]
+            return (v + b"\0", None) if isinstance(v, bytes) else (v, 4)
+        if name.startswith("hw.optional."):
+            return 0, 4
     ncpu = os.cpu_count() or 1
     try:
         mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -1188,7 +1198,7 @@ def _sysctl_answer(L, value, out: int, outlen_ptr: int) -> None:
 
 @libc("sysctlbyname")
 def _sysctlbyname(L):
-    value = _sysctl_value(L.s(0).decode("utf-8", "replace"))
+    value = _sysctl_value(L.s(0).decode("utf-8", "replace"), L.m.ARCH)
     if value is None:
         return _fail(L, ENOENT)
     _sysctl_answer(L, value, L.arg(1), L.arg(2))
@@ -1211,7 +1221,7 @@ def _sysctl(L):
     if key[:2] == (1, 49):  # KERN_PROCARGS2
         return _fail(L, EINVAL)
     name = _MIB.get(key[:2])
-    value = _sysctl_value(name) if name else None
+    value = _sysctl_value(name, L.m.ARCH) if name else None
     if value is None:
         return _fail(L, ENOENT)
     _sysctl_answer(L, value, L.arg(2), L.arg(3))
@@ -1231,7 +1241,7 @@ def _sysctlnametomib(L):
 @libc("uname")
 def _uname(L):
     fields = [b"Darwin", platform.node().encode() or b"localhost", b"24.0.0",
-              b"Darwin Kernel Version 24.0.0 (mactowin)", b"arm64"]
+              b"Darwin Kernel Version 24.0.0 (mactowin)", L.m.ARCH.encode()]
     L.m.write(L.arg(0), b"".join(f[:255].ljust(256, b"\0") for f in fields))
     L.ret(0)
 
@@ -1256,15 +1266,15 @@ def _getdtablesize(L):
 
 @libc("getpagesize")
 def _getpagesize(L):
-    L.ret(16384)
+    L.ret(L.m.PAGE)
 
 
 @libc("sysconf")
 def _sysconf(L):
     name = L.iarg(0)
     ncpu = os.cpu_count() or 1
-    L.ret({29: 16384, 47: 16384, 57: ncpu, 58: ncpu, 5: 10240, 1: 1 << 20, 3: 100, 2: 128, 26: 128,
-           71: 1024, 70: 1024, 200: (8 << 30) // 16384}.get(name, MASK64))
+    L.ret({29: L.m.PAGE, 47: L.m.PAGE, 57: ncpu, 58: ncpu, 5: 10240, 1: 1 << 20, 3: 100, 2: 128, 26: 128,
+           71: 1024, 70: 1024, 200: (8 << 30) // L.m.PAGE}.get(name, MASK64))
 
 
 # ======================================================================= users and groups

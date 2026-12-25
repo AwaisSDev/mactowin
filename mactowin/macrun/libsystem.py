@@ -184,6 +184,11 @@ class LibSystem:
             cell = m.alloc_data(8)
             m.put_u64(cell, fp)
             self.data[name] = cell
+        page = m.PAGE
+        for name, val in (("_vm_page_size", page), ("_vm_page_mask", page - 1), ("_vm_page_shift", page.bit_length() - 1),
+                          ("_vm_kernel_page_size", page), ("_vm_kernel_page_mask", page - 1), ("_vm_kernel_page_shift", page.bit_length() - 1)):
+            self.data[name] = m.alloc_data(8)
+            m.put_u64(self.data[name], val)
         # getopt globals
         for name, val in (("_optind", 1), ("_opterr", 1), ("_optopt", 0), ("_optreset", 0)):
             cell = m.alloc_data(8)
@@ -1625,7 +1630,7 @@ def _setlocale(L):
 
 @libc("sysconf")
 def _sysconf(L):
-    L.ret({29: 16384, 58: os.cpu_count() or 1}.get(L.iarg(0), 0))
+    L.ret({29: L.m.PAGE, 58: os.cpu_count() or 1}.get(L.iarg(0), 0))
 
 
 @libc("ioctl")

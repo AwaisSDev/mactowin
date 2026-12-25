@@ -1,9 +1,9 @@
 #!/bin/sh
-# Build the GUI test program for arm64 macOS (needs clang and ld64.lld, no Apple SDK).
+# Build the GUI test program for macOS (needs clang and ld64.lld, no Apple SDK).
 set -e
 cd "$(dirname "$0")"
-CC=${CC:-clang-18}
-LD=${LD:-ld64.lld-18}
+CC=${CC:-$PWD/../universal/cc}                     # (for both processors; CC=clang-18 LD=ld64.lld-18: Apple's only)
+LD=${LD:-$PWD/../universal/ld}
 $CC -target arm64-apple-macos13 -O1 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostdinc -isystem ../sdk \
     -isystem "$($CC -print-resource-dir)/include" -Wno-objc-property-no-attribute -Wno-undeclared-selector \
     -c guitest.m -o guitest.o

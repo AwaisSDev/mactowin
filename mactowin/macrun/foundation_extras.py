@@ -443,7 +443,7 @@ def _bundle_architectures(R, obj, sel):
 @method("NSBundle", "preflightAndReturnError:")
 def _bundle_preflight(R, obj, sel):
     path = _bundle_executable(R, obj)
-    if path is None or ARM64 not in _architectures(path):
+    if path is None or (ARM64 if R.m.ARCH == "arm64" else 0x01000007) not in _architectures(path):
         _set_error(R, R.x(2), "The bundle does not contain a version for the current architecture.", 3585)
         return R.ret(0)
     R.ret(1)

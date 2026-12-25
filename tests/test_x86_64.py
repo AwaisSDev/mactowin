@@ -26,7 +26,8 @@ def both(program, *args, cwd=None, **env):
 
 
 @pytest.mark.parametrize("program", ["hello", "suite", "threadtest", "libctest", "suite_chained", "cftest", "cxxtest", "forktest",
-                                     "libstest", "foundation/foundationtest", "foundation/exceptiontest", "foundation/objecttest", "nestedwait"])
+                                     "libstest", "foundation/foundationtest", "foundation/exceptiontest", "foundation/objecttest", "nestedwait",
+                                     "swift/Basics", "swift/Values", "swift/Types"])
 def test_same_as_on_apple_silicon(program, tmp_path):
     arm, intel = both(program, cwd=tmp_path)
     assert intel == arm and arm[1]
@@ -72,9 +73,17 @@ def test_which_processor(tmp_path, monkeypatch):
     monkeypatch.delenv("MACTOWIN_ARCH", raising=False)
     data = (DATA / "hello").read_bytes()
     assert architecture(str(DATA / "hello")) == "arm64"
+    assert set(slices(data)) == {0x0100000C, 0x01000007}
     for cpu, one in slices(data).items():
         f = tmp_path / hex(cpu)
         f.write_bytes(one)
         assert architecture(str(f)) == {0x0100000C: "arm64", 0x01000007: "x86_64"}[cpu]
     with pytest.raises(MacToWinError):
         slices(struct.pack("<I", 0x464C457F) + bytes(64))
+
+
+def test_what_the_system_says():
+    from mactowin.macrun.posix import _sysctl_value
+
+    assert _sysctl_value("hw.machine", "x86_64")[0] == b"x86_64\0" and _sysctl_value("hw.machine")[0] == b"arm64\0"
+    assert _sysctl_value("hw.pagesize", "x86_64")[0] == 4096 and _sysctl_value("hw.optional.avx1_0", "x86_64")[0] == 0

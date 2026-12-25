@@ -395,7 +395,7 @@ def _arch(L, cpu: int, sub: int) -> int:
 
 @libc("NXGetLocalArchInfo")
 def _arch_local(L):
-    L.ret(_arch(L, ARM64, 0))
+    L.ret(_arch(L, ARM64, 0) if L.m.ARCH == "arm64" else _arch(L, 0x01000007, 3))
 
 
 @libc("NXGetArchInfoFromCpuType")

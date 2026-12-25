@@ -1,9 +1,9 @@
 #!/bin/sh
-# Build the AppKit test apps as arm64 macOS .app bundles (needs clang and ld64.lld, no Apple SDK).
+# Build the AppKit test apps as macOS .app bundles (needs clang and ld64.lld, no Apple SDK).
 set -e
 cd "$(dirname "$0")"
-CC=${CC:-clang-18}
-LD=${LD:-ld64.lld-18}
+CC=${CC:-$PWD/../universal/cc}                     # (for both processors; CC=clang-18 LD=ld64.lld-18: Apple's only)
+LD=${LD:-$PWD/../universal/ld}
 RES=$($CC -print-resource-dir)
 app() {
     name=$1

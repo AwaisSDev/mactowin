@@ -1,10 +1,10 @@
 #!/bin/sh
-# Rebuild the arm64 macOS test programs used by tests/test_macrun.py.
+# Rebuild the macOS test programs used by tests/test_macrun.py.
 # Needs clang and ld64.lld (LLVM 15+); no Mac or Apple SDK required.
 set -e
 cd "$(dirname "$0")"
-CC=${CC:-clang-18}
-LD=${LD:-ld64.lld-18}
+CC=${CC:-$PWD/universal/cc}                     # (for both processors; CC=clang-18 LD=ld64.lld-18: Apple's only)
+LD=${LD:-$PWD/universal/ld}
 RES=$($CC -print-resource-dir)
 build() {
     src=$1; out=$2; shift 2
@@ -23,7 +23,7 @@ build spawntest.c spawntest
 # C++: libc++ headers from tools/macrun-libcxx (run its build.py first)
 CXXB=../../../tools/macrun-libcxx/build
 if [ -d "$CXXB/sysroot" ]; then
-    ${CXX:-clang++-18} -target arm64-apple-macos13 -O1 -std=c++20 -U__APPLE__ -nostdinc -nostdinc++ \
+    ${CXX:-$PWD/universal/c++} -target arm64-apple-macos13 -O1 -std=c++20 -U__APPLE__ -nostdinc -nostdinc++ \
         -isystem "$CXXB/config" -isystem "$CXXB/llvm-toolchain-18_18.1.8/libcxx/include" -isystem "$CXXB/sysroot/include" \
         -isystem "$RES/include" -D_GNU_SOURCE -c cxxtest.cpp -o cxxtest.o
     $LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup -o cxxtest cxxtest.o libSystem.tbd libc++.tbd

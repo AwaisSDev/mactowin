@@ -100,6 +100,7 @@ class Machine:
     processor does differently.)"""
 
     ARCH = "arm64"
+    PAGE = PAGE                                          # memory pages: 16 KB on Apple silicon
     RETURN = struct.pack("<I", 0xD65F03C0)               # RET, which a stub consists of
     LIBRARIES = Path(__file__).resolve().parent          # where mactowin's own builds of system libraries are
 
@@ -254,10 +255,10 @@ class Machine:
 
     def map_anon(self, size: int, addr: int = 0) -> int:
         """Map fresh zeroed memory (mmap); returns its address."""
-        size = _align(max(size, 1), PAGE)
+        size = _align(max(size, 1), self.PAGE)
         if addr:
             self.unmap(addr, size)
-            self._map_range(addr & ~(PAGE - 1), _align(addr + size, PAGE))
+            self._map_range(addr & ~(self.PAGE - 1), _align(addr + size, self.PAGE))
             self.write(addr, bytes(size))
             return addr
         for i, (base, length) in enumerate(self.mmap_free):
@@ -270,12 +271,12 @@ class Machine:
         base = self.mmap_next
         if base + size > MMAP_END:
             raise MacToWinError("out of emulated address space")
-        self.mmap_next = base + size + PAGE  # leave a guard gap
+        self.mmap_next = base + size + self.PAGE  # leave a guard gap
         self.uc.mem_map(base, size, UC_PROT_ALL)
         return base
 
     def unmap(self, addr: int, size: int) -> None:
-        start, end = addr & ~(PAGE - 1), _align(addr + size, PAGE)
+        start, end = addr & ~(self.PAGE - 1), _align(addr + size, self.PAGE)
         for b, e, _p in list(self.uc.mem_regions()):
             lo, hi = max(b, start), min(e + 1, end)
             if lo < hi:
@@ -616,8 +617,8 @@ class Machine:
         for seg in img.segments:
             if seg.name == "__PAGEZERO" or not seg.vmsize:
                 continue
-            start = (seg.vmaddr + slide) & ~(PAGE - 1)
-            end = _align(seg.vmaddr + slide + seg.vmsize, PAGE)
+            start = (seg.vmaddr + slide) & ~(self.PAGE - 1)
+            end = _align(seg.vmaddr + slide + seg.vmsize, self.PAGE)
             self._map_range(start, end)
             if seg.filesize:
                 self.write(seg.vmaddr + slide, img.data[seg.fileoff: seg.fileoff + seg.filesize])

@@ -318,12 +318,11 @@ for _w, _v in (("Condensed", -0.2), ("Standard", 0.0), ("Expanded", 0.2), ("Comp
 
 # ---------------------------------------------------------------- memory pages (NSZone.h)
 
-PAGE_SIZE = 16384
 
 
 @libc("NSPageSize")
 def _ns_page_size(L):
-    L.ret(PAGE_SIZE)
+    L.ret(L.m.PAGE)
 
 
 @libc("NSLogPageSize")
@@ -333,12 +332,12 @@ def _ns_log_page_size(L):
 
 @libc("NSRoundUpToMultipleOfPageSize")
 def _ns_round_up_page(L):
-    L.ret((L.arg(0) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
+    L.ret((L.arg(0) + L.m.PAGE - 1) & ~(L.m.PAGE - 1))
 
 
 @libc("NSRoundDownToMultipleOfPageSize")
 def _ns_round_down_page(L):
-    L.ret(L.arg(0) & ~(PAGE_SIZE - 1))
+    L.ret(L.arg(0) & ~(L.m.PAGE - 1))
 
 
 @libc("NSCopyMemoryPages")
