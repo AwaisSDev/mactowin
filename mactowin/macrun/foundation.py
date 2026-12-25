@@ -211,6 +211,10 @@ _SPEC = re.compile(r"%(\d+\$)?([-+ #0']*)(\*(?:\d+\$)?|\d+)?(?:\.(\*(?:\d+\$)?|\
 def ns_format(R: Runtime, fmt: str, va: int) -> str:
     """Format like +[NSString stringWithFormat:] (adds %@) with Apple-ABI variadic arguments at va."""
     m = R.m
+    if m.ARCH == "x86_64":
+        from .x86_64 import format_kinds
+
+        va = m.variadic(va, format_kinds(fmt))
     pos = [0]                                    # every argument takes one 8-byte slot
 
     def nxt() -> int:
@@ -748,9 +752,7 @@ def _signed(v: int, bits: int) -> int:
 
 
 def _float_arg(R) -> float:
-    from unicorn.arm64_const import UC_ARM64_REG_S0
-
-    return struct.unpack("<f", struct.pack("<I", R.m.uc.reg_read(UC_ARM64_REG_S0) & 0xFFFFFFFF))[0]
+    return R.m.s(0)
 
 
 # (type in the selector, objCType, how to read the argument)

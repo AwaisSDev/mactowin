@@ -118,20 +118,13 @@ class Scheduler:
         t.pc = pc
 
     def _load(self, t: GuestThread) -> int:
-        from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP, UC_ARM64_REG_TPIDRRO_EL0
-
         uc = self.m.uc
         self.current = t
         if t.start is not None:
             fn, arg = t.start
             t.start = None
             uc.context_restore(self.base_ctx)
-            for i in range(31):
-                self.m.set_x(i, 0)
-            self.m.set_x(0, arg)
-            uc.reg_write(UC_ARM64_REG_SP, t.stack_top - 0x100)
-            uc.reg_write(UC_ARM64_REG_LR, self.exit_stub)
-            uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, t.tls)
+            self.m.begin_thread(arg, t.stack_top, self.exit_stub, t.tls)
             return fn
         uc.context_restore(t.ctx)
         return t.pc
@@ -180,7 +173,7 @@ class Scheduler:
         t.blocked = False
         return t
 
-    def _switch(self, from_t: GuestThread, resume_pc: Optional[int], retry: bool = False) -> None:
+    def _switch(self, from_t: GuestThread, resume_pc: Optional[int], retry: bool = False, returned: bool = False) -> None:
         """Called inside a stub hook: park from_t and continue with another thread."""
         if resume_pc is not None:
             self._save(from_t, resume_pc)
@@ -191,8 +184,10 @@ class Scheduler:
             self.m.uc.emu_stop()
             return
         if nxt is from_t:
-            if not retry:
-                return  # a yield with nothing else to run: just continue
+            if not retry:                     # a yield with nothing else to run: just continue
+                if returned:
+                    self.m.return_to(resume_pc)
+                return
             self.m.resume_pc = resume_pc  # its timeout passed: run the call again
         else:
             self.m.resume_pc = self._load(nxt)
@@ -228,9 +223,7 @@ class Scheduler:
     def yield_(self) -> None:
         if self.m.call_depth or self.alive < 2:
             return
-        from unicorn.arm64_const import UC_ARM64_REG_LR
-
-        self._switch(self.current, self.m.uc.reg_read(UC_ARM64_REG_LR))
+        self._switch(self.current, self.m.take_return(), returned=True)
 
     def preempt(self, pc: int) -> int:
         """Time slice expired at pc (outside any stub): returns where to continue."""
@@ -329,9 +322,7 @@ class Scheduler:
                 if m.resume_pc is not None:
                     pc = m.resume_pc                 # it switched threads, or a stub ran guest code: go on
                     continue
-                from unicorn.arm64_const import UC_ARM64_REG_PC
-
-                self._save(self.current, m.uc.reg_read(UC_ARM64_REG_PC))
+                self._save(self.current, m.pc)
                 return
         finally:
             self.slice_deadline = None
@@ -388,7 +379,7 @@ class Scheduler:
         backend.after(0.01, tick)
 
     def _thread_exit(self) -> None:
-        self.finish(self.m.x(0))
+        self.finish(self.m.returned)
 
     def finish(self, value: int) -> None:
         t = self.current
@@ -442,9 +433,7 @@ def _pthread_create(L):
     L.ret(0)
     if L.m.call_depth == 0:
         # Restart the CPU loop so that time slicing starts now that there are two threads.
-        from unicorn.arm64_const import UC_ARM64_REG_LR
-
-        L.m.resume_pc = L.m.uc.reg_read(UC_ARM64_REG_LR)
+        L.m.resume_pc = L.m.take_return()
         L.m.uc.emu_stop()
 
 

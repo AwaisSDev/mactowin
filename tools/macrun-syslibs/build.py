@@ -87,13 +87,15 @@ def main() -> None:
     ap.add_argument("--cc", default=shutil.which("clang-18") or "clang")
     ap.add_argument("--ld", default=shutil.which("ld64.lld-18") or "ld64.lld")
     ap.add_argument("--nm", default=shutil.which("llvm-nm-18") or "llvm-nm")
-    ap.add_argument("--build", default=str(HERE / "build"))
+    ap.add_argument("--arch", default="arm64", choices=("arm64", "x86_64"))
+    ap.add_argument("--build", default="")
     a = ap.parse_args()
-    build = Path(a.build)
+    build = Path(a.build or HERE / ("build" if a.arch == "arm64" else f"build-{a.arch}"))
+    out = OUT if a.arch == "arm64" else OUT / a.arch
     inc = build / "include"
     inc.mkdir(parents=True, exist_ok=True)
     (inc / "fcntl.h").write_text(FCNTL)
-    headers = ROOT / "tools" / "macrun-libcxx" / "build" / "sysroot" / "include"
+    headers = ROOT / "tools" / "macrun-libcxx" / ("build" if a.arch == "arm64" else f"build-{a.arch}") / "sysroot" / "include"
     if not headers.is_dir():
         raise SystemExit("run tools/macrun-libcxx/build.py first (it prepares the C headers)")
     res = run([a.cc, "-print-resource-dir"]).strip()
@@ -104,7 +106,7 @@ def main() -> None:
     if n != 1:
         raise SystemExit("sqlite3.c: could not choose its mutexes")
     (build / "sqlite3.c").write_text(text)
-    common = [a.cc, "-target", "arm64-apple-macos11", "-O2", "-fPIC", "-nostdinc", "-fno-stack-protector", "-w",
+    common = [a.cc, "-target", f"{a.arch}-apple-macos11", "-O2", "-fPIC", "-nostdinc", "-fno-stack-protector", "-w",
               "-D_GNU_SOURCE", f"-isystem{inc}", f"-isystem{headers}", f"-isystem{res}/include"]
     libs = {
         "libsqlite3.dylib": ("/usr/lib/libsqlite3.dylib", [
@@ -121,8 +123,8 @@ def main() -> None:
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
         list(ex.map(lambda j: run([*common, *dict(libs[j[0][0]][1])[j[0][1]], "-c", j[0][1], "-o", j[1]]), jobs.items()))
     for lib, (name, files) in libs.items():
-        run([a.ld, "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-undefined",
-             "dynamic_lookup", "-dead_strip", "-install_name", name, "-o", OUT / lib,
+        run([a.ld, "-dylib", "-arch", a.arch, "-platform_version", "macos", "11.0", "11.0", "-undefined",
+             "dynamic_lookup", "-dead_strip", "-install_name", name, "-o", out / lib,
              *[jobs[(lib, s)] for s, _f in files]])
     shutil.copy(zlib / "LICENSE", OUT / "LICENSE.zlib")
     shutil.copy(bzip2 / "LICENSE", OUT / "LICENSE.bzip2")
@@ -130,11 +132,11 @@ def main() -> None:
     sys.path.insert(0, str(ROOT))
     from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
 
-    known = set(run([a.nm, "-gU", "-j", OUT / "libc.dylib"]).split()) | {"___stdinp", "___stdoutp", "___stderrp"}
+    known = set(run([a.nm, "-gU", "-j", out / "libc.dylib"]).split()) | {"___stdinp", "___stdoutp", "___stderrp"}
     for lib in libs:
-        wanted = set(run([a.nm, "-u", "-j", OUT / lib]).split())
+        wanted = set(run([a.nm, "-u", "-j", out / lib]).split())
         missing = sorted(u for u in wanted if u not in known and u[1:].split("$")[0] not in _FUNCS)
-        print(f"{lib}: {(OUT / lib).stat().st_size // 1024} KB" +
+        print(f"{lib}: {(out / lib).stat().st_size // 1024} KB" +
               (f"; not answered yet: {' '.join(missing)}" if missing else ""))
 
 

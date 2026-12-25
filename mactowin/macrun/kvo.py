@@ -252,12 +252,17 @@ def _announcement(R: Runtime, sel: str, key: str):
     return None
 
 
+def _types(R: Runtime, imp: int) -> str:
+    at = R.imp_type_ptrs.get(imp)
+    return R.m.cstr(at).decode("latin-1") if at else ""
+
+
 def _wrap(R: Runtime, c, sel: str, orig, key: str) -> None:
     def wrapper(R, obj, sel, orig=orig, key=key):
         m = R.m
         if not observed(R, obj, key) or not sel.startswith("set") and _pending(R).get((obj, key)):
             if orig[0] == "guest":                        # (or it is being announced already)
-                m.call_with_floats(orig[1], tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8)))
+                m.call_method(orig[1], tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8)), _types(R, orig[1]))
             else:
                 orig[1](R, obj, sel)
             return
@@ -269,7 +274,7 @@ def _wrap(R: Runtime, c, sel: str, orig, key: str) -> None:
         else:
             R.send(obj, "willChangeValueForKey:", new_string(R, key))
         if orig[0] == "guest":
-            m.call_with_floats(orig[1], xs, ds)
+            m.call_method(orig[1], xs, ds, _types(R, orig[1]))
         else:
             for i, x in enumerate(xs):                    # the observers may have been called
                 m.set_x(i, x)

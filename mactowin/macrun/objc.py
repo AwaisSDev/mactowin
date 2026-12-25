@@ -378,9 +378,17 @@ USES_SWIFT_REFCOUNT = 2                              # in a Swift class's flags
 
 def _arc_code(m) -> Dict[str, int]:
     """Puts the code into the program's memory; returns symbol -> address."""
-    base = m.alloc_data(len(_ARC_CODE), 16)
-    m.write(base, _ARC_CODE)
-    out = {"_" + name: base + at for at, names in _ARC_ENTRIES.items() for name in names}
+    code, entries = _ARC_CODE, _ARC_ENTRIES
+    if m.ARCH == "x86_64":
+        from .x86_64 import ARC_CODE as code, ARC_ENTRIES as places
+
+        entries = dict(zip(places, _ARC_ENTRIES.values()))
+    base = m.alloc_data(len(code), 16)
+    m.write(base, code)
+    out = {"_" + name: base + at for at, names in entries.items() for name in names}
+    if m.ARCH == "x86_64":
+        out[""] = base
+        return out
     for at, name in ((0x10, "_objc_retain_x"), (0x44, "_objc_release_x")):
         for n in range(29):                          # (the argument is in register n: mov x0, xn; b ...)
             here = m.alloc_data(8, 8)
@@ -926,9 +934,7 @@ class Runtime:
         try:
             c = start or self.class_of(obj)
         except Exception as e:  # noqa: BLE001 - an unreadable receiver: say which message, from where
-            from unicorn.arm64_const import UC_ARM64_REG_LR
-
-            caller = self.m.describe(self.m.uc.reg_read(UC_ARM64_REG_LR)) if hasattr(self.m, "uc") else "?"
+            caller = self.m.describe(self.m.return_address()) if hasattr(self.m, "uc") else "?"
             raise ObjCError(f"-[? {sel}] sent to {obj:#x}, which is not an Objective-C object "
                             f"(called from {caller}): {e}") from None
         k = self.by_addr.get(obj) if c.is_meta else c
@@ -973,15 +979,13 @@ class Runtime:
             if self.swift_retain and ":" in sel:
                 self._hold_arguments(sel)
             try:
-                target(self, obj, sel)
+                self.m.host_method(target, sel, obj)
                 if sel in _COPIES and self.swift_retain and self.m.x(0) == obj:
                     self.count_up(obj)       # a copy is the caller's to release, even when it is the same object
             except Exception as e:       # a bad pointer read here, not by the program: say in which method
                 if type(e).__name__ != "UcError":
                     raise
-                from unicorn.arm64_const import UC_ARM64_REG_PC
-
-                if not self.m.describe(self.m.uc.reg_read(UC_ARM64_REG_PC)).startswith("stub "):
+                if not self.m.describe(self.m.pc).startswith("stub "):
                     raise
                 raise ObjCError(f"{'+' if c.is_meta else '-'}[{c.name} {sel}]: {e}") from None
 
@@ -1043,10 +1047,10 @@ class Runtime:
         kind, target = found
         m = self.m
         if kind == "guest":
-            r = m.call_with_floats(target, (obj, self.sel(sel)) + tuple(args), fargs)
+            r = m.call_method(target, (obj, self.sel(sel)) + tuple(args), fargs, self.method_types(c, sel) if fargs or full or len(args) > 3 else "")
             if full:
-                return m.x(0), m.x(1), tuple(m.d(i) for i in range(4))
-            return m.d(0) if float_result else r
+                return r, m.second_result, tuple(m.result_d(i) for i in range(4))
+            return m.result_d(0) if float_result else r
         saved = [m.x(i) for i in range(8)], [m.d(i) for i in range(8)]
         try:
             m.set_x(0, obj)
@@ -1114,12 +1118,12 @@ def _super_dispatch(L, skip_self: bool) -> None:
     R.dispatch(recv, R.sel_name(L.arg(1)), start)
 
 
-@libc("objc_msgSendSuper2")
+@libc("objc_msgSendSuper2", "objc_msgSendSuper2_stret")
 def _objc_msgSendSuper2(L):
     _super_dispatch(L, True)
 
 
-@libc("objc_msgSendSuper")
+@libc("objc_msgSendSuper", "objc_msgSendSuper_stret")
 def _objc_msgSendSuper(L):
     _super_dispatch(L, False)
 
@@ -1432,7 +1436,17 @@ def call_block(R: Runtime, block: int, *args: int, fargs: Tuple[float, ...] = ()
     """Invoke an Objective-C block from Python."""
     if not block:
         return 0
-    return R.m.call_with_floats(R.m.u64(block + 16), (block,) + tuple(args), fargs)
+    return R.m.call_method(R.m.u64(block + 16), (block,) + tuple(args), fargs, block_types(R, block) if fargs else "")
+
+
+def block_types(R: Runtime, block: int) -> str:
+    """The type encoding a block carries: "v16@?0@8"."""
+    flags = R.m.u32(block + 8)
+    if not flags & 1 << 30:                               # BLOCK_HAS_SIGNATURE
+        return ""
+    at = R.m.u64(block + 24) + 16 + (16 if flags & BLOCK_HAS_COPY_DISPOSE else 0)
+    types = R.m.u64(at)
+    return R.m.cstr(types).decode("latin-1") if types else ""
 
 
 # ======================================================================= introspection
@@ -1575,7 +1589,7 @@ def implementation(R: Runtime, c: ObjCClass, sel: str) -> int:
     fn = found[1]
     known = R.data_cells.setdefault("host_imps", {})
     if (fn, sel) not in known:
-        known[(fn, sel)] = R.m._make_stub(f"{fn.__name__}[{sel}]", lambda: fn(R, R.m.x(0), sel))
+        known[(fn, sel)] = R.m._make_stub(f"{fn.__name__}[{sel}]", lambda: R.m.host_method(fn, sel))
     return known[(fn, sel)]
 
 

@@ -8,6 +8,6 @@ mactowin-out/
 *.o
 
 # macrun libc build tree
-tools/macrun-libc/build/
+tools/macrun-*/build*/
 tools/macrun-libcxx/build/
 tools/macrun-syslibs/build/

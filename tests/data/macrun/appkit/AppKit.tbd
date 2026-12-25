@@ -1,9 +1,9 @@
 --- !tapi-tbd
 tbd-version:     4
-targets:         [ arm64-macos ]
+targets:         [ arm64-macos, x86_64-macos ]
 install-name:    '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit'
 exports:
-  - targets:         [ arm64-macos ]
+  - targets:         [ arm64-macos, x86_64-macos ]
     symbols:         [ _NSApp, _NSApplicationMain, _NSRectFill ]
     objc-classes:    [ NSApplication, NSWindow, NSView, NSControl, NSTextField, NSButton, NSColor, NSFont,
                        NSBezierPath, NSResponder, NSMenu, NSMenuItem, NSLayoutConstraint, NSLayoutAnchor,

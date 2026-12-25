@@ -1,0 +1,15 @@
+#!/bin/sh
+# A clang that compiles for both processors: x.o is for Apple silicon, x.o.x86_64 for Intel (see ld).
+# Use: CC=$PWD/universal/cc LD=$PWD/universal/ld sh build.sh   (CXX=$PWD/universal/c++)
+real=${REAL_CC:-clang-18}
+case "$(basename "$0")" in c++) real=${REAL_CXX:-clang++-18};; esac
+case " $* " in *" -target arm64-"*) ;; *) exec "$real" "$@";; esac
+"$real" "$@" || exit
+out= previous=
+for a in "$@"; do [ "$previous" = -o ] && out=$a; previous=$a; done
+for a in "$@"; do
+    shift
+    case "$a" in arm64-apple-*) a=x86_64-apple-${a#arm64-apple-};; "$out") a=$out.x86_64;; esac
+    set -- "$@" "$a"
+done
+exec "$real" "$@"

@@ -259,15 +259,13 @@ def _start_thread(R: Runtime, stub: str, arg: int) -> None:
 @libc(WORKER.lstrip("_"))
 def _worker(L):
     """A queue's worker thread: run the next item, returning here afterwards; exit when none is left."""
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     R = _R(L)
     m = L.m
     t = m.sched.current
     me = m.stub_for(WORKER)
     st = getattr(t, "dispatch", None)
     if st is None:                                   # first entry: x0 is the queue
-        st = t.dispatch = {"queue": L.arg(0), "lr": m.uc.reg_read(UC_ARM64_REG_LR), "item": None}
+        st = t.dispatch = {"queue": L.arg(0), "lr": m.take_return(), "item": None}
         _state(R)["thread_queue"][t.handle] = L.arg(0)
         _queue(R, st["queue"]).starting -= 1
     q = _queue(R, st["queue"])
@@ -284,12 +282,12 @@ def _worker(L):
         if q.items:
             _ensure_worker(R, st["queue"], q)        # others may run beside this one
         m.set_x(0, item.ctx)
-        m.uc.reg_write(UC_ARM64_REG_LR, me)          # the item returns into this stub
+        m.return_to(me)                              # the item returns into this stub
         m.redirect_pc = item.fn
         return
     q.workers -= 1
     _state(R)["thread_queue"].pop(t.handle, None)
-    m.uc.reg_write(UC_ARM64_REG_LR, st["lr"])        # back to the thread's exit
+    m.return_to(st["lr"])                            # back to the thread's exit
     L.ret(0)
 
 
@@ -410,8 +408,6 @@ def _run_inline(L, qobj: int, fn: int, ctx: int) -> None:
     """dispatch_sync: when the queue gets to it, run fn(ctx) on this thread as code of queue qobj
     (dispatch_get_specific sees its data), returning to the caller through SYNC_RETURN, which restores
     the queue."""
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     R = _R(L)
     m = L.m
     t = m.sched.current
@@ -433,22 +429,20 @@ def _run_inline(L, qobj: int, fn: int, ctx: int) -> None:
     stack = getattr(t, "dispatch_sync", None)
     if stack is None:
         stack = t.dispatch_sync = []
-    stack.append((m.uc.reg_read(UC_ARM64_REG_LR), qobj, held))
-    m.uc.reg_write(UC_ARM64_REG_LR, m.stub_for(SYNC_RETURN))
+    stack.append((m.take_return(), qobj, held))
+    m.return_to(m.stub_for(SYNC_RETURN))
     m.set_x(0, ctx)
     m.redirect_pc = fn
 
 
 @libc(SYNC_RETURN.lstrip("_"))
 def _sync_return(L):
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     R = _R(L)
-    result = L.m.x(0)
+    result = L.m.returned
     lr, qobj, held = L.m.sched.current.dispatch_sync.pop()
     if held:
         _leave_queue(R, qobj, _queue(R, qobj))
-    L.m.uc.reg_write(UC_ARM64_REG_LR, lr)
+    L.m.return_to(lr)
     L.ret(result)                                    # the function's result is left as it is
 
 
@@ -937,8 +931,6 @@ def _block_state(L, b: int) -> dict:
 
 @libc(BLOCK_RUN.lstrip("_"))
 def _block_run(L):
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     m = L.m
     b = L.arg(0)
     if _block_state(L, b)["cancelled"]:
@@ -946,8 +938,8 @@ def _block_run(L):
     t = m.sched.current
     if not hasattr(t, "dispatch_blocks"):
         t.dispatch_blocks = []
-    t.dispatch_blocks.append((m.uc.reg_read(UC_ARM64_REG_LR), b))
-    m.uc.reg_write(UC_ARM64_REG_LR, m.stub_for(BLOCK_RETURN))
+    t.dispatch_blocks.append((m.take_return(), b))
+    m.return_to(m.stub_for(BLOCK_RETURN))
     inner = m.u64(b + 32)
     m.set_x(0, inner)
     m.redirect_pc = m.u64(inner + 16)
@@ -955,10 +947,8 @@ def _block_run(L):
 
 @libc(BLOCK_RETURN.lstrip("_"))
 def _block_return(L):
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     lr, b = L.m.sched.current.dispatch_blocks.pop()
-    L.m.uc.reg_write(UC_ARM64_REG_LR, lr)
+    L.m.return_to(lr)
     _block_done(L, b)
 
 

@@ -1,0 +1,20 @@
+#!/bin/sh
+# A linker that links what cc compiled for each processor and puts both programs into one file.
+real=${REAL_LD:-ld64.lld-18}
+out= previous=
+for a in "$@"; do [ "$previous" = -o ] && out=$a; previous=$a; done
+"$real" "$@" || exit
+here=$(cd "$(dirname "$0")/../../../../mactowin/macrun" && pwd)
+for a in "$@"; do
+    shift
+    case "$a" in
+        arm64) a=x86_64;; "$out") a=$out.x86_64;; *.o) a=$a.x86_64;; *.dylib) a=$here/x86_64/$(basename "$a");;
+    esac
+    set -- "$@" "$a"
+done
+if "$real" "$@"; then
+    ${LIPO:-llvm-lipo-18} -create "$out" "$out.x86_64" -output "$out.both" && mv "$out.both" "$out"
+else
+    echo "note: $out is for Apple silicon only"
+fi
+rm -f "$out.x86_64" *.o.x86_64 */*.o.x86_64

@@ -106,12 +106,10 @@ def _overrides(R: Runtime, obj: int, sel: str) -> bool:
 @libc(RUN.lstrip("_"))
 def _run(L):
     """A work item: run operation x0, coming back through RETURN."""
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     R = L.m.objc
     obj = L.arg(0)
     st = _op(R, obj)
-    frame = {"lr": L.m.uc.reg_read(UC_ARM64_REG_LR), "op": obj, "blocks": [], "start": _overrides(R, obj, "start")}
+    frame = {"lr": 0, "op": obj, "blocks": [], "start": _overrides(R, obj, "start")}
     if not frame["start"]:
         if st.cancelled or _yes(R, obj, "isCancelled"):
             return _finish(R, obj)
@@ -121,7 +119,8 @@ def _run(L):
     if not hasattr(t, "operations"):
         t.operations = []
     t.operations.append(frame)
-    L.m.uc.reg_write(UC_ARM64_REG_LR, L.m.stub_for(RETURN))
+    frame["lr"] = L.m.take_return()
+    L.m.return_to(L.m.stub_for(RETURN))
     if frame["start"]:
         L.m.set_x(1, R.sel("start"))
         L.m.redirect_pc = L.m.stub_for("_objc_msgSend")
@@ -141,16 +140,14 @@ def _next_block(L, frame: dict) -> bool:
 
 @libc(RETURN.lstrip("_"))
 def _returned(L):
-    from unicorn.arm64_const import UC_ARM64_REG_LR
-
     R = L.m.objc
     t = L.m.sched.current
     frame = t.operations[-1]
     if _next_block(L, frame):
-        L.m.uc.reg_write(UC_ARM64_REG_LR, L.m.stub_for(RETURN))
+        L.m.return_to(L.m.stub_for(RETURN))
         return
     t.operations.pop()
-    L.m.uc.reg_write(UC_ARM64_REG_LR, frame["lr"])
+    L.m.return_to(frame["lr"])
     if frame["start"]:
         changed(R, frame["op"])                    # an asynchronous one may well go on
     else:

@@ -299,39 +299,17 @@ def _getopt_long_only(L):
 
 # ======================================================================= setjmp / longjmp
 
-def _jmp_save(L) -> None:
-    from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP
-
-    m = L.m
-    buf = L.arg(0)
-    regs = [m.x(i) for i in range(19, 30)] + [m.uc.reg_read(UC_ARM64_REG_LR), m.uc.reg_read(UC_ARM64_REG_SP)]
-    import unicorn.arm64_const as A
-
-    fp = [m.uc.reg_read(getattr(A, f"UC_ARM64_REG_D{i}")) & MASK64 for i in range(8, 16)]
-    m.write(buf, struct.pack("<13Q8Q", *regs, *fp))
-    L.ret(0)
-
-
 @libc("setjmp", "_setjmp", "sigsetjmp")
 def _setjmp(L):
-    _jmp_save(L)
+    L.m.save_jump(L.arg(0))
+    L.ret(0)
 
 
 @libc("longjmp", "_longjmp", "siglongjmp")
 def _longjmp(L):
-    from unicorn.arm64_const import UC_ARM64_REG_LR, UC_ARM64_REG_SP
-    import unicorn.arm64_const as A
-
-    m = L.m
-    vals = struct.unpack("<13Q8Q", m.read(L.arg(0), 168))
-    value = L.iarg(1) or 1
-    for i, v in enumerate(vals[:11]):
-        m.set_x(19 + i, v)
-    m.uc.reg_write(UC_ARM64_REG_LR, vals[11])
-    m.uc.reg_write(UC_ARM64_REG_SP, vals[12])
-    for i, v in enumerate(vals[13:]):
-        m.uc.reg_write(getattr(A, f"UC_ARM64_REG_D{8 + i}"), v)
-    m.set_x(0, value)
+    buf, value = L.arg(0), L.iarg(1) or 1
+    L.m.jump(buf)
+    L.ret(value)
 
 
 # ======================================================================= file descriptors
@@ -1444,10 +1422,7 @@ def _remainder(L):
 
 
 def _f(L, i):
-    import unicorn.arm64_const as A
-
-    raw = L.m.uc.reg_read(getattr(A, f"UC_ARM64_REG_S{i}")) & 0xFFFFFFFF
-    return struct.unpack("<f", struct.pack("<I", raw))[0]
+    return L.m.s(i)
 
 
 for _name, _fn in {"sqrtf": math.sqrt, "sinf": math.sin, "cosf": math.cos, "tanf": math.tan, "fabsf": abs,

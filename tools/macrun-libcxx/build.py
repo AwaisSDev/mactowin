@@ -60,9 +60,13 @@ CONFIG_SITE = """\
 #define _LIBCPP_HAS_NO_STD_MODULES
 #define _LIBCPP_PSTL_CPU_BACKEND_SERIAL
 #define _LIBCPP_HARDENING_MODE_DEFAULT _LIBCPP_HARDENING_MODE_NONE
-/* Apple's arm64 ABI (what programs built with Apple's SDK expect) */
+/* Apple's ABIs (what programs built with Apple's SDK expect): arm64's differs from Intel's */
+#ifdef __x86_64__
+#define _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION 1
+#else
 #define _LIBCPP_ABI_ALTERNATE_STRING_LAYOUT
 #define _LIBCPP_TYPEINFO_COMPARISON_IMPLEMENTATION 3
+#endif
 #define _LIBCPP_USING_ARC4_RANDOM
 #endif
 """
@@ -116,24 +120,25 @@ def fetch_llvm(build: Path, tarball: str) -> Path:
     return src
 
 
-def musl_sysroot(build: Path) -> Path:
+def musl_sysroot(build: Path, arch: str) -> Path:
     """musl's headers as installed, with Darwin errno/long double (macrun-libc) and Darwin C++-ABI types."""
     spec = importlib.util.spec_from_file_location("libcbuild", ROOT / "tools" / "macrun-libc" / "build.py")
     libc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(libc)
-    libc_build = ROOT / "tools" / "macrun-libc" / "build"
+    machine = "aarch64" if arch == "arm64" else arch
+    libc_build = ROOT / "tools" / "macrun-libc" / ("build" if arch == "arm64" else f"build-{arch}")
     libc_build.mkdir(parents=True, exist_ok=True)
     musl = libc.fetch_musl(libc_build)
     gen = libc_build / "gen"
     if not (gen / "include" / "bits" / "alltypes.h").exists():
-        libc.patch_musl(musl, gen)
+        libc.patch_musl(musl, gen, machine)
     root = build / "sysroot"
     if root.exists():
         shutil.rmtree(root)
     inc = root / "include"
     shutil.copytree(musl / "include", inc)
     (inc / "bits").mkdir(exist_ok=True)
-    for d in (musl / "arch" / "generic" / "bits", musl / "arch" / "aarch64" / "bits", gen / "include" / "bits"):
+    for d in (musl / "arch" / "generic" / "bits", musl / "arch" / machine / "bits", gen / "include" / "bits"):
         for f in d.glob("*.h"):
             shutil.copy(f, inc / "bits" / f.name)
     at = (inc / "bits" / "alltypes.h").read_text()
@@ -181,13 +186,15 @@ def main() -> None:
     ap.add_argument("--ld", default=shutil.which("ld64.lld-18") or "ld64.lld")
     ap.add_argument("--nm", default=shutil.which("llvm-nm-18") or "llvm-nm")
     ap.add_argument("--llvm", default="", help="LLVM source tarball (downloaded if omitted)")
-    ap.add_argument("--build", default=str(HERE / "build"))
+    ap.add_argument("--arch", default="arm64", choices=("arm64", "x86_64"))
+    ap.add_argument("--build", default="")
     a = ap.parse_args()
+    out_dir = OUT_DIR if a.arch == "arm64" else OUT_DIR / a.arch
 
-    build = Path(a.build)
+    build = Path(a.build or HERE / ("build" if a.arch == "arm64" else f"build-{a.arch}"))
     build.mkdir(parents=True, exist_ok=True)
-    src = fetch_llvm(build, a.llvm)
-    sysinc = musl_sysroot(build)
+    src = fetch_llvm(build if a.arch == "arm64" else HERE / "build", a.llvm)        # (one copy of the sources)
+    sysinc = musl_sysroot(build, a.arch)
     site = build / "config"
     site.mkdir(exist_ok=True)
     (site / "__config_site").write_text(CONFIG_SITE)
@@ -203,7 +210,7 @@ def main() -> None:
         "void _dyld_register_func_for_remove_image(void (*)(const struct mach_header *, intptr_t));\n"
         "#ifdef __cplusplus\n}\n#endif\n")
 
-    common = ["-target", "arm64-apple-macos11", "-O2", "-fPIC", "-nostdinc", "-fno-stack-protector", "-w", "-D_GNU_SOURCE",
+    common = ["-target", f"{a.arch}-apple-macos11", "-O2", "-fPIC", "-nostdinc", "-fno-stack-protector", "-w", "-D_GNU_SOURCE",
               "-ffunction-sections"]
     cxx_inc = ["-nostdinc++", f"-isystem{site}", f"-isystem{src / 'libcxx' / 'include'}", f"-isystem{sysinc}",
                f"-isystem{res}/include"]
@@ -237,19 +244,19 @@ def main() -> None:
     unw_objs = [j[0][-1] for j in jobs if j[1] == "unwind"]
     print(f"compiled {len(cxx_objs)} libc++/libc++abi and {len(unw_objs)} libunwind files")
 
-    base = [a.ld, "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-undefined",
+    base = [a.ld, "-dylib", "-arch", a.arch, "-platform_version", "macos", "11.0", "11.0", "-undefined",
             "dynamic_lookup", "-dead_strip"]
-    run(base + ["-install_name", "/usr/lib/system/libunwind.dylib", "-o", str(OUT_DIR / "libunwind.dylib"), *unw_objs])
-    run(base + ["-install_name", "/usr/lib/libc++.1.dylib", "-o", str(OUT_DIR / "libc++.1.dylib"), *cxx_objs])
+    run(base + ["-install_name", "/usr/lib/system/libunwind.dylib", "-o", str(out_dir / "libunwind.dylib"), *unw_objs])
+    run(base + ["-install_name", "/usr/lib/libc++.1.dylib", "-o", str(out_dir / "libc++.1.dylib"), *cxx_objs])
 
     sys.path.insert(0, str(ROOT))
     from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
 
-    libc_exports = set(run([a.nm, "-gU", "-j", str(OUT_DIR / "libc.dylib")]).split())
-    unw_exports = set(run([a.nm, "-gU", "-j", str(OUT_DIR / "libunwind.dylib")]).split())
+    libc_exports = set(run([a.nm, "-gU", "-j", str(out_dir / "libc.dylib")]).split())
+    unw_exports = set(run([a.nm, "-gU", "-j", str(out_dir / "libunwind.dylib")]).split())
     data = {"___stack_chk_guard", "__DefaultRuneLocale", "___stdinp", "___stdoutp", "___stderrp", "__NSConcreteStackBlock"}
     for lib in ("libunwind.dylib", "libc++.1.dylib"):
-        path = OUT_DIR / lib
+        path = out_dir / lib
         undefined = set(run([a.nm, "-u", "-j", str(path)]).split())
         missing = sorted(u for u in undefined if u not in libc_exports and u not in unw_exports and u not in data
                          and u[1:].split("$")[0] not in _FUNCS)

@@ -156,7 +156,7 @@ def _ng_locations(R, obj, sel):
 @_new("NSGradient", "initWithColorsAndLocations:")
 def _ng_variadic(R, obj, sel):
     """color, location, color, location, ..., nil: all but the first color on the stack."""
-    stops, color, at = [], R.x(2), R.m.sp
+    stops, color, at = [], R.x(2), R.m.variadic(R.m.sp, "dq" * 32)
     while color:
         stops.append((struct.unpack("<d", R.m.read(at, 8))[0], _color_rgba(R, color)))
         color, at = R.m.u64(at + 8), at + 16

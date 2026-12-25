@@ -186,6 +186,11 @@ def _raw_v(R: Runtime, i: int, size: int) -> bytes:
 
 def capture(R: Runtime, inv: Invocation) -> None:
     """Read the message being sent (registers and stack) into inv."""
+    if R.m.ARCH == "x86_64":
+        from .x86_64 import plan
+
+        inv.args = R.m.capture_message(plan(inv.sig.types))
+        return
     call = Call(R.m.sp)
     for i, t in enumerate(inv.sig.args):
         out = b""
@@ -204,11 +209,14 @@ def capture(R: Runtime, inv: Invocation) -> None:
 def invoke(R: Runtime, inv: Invocation) -> None:
     """Send the message; the result is kept in inv."""
     m = R.m
+    if m.ARCH == "x86_64":
+        from .x86_64 import plan
+
+        inv.result = m.send_message(plan(inv.sig.types), inv.args)
+        return
     call = Call(0)
     placed = [(call.place(t), v) for t, v in zip(inv.sig.args, inv.args)]
-    from unicorn.arm64_const import UC_ARM64_REG_SP
-
-    sp = m.uc.reg_read(UC_ARM64_REG_SP)
+    sp = m.sp
     room = (call.stack + sum(len(v) + 15 for p, v in placed if p and p[0][0].startswith("ref")) + 31) & ~15
     base = (sp - room - 64) & ~15 if room else sp
     xs, ref_at = [0] * 9, base + call.stack + 15 & ~15
@@ -234,7 +242,7 @@ def invoke(R: Runtime, inv: Invocation) -> None:
     memory = size > 16 and not n
     if memory:
         xs[8] = R.m.libc.malloc_(size)               # a large result is written where x8 says
-    m.uc.reg_write(UC_ARM64_REG_SP, base)
+    m.sp = base
     try:
         x0 = m.call(m.stub_for("_objc_msgSend"), *xs)
         if memory:
@@ -244,11 +252,15 @@ def invoke(R: Runtime, inv: Invocation) -> None:
         else:
             inv.result = struct.pack("<QQ", x0, m.second_result)[:size]
     finally:
-        m.uc.reg_write(UC_ARM64_REG_SP, sp)
+        m.sp = sp
 
 
 def deliver(R: Runtime, inv: Invocation, x8: int) -> None:
     """Answer the message being sent with inv's result."""
+    if R.m.ARCH == "x86_64":
+        from .x86_64 import plan
+
+        return R.m.answer_message(plan(inv.sig.types), inv.result)
     size, n = type_size(inv.sig.ret), _floats(inv.sig.ret)
     data = inv.result.ljust(max(size, 16), b"\0")
     if n:

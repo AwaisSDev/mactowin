@@ -7,6 +7,7 @@ chained fixups (LC_DYLD_CHAINED_FIXUPS, the default since macOS 12 toolchains).
 
 from __future__ import annotations
 
+import os
 import struct
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
@@ -16,6 +17,7 @@ from ..util import MacToWinError
 MH_MAGIC_64 = 0xFEEDFACF
 FAT_MAGIC = 0xCAFEBABE
 CPU_ARM64 = 0x0100000C
+CPU_X86_64 = 0x01000007
 
 LC_SEGMENT_64 = 0x19
 LC_SYMTAB = 0x2
@@ -106,32 +108,49 @@ def _sleb(data: bytes, p: int) -> Tuple[int, int]:
             return result, p
 
 
-def arm64_slice(data: bytes) -> bytes:
-    magic = struct.unpack_from(">I", data, 0)[0]
-    if magic == FAT_MAGIC:
-        n = struct.unpack_from(">I", data, 4)[0]
-        for i in range(n):
+def slices(data: bytes) -> Dict[int, bytes]:
+    """CPU type -> the Mach-O file for it, of a universal binary or a plain one."""
+    if len(data) >= 8 and struct.unpack_from(">I", data, 0)[0] == FAT_MAGIC:
+        out = {}
+        for i in range(struct.unpack_from(">I", data, 4)[0]):
             cpu, _sub, off, size, _al = struct.unpack_from(">iiIII", data, 8 + 20 * i)
-            if cpu & 0xFFFFFFFF == CPU_ARM64:
-                return data[off:off + size]
-        raise MacToWinError("This universal binary has no arm64 slice")
-    if struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
+            out[cpu & 0xFFFFFFFF] = data[off:off + size]
+        return out
+    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
         raise MacToWinError("Not a 64-bit Mach-O file")
-    cpu = struct.unpack_from("<I", data, 4)[0]
-    if cpu == 0x01000007:
-        raise MacToWinError("This is an Intel (x86_64) Mac binary; mactowin run executes arm64 binaries")
-    if cpu != CPU_ARM64:
-        raise MacToWinError(f"Unsupported CPU type {cpu:#x}")
-    return data
+    return {struct.unpack_from("<I", data, 4)[0]: data}
 
 
-def load_macho(path: str, data: Optional[bytes] = None) -> MachOImage:
+CPUS = {"arm64": CPU_ARM64, "x86_64": CPU_X86_64}
+
+
+def architecture(path: str) -> str:
+    """Which processor to run a program for: Apple's own when it has code for it (MACTOWIN_ARCH says otherwise)."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    try:
+        have = slices(head)
+    except MacToWinError:
+        return "arm64"
+    wanted = [a for a in (os.environ.get("MACTOWIN_ARCH", ""), "arm64", "x86_64") if CPUS.get(a) in have]
+    return wanted[0] if wanted else "arm64"
+
+
+def slice_for(data: bytes, arch: str) -> bytes:
+    have = slices(data)
+    if CPUS[arch] in have:
+        return have[CPUS[arch]]
+    kinds = {CPU_ARM64: "Apple silicon", CPU_X86_64: "Intel"}
+    raise MacToWinError(f"This file has no code for {arch} ({', '.join(kinds.get(c, hex(c)) for c in have)} only)")
+
+
+def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> MachOImage:
     if data is None:
         with open(path, "rb") as f:
             data = f.read()
-    data = arm64_slice(data)
+    data = slice_for(data, arch)
     _magic, _cpu, sub, filetype, ncmds, _size, _flags, _res = struct.unpack_from("<IiiIIIII", data, 0)
-    if sub & 0xFF == 2:
+    if arch == "arm64" and sub & 0xFF == 2:
         raise MacToWinError("arm64e (pointer-authenticated) binaries are not supported yet")
     segments: List[Segment] = []
     dylibs: List[str] = []

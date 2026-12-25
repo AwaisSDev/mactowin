@@ -470,16 +470,11 @@ def _method_copy_type(L):
 
 # ======================================================================= block IMPs
 
-# mov x1, x0 (self); ldr x0, block; ldr x16, [x0, #16] (invoke); br x16; .quad block
-_BLOCK_TRAMPOLINE = struct.pack("<IIII", 0xAA0003E1, 0x58000060, 0xF9400810, 0xD61F0200)
-
-
 @libc("imp_implementationWithBlock")
 def _imp_with_block(L):
     R = _R(L)
     block = L.arg(0)
-    tramp = R.m.alloc_data(24, 16)
-    R.m.write(tramp, _BLOCK_TRAMPOLINE + struct.pack("<Q", block))
+    tramp = R.m.block_method(block)
     R.data_cells.setdefault("block_imps", {})[tramp] = block
     L.ret(tramp)
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build mactowin/macrun/libc.dylib: musl's portable C library code as an arm64 macOS library.
+"""Build mactowin/macrun/libc.dylib: musl's portable C library code as an arm64 (or Intel) macOS library.
 
 mactowin runs arm64 macOS programs under emulation and answers their calls into libSystem.
 Calls that need the operating system (files, memory, threads, time) are answered in Python;
@@ -9,7 +9,7 @@ with Apple's arm64 ABI and runs inside the emulator like the program itself.
 
 Requirements: clang and ld64.lld (LLVM 15 or newer), Python 3.9+.
 
-    python tools/macrun-libc/build.py [--cc clang-18] [--ld ld64.lld-18] [--musl musl.tar.gz]
+    python tools/macrun-libc/build.py [--cc clang-18] [--ld ld64.lld-18] [--musl musl.tar.gz] [--arch x86_64]
 """
 
 from __future__ import annotations
@@ -278,12 +278,13 @@ static inline long __syscall6(long n, long a, long b, long c, long d, long e, lo
 """
 
 
-def patch_musl(src: Path, gen: Path) -> None:
-    """Make musl's arch layer describe macOS on arm64 instead of Linux on aarch64."""
-    arch = src / "arch" / "aarch64"
+def patch_musl(src: Path, gen: Path, machine: str) -> None:
+    """Make musl's arch layer describe macOS on arm64 (or Intel) instead of Linux on aarch64 (or x86_64)."""
+    arch = src / "arch" / machine
     (arch / "pthread_arch.h").write_text(PTHREAD_ARCH)
     (arch / "syscall_arch.h").write_text(SYSCALL_ARCH)
-    shutil.copy(src / "arch" / "arm" / "bits" / "float.h", arch / "bits" / "float.h")  # long double == double
+    if machine == "aarch64":                 # long double is double there; an Intel one has 80 bits, as on Linux
+        shutil.copy(src / "arch" / "arm" / "bits" / "float.h", arch / "bits" / "float.h")
     (src / "arch" / "generic" / "bits" / "errno.h").write_text(DARWIN_ERRNO)
     alltypes_in = (arch / "bits" / "alltypes.h.in").read_text()
     alltypes_in = alltypes_in.replace("TYPEDEF unsigned wchar_t;", "TYPEDEF int wchar_t;")
@@ -305,7 +306,7 @@ def patch_musl(src: Path, gen: Path) -> None:
     (gen / "src" / "internal" / "version.h").write_text(f'#define VERSION "{MUSL_VERSION}"\n')
 
 
-def sources(src: Path):
+def sources(src: Path, machine: str):
     base = src / "src"
     picked = []
     for d in WHOLE_DIRS:
@@ -322,7 +323,7 @@ def sources(src: Path):
         rel = f"{f.parent.name}/{f.name}"
         if rel in EXCLUDE:
             continue
-        arch_c = f.parent / "aarch64" / f.name
+        arch_c = f.parent / machine / f.name
         out.append(arch_c if arch_c.exists() else f)
     return out
 
@@ -334,20 +335,23 @@ def main() -> None:
     ap.add_argument("--nm", default=shutil.which("llvm-nm-18") or "llvm-nm")
     ap.add_argument("--objdump", default=shutil.which("llvm-objdump-18") or "llvm-objdump")
     ap.add_argument("--musl", default="", help="musl source tarball (downloaded if omitted)")
-    ap.add_argument("--build", default=str(HERE / "build"))
-    ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--arch", default="arm64", choices=("arm64", "x86_64"))
+    ap.add_argument("--build", default="")
+    ap.add_argument("--out", default="")
     a = ap.parse_args()
+    machine = "aarch64" if a.arch == "arm64" else a.arch
+    a.out = a.out or str(OUT if a.arch == "arm64" else OUT.parent / a.arch / OUT.name)
 
-    build = Path(a.build)
+    build = Path(a.build or HERE / ("build" if a.arch == "arm64" else f"build-{a.arch}"))
     build.mkdir(parents=True, exist_ok=True)
     src = fetch_musl(build, a.musl)
     gen = build / "gen"
     if not (gen / "include" / "bits" / "alltypes.h").exists():
-        patch_musl(src, gen)
+        patch_musl(src, gen, machine)
 
-    inc = [HERE, src / "arch" / "aarch64", src / "arch" / "generic", gen / "src" / "internal", src / "src" / "include",
+    inc = [HERE, src / "arch" / machine, src / "arch" / "generic", gen / "src" / "internal", src / "src" / "include",
            src / "src" / "internal", gen / "include", src / "include"]
-    cflags = ["-target", "arm64-apple-macos11", "-std=c99", "-O2", "-ffreestanding", "-nostdinc", "-fno-common",
+    cflags = ["-target", f"{a.arch}-apple-macos11", "-std=c99", "-O2", "-ffreestanding", "-nostdinc", "-fno-common",
               "-fno-stack-protector", "-fomit-frame-pointer", "-D_XOPEN_SOURCE=700", "-w",
               "-fno-math-errno", "-ffp-contract=off"]
     cflags += [f"-I{p}" for p in inc]
@@ -355,11 +359,11 @@ def main() -> None:
 
     objs = build / "obj"
     objs.mkdir(exist_ok=True)
-    files = sources(src)
+    files = sources(src, machine)
     jobs = []
     for f in files:
-        o = objs / (f"{f.parent.name}__{f.stem}.o" if f.parent.name != "aarch64"
-                    else f"{f.parent.parent.name}__aarch64__{f.stem}.o")
+        o = objs / (f"{f.parent.name}__{f.stem}.o" if f.parent.name != machine
+                    else f"{f.parent.parent.name}__{machine}__{f.stem}.o")
         jobs.append(([a.cc, *cflags, *rename, "-c", str(f), "-o", str(o)], o))
     compat_o = objs / "compat.o"
     jobs.append(([a.cc, *cflags, "-D_GNU_SOURCE", "-c", str(HERE / "compat.c"), "-o", str(compat_o)], compat_o))
@@ -388,7 +392,7 @@ def main() -> None:
     exp_file = build / "exports.txt"
     exp_file.write_text("\n".join(exports) + "\n")
 
-    link = [a.ld, "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0",
+    link = [a.ld, "-dylib", "-arch", a.arch, "-platform_version", "macos", "11.0", "11.0",
             "-install_name", "/usr/lib/system/libmactowin_c.dylib", "-o", a.out, *map(str, obj_files),
             "-undefined", "dynamic_lookup", "-exported_symbols_list", str(exp_file), "-dead_strip", "-x"]
     for new, old in sorted(aliases.items()):
@@ -404,13 +408,13 @@ def main() -> None:
     undefined = {line.split()[-1] for line in run([a.nm, "-u", a.out]).splitlines() if line.strip()}
     missing = sorted(u for u in undefined if u not in data_syms and u[1:] not in _FUNCS)
     disasm = run([a.objdump, "-d", a.out])
-    svc = disasm.count("\tsvc\t")
+    svc = disasm.count("\tsvc\t") + disasm.count("\tsyscall")
     size = Path(a.out).stat().st_size
     print(f"{a.out}: {size // 1024} KB, {len(exports)} exports, {len(undefined)} imports")
     if missing:
         print("imports the Python layer does not answer yet:", " ".join(missing))
     if svc:
-        raise SystemExit(f"{svc} SVC instructions in the library: a system call escaped the bridge")
+        raise SystemExit(f"{svc} system call instructions in the library: a system call escaped the bridge")
 
 
 if __name__ == "__main__":

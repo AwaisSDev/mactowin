@@ -387,7 +387,8 @@ def _storage_process(R, obj, sel):
                 R.m.write(sp - 32, struct.pack("<QQ", st.start, st.end - st.start))
                 R.m.sp = sp - 32
                 try:
-                    R.send(lm, told, obj, st.mask, st.start, st.end - st.start, st.delta & 0xFFFFFFFFFFFFFFFF)
+                    R.send(lm, told, obj, st.mask, st.start, st.end - st.start, st.delta & 0xFFFFFFFFFFFFFFFF, st.start,
+                           st.end - st.start)
                 finally:
                     R.m.sp = sp
             else:

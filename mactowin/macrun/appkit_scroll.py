@@ -488,8 +488,7 @@ def scroll_to(R: Runtime, clip: int, x: float, y: float) -> None:
     cv = view(R, clip)
     found = R.lookup(R.class_of(clip), "constrainBoundsRect:")
     if found and found[0] == "guest":
-        R.send(clip, "constrainBoundsRect:", fargs=(x, y, cv.frame[2], cv.frame[3]), float_result=True)
-        x, y = R.d(0), R.d(1)
+        x, y = R.send(clip, "constrainBoundsRect:", fargs=(x, y, cv.frame[2], cv.frame[3]), full=True)[2][:2]
     else:
         x, y = _constrain(R, clip, x, y)
     x, y = float(round(x)), float(round(y))

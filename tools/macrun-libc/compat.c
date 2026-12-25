@@ -436,3 +436,58 @@ EXPORT int fnmatch(const char *pat, const char *s, int dflags)
                 (dflags & 16 ? FNM_CASEFOLD : 0);
     return __musl_fnmatch(pat, s, flags);
 }
+
+#ifdef __x86_64__
+/* The floating-point environment: macOS on Intel numbers its flags and rounding modes as the processor does. */
+#include <fenv.h>
+static unsigned get_mxcsr(void) { unsigned v; __asm__("stmxcsr %0" : "=m"(v)); return v; }
+static void set_mxcsr(unsigned v) { __asm__("ldmxcsr %0" : : "m"(v)); }
+static unsigned short x87_control(void) { unsigned short v; __asm__("fnstcw %0" : "=m"(v)); return v; }
+static unsigned short x87_status(void) { unsigned short v; __asm__("fnstsw %0" : "=m"(v)); return v; }
+
+EXPORT void __bzero(void *p, size_t n) { memset(p, 0, n); }          /* what clang calls there to clear memory */
+
+EXPORT int fegetround(void) { return x87_control() & 0xC00; }
+EXPORT int fesetround(int r)
+{
+    if (r & ~0xC00) return -1;
+    unsigned short c = (x87_control() & ~0xC00) | r;
+    __asm__("fldcw %0" : : "m"(c));
+    set_mxcsr((get_mxcsr() & ~0x6000) | r << 3);
+    return 0;
+}
+EXPORT int fetestexcept(int e) { return (get_mxcsr() | x87_status()) & e & 0x3F; }
+EXPORT int feclearexcept(int e)
+{
+    unsigned left = (get_mxcsr() | x87_status()) & 0x3F & ~e;
+    __asm__("fnclex");                                   /* what stays is kept in the SSE flags */
+    set_mxcsr((get_mxcsr() & ~0x3F) | left);
+    return 0;
+}
+EXPORT int feraiseexcept(int e) { set_mxcsr(get_mxcsr() | (e & 0x3F)); return 0; }
+
+/* (a+bi)(c+di) for 80 bit numbers, from compiler-rt's interface; infinities as C99's annex G wants them */
+EXPORT long double _Complex __mulxc3(long double a, long double b, long double c, long double d)
+{
+    union { long double _Complex z; long double p[2]; } r;
+    long double ac = a * c, bd = b * d, ad = a * d, bc = b * c;
+    r.p[0] = ac - bd, r.p[1] = ad + bc;
+    if (isnan(r.p[0]) && isnan(r.p[1])) {
+        int again = 0;
+        if (isinf(a) || isinf(b)) {
+            a = copysignl(isinf(a) ? 1 : 0, a), b = copysignl(isinf(b) ? 1 : 0, b);
+            if (isnan(c)) c = copysignl(0, c);
+            if (isnan(d)) d = copysignl(0, d);
+            again = 1;
+        }
+        if (isinf(c) || isinf(d)) {
+            c = copysignl(isinf(c) ? 1 : 0, c), d = copysignl(isinf(d) ? 1 : 0, d);
+            if (isnan(a)) a = copysignl(0, a);
+            if (isnan(b)) b = copysignl(0, b);
+            again = 1;
+        }
+        if (again) r.p[0] = INFINITY * (a * c - b * d), r.p[1] = INFINITY * (a * d + b * c);
+    }
+    return r.z;
+}
+#endif

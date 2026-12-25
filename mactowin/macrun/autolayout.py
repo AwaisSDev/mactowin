@@ -37,10 +37,7 @@ class Constraint:
 
 
 def _s0(R: Runtime) -> float:
-    import unicorn.arm64_const as A
-
-    raw = R.m.uc.reg_read(A.UC_ARM64_REG_S0) & 0xFFFFFFFF
-    return struct.unpack("<f", struct.pack("<I", raw))[0]
+    return R.m.s(0)
 
 
 def _c(R: Runtime, obj: int) -> Constraint:
@@ -533,8 +530,7 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
     if ask_program:
         found = R.lookup(R.class_of(v.obj), "intrinsicContentSize")
         if found and found[0] == "guest":
-            R.send(v.obj, "intrinsicContentSize", float_result=True)
-            w, h = R.d(0), R.d(1)
+            w, h = R.send(v.obj, "intrinsicContentSize", full=True)[2][:2]
             left, top, right, bottom = alignment_insets(R, v)
             return w + left + right if w >= 0 else w, h + top + bottom if h >= 0 else h
     size = v.font[0]

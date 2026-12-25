@@ -77,19 +77,17 @@ class Signals:
         saved = self.m.uc.context_save()
         info, context, state = 0, 0, b""
         if flags & SIGINFO:
-            info = L.malloc_(104 + 64 + 816)
+            info = L.malloc_(104 + 64 + self.m.CONTEXT_SIZE)
             context = info + 104
             state = self.interrupted_state()
             self.m.write(info, struct.pack("<iiiiIi", sig, 0, 0, os.getpid(), 501, 0) + bytes(80))
             base, size, off = self.stacks.get(id(self.m.sched.current), (0, 0, 4))
-            self.m.write(context, struct.pack("<iIQQi4xQQQQ", 0, before, base, size, off, 0, 816, context + 64, 0) + state)
+            self.m.write(context, struct.pack("<iIQQi4xQQQQ", 0, before, base, size, off, 0, self.m.CONTEXT_SIZE, context + 64, 0) + state)
         base, size, off = self.stacks.get(id(self.m.sched.current), (0, 0, 4))
-        if flags & ONSTACK and not off & 4 and not base <= self.m.sp < base + size:
-            from unicorn.arm64_const import UC_ARM64_REG_SP
-
-            self.m.uc.reg_write(UC_ARM64_REG_SP, base + size & ~15)
+        if flags & ONSTACK and not off & 4 and not base <= self.m.stack < base + size:
+            self.m.stack = base + size & ~15
         self.m.call(handler, sig, info, context)
-        after = bytes(self.m.read(context + 64, 816)) if info else b""
+        after = bytes(self.m.read(context + 64, self.m.CONTEXT_SIZE)) if info else b""
         if info:
             L.free_(info)
         self.m.uc.context_restore(saved)
@@ -98,30 +96,13 @@ class Signals:
         self.mask = before
 
     def interrupted_state(self) -> bytes:
-        """The registers where the program was interrupted, as a mcontext64: the fault (none), x0 to x28, fp,
-        lr, sp, pc, flags, then v0 to v31."""
-        import unicorn.arm64_const as A
-
-        uc = self.m.uc
-        x = [uc.reg_read(getattr(A, f"UC_ARM64_REG_X{i}")) for i in range(31)]
-        pc = self.m.resume_pc if self.m.resume_pc is not None else x[30]
-        v = [uc.reg_read(getattr(A, f"UC_ARM64_REG_Q{i}")) for i in range(32)]
-        return bytes(16) + struct.pack("<33QI4x", *x, uc.reg_read(A.UC_ARM64_REG_SP), pc, uc.reg_read(A.UC_ARM64_REG_NZCV)) \
-            + b"".join(n.to_bytes(16, "little") for n in v) + bytes(16)
+        """The registers where the program was interrupted, as its handler sees them."""
+        m = self.m
+        return m.context_state(m.resume_pc if m.resume_pc is not None else m.return_address())
 
     def go_on_with(self, state: bytes) -> None:
-        import unicorn.arm64_const as A
-
-        uc = self.m.uc
-        *x, sp, pc, flags = struct.unpack("<33QI", state[16:284])
-        for i, n in enumerate(x):
-            uc.reg_write(getattr(A, f"UC_ARM64_REG_X{i}"), n)
-        uc.reg_write(A.UC_ARM64_REG_SP, sp)
-        uc.reg_write(A.UC_ARM64_REG_NZCV, flags & 0xF0000000)
-        for i in range(32):
-            uc.reg_write(getattr(A, f"UC_ARM64_REG_Q{i}"), int.from_bytes(state[288 + 16 * i:304 + 16 * i], "little"))
-        self.m.resume_pc = pc
-        uc.emu_stop()
+        self.m.resume_pc = self.m.set_context_state(state)
+        self.m.uc.emu_stop()
 
     # ---------------------------------------------------------------- from the host
     def listen(self, sig: int) -> None:

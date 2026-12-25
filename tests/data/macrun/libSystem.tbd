@@ -1,10 +1,10 @@
 --- !tapi-tbd
 tbd-version:     4
-targets:         [ arm64-macos ]
+targets:         [ arm64-macos, x86_64-macos ]
 install-name:    '/usr/lib/libSystem.B.dylib'
 current-version: 1345.100.2
 exports:
-  - targets:         [ arm64-macos ]
+  - targets:         [ arm64-macos, x86_64-macos ]
     symbols:         [ _printf, _puts, _putchar, _malloc, _free, _calloc, _realloc, _strlen, _strcmp, _strcpy,
                        _memcpy, _memset, _exit, _fopen, _fclose, _fgets, _fputs, _fprintf, _fwrite, _fread,
                        _atoi, _strtol, _snprintf, _sprintf, _qsort, ___stack_chk_fail, ___stack_chk_guard,

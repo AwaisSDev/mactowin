@@ -308,9 +308,17 @@ def _parse(R: Runtime, fmt: str, take) -> None:
         _raise(R, "NSInvalidArgumentException", f'Unable to parse the format string "{fmt}"')
 
 
+def _arguments(R: Runtime, fmt: str, va: int) -> int:
+    if R.m.ARCH == "arm64":
+        return va
+    from .x86_64 import format_kinds
+
+    return R.m.variadic(va, format_kinds(fmt))
+
+
 @_cls_new("NSPredicate", "predicateWithFormat:", "predicateWithFormat:arguments:")
 def _with_format(R, cls, sel):
-    pos = [R.x(3) if sel.endswith("arguments:") else R.m.sp]
+    pos = [_arguments(R, py_str(R, R.x(2)), R.x(3) if sel.endswith("arguments:") else R.m.sp)]
 
     def take(spec: str):
         raw = R.m.u64(pos[0])
@@ -499,7 +507,7 @@ def _ex_function(R, cls, sel):
 def _ex_format(R, cls, sel):
     fmt = py_str(R, R.x(2))
     args = iter(_items(R, R.x(3))) if sel.endswith("Array:") else None
-    pos = [R.m.sp]
+    pos = [0 if args is not None else _arguments(R, fmt, R.m.sp)]
 
     def take(spec: str):
         if args is not None:

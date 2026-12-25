@@ -43,16 +43,23 @@ def install(m) -> None:
     m.objc.data_cells["unwind_tables"] = _TABLES
     # rethrow(ue): raise it from the caller's frame; if nothing takes it, terminate as __cxa_throw does
     # (the frame pointer sits right under the caller's stack: the unwinder takes x29 + 16 for its sp)
-    code = struct.pack("<12I", 0xA9BF7BFD, 0x910003FD, 0xF81F0FE0,             # stp x29,x30; mov x29,sp; push x0
-                       0x58000000 | (9 << 5) | 16, 0xD63F0200, 0xF94003E0,     # ldr x16,=raise; blr x16; ldr x0
-                       0x58000000 | (8 << 5) | 16, 0xD63F0200,                 # ldr x16,=begin_catch; blr x16
-                       0x58000000 | (8 << 5) | 16, 0xD63F0200,                 # ldr x16,=terminate; blr x16
-                       0xD4200020, 0xD503201F)                                 # brk #1; nop
     e = m.exported
-    m.write(_CODE, code + struct.pack("<3Q", e["__Unwind_RaiseException"], e["___cxa_begin_catch"],
-                                      e["__ZSt9terminatev"]))
+    calls = [struct.pack("<Q", e[n]) for n in ("__Unwind_RaiseException", "___cxa_begin_catch", "__ZSt9terminatev")]
+    if m.ARCH == "x86_64":                                # push rbp; mov rbp,rsp; push rdi twice; then each: mov rax,...; call rax
+        code = b"\x55\x48\x89\xE5\x57\x57" + b"\x48\xB8" + calls[0] + b"\xFF\xD0" + b"\x5F\x5F" + b"".join(
+            b"\x48\xB8" + c + b"\xFF\xD0" for c in calls[1:]) + b"\x0F\x0B"
+        frame = 0x01000000                                # UNWIND_X86_64_MODE_RBP_FRAME
+        m.write(_CODE, code)
+    else:
+        code = struct.pack("<12I", 0xA9BF7BFD, 0x910003FD, 0xF81F0FE0,         # stp x29,x30; mov x29,sp; push x0
+                           0x58000000 | (9 << 5) | 16, 0xD63F0200, 0xF94003E0, # ldr x16,=raise; blr x16; ldr x0
+                           0x58000000 | (8 << 5) | 16, 0xD63F0200,             # ldr x16,=begin_catch; blr x16
+                           0x58000000 | (8 << 5) | 16, 0xD63F0200,             # ldr x16,=terminate; blr x16
+                           0xD4200020, 0xD503201F)                             # brk #1; nop
+        frame = 0x04000000                                # UNWIND_ARM64_MODE_FRAME
+        m.write(_CODE, code + b"".join(calls))
     m.put_u64(_CELLS, m.stub_for("_mactowin_boundary"))
-    base, frame = _rt.STUB_BASE, 0x04000000                                    # UNWIND_ARM64_MODE_FRAME
+    base = _rt.STUB_BASE
     entries = [(0, frame | 1 << 28), (_CODE - base, frame), (_CODE - base + len(code), 0)]
     page = struct.pack("<IHH", 2, 8, len(entries)) + b"".join(struct.pack("<II", *en) for en in entries)
     personality, index = 28, 32
@@ -62,7 +69,7 @@ def install(m) -> None:
     table = header + struct.pack("<I", _CELLS - base) + \
         struct.pack("<3I", 0, second, lsda) + struct.pack("<3I", _rt.STUB_SIZE, 0, lsda) + page
     m.write(_TABLES, table)
-    m.objc.data_cells["unwind_size"] = len(table)
+    m.objc.data_cells["unwind_size"], m.objc.data_cells["unwind_code"] = len(table), len(code)
     old = m.call(e["__ZSt13set_terminatePFvvE"], m.stub_for("_mactowin_terminate"))
     m.objc.data_cells["old_terminate"] = old
 
@@ -80,7 +87,7 @@ def unwind_section(m, addr: int) -> Optional[bytes]:
     if not m.objc.data_cells.get("unwind_tables"):
         return None
     at_boundary = m.call_depth > 0 and m.boundary_fp and addr in (m.return_trap - 1, m.return_trap)
-    if not at_boundary and not _CODE <= addr < _CODE + 0x30:
+    if not at_boundary and not _CODE <= addr < _CODE + m.objc.data_cells["unwind_code"]:
         return None
     return struct.pack("<QQQQQ", _rt.STUB_BASE, 0, 0, _TABLES, m.objc.data_cells["unwind_size"])
 
@@ -93,7 +100,7 @@ def _boundary(L):
         return L.ret(8)
     if actions & 1:                                       # _UA_SEARCH_PHASE
         return L.ret(6)                                   # _URC_HANDLER_FOUND
-    m.call(m.exported["__Unwind_SetGR"], context, 0, ue)
+    m.call(m.exported["__Unwind_SetGR"], context, 5 if m.ARCH == "x86_64" else 0, ue)       # (the first argument)
     m.call(m.exported["__Unwind_SetIP"], context, m.stub_for("_mactowin_caught"))
     L.ret(7)                                              # _URC_INSTALL_CONTEXT
 
@@ -124,15 +131,14 @@ def thrown_object(m, body: int) -> int:
 def throw_in_program(m, t: Thrown) -> int:
     """Registers for throwing t at the call the current host function was made from; returns where to jump."""
     if t.unwind:
-        m.set_x(0, t.unwind)
+        m.set_arguments(t.unwind)
         return _CODE
     body = m.call(m.exported["___cxa_allocate_exception"], 32)
     R = m.objc
     cls = R.class_of(t.obj) if t.obj else None
     _type_info(R, body + 8, cls.addr if cls else 0, cls.name if cls else "nil")
     m.put_u64(body, t.obj)
-    for i, v in enumerate((body, body + 8, 0)):
-        m.set_x(i, v)
+    m.set_arguments(body, body + 8, 0)
     return m.exported["___cxa_throw"]
 
 

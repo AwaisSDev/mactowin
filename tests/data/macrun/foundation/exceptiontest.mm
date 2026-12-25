@@ -62,7 +62,11 @@ struct Guard {
     ~Guard() { printf("  ~Guard %s\n", name); }
 };
 
+#ifdef __x86_64__
+static double keep(double v) { __asm__ volatile("" : "+x"(v)); return v; }
+#else
 static double keep(double v) { __asm__ volatile("" : "+w"(v)); return v; }
+#endif
 
 static void thrower(int kind) {
     Guard g("thrower");

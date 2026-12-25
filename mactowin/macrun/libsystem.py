@@ -423,7 +423,7 @@ class LibSystem:
         """
         m = self.m
         fmt = m.x(fmt_reg)
-        va = m.sp if va_ptr is None else va_ptr
+        va = m.va_list() if va_ptr is None else va_ptr
         fn = m.exported.get("_vsnprintf")
         if fn is None:
             return self.format(m.cstr(fmt), *self._varargs(0, va))

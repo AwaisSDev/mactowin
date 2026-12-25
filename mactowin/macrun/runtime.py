@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from ..util import MacToWinError
-from .loader import Import, MachOImage, load_macho
+from .loader import Import, MachOImage, architecture, load_macho
 from .swift import FOUNDATION_FRAMEWORK, runtime_library as swift_runtime_library
 
 try:
@@ -36,16 +36,11 @@ STACK_SIZE = 0x80_0000           # 8 MB
 TLS_BASE = 0xF2_0000_0000
 TLS_SIZE = 0x10_0000             # 4 KB per thread, 256 threads
 DYLIB_BASE = 0x3_0000_0000
-LIBC_PATH = Path(__file__).resolve().parent / "libc.dylib"
-LIBUNWIND_PATH = LIBC_PATH.parent / "libunwind.dylib"
-LIBCXX_PATH = LIBC_PATH.parent / "libc++.1.dylib"
-# Apple system libraries mactowin ships its own build of
-BUNDLED = {"/usr/lib/libc++.1.dylib": LIBCXX_PATH, "/usr/lib/libc++abi.dylib": LIBCXX_PATH,
-           "/usr/lib/libsqlite3.dylib": LIBC_PATH.parent / "libsqlite3.dylib",
-           "/usr/lib/libsqlite3.0.dylib": LIBC_PATH.parent / "libsqlite3.dylib",
-           "/usr/lib/libz.1.dylib": LIBC_PATH.parent / "libz.1.dylib",
-           "/usr/lib/libz.dylib": LIBC_PATH.parent / "libz.1.dylib",
-           "/usr/lib/libbz2.1.0.dylib": LIBC_PATH.parent / "libbz2.1.0.dylib"}
+# Apple system libraries mactowin ships its own build of (in Machine.LIBRARIES)
+BUNDLED = {"/usr/lib/libc++.1.dylib": "libc++.1.dylib", "/usr/lib/libc++abi.dylib": "libc++.1.dylib",
+           "/usr/lib/libsqlite3.dylib": "libsqlite3.dylib", "/usr/lib/libsqlite3.0.dylib": "libsqlite3.dylib",
+           "/usr/lib/libz.1.dylib": "libz.1.dylib", "/usr/lib/libz.dylib": "libz.1.dylib",
+           "/usr/lib/libbz2.1.0.dylib": "libbz2.1.0.dylib"}
 MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
 MMAP_END = 0x80_0000_0000
 
@@ -100,19 +95,26 @@ def _called_slots(img) -> set:
 
 
 class Machine:
-    """One emulated macOS process."""
+    """One emulated macOS process. (This class runs arm64 programs; x86_64.MachineX86 overrides what an Intel
+    processor does differently.)"""
+
+    ARCH = "arm64"
+    RETURN = struct.pack("<I", 0xD65F03C0)               # RET, which a stub consists of
+    LIBRARIES = Path(__file__).resolve().parent          # where mactowin's own builds of system libraries are
+
+    def __new__(cls, exe=None, *_args, **_kw):
+        if cls is Machine and exe is not None and architecture(str(exe)) == "x86_64":
+            from .x86_64 import MachineX86
+
+            return object.__new__(MachineX86)
+        return object.__new__(cls)
 
     def __init__(self, exe: Path, argv: List[str], env: Optional[Dict[str, str]] = None,
                  search_paths: Optional[List[Path]] = None, path_map: Optional[Dict[str, str]] = None,
                  trace: bool = False, homebrew=None):
         if Uc is None:
             raise MacToWinError("mactowin run needs the Unicorn CPU emulator: pip install unicorn")
-        self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-        # Apple Silicon code uses ARMv8.1+ instructions (LSE atomics such as CAS/LDADD, CRC32,
-        # crypto); the "max" model enables them all.
-        self.uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)
-        self._fast_registers()
-        self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
+        self._make_cpu()
         self.trace = trace
         self.exe_path = Path(exe)
         self.argv = argv
@@ -150,7 +152,7 @@ class Machine:
         self.uc.mem_map(HEAP_BASE, HEAP_SIZE, UC_PROT_ALL)
         self.uc.mem_map(STACK_TOP - STACK_SIZE, STACK_SIZE, UC_PROT_ALL)
         self.uc.mem_map(TLS_BASE, TLS_SIZE, UC_PROT_ALL)
-        self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, TLS_BASE)
+        self.set_tls(TLS_BASE)
         self.uc.hook_add(UC_HOOK_CODE, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem)
         self.uc.hook_add(UC_HOOK_INTR, self._on_trap)
@@ -168,6 +170,48 @@ class Machine:
         self.second_result = 0                   # x1 after the last call() (results of two registers)
         self.counting = False                    # the outermost run counts instructions (time slices)
         self.return_trap = self._make_stub("<return>", self._return_trap)
+
+    # ------------------------------------------------------------------ the processor
+    def _make_cpu(self) -> None:
+        self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        # Apple Silicon code uses ARMv8.1+ instructions (LSE atomics such as CAS/LDADD, CRC32,
+        # crypto); the "max" model enables them all.
+        self.uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)
+        self._fast_registers(_XREGS[9])
+        self.uc.reg_write(UC_ARM64_REG_CPACR_EL1, 0x300000)  # enable FP/SIMD at EL0
+
+    def set_tls(self, addr: int) -> None:
+        self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, addr)
+
+    @staticmethod
+    def called_slots(img) -> set:
+        return _called_slots(img)
+
+    # What an Intel processor passes elsewhere (see x86_64.py): here a program and mactowin's functions agree.
+    def host_method(self, fn: Callable, sel: str, obj: Optional[int] = None) -> None:
+        """Runs a method written in Python, inside objc_msgSend. obj: the receiver, if x0 is not."""
+        fn(self.objc, self.x(0) if obj is None else obj, sel)
+
+    def call_method(self, addr: int, args, fargs=(), types: str = "") -> int:
+        """Calls a method of the program: integers in x0.., floating-point numbers in d0.."""
+        return self.call_with_floats(addr, args, fargs)
+
+    def set_arguments(self, *values: int) -> None:
+        """Integer arguments for code that is jumped to."""
+        for i, v in enumerate(values):
+            self.set_x(i, v)
+
+    def result_d(self, i: int) -> float:
+        """The floating-point result of what call() called."""
+        return self.d(i)
+
+    def variadic(self, va: int, kinds: str) -> int:
+        """The arguments after the "..." (va: sp, or a va_list) as 8 bytes each; kinds has "d" for each double."""
+        return va
+
+    def va_list(self) -> int:
+        """The arguments after the "..." of the function that runs, as a va_list."""
+        return self.sp
 
     # ------------------------------------------------------------------ memory
     def read(self, addr: int, size: int) -> bytes:
@@ -253,7 +297,7 @@ class Machine:
     def set_x(self, i: int, v: int) -> None:
         self._reg_write(_XREGS[i], v & 0xFFFFFFFFFFFFFFFF)
 
-    def _fast_registers(self) -> None:
+    def _fast_registers(self, spare: int) -> None:
         """64-bit register access straight through Unicorn's C API (2-3x cheaper per call)."""
         self._reg_read, self._reg_write = self.uc.reg_read, self.uc.reg_write
         try:
@@ -272,8 +316,8 @@ class Machine:
                 buf.value = v
                 wr(handle, reg, ref)
 
-            write(_XREGS[9], 0x1122334455667788)  # check the fast path against the API
-            if self.uc.reg_read(_XREGS[9]) == 0x1122334455667788 and read(_XREGS[9]) == 0x1122334455667788:
+            write(spare, 0x1122334455667788)      # check the fast path against the API
+            if self.uc.reg_read(spare) == 0x1122334455667788 and read(spare) == 0x1122334455667788:
                 self._reg_read, self._reg_write = read, write
         except (ImportError, AttributeError, OSError):
             pass
@@ -288,9 +332,114 @@ class Machine:
     def set_s(self, i: int, v: float) -> None:
         self.uc.reg_write(getattr(A, f"UC_ARM64_REG_S{i}"), struct.unpack("<I", struct.pack("<f", v))[0])
 
+    def s(self, i: int) -> float:
+        """A C float."""
+        return struct.unpack("<f", struct.pack("<I", self.uc.reg_read(getattr(A, f"UC_ARM64_REG_S{i}")) & 0xFFFFFFFF))[0]
+
     @property
     def sp(self) -> int:
+        """Where the arguments that are not in registers are."""
         return self.uc.reg_read(UC_ARM64_REG_SP)
+
+    @sp.setter
+    def sp(self, v: int) -> None:
+        self.uc.reg_write(UC_ARM64_REG_SP, v)
+
+    stack = sp                                            # the stack pointer itself
+
+    @property
+    def pc(self) -> int:
+        return self.uc.reg_read(UC_ARM64_REG_PC)
+
+    @pc.setter
+    def pc(self, v: int) -> None:
+        self.uc.reg_write(UC_ARM64_REG_PC, v)
+
+    @property
+    def fp(self) -> int:
+        """The frame the program is in (its frame pointer)."""
+        return self.uc.reg_read(A.UC_ARM64_REG_X29)
+
+    # Where the current host function returns to. take_return() takes that address away (an Intel processor
+    # keeps it on the stack), return_to() puts another one there; between the two there is none.
+    def take_return(self) -> int:
+        return self.uc.reg_read(UC_ARM64_REG_LR)
+
+    _pop_return = take_return                             # (once the function's results are in place)
+
+    def return_to(self, addr: int) -> None:
+        self.uc.reg_write(UC_ARM64_REG_LR, addr)
+
+    def return_address(self) -> int:
+        return self.uc.reg_read(UC_ARM64_REG_LR)
+
+    @property
+    def returned(self) -> int:
+        """For a function that is returned to: the result."""
+        return self.x(0)
+
+    # What a function keeps for its caller (fork): registers, and the stack pointer.
+    _KEPT = ([getattr(A, f"UC_ARM64_REG_X{i}") for i in range(19, 31)] + [A.UC_ARM64_REG_SP]
+             + [getattr(A, f"UC_ARM64_REG_D{i}") for i in range(8, 16)]) if Uc is not None else []
+
+    def kept_registers(self) -> list:
+        return [(r, self.uc.reg_read(r)) for r in self._KEPT]
+
+    def restore_registers(self, kept: list) -> None:
+        for r, v in kept:
+            self.uc.reg_write(r, v)
+
+    def begin_thread(self, arg: int, stack_top: int, returns_to: int, tls: int) -> None:
+        """The registers a new thread starts with."""
+        for i in range(31):
+            self.set_x(i, 0)
+        self.set_x(0, arg)
+        self.uc.reg_write(UC_ARM64_REG_SP, stack_top - 0x100)
+        self.uc.reg_write(UC_ARM64_REG_LR, returns_to)
+        self.uc.reg_write(UC_ARM64_REG_TPIDRRO_EL0, tls)
+
+    # setjmp and longjmp: x19 to x29, lr, sp, d8 to d15, as Apple's jmp_buf has room for
+    def save_jump(self, buf: int) -> None:
+        regs = [self.x(i) for i in range(19, 30)] + [self.uc.reg_read(UC_ARM64_REG_LR), self.sp]
+        fp = [self.uc.reg_read(getattr(A, f"UC_ARM64_REG_D{i}")) & 0xFFFFFFFFFFFFFFFF for i in range(8, 16)]
+        self.write(buf, struct.pack("<13Q8Q", *regs, *fp))
+
+    def jump(self, buf: int) -> None:
+        vals = struct.unpack("<13Q8Q", self.read(buf, 168))
+        for i, v in enumerate(vals[:11]):
+            self.set_x(19 + i, v)
+        self.uc.reg_write(UC_ARM64_REG_LR, vals[11])
+        self.uc.reg_write(UC_ARM64_REG_SP, vals[12])
+        for i, v in enumerate(vals[13:]):
+            self.uc.reg_write(getattr(A, f"UC_ARM64_REG_D{8 + i}"), v)
+
+    # a signal handler's mcontext64: the fault (none), x0 to x28, fp, lr, sp, pc, flags, then v0 to v31
+    CONTEXT_SIZE = 816
+
+    def context_state(self, pc: int) -> bytes:
+        uc = self.uc
+        x = [uc.reg_read(r) for r in _XREGS]
+        v = [uc.reg_read(getattr(A, f"UC_ARM64_REG_Q{i}")) for i in range(32)]
+        return bytes(16) + struct.pack("<33QI4x", *x, self.sp, pc, uc.reg_read(A.UC_ARM64_REG_NZCV)) \
+            + b"".join(n.to_bytes(16, "little") for n in v) + bytes(16)
+
+    def set_context_state(self, state: bytes) -> int:
+        """Returns where to go on."""
+        uc = self.uc
+        *x, sp, pc, flags = struct.unpack("<33QI", state[16:284])
+        for r, n in zip(_XREGS, x):
+            uc.reg_write(r, n)
+        uc.reg_write(UC_ARM64_REG_SP, sp)
+        uc.reg_write(A.UC_ARM64_REG_NZCV, flags & 0xF0000000)
+        for i in range(32):
+            uc.reg_write(getattr(A, f"UC_ARM64_REG_Q{i}"), int.from_bytes(state[288 + 16 * i:304 + 16 * i], "little"))
+        return pc
+
+    def block_method(self, block: int) -> int:
+        """Code for a method that calls a block: mov x1, x0 (self); ldr x0, block; ldr x16, [x0, #16]; br x16."""
+        at = self.alloc_data(24, 16)
+        self.write(at, struct.pack("<IIIIQ", 0xAA0003E1, 0x58000060, 0xF9400810, 0xD61F0200, block))
+        return at
 
     # ------------------------------------------------------------------ stubs (host functions)
     def _make_stub(self, name: str, fn: Callable) -> int:
@@ -299,7 +448,7 @@ class Machine:
         self.stub_names.append(name)
         self.stub_index[name] = idx
         addr = STUB_BASE + idx * 4
-        self.write(addr, struct.pack("<I", 0xD65F03C0))  # RET
+        self.write(addr, self.RETURN)
         return addr
 
     def stub_for(self, symbol: str) -> Optional[int]:
@@ -327,7 +476,7 @@ class Machine:
         before = self.nested_calls
         self.current_stub = address
         try:
-            fn()
+            self._call_host(fn, self.stub_names[idx])
         except GuestExit as e:
             self.exit_code = e.code
             uc.emu_stop()
@@ -363,26 +512,30 @@ class Machine:
                 self.resume_pc = target
                 uc.emu_stop()
             else:
-                uc.reg_write(UC_ARM64_REG_PC, target)
+                self.pc = target
             return
         if self.nested_calls != before:
             # The host function ran guest code (e.g. a qsort comparator); Unicorn's outer run
             # does not survive that, so stop and resume at the caller's return address.
-            self.resume_pc = uc.reg_read(UC_ARM64_REG_LR)
+            self.resume_pc = self._pop_return()
             uc.emu_stop()
         elif self.sched.slice_deadline is not None and self.call_depth == 0 and \
-                self.sched.slice_check(uc.reg_read(UC_ARM64_REG_LR)):
+                self.sched.slice_check(self.return_address()):
+            self._pop_return()
             uc.emu_stop()                    # a thread run from a callback had its turn (threads.run_others)
         elif self.slice_armed and address != self.return_trap:
             # Return right here instead of through the stub's RET: if the time slice ends now,
             # the thread is then parked *after* the call, never with the call half done.
-            uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_LR))
+            self.pc = self._pop_return()
+
+    def _call_host(self, fn: Callable, name: str) -> None:
+        fn()
 
     def _return_trap(self):
         self.uc.emu_stop()
 
     def _on_bad_mem(self, uc, access, address, size, value, user):
-        pc = uc.reg_read(UC_ARM64_REG_PC)
+        pc = self.pc
         print(f"[macrun] invalid memory access at {address:#x} (pc={pc:#x}, {self.describe(pc)})", file=sys.stderr)
         for i, where in enumerate(self.backtrace(), 1):
             print(f"[macrun]   #{i} {where}", file=sys.stderr)
@@ -391,7 +544,10 @@ class Machine:
     def _on_trap(self, uc, intno, user):
         """A CPU exception the program raised itself: brk (assertions, __builtin_trap, Swift's fatal
         errors), udf, or an svc outside the stubs. Report where, with the callers, and stop."""
-        pc = uc.reg_read(UC_ARM64_REG_PC)
+        self._trapped(*self._trap_kind(uc, intno))
+
+    def _trap_kind(self, uc, intno) -> tuple:
+        pc = self.pc
         what = f"CPU exception {intno}"
         for at in (pc - 4, pc):
             try:
@@ -409,17 +565,20 @@ class Machine:
                 what = f"udf #{insn & 0xFFFF}: an undefined instruction (a trap the compiler placed)"
                 pc = at
                 break
+        return what, pc
+
+    def _trapped(self, what: str, pc: int) -> None:
         print(f"[macrun] {what} at {pc:#x} ({self.describe(pc)})", file=sys.stderr)
         for i, where in enumerate(self.backtrace(), 1):
             print(f"[macrun]   #{i} {where}", file=sys.stderr)
         if self.trap_error is None:
             self.trap_error = f"the program stopped on {what} at {self.describe(pc)}"
-        uc.emu_stop()
+        self.uc.emu_stop()
 
     def backtrace(self, limit: int = 16) -> List[str]:
         """The guest's callers, from LR and the frame-pointer (x29) chain."""
-        out = [self.describe(self.uc.reg_read(UC_ARM64_REG_LR))]
-        fp = self.uc.reg_read(A.UC_ARM64_REG_X29)
+        out = [self.describe(self.return_address())]
+        fp = self.fp
         for _ in range(limit):
             if not fp or fp & 7:
                 break
@@ -452,7 +611,7 @@ class Machine:
 
     # ------------------------------------------------------------------ loading
     def load_image(self, path: Path, slide: int = 0) -> MachOImage:
-        img = load_macho(str(path))
+        img = load_macho(str(path), arch=self.ARCH)
         for seg in img.segments:
             if seg.name == "__PAGEZERO" or not seg.vmsize:
                 continue
@@ -530,10 +689,11 @@ class Machine:
         self.loaded = {str(Path(self.exe_path).resolve())}   # install names and resolved files
         # mactowin's C library (musl compiled for arm64 macOS) answers most of libSystem; the
         # Python layer answers what needs the operating system.
-        if LIBC_PATH.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
-            self._load_at_next_base(LIBC_PATH)
-            if LIBUNWIND_PATH.is_file():   # real exception unwinding (C++ exceptions, Rust panics)
-                self._load_at_next_base(LIBUNWIND_PATH)
+        libc, unwind = self.LIBRARIES / "libc.dylib", self.LIBRARIES / "libunwind.dylib"
+        if libc.is_file() and not os.environ.get("MACTOWIN_NO_LIBC"):
+            self._load_at_next_base(libc)
+            if unwind.is_file():           # real exception unwinding (C++ exceptions, Rust panics)
+                self._load_at_next_base(unwind)
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
         deps = list(exe.dylibs)
         if any(d.startswith("/usr/lib/swift/") for d in deps) and FOUNDATION_FRAMEWORK in deps:
@@ -546,7 +706,7 @@ class Machine:
         return exe
 
     def _load_at_next_base(self, path: Path) -> MachOImage:
-        probe = load_macho(str(path))
+        probe = load_macho(str(path), arch=self.ARCH)
         slide = self.next_base - probe.base
         img = self.load_image(path, slide)
         if hasattr(self, "rpath_dirs"):
@@ -561,8 +721,8 @@ class Machine:
             name, loader_dir = queue.pop(0)
             if name in self.loaded:
                 continue
-            if name in BUNDLED and BUNDLED[name].is_file():
-                path = BUNDLED[name]
+            if name in BUNDLED and (self.LIBRARIES / BUNDLED[name]).is_file():
+                path = self.LIBRARIES / BUNDLED[name]
             elif name.startswith(("/usr/lib/swift/", "/System/Library/Frameworks/")) and swift_runtime_library(name) is not None:
                 path = swift_runtime_library(name)     # the Swift project's runtime (see swift.py)
             elif name.startswith(("/usr/lib/", "/System/")):
@@ -589,7 +749,7 @@ class Machine:
         """Bind the images; returns them, with the C++ runtime if one of them is the first to need it."""
         from . import exceptions
 
-        if exceptions.needs_unwinder(images) and not exceptions.has_unwinder(self) and LIBCXX_PATH.is_file():
+        if exceptions.needs_unwinder(images) and not exceptions.has_unwinder(self) and (self.LIBRARIES / "libc++.1.dylib").is_file():
             more = self._load_dependencies([("/usr/lib/libc++.1.dylib", self.exe_path.parent)])
             images = list(images) + [i for i in more if i not in images]
         for img in images:
@@ -649,7 +809,7 @@ class Machine:
             elif slide:
                 self.put_u64(slot + slide, self.u64(slot + slide) + slide)
         missing = set()
-        called = _called_slots(img)
+        called = self.called_slots(img)
         for imp in img.imports:
             self.binding_call = imp.address in called
             addr = self._resolve(imp)
@@ -723,7 +883,7 @@ class Machine:
                 if self.resume_pc is not None:
                     pc = self.resume_pc
                     continue
-                cur = self.uc.reg_read(UC_ARM64_REG_PC)
+                cur = self.pc
                 if cur == self.return_trap:
                     return
                 # Stopped elsewhere: our time slice ended, or (inside a nested call) the time
@@ -789,7 +949,7 @@ class Machine:
 
         argv_addr, env_addr, apple_addr = ptr_array(argv_ptrs), ptr_array(env_ptrs), ptr_array(apple_ptrs)
         self.libc.set_process_info(argv_addr, env_addr)
-        self.uc.reg_write(UC_ARM64_REG_SP, STACK_TOP - 0x1000)
+        self.stack = STACK_TOP - 0x1000
         entry = exe.base + self.slides[id(exe)] + exe.entry_offset
         from . import exceptions
 
@@ -797,12 +957,9 @@ class Machine:
         try:
             self.objc.load_images(self.images)   # Objective-C classes, categories and +load
             self.libc.run_initializers()
-            self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
-            for i, v in enumerate((len(self.argv), argv_addr, env_addr, apple_addr)):
-                self.set_x(i, v)
-            self._run_until_return(entry)
+            code = self._run_main(entry, (len(self.argv), argv_addr, env_addr, apple_addr))
             if self.exit_code is None:
-                self.exit_code = self.x(0) & 0xFF
+                self.exit_code = code & 0xFF
                 try:
                     self.libc.do_exit_handlers()
                 except GuestExit as e:  # an atexit handler called exit()
@@ -813,7 +970,7 @@ class Machine:
             except GuestExit as e:
                 self.exit_code = e.code
         except UcError as e:
-            pc = self.uc.reg_read(UC_ARM64_REG_PC)
+            pc = self.pc
             raise MacToWinError(f"CPU error {e} at pc={pc:#x} ({self.describe(pc)})") from None
         finally:
             self.libc.flush_all()
@@ -821,6 +978,13 @@ class Machine:
 
             restore_terminal(self.libc)
         return self.exit_code if self.exit_code is not None else 0
+
+    def _run_main(self, entry: int, args) -> int:
+        self.uc.reg_write(UC_ARM64_REG_LR, self.return_trap)
+        for i, v in enumerate(args):
+            self.set_x(i, v)
+        self._run_until_return(entry)
+        return self.x(0)
 
     def _push_string(self, s: str) -> int:
         b = s.encode("utf-8") + b"\0"

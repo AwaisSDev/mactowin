@@ -42,18 +42,14 @@ class Parent:
     outer: Optional["Parent"] = None
 
     def __init__(self, L, memory: bool):
-        import unicorn.arm64_const as A
-
         m = L.m
-        self.registers = [(r, m.uc.reg_read(r)) for r in
-                          [getattr(A, f"UC_ARM64_REG_X{i}") for i in range(19, 31)] + [A.UC_ARM64_REG_SP]
-                          + [getattr(A, f"UC_ARM64_REG_D{i}") for i in range(8, 16)]]
+        self.registers = m.kept_registers()
         self.fds, self.files, self.cloexec = dict(L.fds), dict(L.files), set(L.cloexec)
         self.cwd, self.env = os.getcwd(), dict(m.env)
         self.memory: List[Tuple[int, bytes]] = _memory(L) if memory else []
         self.depth = m.call_depth
         if not memory:                                    # vfork's child shares memory, but not what it does to the
-            sp = m.uc.reg_read(A.UC_ARM64_REG_SP)         # frames the parent goes back to
+            sp = m.stack                                  # frames the parent goes back to
             self.memory = [(sp, bytes(m.read(sp, min(1 << 16, _stack_top(L, sp) - sp))))]
 
 
@@ -114,8 +110,7 @@ def resume_parent(L, pid: int) -> None:
             L.m.write(at, data)
         except Exception:  # noqa: BLE001 - unmapped meanwhile
             pass
-    for r, v in p.registers:
-        L.m.uc.reg_write(r, v)
+    L.m.restore_registers(p.registers)
     L.ret(pid)
 
 
