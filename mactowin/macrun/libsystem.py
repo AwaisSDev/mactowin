@@ -762,6 +762,32 @@ def _fopen(L):
     L.ret(L._new_file(f))
 
 
+@libc("freopen")
+def _freopen(L):
+    """Another file for a stream that is open: stdout into a log, say."""
+    path, mode, fp = L.path(0) if L.arg(0) else "", L.s(1).decode(), L.arg(2)
+    old = L.files.get(fp)
+    if old is None or not path:
+        L.set_errno(EBADF)
+        return L.ret(0)
+    try:
+        old.fh.flush()
+        fh = open(path, mode.replace("t", "").replace("b", "") + "b")
+    except (OSError, ValueError) as e:
+        if isinstance(e, OSError):
+            L.errno_from(e)
+        return L.ret(0)
+    f = GuestFile(fh, path, "r" in mode or "+" in mode, any(c in mode for c in "wa+"), old.fd)
+    L.files[fp] = L.fds[old.fd] = f
+    if old.fd == 1:
+        L.out = fh
+    elif old.fd == 2:
+        L.err = fh
+    elif old.fd > 2:
+        old.fh.close()
+    L.ret(fp)
+
+
 @libc("fdopen")
 def _fdopen(L):
     f = L.fds.get(L.iarg(0))
@@ -2337,7 +2363,7 @@ def _sscanf(L):
 # dyld, the unwinder and other Darwin runtime calls.
 for _module in ("unavailable", "threads", "forking", "signals", "posix", "darwin", "terminal", "process", "events", "net", "objc", "objc_dynamic", "foundation",
                 "appkit", "autolayout", "stackview", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "metal", "dispatch",
-                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "displays", "trash", "file_icons", "appkit_small", "webkit", "appkit_document", "commoncrypto", "swift", "swift_os", "appkit_designated"):
+                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "displays", "trash", "file_icons", "appkit_small", "webkit", "appkit_document", "commoncrypto", "swift", "swift_os", "appkit_designated"):
     importlib.import_module("." + _module, __package__)
 
 

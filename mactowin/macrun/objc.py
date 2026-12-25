@@ -413,6 +413,7 @@ class Runtime:
         self.empty_cache = m.alloc_data(16)
         self.data_cells: Dict[str, int] = {}
         self.initialized: set = set()     # classes that have had +initialize
+        self.resolved: set = set()        # (class, selector): asked for with +resolveInstanceMethod:
         self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
         self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
         self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
@@ -873,8 +874,25 @@ class Runtime:
             k = k.superclass
         return None
 
+    def find(self, c: ObjCClass, sel: str) -> Optional[Tuple[str, object]]:
+        """lookup(), after asking a class of the program that makes its methods when they are needed
+        (+resolveInstanceMethod:, +resolveClassMethod:)."""
+        found = self.lookup(c, sel)
+        if found is not None or not c.guest or (c.addr, sel) in self.resolved:
+            return found
+        ask = "resolveClassMethod:" if c.is_meta else "resolveInstanceMethod:"
+        cls = next((k for k in self.by_addr.values() if k.meta is c), None) if c.is_meta else c
+        if cls is None or cls.meta is None:
+            return None
+        own = self.lookup(cls.meta, ask)
+        if own is None or own[0] != "guest":
+            return None
+        self.resolved.add((c.addr, sel))
+        self.send(cls.addr, ask, self.sel(sel))
+        return self.lookup(c, sel)
+
     def implements(self, obj: int, sel: str) -> bool:
-        return obj != 0 and self.lookup(self.class_of(obj), sel) is not None
+        return obj != 0 and self.find(self.class_of(obj), sel) is not None
 
     def responds(self, obj: int, sel: str) -> bool:
         """What the object itself says: a program's class may hide a method, or answer for another object."""
@@ -955,7 +973,7 @@ class Runtime:
                 pass
             sys.stderr.write(f"[msg] {'+' if c.is_meta else '-'}[{c.name} {sel}] {obj:#x} "
                              f"({arg:#x}, {self.m.x(3):#x}){text}\n")
-        found = self.lookup(c, sel)
+        found = self.lookup(c, sel) or self._find_in_stub(c, sel)
         if found is None:
             other = 0
             if self.lookup(c, "forwardingTargetForSelector:") and sel != "forwardingTargetForSelector:":
@@ -1002,6 +1020,16 @@ class Runtime:
             if k.guest:
                 self.send(k.addr, "initialize")
 
+    def _find_in_stub(self, c: ObjCClass, sel: str) -> Optional[Tuple[str, object]]:
+        m = self.m
+        xs, ds = [m.x(i) for i in range(9)], [m.d(i) for i in range(8)]
+        found = self.find(c, sel)
+        for i, v in enumerate(xs):
+            m.set_x(i, v)
+        for i, v in enumerate(ds):
+            m.set_d(i, v)
+        return found
+
     def _initialize_in_stub(self, c: ObjCClass) -> None:
         m = self.m
         xs, ds = [m.x(i) for i in range(9)], [m.d(i) for i in range(8)]
@@ -1023,7 +1051,7 @@ class Runtime:
         k = self.by_addr.get(obj) if c.is_meta else c
         if k is not None and k.guest and k.addr not in self.initialized:
             self._initialize_in_stub(k)
-        found = self.lookup(c, sel)
+        found = self.find(c, sel)
         if found is None:
             for fallback in _FALLBACKS:
                 m = self.m

@@ -404,3 +404,81 @@ def _t3_is_affine(L):
 def _t3_affine(L):
     m = _t3(L, L.arg(0))
     L.m.write(L.m.x(8), struct.pack("<6d", m[0], m[1], m[4], m[5], m[12], m[13]))
+
+
+# ======================================================================= older programs: other processes
+
+@libc("GetNextProcess")
+def _next_process(L):
+    """After kNoProcess comes the program itself, then no other: the others are Windows programs."""
+    if L.m.read(L.arg(0), 8) == bytes(8):
+        L.m.write(L.arg(0), OURS)
+        return _err(L, 0)
+    L.m.write(L.arg(0), bytes(8))
+    _err(L, -600)                                         # procNotFound
+
+
+@libc("CopyProcessName")
+def _process_name(L):
+    R = _R(L)
+    L.m.put_u64(L.arg(1), R.send(R.send(R.host("NSProcessInfo").addr, "processInfo"), "processName"))
+    _err(L, 0)
+
+
+@libc("GetProcessBundleLocation")
+def _process_place(L):
+    from .carbon_files import make_ref
+
+    R = _R(L)
+    path = R.send(R.send(R.host("NSBundle").addr, "mainBundle"), "bundlePath")
+    if not path:
+        return _err(L, -600)
+    L.m.write(L.arg(1), make_ref(R, py_str(R, path)))
+    _err(L, 0)
+
+
+@libc("GetProcessInformation")
+def _process_information(L):
+    _err(L, -600)
+
+
+@libc("FNNotify", "FNNotifyByPath")
+def _folder_changed(L):
+    _err(L, 0)                                            # (whoever watches the folder sees it anyway)
+
+
+@libc("GetMacOSStatusCommentString", "GetMacOSStatusErrorString")
+def _status_text(L):
+    known = _R(L).data_cells.setdefault("status-texts", {})
+    if "" not in known:
+        known[""] = L.new_cstr(b"")
+    L.ret(known[""])
+
+
+# ======================================================================= CFDateFormatter: an NSDateFormatter
+
+@libc("CFDateFormatterCreate")
+def _cf_formatter(L):
+    R = _R(L)
+    locale, date, clock = L.arg(1), L.iarg(2), L.iarg(3)
+    f = R.send(R.send(R.host("NSDateFormatter").addr, "alloc"), "init")
+    if locale:
+        R.send(f, "setLocale:", locale)
+    R.send(f, "setDateStyle:", date)
+    R.send(f, "setTimeStyle:", clock)
+    L.ret(f)
+
+
+@libc("CFDateFormatterSetFormat")
+def _cf_formatter_format(L):
+    _R(L).send(L.arg(0), "setDateFormat:", L.arg(1))
+
+
+@libc("CFDateFormatterCreateStringWithDate")
+def _cf_formatter_string(L):
+    L.ret(_R(L).send(L.arg(1), "stringFromDate:", L.arg(2)))
+
+
+@libc("CFDateFormatterCreateDateFromString")
+def _cf_formatter_date(L):
+    L.ret(_R(L).send(L.arg(1), "dateFromString:", L.arg(2)))

@@ -207,6 +207,10 @@ class Backend:
         """A notification banner."""
         sys.stderr.write(f"[notification] {title}: {text}\n")
 
+    def waits(self) -> bool:
+        """Whether after() waits as long as it says (a script's time without a display jumps ahead)."""
+        return True
+
     def clock(self) -> float:
         """Seconds, from whatever moment."""
         return time.monotonic()

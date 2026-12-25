@@ -67,6 +67,7 @@ class MachOImage:
     symbols: Dict[str, int]            # defined symbol -> address (unslid)
     is_dylib: bool = False
     install_name: str = ""
+    start: Optional[int] = None        # where a program from before OS X 10.8 starts (LC_UNIXTHREAD)
     rpaths: List[str] = field(default_factory=list)   # LC_RPATH entries (@executable_path/../Frameworks...)
 
     @property
@@ -154,7 +155,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
         raise MacToWinError("arm64e (pointer-authenticated) binaries are not supported yet")
     segments: List[Segment] = []
     dylibs: List[str] = []
-    entry = None
+    entry = start = None
     dyld_info = None
     chained = None
     symtab = None
@@ -183,6 +184,8 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
         elif cmd == LC_ID_DYLIB:
             name_off = struct.unpack_from("<I", data, off + 8)[0]
             install_name = _cstr(data[off + name_off: off + size])
+        elif cmd == LC_UNIXTHREAD:                        # flavor, count, then the registers: rip or pc
+            start = struct.unpack_from("<Q", data, off + 16 + (16 * 8 if arch == "x86_64" else 32 * 8))[0]
         elif cmd == LC_MAIN:
             entry = struct.unpack_from("<Q", data, off + 8)[0]
         elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY):
@@ -194,7 +197,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
         off += size
 
     img = MachOImage(path, data, segments, entry, dylibs, [], [], {}, is_dylib=(filetype == 6),
-                     install_name=install_name, rpaths=rpaths)
+                     install_name=install_name, rpaths=rpaths, start=start)
     if symtab:
         _read_symbols(img, *symtab)
     if dyld_info:

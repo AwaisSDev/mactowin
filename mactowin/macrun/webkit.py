@@ -57,10 +57,8 @@ def page(R: Runtime, web: int) -> Page:
     return p
 
 
-def _show(R: Runtime, web: int, html: str) -> None:
-    from .attributed import new_attributed
-    from .richtext import parse_html
-
+def _pieces(R: Runtime, web: int) -> Page:
+    """The page with its views: a text view in a scroll view."""
     p = page(R, web)
     v = view(R, web)
     if not p.text:
@@ -77,6 +75,14 @@ def _show(R: Runtime, web: int, html: str) -> None:
         R.send(p.text, "setDelegate:", helper)
         R.send(p.scroll, "setDocumentView:", p.text)
         R.send(web, "addSubview:", p.scroll)
+    return p
+
+
+def _show(R: Runtime, web: int, html: str) -> None:
+    from .attributed import new_attributed
+    from .richtext import parse_html
+
+    p = _pieces(R, web)
     text, title = parse_html(R, html)
     p.html, p.title = html, title
     R.send(R.send(p.text, "textStorage"), "setAttributedString:", new_attributed(R, text))
@@ -485,7 +491,7 @@ def _frame_view(R, obj, sel):
 
 @method("WebView", "documentView")
 def _web_document_view(R, obj, sel):
-    R.ret(page(R, obj).text or obj)
+    R.ret(_pieces(R, obj).text)
 
 
 @method("WebFrame", "name")

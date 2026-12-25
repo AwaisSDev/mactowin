@@ -289,8 +289,8 @@ def _url_error(R: Runtime, code: int, message: str, url: str) -> int:
     return err
 
 
-def fetch(R: Runtime, req: Request):
-    """(data bytes, Response or None, NSError or 0)."""
+def _load(req: Request):
+    """(data bytes, Response or None, 0 or what _url_error takes); touches nothing of the program, so any thread can do it."""
     url = req.url
     if url.startswith("file:"):
         from .libsystem import host_path_str
@@ -299,9 +299,9 @@ def fetch(R: Runtime, req: Request):
                 body = f.read()
             return body, Response(url, 200, {"Content-Length": str(len(body))}), 0
         except OSError as e:
-            return b"", None, _url_error(R, -1100, f"The file couldn't be opened. ({e.strerror})", url)
+            return b"", None, (-1100, f"The file couldn't be opened. ({e.strerror})", url)
     if not url.lower().startswith(("http:", "https:")):
-        return b"", None, _url_error(R, ERR_BAD_URL, "unsupported URL", url)
+        return b"", None, (ERR_BAD_URL, "unsupported URL", url)
     headers = {"User-Agent": "mactowin URL loading"}
     headers.update(req.headers)
     r = urllib.request.Request(url, data=req.body, headers=headers, method=req.method)
@@ -315,13 +315,13 @@ def fetch(R: Runtime, req: Request):
     except urllib.error.URLError as e:
         reason = str(e.reason)
         code = ERR_CANNOT_FIND_HOST if "Name or service" in reason or "getaddrinfo" in reason else ERR_CANNOT_CONNECT
-        return b"", None, _url_error(R, code, f"A server with the specified hostname could not be found. ({reason})"
+        return b"", None, (code, f"A server with the specified hostname could not be found. ({reason})"
                                      if code == ERR_CANNOT_FIND_HOST else f"Could not connect to the server. ({reason})",
                                      url)
     except TimeoutError:
-        return b"", None, _url_error(R, ERR_TIMED_OUT, "The request timed out.", url)
+        return b"", None, (ERR_TIMED_OUT, "The request timed out.", url)
     except Exception as e:  # noqa: BLE001
-        return b"", None, _url_error(R, ERR_UNKNOWN, f"An unknown error occurred. ({e})", url)
+        return b"", None, (ERR_UNKNOWN, f"An unknown error occurred. ({e})", url)
 
 
 # ======================================================================= sessions
@@ -332,6 +332,38 @@ class Session:
         self.tasks = []
         self.invalid = False
         self.next_id = 1
+
+
+def fetch(R: Runtime, req: Request):
+    """(data bytes, Response or None, NSError or 0)."""
+    body, resp, err = _load(req)
+    return body, resp, _url_error(R, *err) if err else 0
+
+
+def fetch_later(R: Runtime, req: Request, done) -> None:
+    """Loads while the program goes on, then done(data, Response or None, NSError or 0) from its run loop."""
+    import threading
+
+    from .appkit import app_state
+
+    b = app_state(R).backend
+    if b is None or not b.waits():                    # (nothing to wait with, or time that only runs when asked)
+        return done(*fetch(R, req))
+    result: list = []
+
+    def load():
+        try:
+            result.append(_load(req))
+        except Exception as e:  # noqa: BLE001 - the program hears of it as of any other failure
+            result.append((b"", None, (-1, str(e), req.url)))
+    threading.Thread(target=load, daemon=True).start()
+
+    def look():
+        if not result:
+            return b.after(0.02, look)
+        body, resp, err = result[0]
+        done(body, resp, _url_error(R, *err) if err else 0)
+    b.after(0.005, look)
 
 
 class Task:
@@ -528,7 +560,11 @@ def _run_task(R: Runtime, obj: int) -> None:
     t: Task = R.state[obj]
     if t.state != 0:
         return
-    body, resp, err = fetch(R, _apply_config(R, t))
+    fetch_later(R, _apply_config(R, t), lambda body, resp, err: _task_done(R, obj, body, resp, err))
+
+
+def _task_done(R: Runtime, obj: int, body: bytes, resp, err: int) -> None:
+    t: Task = R.state[obj]
     if t.state != 0:                     # cancelled meanwhile
         return
     t.response = new_response(R, resp) if resp else 0
@@ -685,10 +721,124 @@ def _connection_sync(R, cls, sel):
 def _connection_async(R, cls, sel):
     req_obj, handler = R.x(2), R.send(R.x(4), "copy") or R.x(4)
 
-    def run():
-        body, resp, err = fetch(R, _req(R, req_obj))
+    def done(body, resp, err):
         call_block(R, handler, new_response(R, resp) if resp else 0, new_data(R, body) if not err else 0, err)
-    _deliver(R, 0, run)
+    _deliver(R, 0, lambda: fetch_later(R, _req(R, req_obj), done))
+
+
+# ---- with a delegate; and NSURLDownload, which writes a file
+
+class Load:
+    def __init__(self, request: int, delegate: int):
+        self.request, self.delegate = request, delegate
+        self.over = self.started = False
+        self.path, self.replaces = "", True
+
+
+def _tell(R: Runtime, obj: int, sel: str, *args) -> int:
+    d = R.state[obj].delegate
+    return R.send(d, sel, obj, *args) if d and R.responds(d, sel) else 0
+
+
+def _start_load(R: Runtime, obj: int) -> None:
+    ld: Load = R.state[obj]
+    if ld.started or ld.over:
+        return
+    ld.started = True
+    download = R.is_kind(obj, "NSURLDownload")
+
+    def done(body, resp, err):
+        if ld.over:                                       # cancelled
+            return
+        ld.over = True
+        if err:
+            return _tell(R, obj, "download:didFailWithError:" if download else "connection:didFailWithError:", err)
+        answer = new_response(R, resp) if resp else 0
+        if not download:
+            _tell(R, obj, "connection:didReceiveResponse:", answer)
+            if body:
+                _tell(R, obj, "connection:didReceiveData:", new_data(R, body))
+            return _tell(R, obj, "connectionDidFinishLoading:")
+        _tell(R, obj, "download:didReceiveResponse:", answer)
+        name = R.send(answer, "suggestedFilename") if answer else new_string(R, "Unknown")
+        if not ld.path:
+            _tell(R, obj, "download:decideDestinationWithSuggestedFilename:", name)
+        path = ld.path or os.path.join(tempfile.gettempdir(), py_str(R, name))
+        try:
+            host = R.m.map_path(path)
+            stem, ext = os.path.splitext(host)
+            n = 1
+            while not ld.replaces and os.path.exists(host):
+                host, n = f"{stem}-{n}{ext}", n + 1
+            with open(host, "wb") as f:
+                f.write(body)
+        except OSError as e:
+            return _tell(R, obj, "download:didFailWithError:", _url_error(R, -3000, e.strerror or str(e), _req(R, ld.request).url))
+        _tell(R, obj, "download:didCreateDestination:", new_string(R, path))
+        _tell(R, obj, "download:didReceiveDataOfLength:", len(body))
+        _tell(R, obj, "downloadDidFinish:")
+
+    def begin():
+        if download:
+            _tell(R, obj, "downloadDidBegin:")
+        fetch_later(R, _req(R, ld.request), done)
+    _deliver(R, 0, begin)
+
+
+host_class("NSURLDownload", "NSObject")
+
+
+@_new("NSURLConnection", "initWithRequest:delegate:", "initWithRequest:delegate:startImmediately:")
+@_new("NSURLDownload", "initWithRequest:delegate:")
+def _load_init(R, obj, sel):
+    now = R.x(4) & 0xFF if sel.endswith("startImmediately:") else 1
+    R.state[obj] = Load(R.send(R.x(2), "copy") or R.x(2), R.x(3))
+    if now:
+        _start_load(R, obj)
+    R.ret(obj)
+
+
+@_cls_new("NSURLConnection", "connectionWithRequest:delegate:")
+def _connection_new(R, cls, sel):
+    R.ret(R.send(R.send(cls, "alloc"), "initWithRequest:delegate:", R.x(2), R.x(3)))
+
+
+@_cls_new("NSURLConnection", "canHandleRequest:")
+def _connection_can(R, cls, sel):
+    R.ret(int(_req(R, R.x(2)).url.lower().startswith(("http:", "https:", "file:"))))
+
+
+@_new("NSURLConnection", "start")
+def _connection_start(R, obj, sel):
+    _start_load(R, obj)
+
+
+@_new("NSURLConnection", "cancel")
+@_new("NSURLDownload", "cancel")
+def _load_cancel(R, obj, sel):
+    R.state[obj].over = True
+
+
+@_new("NSURLConnection", "originalRequest", "currentRequest")
+@_new("NSURLDownload", "request")
+def _load_request(R, obj, sel):
+    R.ret(R.state[obj].request)
+
+
+@_new("NSURLConnection", "scheduleInRunLoop:forMode:", "unscheduleFromRunLoop:forMode:", "setDelegateQueue:")
+@_new("NSURLDownload", "setDeletesFileUponFailure:")
+def _load_nothing(R, obj, sel):
+    pass
+
+
+@_new("NSURLDownload", "deletesFileUponFailure")
+def _load_deletes(R, obj, sel):
+    R.ret(1)
+
+
+@_new("NSURLDownload", "setDestination:allowOverwrite:")
+def _load_destination(R, obj, sel):
+    R.state[obj].path, R.state[obj].replaces = py_str(R, R.x(2)), bool(R.x(3) & 0xFF)
 
 
 @_cls_new("NSURLCache", "sharedURLCache")

@@ -265,6 +265,9 @@ class ImageBackend(Backend):
         return max(float(f.getlength(line)) for line in lines), len(lines) * font[0] * 1.25
 
     # ---------------------------------------------------------------- loop (virtual time)
+    def waits(self) -> bool:
+        return self.real_time
+
     def clock(self) -> float:
         return self.now
 

@@ -26,7 +26,7 @@ def both(program, *args, cwd=None, **env):
 
 
 @pytest.mark.parametrize("program", ["hello", "suite", "threadtest", "libctest", "suite_chained", "cftest", "cxxtest", "forktest",
-                                     "libstest", "foundation/foundationtest", "foundation/exceptiontest", "foundation/objecttest"])
+                                     "libstest", "foundation/foundationtest", "foundation/exceptiontest", "foundation/objecttest", "nestedwait"])
 def test_same_as_on_apple_silicon(program, tmp_path):
     arm, intel = both(program, cwd=tmp_path)
     assert intel == arm and arm[1]

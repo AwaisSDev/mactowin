@@ -487,3 +487,30 @@ def _imp_get_block(L):
 @libc("imp_removeBlock")
 def _imp_remove_block(L):
     L.ret(1 if _R(L).data_cells.get("block_imps", {}).pop(L.arg(0), None) else 0)
+
+
+# ======================================================================= garbage collection's write barriers
+
+@libc("objc_assign_ivar")
+def _assign_ivar(L):
+    """Programs that could also run with a garbage collector store through these."""
+    value = L.arg(0)
+    L.m.put_u64(L.arg(1) + L.arg(2), value)
+    L.ret(value)
+
+
+@libc("objc_assign_global", "objc_assign_strongCast", "objc_assign_weak")
+def _assign(L):
+    value = L.arg(0)
+    L.m.put_u64(L.arg(1), value)
+    L.ret(value)
+
+
+@libc("objc_read_weak")
+def _read_weak(L):
+    L.ret(L.m.u64(L.arg(0)))
+
+
+@libc("class_getIvarLayout", "class_getWeakIvarLayout")
+def _ivar_layout(L):
+    L.ret(0)

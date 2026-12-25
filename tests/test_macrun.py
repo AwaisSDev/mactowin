@@ -1198,6 +1198,18 @@ def test_streams_messages_events_and_launch_services(tmp_path):
 
 
 @needs_unicorn
+def test_older_programs(tmp_path):
+    """+resolveInstanceMethod:, NSURLConnection and NSURLDownload with delegates, ICU's uregex, freopen, write barriers."""
+    r = run_mac(DATA / "foundation" / "oldtest", str(tmp_path))
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "asked for theme", "made theme", "asked for nothing", "made theme, other 0", "response", "data 14", "loaded",
+        "failed -1100", "begins", "named note.txt", "downloaded into the file",
+        "groups 2: 3-5 10-12, 12 v1:k1; v2:k2, bad 1 U_REGEX_RULE_SYNTAX", "stored 1 1"]
+    assert (tmp_path / "note.txt").read_bytes() == b"into the file\n" == (tmp_path / "copy.txt").read_bytes()
+
+
+@needs_unicorn
 def test_unix_sockets(tmp_path):
     r = run_mac(DATA / "unixtest", str(tmp_path / "s"), timeout=60)
     assert r.returncode == 0, r.stderr.decode()

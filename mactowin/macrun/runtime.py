@@ -683,7 +683,7 @@ class Machine:
         exe = self.load_image(self.exe_path)
         self.rpath_dirs: List[Path] = []
         self._note_rpaths(exe, self.exe_path)
-        if exe.entry_offset is None:
+        if exe.entry_offset is None and exe.start is None:
             raise MacToWinError("This binary has no LC_MAIN entry point (not a modern macOS executable)")
         self.next_base = DYLIB_BASE
         self.loaded = {str(Path(self.exe_path).resolve())}   # install names and resolved files
@@ -955,14 +955,21 @@ class Machine:
         argv_addr, env_addr, apple_addr = ptr_array(argv_ptrs), ptr_array(env_ptrs), ptr_array(apple_ptrs)
         self.libc.set_process_info(argv_addr, env_addr)
         self.stack = STACK_TOP - 0x1000
-        entry = exe.base + self.slides[id(exe)] + exe.entry_offset
+        entry = self.slides[id(exe)] + (exe.start if exe.entry_offset is None else exe.base + exe.entry_offset)
         from . import exceptions
 
         exceptions.install(self)
         try:
             self.objc.load_images(self.images)   # Objective-C classes, categories and +load
             self.libc.run_initializers()
-            code = self._run_main(entry, (len(self.argv), argv_addr, env_addr, apple_addr))
+            if exe.entry_offset is None:                  # its own start code: everything is on the stack
+                words = [len(self.argv), *argv_ptrs, 0, *env_ptrs, 0, *apple_ptrs, 0]
+                self.stack = (self.stack - 8 * len(words)) & ~15
+                self.write(self.stack, struct.pack(f"<{len(words)}Q", *words))
+                self._run_until_return(entry)
+                code = 0
+            else:
+                code = self._run_main(entry, (len(self.argv), argv_addr, env_addr, apple_addr))
             if self.exit_code is None:
                 self.exit_code = code & 0xFF
                 try:

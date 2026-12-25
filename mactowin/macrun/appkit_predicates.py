@@ -319,10 +319,14 @@ def _templates(R: Runtime, obj: int, kind: int) -> List[int]:
 
 
 def _titles(R: Runtime, pop: int) -> List[str]:
+    if not R.is_kind(pop, "NSPopUpButton"):               # a text between the menus
+        return [_title_now(R, pop)]
     return [py_str(R, i) for i in _items(R, R.send(pop, "itemTitles"))]
 
 
 def _title_now(R: Runtime, pop: int) -> str:
+    if not R.is_kind(pop, "NSPopUpButton"):
+        return py_str(R, R.send(pop, "stringValue")) if R.responds(pop, "stringValue") else ""
     i, titles = R.send(pop, "indexOfSelectedItem"), _titles(R, pop)
     return titles[i] if 0 <= i < len(titles) else ""
 
@@ -338,7 +342,7 @@ def alternatives(R: Runtime, obj: int, row: Row, level: int) -> List[Tuple[str, 
     out: List[Tuple[str, int, int]] = []
     for t in _templates(R, obj, row.kind):
         views = _prototype_views(R, t)
-        if len(views) <= level or not all(R.is_kind(v, "NSPopUpButton") for v in views[:level + 1]) or \
+        if len(views) <= level or not R.is_kind(views[level], "NSPopUpButton") or \
                 not all(b in _titles(R, v) for b, v in zip(before, views)):
             continue
         out += [(title, t, i) for i, title in enumerate(_titles(R, views[level])) if title not in [o[0] for o in out]
@@ -364,7 +368,8 @@ def choose(R: Runtime, obj: int, row: Row, level: int, option: Tuple[str, int, i
         before = [_title_now(R, v) for v in row.parts_of[:level]]
         use(R, row, prototype)
         for name, v in zip(before, row.parts_of):
-            R.send(v, "selectItemWithTitle:", new_string(R, name))
+            if R.is_kind(v, "NSPopUpButton"):
+                R.send(v, "selectItemWithTitle:", new_string(R, name))
     pop = row.parts_of[level]
     R.send(pop, "selectItemWithTitle:", new_string(R, title))
     act = view(R, pop)
