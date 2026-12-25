@@ -19,7 +19,8 @@ from typing import Dict, Optional
 
 from .foundation import fill_error, from_python, new_string, py_str
 from .foundation_collections import _cls_new, _new
-from .foundation_extras import data_bytes, new_data, new_url, url_text
+from .libsystem import guest_path_str
+from .foundation_extras import data_bytes, file_url, new_data, new_url, url_text
 from .objc import Runtime, call_block, host_class
 
 for _n, _s in (("NSURLRequest", "NSObject"), ("NSMutableURLRequest", "NSURLRequest"),
@@ -715,7 +716,7 @@ def _task_done(R: Runtime, obj: int, body: bytes, resp, err: int) -> None:
             fd, path = tempfile.mkstemp(prefix="CFNetworkDownload_", suffix=".tmp")
             with os.fdopen(fd, "wb") as f:
                 f.write(body)
-            location = new_url(R, "file://" + path)
+            location = new_url(R, file_url(guest_path_str(path)))
         if t.handler:
             call_block(R, t.handler, location, t.response, err)
         elif s.delegate:
@@ -888,7 +889,7 @@ def _start_load(R: Runtime, obj: int) -> None:
         name = R.send(answer, "suggestedFilename") if answer else new_string(R, "Unknown")
         if not ld.path:
             _tell(R, obj, "download:decideDestinationWithSuggestedFilename:", name)
-        path = ld.path or os.path.join(tempfile.gettempdir(), py_str(R, name))
+        path = ld.path or f"{guest_path_str(tempfile.gettempdir())}/{py_str(R, name)}"
         try:
             host = R.m.map_path(path)
             stem, ext = os.path.splitext(host)

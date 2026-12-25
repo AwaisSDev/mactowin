@@ -1237,15 +1237,25 @@ def _fm_contents(R, obj, sel):
     R.ret(new_data(R, data) if data is not None else 0)
 
 
+def remove_all(path: str) -> None:
+    """A file or a folder with all in it, even if some of it is open (which Windows has to be talked into)."""
+    from .filelocks import remove_file
+
+    if not os.path.isdir(path) or os.path.islink(path):
+        return remove_file(path)
+    if os.name == "nt":
+        for folder, _folders, files in os.walk(path):
+            for f in files:
+                remove_file(os.path.join(folder, f))
+    shutil.rmtree(path)
+
+
 @method("NSFileManager", "removeItemAtPath:error:", "removeItemAtURL:error:")
 def _fm_remove(R, obj, sel):
     host = _host(R, _path_arg(R, R.x(2)))
     err_ptr = R.x(3)
     try:
-        if os.path.isdir(host) and not os.path.islink(host):
-            shutil.rmtree(host)
-        else:
-            os.remove(host)
+        remove_all(host)
         R.ret(1)
     except OSError as e:
         _set_error(R, err_ptr, str(e), 4)

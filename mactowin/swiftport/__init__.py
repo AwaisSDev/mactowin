@@ -573,7 +573,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         {_scui_dependency()},
-        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),{extra_pkgs}
+        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),
+        // (its version 2 has symbolic links in it, which Git for Windows does not make)
+        .package(url: "https://github.com/pointfreeco/swift-issue-reporting", "1.4.0"..<"2.0.0"),{extra_pkgs}
     ],
     targets: [
 {chr(10).join(targets)}

@@ -68,6 +68,7 @@ __attribute__((objc_root_class))
 @end
 @interface NSDictionary : NSObject
 + (instancetype)dictionaryWithObjectsAndKeys:(id)first, ...;
++ (instancetype)dictionaryWithObjects:(const id __strong [])o forKeys:(const id __strong [])k count:(NSUInteger)n;
 - (NSUInteger)count;
 - (id)objectForKey:(id)k;
 - (NSArray *)keysSortedByValueUsingSelector:(SEL)s;
@@ -113,6 +114,8 @@ __attribute__((objc_root_class))
 @end
 @interface NSNumber : NSObject
 + (NSNumber *)numberWithInteger:(NSInteger)v;
++ (NSNumber *)numberWithInt:(int)v;
++ (NSNumber *)numberWithBool:(BOOL)v;
 - (NSInteger)compare:(NSNumber *)n;
 - (NSInteger)integerValue;
 @end

@@ -91,6 +91,7 @@ _sig(user32.CreateWindowExW, W.HWND, W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, cty
 _sig(user32.RegisterClassExW, W.ATOM, ctypes.POINTER(WNDCLASSEXW))
 _sig(user32.SendMessageW, LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
 _sig(user32.PostMessageW, W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+_sig(user32.GetQueueStatus, W.DWORD, W.UINT)
 _sig(user32.GetMessageW, W.BOOL, ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT)
 _sig(user32.PeekMessageW, W.BOOL, ctypes.POINTER(W.MSG), W.HWND, W.UINT, W.UINT, W.UINT)
 _sig(user32.TranslateMessage, W.BOOL, ctypes.POINTER(W.MSG))
@@ -192,6 +193,7 @@ WS_OVERLAPPED, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME = 0x0, 0xC00000, 0x80000, 0
 WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_CHILD, WS_VISIBLE, WS_BORDER, WS_TABSTOP = (0x20000, 0x10000, 0x40000000,
                                                                               0x10000000, 0x800000, 0x10000)
 WS_CLIPCHILDREN, WS_POPUP = 0x2000000, 0x80000000
+WM_SOON = 0x8000 + 77                                    # (WM_APP and more: one's own)
 EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL = 0x100, 0x300, 0xB0, 0xB1
 WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
@@ -512,6 +514,9 @@ class Win32Backend(Backend):
         self.menu_ids: Dict[int, int] = {}          # and back
         self.popups: Dict[int, int] = {}            # HMENU -> NSMenu
         self.timers: Dict[int, Callable[[], None]] = {}
+        self.soon: Dict[int, Callable[[], None]] = {}     # what is due at once, by number (the first ones have the highest)
+        self.soon_number = 0
+        self.due: Dict[int, float] = {}                             # when each timer is due
         self.next_id = 100
         self.quitting = False
         self.loop_depth = 0
@@ -1138,6 +1143,9 @@ class Win32Backend(Backend):
         from .. import appkit
 
         R = self.R
+        if msg == WM_SOON:
+            self._run_soon()
+            return 0
         if self.tray.hwnd is not None and hwnd == self.tray.hwnd and msg == self.tray.message:
             self.tray.on_message(wparam, lparam)
             return 0
@@ -1229,22 +1237,66 @@ class Win32Backend(Backend):
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
     # ---------------------------------------------------------------- loop
+    def _helper(self) -> int:
+        """A window nobody sees, for messages to oneself: whoever's loop runs hands them on, too."""
+        if self.helper is None:
+            self.helper = user32.CreateWindowExW(0, "MacToWinWindow", "mactowin", 0, 0, 0, 0, 0, W.HWND(-3), None, self.hinst, None)
+        return self.helper
+
+    def _go_on_soon(self) -> None:
+        """Have _run_soon called: at once, or if there is input or something to draw, after that (Windows' timers come last)."""
+        if self.soon and not self.asked:
+            self.asked = True
+            if user32.GetQueueStatus(0x27) >> 16:           # (QS_INPUT without raw input, QS_PAINT)
+                self.after(0.001, self._run_soon)
+            else:
+                user32.PostMessageW(self._helper(), WM_SOON, 0, 0)
+
+    def _run_soon(self) -> None:
+        self.asked = False
+        until, last = time.perf_counter() + 0.01, min(self.soon, default=0)
+        for number in sorted(self.soon, reverse=True):      # (as they came; what they ask for themselves is for the next time)
+            fn = self.soon.pop(number, None)
+            if fn is not None:
+                self._do(fn)
+            if self.error is not None or number == last or time.perf_counter() > until:
+                break
+        self._go_on_soon()
+
+    helper: Optional[int] = None
+    asked = False
+
     def after(self, seconds: float, fn: Callable[[], None]):
+        if seconds <= 0:                                    # (the shortest a timer of Windows' takes is 10 to 16 ms)
+            self.soon_number -= 1
+            self.soon[self.soon_number] = fn
+            self._go_on_soon()
+            return self.soon_number
         # a thread timer: Windows picks the id. It calls _fire, whoever's loop runs just then: a menu that is open, a window that
         # is being moved and a dialog of Windows' own each have one
         if self.timer_call is None:
             self.timer_call = TIMERPROC(lambda _hwnd, _msg, tid, _time: self._fire(tid))
         tid = user32.SetTimer(None, 0, max(1, int(seconds * 1000)), self.timer_call)
-        self.timers[tid] = fn
+        self.timers[tid], self.due[tid] = fn, time.perf_counter() + seconds
         return tid
 
     timer_call = None
     worked = True
 
     def _fire(self, tid) -> None:
+        # if several are due, the first of them goes first; the one Windows chose stays, and is called again
+        now, own = time.perf_counter(), self.due.get(tid, 0.0)
+        first = min(self.due, key=lambda t: self.due[t], default=tid)
+        if first != tid and self.due[first] < min(own, now):
+            tid = first
         fn = self.timers.pop(tid, None)
+        self.due.pop(tid, None)
         user32.KillTimer(None, tid)
-        if fn is not None and self.error is None:
+        if fn is not None:
+            self._do(fn)
+
+    def _do(self, fn) -> None:
+        if self.error is None:
             self.worked = self.worked or not getattr(fn, "aside", False)
             try:
                 guarded(self.R, fn)
@@ -1253,7 +1305,11 @@ class Win32Backend(Backend):
                 user32.PostThreadMessageW(kernel32.GetCurrentThreadId(), 0, 0, 0)
 
     def cancel(self, handle) -> None:
+        if handle is not None and handle < 0:
+            self.soon.pop(handle, None)
+            return
         self.timers.pop(handle, None)
+        self.due.pop(handle, None)
         user32.KillTimer(None, handle)
 
     def _control_key(self, msg) -> bool:

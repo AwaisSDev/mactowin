@@ -18,8 +18,9 @@ checks = {
 if "3 items" in rows:
     heading, button, popup = frame("3 items"), frame("Add item"), frame("Newest first")
     item1, item3 = frame("Item number 1"), frame("Item number 3")
-    checks["nib constraints"] = heading[:2] == (24.0, 20.0)
-    checks["popup after button"] = popup[0] == button[0] + button[2] + 12
+    # (constraints place what one sees: a label's text lies 2 points inside its frame, a button's edge 6, a pop-up button's 3)
+    checks["nib constraints"] = (heading[0] + 2, heading[1]) == (24.0, 20.0) and button[0] + 6 == 24.0
+    checks["popup after button"] = abs(popup[0] + 3 - (button[0] + button[2] - 6) - 12) <= 1
     checks["stack below heading"] = item3[1] == heading[1] + heading[3] + 56 and item1[1] > item3[1]
 # the Win32 backend also reports where the native controls are: they must follow the solved layout
 for text, line in rows.items():

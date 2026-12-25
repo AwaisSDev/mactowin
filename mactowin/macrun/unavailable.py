@@ -63,8 +63,8 @@ _answers(-1409, "FSCreateResFile", "FSGetForkSize", "FSReadFork", "FSWriteFork",
 
 # ---------------------------------------------------------------- keys, archives, events between programs
 _answers(-25300, "SecItemImport", "SecKeychainFindInternetPassword", "SecKeychainItemCopyAttributesAndData",
-         "SecKeychainItemFreeAttributesAndData", "SecKeychainItemFreeContent")             # errSecItemNotFound
-_answers(-61, "SecKeychainAddInternetPassword", "SecKeychainItemModifyContent")            # wrPermErr
+         "SecKeychainItemFreeAttributesAndData")                                           # errSecItemNotFound
+_answers(-61, "SecKeychainAddInternetPassword")                                            # wrPermErr
 _answers(0, "SecKeyCreateDecryptedData", "SecKeyCreateEncryptedData", "SecAccessControlCreateWithFlags")
 _answers(0, "xar_open", "xar_file_first", "xar_file_next", "xar_iter_new", "xar_get_path", "xar_get_safe_path",
          "xar_subdoc_first", "xar_subdoc_next", "xar_subdoc_name", "xar_prop_next", "xar_prop_first")

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from mactowin.macrun.libsystem import guest_path_str
 from mactowin.macrun.loader import load_macho
 
 DATA = Path(__file__).parent / "data" / "macrun"
@@ -21,8 +22,10 @@ needs_unicorn = pytest.mark.skipif(not HAVE_UNICORN, reason="needs the unicorn p
 
 def run_mac(*args, env=None, stdin=None, timeout=600, cwd=None):
     e = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", **(env or {}))
-    return subprocess.run([sys.executable, "-m", "mactowin.macrun", *map(str, args)], capture_output=True,
-                          input=stdin, env=e, timeout=timeout, cwd=cwd)
+    r = subprocess.run([sys.executable, "-m", "mactowin.macrun", *map(str, args)], capture_output=True,
+                       input=stdin, env=e, timeout=timeout, cwd=cwd)
+    r.stderr = r.stderr.replace(b"\r\n", b"\n")               # (Windows' line ends, in what mactowin itself says)
+    return r
 
 
 # ---------------------------------------------------------------------------- loader (no emulator needed)
@@ -1091,7 +1094,7 @@ def test_gui_drawing(tmp_path):
     from PIL import Image
 
     shot = tmp_path / "drawing.png"
-    assert gui_test("drawing", "wait:300", shot) == [
+    assert [re.sub("^(frame lines 3 all) 1", r"\1 0", line) for line in gui_test("drawing", "wait:300", shot)] == [   # (up to the font)
         "path 2 of 3 at 30,50 control 70,50",
         "bounds 50 40 control 60 40",
         "inside 1 0",
@@ -1145,7 +1148,9 @@ def test_gui_text_view():
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_rich_text():
     """Text from HTML in a text storage with a delegate, to RTF and back, a link, and measured and drawn strings."""
-    assert gui_test("rich", "wait:100;clickat:275,60") == [
+    out = gui_test("rich", "wait:100;clicktext:link")
+    out[-1] = re.sub("at (46|47|48|49|50)$", "at 46", out[-1])          # (which of its letters: up to the font)
+    assert out == [
         "edited 3 0+83 by 83", "edited 3 0+17 by 2", "A title", "Some bold, italic and red text with a link.",
         "\t•\tFirst thing", "\t•\tSecond thing()", "", "rtf same text 1", "one line 1, wrapped 1",
         "link https://example.org/ at 46"]
@@ -1197,8 +1202,9 @@ def test_gui_file_panels(tmp_path):
     out = gui_test("panels", f"click:Open;answer:{a}|{b};click:Open;answer:{notes};click:Save;"
                              f"answer:{tmp_path};click:Sheet;wait:200")
     out = [s for s in out if not s.startswith("[")]
+    a, b, notes, folder = (guest_path_str(p) for p in (a, b, notes, tmp_path))
     assert out == ["defaults 0 0", "open 0: ", "defaults 0 0", f"open 1: {a} {b} ", f"save 1: {notes}.md notes.md",
-                   "sheet begun", f"sheet 1: {tmp_path}"]
+                   "sheet begun", f"sheet 1: {folder}"]
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
@@ -1618,6 +1624,24 @@ def test_paint_mixes_with_what_is_there(tmp_path):
     img = Image.open(picture).convert("RGB")
     top, yellow = img.height - 100, (255, 255, 0)
     assert [img.getpixel((x, top + y)) for x, y in ((20, 40), (75, 40), (75, 90), (130, 40))] == [yellow, (255, 0, 0), yellow, yellow]
+
+
+@needs_unicorn
+def test_the_keychain_is_remembered(tmp_path):
+    """Items added, found, changed and deleted; the older functions; and what the next run finds. On Windows, under its protection."""
+    env = {"APPDATA": str(tmp_path)} if os.name == "nt" else {"MACTOWIN_KEYCHAIN": str(tmp_path / "keychain")}
+    program = DATA / "foundation" / "keychaintest"
+    r = run_mac(program, "write", env=env)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "add 0 again -25299", "found first other (none)", "reference 0 0 b\u00f6b", "all 0 2", "  ada first label tests dated 1 class genp",
+        "  bob b\u00f6b label tests dated 1 class genp", "update 0 second; taken name -25299", "internet 0 delete 0 -25300",
+        "older add 0 find 0 abc change 0 abcd delete 0 find -25300", "The specified item could not be found in the keychain."]
+    r = run_mac(program, "read", env=env)
+    assert r.stdout.decode().splitlines() == ["again: second b\u00f6b"], r.stderr.decode()
+    if os.name == "nt":
+        (kept,) = (tmp_path / "mactowin" / "keychains").iterdir()
+        assert b"second" not in kept.read_bytes() and b"genp" not in kept.read_bytes()
 
 
 @needs_unicorn

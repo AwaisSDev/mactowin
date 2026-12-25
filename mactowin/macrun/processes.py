@@ -56,8 +56,25 @@ def table() -> Dict[int, Process]:
     return _seen["table"]                                        # type: ignore[return-value]
 
 
+def _own_words() -> List[str]:
+    """What this Python was started with (sys.orig_argv, which came with 3.10)."""
+    if os.name == "nt":
+        import ctypes
+
+        n, shell, kernel = ctypes.c_int(), ctypes.windll.shell32, ctypes.windll.kernel32          # type: ignore[attr-defined]
+        shell.CommandLineToArgvW.restype, shell.CommandLineToArgvW.argtypes = ctypes.POINTER(ctypes.c_wchar_p), (ctypes.c_wchar_p, ctypes.c_void_p)
+        kernel.GetCommandLineW.restype = ctypes.c_wchar_p
+        words = shell.CommandLineToArgvW(kernel.GetCommandLineW(), ctypes.byref(n))
+        return [str(words[i]) for i in range(n.value)] if words else list(sys.argv)
+    try:
+        with open("/proc/self/cmdline", "rb") as f:
+            return [os.fsdecode(word) for word in f.read().split(b"\0")[:-1]]
+    except OSError:
+        return list(sys.argv)
+
+
 def _own() -> Dict[int, Process]:
-    path, argv = as_mac_program(sys.executable, getattr(sys, "orig_argv", sys.argv))
+    path, argv = as_mac_program(sys.executable, getattr(sys, "orig_argv", None) or _own_words())
     from .posix import parent_pid
 
     parent = parent_pid()

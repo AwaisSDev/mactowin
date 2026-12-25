@@ -89,6 +89,7 @@ def test_what_the_system_says():
     assert _sysctl_value("hw.pagesize", "x86_64")[0] == 4096 and _sysctl_value("hw.optional.avx1_0", "x86_64")[0] == 0
 
 
+@pytest.mark.skipif(sys.version_info < (3, 10), reason="needs sys.stdlib_module_names")
 def test_packages_have_every_library():
     """`mactowin wrap` bundles whatever the runtime imports that is not Python's own."""
     import ast

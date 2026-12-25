@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Optional
 
+from .filelocks import share_open
 from .foundation import _dict, new_array, new_string, py_str
 from .foundation_collections import _cls_new, _items, _new, _raise, new_dictionary
 from .foundation_extras import _set_error, data_bytes, new_data, url_path
@@ -117,7 +118,8 @@ def open_file(R: Runtime, path: str, mode: str) -> int:
     """Open a macOS path; the new descriptor, or -1."""
     L = _libc(R)
     try:
-        fh = open(R.m.map_path(path), mode, buffering=0)
+        flags = {"rb": os.O_RDONLY, "r+b": os.O_RDWR, "wb": os.O_WRONLY | os.O_CREAT | os.O_TRUNC, "ab": os.O_WRONLY | os.O_CREAT | os.O_APPEND}[mode]
+        fh = open(share_open(R.m.map_path(path), flags), mode, buffering=0)      # (while open it can be renamed and removed)
     except OSError:
         return -1
     fd = L._next_fd()

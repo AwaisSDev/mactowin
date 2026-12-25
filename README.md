@@ -104,7 +104,7 @@ app's own code and paints with GDI.
   save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
 - **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
 - **Sound, web views, services**: audio playback, `WKWebView` for simple pages (HTML text without scripts: there is no browser engine),
-  notifications, preferences, the keychain (forgotten when the program ends), undo, services between threads and programs.
+  notifications, preferences, the keychain (protected by Windows; elsewhere it is forgotten when the program ends), undo, services between threads and programs.
 - **Metal**: a program's Metal calls run on Vulkan through
   [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which compiles the program's own
   `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.

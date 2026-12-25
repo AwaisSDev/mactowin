@@ -2020,7 +2020,7 @@ def _error_localized(R, obj, sel):
     R.ret(new_string(R, error_text(R, obj)))
 
 
-@method("NSError", "description")
+@method("NSError", "description", "debugDescription")
 def _error_description(R, obj, sel):
     domain, code, _info = error_fields(R, obj)
     code -= (1 << 64) if code >> 63 == 1 else 0
