@@ -1,10 +1,10 @@
 name: Real Mac apps on Windows
 
-# Opens unmodified Mac apps, downloaded from their makers, on the Windows desktop. Not on every change: the downloads are large.
+# Opens unmodified Mac apps, downloaded from their makers, on the Windows desktop.
 on:
   push:
     branches: [main]
-    paths: [".github/workflows/real-apps.yml", "tests/real_apps.py"]
+    paths: [".github/workflows/real-apps.yml", "tests/real_apps.py", "maclayer/macrun/**"]
   schedule:
     - cron: "43 3 * * 1"
   workflow_dispatch:
