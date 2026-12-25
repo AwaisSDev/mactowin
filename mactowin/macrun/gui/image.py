@@ -265,7 +265,8 @@ class ImageBackend(Backend):
         self.limit = float(os.environ.get("MACTOWIN_GUI_TIMEOUT", "30"))
         self.snapshot = os.environ.get("MACTOWIN_GUI_SNAPSHOT", "")
         # time normally jumps to the next thing that is due; programs that talk to others need it to pass
-        self.real_time = bool(os.environ.get("MACTOWIN_GUI_REALTIME"))
+        windows = any("/AppKit.framework/" in d or "/SwiftUI.framework/" in d for i in R.m.images for d in i.dylibs)
+        self.real_time = bool(os.environ.get("MACTOWIN_GUI_REALTIME")) or not windows and not self.script
         self.started = time.monotonic()
 
     def font_file(self, size, face):

@@ -1,19 +1,9 @@
 /* The part of Apple's CoreGraphics headers that mactowin implements (mactowin's Swift SDK). Types,
  * names and ABI match Apple's; Swift names follow Apple's API notes. */
 #pragma once
-#include <stdbool.h>
-#include <stdint.h>
-#include <stddef.h>
+#include <CoreFoundation/CoreFoundation.h>
 
 #define CG_EXTERN extern
-#define CF_BRIDGED_TYPE(T) __attribute__((objc_bridge(T)))
-#define CF_BRIDGED_MUTABLE_TYPE(T) __attribute__((objc_bridge_mutable(T)))
-#define CF_SWIFT_NAME(n) __attribute__((swift_name(#n)))
-#define CF_REFINED_FOR_SWIFT __attribute__((swift_private))
-#define CF_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
-#define CF_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
-#define CF_RETURNS_RETAINED __attribute__((cf_returns_retained))
-#define CF_ENUM(type, name) enum __attribute__((enum_extensibility(open))) name : type name; enum name : type
 
 CF_ASSUME_NONNULL_BEGIN
 
@@ -157,3 +147,5 @@ CG_EXTERN CGContextRef _Nullable CGBitmapContextCreate(void *_Nullable data, siz
 CG_EXTERN void *_Nullable CGBitmapContextGetData(CGContextRef _Nullable context) CF_SWIFT_NAME(getter:CGContext.data(self:));
 
 CF_ASSUME_NONNULL_END
+
+#include "CoreGraphicsGenerated.h"

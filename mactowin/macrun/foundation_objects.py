@@ -1011,6 +1011,18 @@ def _th_priority(R, cls, sel):
     R.ret(1)
 
 
+@_new("NSRunLoop", "performBlock:", "performInModes:block:")
+def _loop_perform(R, obj, sel):
+    from .corefoundation import _gui
+
+    block = R.send(R.x(2 if sel == "performBlock:" else 3), "copy")
+
+    def run():
+        call_block(R, block)
+        R.send(block, "release")
+    _gui(R).after(0.0, run)
+
+
 @_new("NSRunLoop", "currentMode")
 def _rl_mode(R, obj, sel):
     R.ret(new_string(R, "kCFRunLoopDefaultMode"))

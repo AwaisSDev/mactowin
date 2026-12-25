@@ -1337,6 +1337,18 @@ def test_odds_and_ends(tmp_path):
 
 
 @needs_unicorn
+def test_swift_combine():
+    """Combine in a compiled Swift program: subjects, operators, @Published, schedulers, and Foundation's publishers."""
+    r = run_mac(DATA / "swift" / "Streams")
+    assert r.returncode == 0, r.stderr.decode()
+    out = r.stdout.decode().splitlines()
+    assert out[:16] == ["scan n2", "scan n2n4", "scan n2n4n6", "scan n2n4n6n10", "latest 30", "latest 40", "ended failure(Streams.Trouble.some)",
+                        'names ["a", "b", "c"]', "changes 5", "sorted [1, 2, 3]", 'zip ["a1", "b2"]', "notified 7", "size 1", "size 9",
+                        'json ["a": [1, 2]]', "caught 1"]
+    assert sorted(out[16:]) == ["calm 2", "done", "future true", "later 5", "ticks 3 true"]
+
+
+@needs_unicorn
 def test_swift_system_layers():
     """Swift's layers over os, UniformTypeIdentifiers, CoreMedia, CoreGraphics and Foundation (units, files, jobs, URL loading with
     async, web sockets) in a compiled Swift program, against a server here."""

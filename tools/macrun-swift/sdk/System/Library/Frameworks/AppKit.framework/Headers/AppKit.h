@@ -3,14 +3,10 @@
 #pragma once
 #include <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+#include <QuartzCore/QuartzCore.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-typedef CGPoint NSPoint;
-typedef CGSize NSSize;
-typedef CGRect NSRect;
-static inline NSRect NSMakeRect(CGFloat x, CGFloat y, CGFloat w, CGFloat h) NS_REFINED_FOR_SWIFT {
-    NSRect r = {{x, y}, {w, h}}; return r; }
 
 @class NSApplication, NSWindow, NSView, NSMenu, NSMenuItem, NSEvent, NSColor, NSFont, NSGraphicsContext;
 
@@ -249,3 +245,5 @@ void NSBeep(void) NS_REFINED_FOR_SWIFT;
 @end
 
 NS_ASSUME_NONNULL_END
+
+#include "AppKitGenerated.h"

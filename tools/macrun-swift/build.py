@@ -42,9 +42,10 @@ OVERLAYS = [
      ["-I", str(SDK / "usr/include/objc")]),
     ("Dispatch", ["overlays/Dispatch/Block.swift", "overlays/Dispatch/Data.swift",
                   "overlays/Dispatch/Dispatch.swift", "overlays/Dispatch/IO.swift", "overlays/Dispatch/Private.swift",
-                  "overlays/Dispatch/Queue.swift", "overlays/Dispatch/Source.swift", "overlays/Dispatch/Time.swift"],
+                  "overlays/Dispatch/Queue.swift", "overlays/Dispatch/Schedulers+DispatchQueue.swift", "overlays/Dispatch/Source.swift", "overlays/Dispatch/Time.swift"],
      "/usr/lib/swift/libswiftDispatch.dylib",
      ["-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
+    ("CoreFoundation", ["overlays/CoreFoundation/CoreFoundation.swift"], "/usr/lib/swift/libswiftCoreFoundation.dylib", COMMON),
     ("CoreGraphics", ["overlays/CoreGraphics/CGFloat.swift", "overlays/CoreGraphics/CoreGraphics.swift"],
      "/usr/lib/swift/libswiftCoreGraphics.dylib", ["-I", str(SDK / "usr/include/Darwin")]),
     ("Foundation", ["overlays/Foundation/Bridging.swift", "overlays/Foundation/Numbers.swift",
@@ -62,11 +63,14 @@ OVERLAYS = [
                     *[f"overlays/Foundation/{f}.swift" for f in (
                         "Boxing", "Errors", "UUID", "IndexSet", "IndexPath", "URLResourceValues", "URLRequest",
                         "URLComponents", "DateComponents", "Calendar", "TimeZone", "PersonNameComponents",
-                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files", "More")]],
+                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files", "More")],
+                    *[f"overlays/Foundation/Combine/{f}.swift" for f in (
+                        "Codable", "CombineTypealiases", "Publishers+Locking", "Publishers+KeyValueObserving", "Publishers+NotificationCenter", "Publishers+Timer",
+                        "Publishers+URLSession", "Schedulers+OperationQueue", "Schedulers+RunLoop")]],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
     *[(m, [f"overlays/{m}/{f}.swift"], f"/usr/lib/swift/libswift{m}.dylib", COMMON) for m, f in (
-        ("os", "os"), ("CoreFoundation", "CoreFoundation"), ("CoreMedia", "Time"), ("AppKit", "AppKit"))],
+        ("os", "os"), ("CoreMedia", "Time"), ("AppKit", "AppKit"))],
     ("UniformTypeIdentifiers", ["overlays/UniformTypeIdentifiers/UTType.swift"],
      "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", COMMON),
     # frameworks written in Swift alone
@@ -79,12 +83,13 @@ OVERLAYS = [
       "-Xfrontend", "-disable-availability-checking", "-enable-experimental-feature", "Lifetimes"]),
     ("WebKit", ["overlays/WebKit/WebKit.swift"], "/usr/lib/swift/libswiftWebKit.dylib", COMMON),
 ]
-SWIFT_ONLY = {"Network", "CryptoKit", "CoreFoundation"}
+SWIFT_ONLY = {"Network", "CryptoKit"}
 
 
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
 LIBRARIES = {
-    "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
+    "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "signals", "forking", "ttys", "watchers", "posix_more", "system_functions", "processes",
+                                                 "libsystem", "darwin", "threads", "net", "process",
                                                  "terminal", "events", "swift", "dispatch", "cryptokit", "swift_os:mactowin", "*:OS_os"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
@@ -208,6 +213,7 @@ def build_overlays(toolchain: Path, res: Path, only=()) -> None:
         dylib = OUT / (Path(install).name + ("" if install.endswith(".dylib") else ".dylib"))
         deps = [OUT / "libswiftObjectiveC.dylib"] if module not in ("ObjectiveC", "Darwin") else []
         deps += [OUT / "Network.dylib"] if module == "WebKit" else []
+        deps += [OUT / "Combine.dylib"] if module in ("Dispatch", "Foundation") else []             # (see packages.py: built before)
         deps += ["-U", "_OBJC_CLASS_$_UTType"] if module == "UniformTypeIdentifiers" else []       # (the host's)
         if module == "Foundation":
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
@@ -228,6 +234,16 @@ def compile_program(toolchain: Path, res: Path, sources, output: Path, extra_lib
     obj.unlink()
 
 
+def for_arch(arch: str) -> None:
+    global ARCH, TARGET, OUT, BUILD
+    shared = BUILD / "resource-dir"
+    ARCH, TARGET = arch, f"{arch}-apple-macos13"
+    OUT, BUILD = REPO / "mactowin" / "macrun" / arch / "swift", REPO / "build" / f"swift-sdk-{arch}"
+    BUILD.mkdir(parents=True, exist_ok=True)
+    if shared.is_dir() and not (BUILD / "resource-dir").exists():       # (the modules are for both processors)
+        (BUILD / "resource-dir").symlink_to(shared)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--toolchain", required=True, type=Path, help="Linux Swift toolchain (has usr/bin/swiftc)")
@@ -239,13 +255,7 @@ def main() -> None:
     ap.add_argument("--arch", default="arm64", choices=("arm64", "x86_64"))
     a = ap.parse_args()
     if a.arch != "arm64":
-        global ARCH, TARGET, OUT, BUILD
-        shared = BUILD / "resource-dir"
-        ARCH, TARGET = a.arch, f"{a.arch}-apple-macos13"
-        OUT, BUILD = REPO / "mactowin" / "macrun" / a.arch / "swift", REPO / "build" / f"swift-sdk-{a.arch}"
-        BUILD.mkdir(parents=True, exist_ok=True)
-        if shared.is_dir() and not (BUILD / "resource-dir").exists():       # (the modules are for both processors)
-            (BUILD / "resource-dir").symlink_to(shared)
+        for_arch(a.arch)
     res = BUILD / "resource-dir"
     if a.macos_pkg:
         res = resource_dir(a.toolchain, a.macos_pkg)

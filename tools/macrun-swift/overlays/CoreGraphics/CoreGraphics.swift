@@ -2,6 +2,7 @@
 // Apple's, so compiled programs bind to the same symbols).
 
 @_exported import CoreGraphics
+@_exported import CoreFoundation
 
 // MARK: - Geometry
 

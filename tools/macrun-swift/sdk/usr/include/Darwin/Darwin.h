@@ -179,3 +179,115 @@ typedef char uuid_string_t[37];
 void uuid_generate_random(unsigned char * _Nonnull out);
 int uuid_parse(const char * _Nonnull in, unsigned char * _Nonnull uu);
 void uuid_unparse(const unsigned char * _Nonnull uu, char * _Nonnull out);
+
+/* threads and locks (layouts as on a Mac) */
+typedef struct { long __sig; char __opaque[56]; } pthread_mutex_t;
+typedef struct { long __sig; char __opaque[8]; } pthread_mutexattr_t;
+typedef struct { long __sig; char __opaque[40]; } pthread_cond_t;
+typedef struct { long __sig; char __opaque[8]; } pthread_condattr_t;
+typedef struct { long __sig; char __opaque[192]; } pthread_rwlock_t;
+typedef struct { long __sig; char __opaque[16]; } pthread_rwlockattr_t;
+typedef struct { long __sig; char __opaque[56]; } pthread_attr_t;
+typedef struct { long __sig; char __opaque[8]; } pthread_once_t;
+typedef struct _opaque_pthread_t { long __sig; void * _Nullable __cleanup_stack; char __opaque[8176]; } *pthread_t;
+typedef unsigned long pthread_key_t;
+#define PTHREAD_MUTEX_NORMAL 0
+#define PTHREAD_MUTEX_ERRORCHECK 1
+#define PTHREAD_MUTEX_RECURSIVE 2
+#define PTHREAD_MUTEX_DEFAULT PTHREAD_MUTEX_NORMAL
+int pthread_mutexattr_init(pthread_mutexattr_t * _Nonnull);
+int pthread_mutexattr_settype(pthread_mutexattr_t * _Nonnull, int);
+int pthread_mutexattr_destroy(pthread_mutexattr_t * _Nonnull);
+int pthread_mutex_init(pthread_mutex_t * _Nonnull, const pthread_mutexattr_t * _Nullable);
+int pthread_mutex_destroy(pthread_mutex_t * _Nonnull);
+int pthread_mutex_lock(pthread_mutex_t * _Nonnull);
+int pthread_mutex_trylock(pthread_mutex_t * _Nonnull);
+int pthread_mutex_unlock(pthread_mutex_t * _Nonnull);
+int pthread_cond_init(pthread_cond_t * _Nonnull, const pthread_condattr_t * _Nullable);
+int pthread_cond_destroy(pthread_cond_t * _Nonnull);
+int pthread_cond_wait(pthread_cond_t * _Nonnull, pthread_mutex_t * _Nonnull);
+int pthread_cond_signal(pthread_cond_t * _Nonnull);
+int pthread_cond_broadcast(pthread_cond_t * _Nonnull);
+int pthread_rwlock_init(pthread_rwlock_t * _Nonnull, const pthread_rwlockattr_t * _Nullable);
+int pthread_rwlock_destroy(pthread_rwlock_t * _Nonnull);
+int pthread_rwlock_rdlock(pthread_rwlock_t * _Nonnull);
+int pthread_rwlock_wrlock(pthread_rwlock_t * _Nonnull);
+int pthread_rwlock_unlock(pthread_rwlock_t * _Nonnull);
+int pthread_key_create(pthread_key_t * _Nonnull, void (* _Nullable)(void * _Nonnull));
+int pthread_key_delete(pthread_key_t);
+void * _Nullable pthread_getspecific(pthread_key_t);
+int pthread_setspecific(pthread_key_t, const void * _Nullable);
+pthread_t _Nonnull pthread_self(void);
+int pthread_main_np(void);
+int pthread_equal(pthread_t _Nullable, pthread_t _Nullable);
+int sched_yield(void);
+
+/* text, memory, numbers */
+char * _Nullable strchr(const char * _Nonnull, int);
+char * _Nullable strrchr(const char * _Nonnull, int);
+char * _Nullable strstr(const char * _Nonnull, const char * _Nonnull);
+int strcmp(const char * _Nonnull, const char * _Nonnull);
+int strncmp(const char * _Nonnull, const char * _Nonnull, size_t);
+int strcasecmp(const char * _Nonnull, const char * _Nonnull);
+char * _Nonnull strcpy(char * _Nonnull, const char * _Nonnull);
+char * _Nonnull strncpy(char * _Nonnull, const char * _Nonnull, size_t);
+size_t strlcpy(char * _Nonnull, const char * _Nonnull, size_t);
+size_t strlcat(char * _Nonnull, const char * _Nonnull, size_t);
+char * _Nullable strdup(const char * _Nullable);
+char * _Nonnull strerror(int);
+long strtol(const char * _Nonnull, char * _Nullable * _Nullable, int);
+unsigned long strtoul(const char * _Nonnull, char * _Nullable * _Nullable, int);
+double strtod(const char * _Nonnull, char * _Nullable * _Nullable);
+void * _Nullable memchr(const void * _Nonnull, int, size_t);
+void bzero(void * _Nonnull, size_t);
+int posix_memalign(void * _Nullable * _Nonnull, size_t, size_t);
+void * _Nullable aligned_alloc(size_t, size_t);
+void arc4random_buf(void * _Nonnull, size_t);
+void qsort(void * _Nonnull, size_t, size_t, int (* _Nonnull)(const void * _Nullable, const void * _Nullable));
+int setenv(const char * _Nonnull, const char * _Nonnull, int);
+int unsetenv(const char * _Nonnull);
+long lrint(double);
+long long llround(double);
+long lroundf(float);
+int ilogb(double);
+int isatty(int);
+int fputc(int, FILE * _Nullable);
+int fclose(FILE * _Nullable);
+FILE * _Nullable fopen(const char * _Nonnull, const char * _Nonnull);
+size_t fwrite(const void * _Nonnull, size_t, size_t, FILE * _Nullable);
+size_t fread(void * _Nonnull, size_t, size_t, FILE * _Nullable);
+long sysconf(int);
+#define _SC_PAGESIZE 29
+unsigned int getuid(void);
+
+/* time */
+struct timeval { time_t tv_sec; int tv_usec; };
+struct tm { int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year, tm_wday, tm_yday, tm_isdst; long tm_gmtoff; char * _Nullable tm_zone; };
+#ifndef MACTOWIN_TIMESPEC
+struct mactowin_timebase { uint32_t numer; uint32_t denom; };
+#endif
+typedef struct mactowin_timebase mach_timebase_info_data_t;
+int mach_timebase_info(struct mactowin_timebase * _Nonnull);
+uint64_t mach_absolute_time(void);
+uint64_t mach_continuous_time(void);
+int gettimeofday(struct timeval * _Nullable, void * _Nullable);
+struct tm * _Nullable localtime_r(const time_t * _Nonnull, struct tm * _Nonnull);
+struct tm * _Nullable gmtime_r(const time_t * _Nonnull, struct tm * _Nonnull);
+uint64_t clock_gettime_nsec_np(int);
+#define CLOCK_REALTIME 0
+#define CLOCK_MONOTONIC 6
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_UPTIME_RAW 8
+
+/* libraries */
+void * _Nullable dlopen(const char * _Nullable, int);
+void * _Nullable dlsym(void * _Nullable, const char * _Nonnull);
+int dlclose(void * _Nonnull);
+char * _Nullable dlerror(void);
+typedef struct dl_info { const char * _Nullable dli_fname; void * _Nullable dli_fbase; const char * _Nullable dli_sname; void * _Nullable dli_saddr; } Dl_info;
+int dladdr(const void * _Nonnull, Dl_info * _Nonnull);
+#define RTLD_LAZY 0x1
+#define RTLD_NOW 0x2
+#define RTLD_LOCAL 0x4
+#define RTLD_GLOBAL 0x8
+#define RTLD_NOLOAD 0x10

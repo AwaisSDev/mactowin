@@ -288,3 +288,9 @@ extension Date : Codable {
         try container.encode(self.timeIntervalSinceReferenceDate)
     }
 }
+
+extension Date {
+  public typealias Stride = TimeInterval
+  public func distance(to other: Date) -> TimeInterval { return other.timeIntervalSince(self) }
+  public func advanced(by n: TimeInterval) -> Date { return addingTimeInterval(n) }
+}

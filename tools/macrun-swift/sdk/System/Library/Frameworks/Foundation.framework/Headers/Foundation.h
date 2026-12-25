@@ -5,8 +5,10 @@
 #include <objc/objc.h>
 #include <objc/NSObject.h>
 #include <objc/Protocol.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdarg.h>
+#include <limits.h>
 
 #define NS_ASSUME_NONNULL_BEGIN _Pragma("clang assume_nonnull begin")
 #define NS_ASSUME_NONNULL_END _Pragma("clang assume_nonnull end")
@@ -24,18 +26,23 @@
 #define NS_NOESCAPE __attribute__((noescape))
 #define NS_REQUIRES_NIL_TERMINATION __attribute__((sentinel(0, 1)))
 #define FOUNDATION_EXPORT extern
+#define NS_TYPED_ENUM NS_STRING_ENUM
+#define NS_CLOSED_ENUM(type, name) enum __attribute__((enum_extensibility(closed))) name : type name; enum name : type
 typedef unsigned short unichar;
 #define NS_RETURNS_INNER_POINTER
+#define NSUIntegerMax ULONG_MAX
+#define NSIntegerMax LONG_MAX
+#define NSIntegerMin LONG_MIN
 #define NSNotFound ((NSInteger)0x7fffffffffffffffL)
 
 NS_ASSUME_NONNULL_BEGIN
 
+typedef NS_ENUM(NSUInteger, NSRectEdge) { NSRectEdgeMinX = 0, NSRectEdgeMinY = 1, NSRectEdgeMaxX = 2, NSRectEdgeMaxY = 3 };
 typedef double NSTimeInterval NS_SWIFT_NAME(TimeInterval);
 typedef struct _NSRange { NSUInteger location; NSUInteger length; } NSRange;
 typedef NSRange *NSRangePointer;
 static inline NSRange NSMakeRange(NSUInteger loc, NSUInteger len) { NSRange r = {loc, len}; return r; }
 typedef NS_ENUM(NSInteger, NSComparisonResult) { NSOrderedAscending = -1L, NSOrderedSame, NSOrderedDescending } NS_SWIFT_NAME(ComparisonResult);
-typedef uint32_t CFStringEncoding;
 typedef NSUInteger NSStringEncoding;
 enum { NSASCIIStringEncoding = 1, NSUTF8StringEncoding = 4, NSISOLatin1StringEncoding = 5,
        NSUnicodeStringEncoding = 10, NSUTF16StringEncoding = 10 };
@@ -876,7 +883,7 @@ typedef NS_ENUM(NSUInteger, NSDateFormatterStyle) {
     NSDateFormatterNoStyle NS_SWIFT_NAME(none) = 0, NSDateFormatterShortStyle NS_SWIFT_NAME(short) = 1,
     NSDateFormatterMediumStyle NS_SWIFT_NAME(medium) = 2, NSDateFormatterLongStyle NS_SWIFT_NAME(long) = 3,
     NSDateFormatterFullStyle NS_SWIFT_NAME(full) = 4
-};
+} NS_SWIFT_NAME(DateFormatter.Style);
 NS_SWIFT_NAME(DateFormatter)
 @interface NSDateFormatter : NSFormatter
 - (NSString *)stringFromDate:(NSDate *)date;
@@ -1450,7 +1457,6 @@ NS_SWIFT_NAME(FileManager.DirectoryEnumerator)
 - (void)skipDescendents;
 - (void)skipDescendants;
 @end
-typedef struct CF_BRIDGED_TYPE(NSError) __CFError *CFErrorRef;
 
 NS_SWIFT_NAME(FileManager)
 @interface NSFileManager : NSObject
@@ -1556,9 +1562,9 @@ __attribute__((swift_bridge("Foundation.AffineTransform")))
 
 NS_SWIFT_NAME(FileHandle)
 @interface NSFileHandle : NSObject
-- (nullable NSData *)readDataToEndOfFileAndReturnError:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable NSData *)readDataToEndOfFileAndReturnError:(out NSError **)error NS_SWIFT_NAME(__readDataToEndOfFile());
 - (nullable NSData *)readDataUpToLength:(NSUInteger)length error:(out NSError **)error NS_REFINED_FOR_SWIFT;
-- (BOOL)writeData:(NSData *)data error:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (BOOL)writeData:(NSData *)data error:(out NSError **)error NS_SWIFT_NAME(__write(_:));
 - (BOOL)getOffset:(out unsigned long long *)offsetInFile error:(out NSError **)error NS_REFINED_FOR_SWIFT;
 - (BOOL)seekToOffset:(unsigned long long)offset error:(out NSError **)error NS_SWIFT_NAME(seek(toOffset:));
 - (BOOL)synchronizeAndReturnError:(out NSError **)error NS_SWIFT_NAME(synchronize());
@@ -1860,3 +1866,5 @@ NS_SWIFT_NAME(UnitInformationStorage)
 @end
 
 NS_ASSUME_NONNULL_END
+
+#include "FoundationGenerated.h"

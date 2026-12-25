@@ -15,6 +15,7 @@
 
 
 @_exported import CoreGraphics
+@_exported import CoreFoundation
 import Darwin
 
 @frozen

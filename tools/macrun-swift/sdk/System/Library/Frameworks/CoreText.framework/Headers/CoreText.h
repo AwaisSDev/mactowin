@@ -4,10 +4,7 @@
 #include <Foundation/Foundation.h>
 
 CF_ASSUME_NONNULL_BEGIN
-typedef const struct CF_BRIDGED_TYPE(id) __CFString *CFStringRef;
-typedef const struct CF_BRIDGED_TYPE(NSAttributedString) __CFAttributedString *CFAttributedStringRef;
-typedef const struct CF_BRIDGED_TYPE(id) __CFDictionary *CFDictionaryRef;
-typedef struct { long location; long length; } CFRange;
+enum { kCTFontClassMaskShift = 28 };
 typedef const struct CF_BRIDGED_TYPE(NSFont) __CTFont *CTFontRef;
 typedef const struct CF_BRIDGED_TYPE(id) __CTLine *CTLineRef;
 typedef const struct CF_BRIDGED_TYPE(id) __CTFramesetter *CTFramesetterRef;
@@ -24,3 +21,5 @@ extern void CTFrameDraw(CTFrameRef frame, CGContextRef context);
 extern const CFStringRef kCTFontAttributeName;
 extern const CFStringRef kCTForegroundColorAttributeName;
 CF_ASSUME_NONNULL_END
+
+#include "CoreTextGenerated.h"
