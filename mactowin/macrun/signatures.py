@@ -418,7 +418,8 @@ METHODS = _table(
      'vectorWithCGRect:'),
     ('@@:{={=dd}{=dd}}@',
      'applyWithExtent:arguments: draggingImageComponentsWithFrame:inView: highlightColorWithFrame:inView: '
-     'initWithFrame:configuration: initWithFrame:pixelFormat: initWithFrame:textContainer:'),
+     'initWithFrame:configuration: initWithFrame:device: initWithFrame:pixelFormat: '
+     'initWithFrame:textContainer:'),
     ('@@:{={=dd}{=dd}}@@',
      'applyWithExtent:inputs:arguments:error:_ applyWithExtent:roiCallback:arguments: '
      'bestRepresentationForRect:context:hints: initWithBounds:forType:withProperties: '

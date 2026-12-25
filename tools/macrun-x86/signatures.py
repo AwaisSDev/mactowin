@@ -38,6 +38,7 @@ STRUCTS = {"NSEdgeInsets": "dddd", "NSDirectionalEdgeInsets": "dddd", "NSDecimal
 # What the bindings do not have: deprecated or private methods that programs still call, functions that are macros or
 # inline there, and mactowin's own spelling of some. R is a rectangle, P a point or size, N a range, T a transform.
 EXTRA_METHODS = {
+    "initWithFrame:device:": "@@:R@",
     "drawInRect:fromRect:operation:fraction:respectFlipped:hints:": "v@:RRQdB@", "drawAtPoint:fromRect:operation:fraction:": "v@:PRQd",
     "drawRect:withGradientOrientation:": "v@:RQ", "dissolveToPoint:fraction:": "v@:Pd", "compositeToPoint:fromRect:operation:": "v@:PRQ",
     "compositeToPoint:fromRect:operation:fraction:": "v@:PRQd", "dissolveToPoint:fromRect:fraction:": "v@:PRd",

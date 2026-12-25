@@ -537,6 +537,25 @@ def test_metal_compute_through_metal2vulkan():
     assert "status 4, handler saw 4, out[1]=1.50 out[4095]=4098.50, wrong: 0" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32" or not HAVE_PIL, reason="the Windows Metal library is opt-in; pictures need Pillow")
+def test_metal_draws(tmp_path):
+    """Render passes into textures (depth, blending, textures, indices, a scissor rectangle), copies, and an MTKView."""
+    shot = tmp_path / "metal.png"
+    env = {"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:300;shot:{shot};quit"}
+    r = run_mac(DATA / "metal" / "MetalDraw", str(DATA / "metal" / "draw.metallib"), env=env)
+    if r.returncode == 2 and b"no Metal device" in r.stdout:
+        pytest.skip("no Vulkan device here")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "status 4, handlers 1", "depth and blending", "bbbbggggggg", "....ggggggg", "rrrrrrrgggg", "rrrrrrrgggg", "rrrrrrr....",
+        "rrrrrrr....", "rrrrrrr....", "picture", "rrrggrrrg..", "rrrggrrrg..", "rrrggrrrg..", "bbbwwbbbw..", "bbbwwbbbw..",
+        "...........", "...........", "private: 1", "copied 7 9 0; 3 levels, the last 150", "size 160x80", "three frames"]
+    from PIL import Image
+
+    img = Image.open(shot).convert("RGB")
+    assert img.getpixel((30, 60)) == (0, 0, 128) and img.getpixel((100, 90)) == (255, 128, 0)
+
+
 @needs_unicorn
 def test_libdispatch_queues_groups_and_main():
     """GCD on green threads: serial/concurrent/global queues, dispatch_sync with queue-specific data,

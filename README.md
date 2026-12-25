@@ -173,11 +173,12 @@ app's own code and paints with GDI.
   `#selector` actions, Auto Layout anchors.
 - **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
   save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
-- **Metal** (compute so far): a program's Metal calls run on Vulkan through
+- **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
+- **Metal**: a program's Metal calls run on Vulkan through
   [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which compiles the program's own
   `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.
-  Devices, buffers, libraries, compute pipelines, command queues, command buffers and compute
-  encoders work; rendering to windows is next. The Metal library (`tools/macrun-metal`) is
+  Buffers, textures, compute, render passes (depth, stencil, blending, multisampling), copies, `CAMetalLayer`,
+  `MTKView` and display links work; compiling Metal source at run time, ray tracing and mesh shaders do not. The Metal library (`tools/macrun-metal`) is
   LGPL-3.0, from metal2vulkan's licence; mactowin loads it separately and runs without it.
 
 ![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
@@ -231,7 +232,7 @@ They were tested with mactowin's own off-screen display on Linux, and the Window
 tray, fonts, printing) under Wine. **They have not been tried on a real Windows PC yet**, only the test apps above
 have. Expect rough edges, and please report them.
 
-What does not work yet: SwiftUI apps, drawing with Metal, 32-bit (i386) apps, video, microphone and MIDI, AppleScript beyond
+What does not work yet: SwiftUI apps, 32-bit (i386) apps, video, microphone and MIDI, AppleScript beyond
 dialogs and notifications, and Core Image. A program that needs something mactowin lacks stops with a message that
 names it.
 
@@ -271,7 +272,7 @@ mactowin ships is swift.org's (Apache License 2.0 with Runtime Library Exception
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ |
 | v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven (off-screen and under Wine) |
 | v0.5 | Intel (x86-64) binaries | ✅ command-line programs, Swift, and GUI apps (off-screen and under Wine) |
-| v1.0 | Metal translation (compute done, via metal2vulkan), audio and broader system services | in progress |
+| v1.0 | Metal (via metal2vulkan) and audio ✅, SwiftUI, broader system services | in progress |
 
 ## Install
 
