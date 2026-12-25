@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import struct
 import time
-from pathlib import Path
 
 from .libsystem import guest_path, libc
 
@@ -274,6 +273,23 @@ def _mach_ok(L):
       "mach_port_allocate", "task_get_exception_ports", "task_set_exception_ports", "thread_get_state")
 def _mach_fail(L):
     L.ret(KERN_FAILURE)
+
+
+@libc("mach_port_type")
+def _mach_port_type(L):
+    L.m.write(L.arg(2), struct.pack("<I", 0x10000))       # MACH_PORT_TYPE_SEND
+    L.ret(KERN_SUCCESS)
+
+
+@libc("task_get_special_port", "task_get_bootstrap_port")
+def _special_port(L):
+    L.m.write(L.arg(2 if "special" in L.stub_kind else 1), struct.pack("<I", 0x707))
+    L.ret(KERN_SUCCESS)
+
+
+@libc("task_set_special_port")
+def _set_special_port(L):
+    L.ret(KERN_SUCCESS)
 
 
 @libc("host_page_size")

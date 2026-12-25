@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -346,8 +347,6 @@ def _ensure_stdio(program: str) -> None:
     """A windowed launch (pythonw.exe) has no stdout/stderr: send the program's output to a log."""
     if sys.stdout is not None and sys.stderr is not None:
         return
-    import io
-
     name = re.sub(r"[^\w.-]", "_", Path(program).name.replace(".app", "")) or "app"
     path = Path(tempfile.gettempdir()) / f"mactowin-{name}.log"
     log = open(path, "w", buffering=1, encoding="utf-8", errors="replace")
@@ -359,10 +358,30 @@ def _ensure_stdio(program: str) -> None:
         sys.stdin = io.TextIOWrapper(io.BytesIO())
 
 
+class _Quiet(io.TextIOWrapper):
+    """mactowin's own remarks. When nobody reads them any more, that is no reason for the program to end."""
+
+    def write(self, text: str) -> int:
+        try:
+            super().write(text)
+            super().flush()
+        except (OSError, ValueError):
+            pass
+        return len(text)
+
+    def flush(self) -> None:
+        try:
+            super().flush()
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     """python -m mactowin.macrun <program> [args...]"""
     argv = list(sys.argv[1:] if argv is None else argv)
     _ensure_stdio(argv[0] if argv else "mactowin")
+    if isinstance(sys.stderr, io.TextIOWrapper):
+        sys.stderr = _Quiet(sys.stderr.buffer, encoding="utf-8", errors="backslashreplace", line_buffering=True)
     if not argv:
         print("usage: python -m mactowin.macrun <macOS program> [args...]", file=sys.stderr)
         return 2
@@ -370,4 +389,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_program(Path(argv[0]), argv[1:], trace=bool(os.environ.get("MACTOWIN_TRACE")))
     except MacToWinError as e:
         print(f"mactowin: {e}", file=sys.stderr)
+        _log(argv, str(e))
         return 1
+    except Exception:
+        import traceback
+
+        _log(argv, traceback.format_exc())
+        raise
+
+
+def _log(argv: List[str], text: str) -> None:
+    """Programs started by other programs often have nowhere to say why they failed: MACTOWIN_LOG names a file for it."""
+    where = os.environ.get("MACTOWIN_LOG")
+    if os.path.isabs(where or ""):
+        with open(where, "a", encoding="utf-8") as f:
+            f.write(f"{' '.join(argv)}\n    {text}\n")

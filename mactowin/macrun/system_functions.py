@@ -267,7 +267,13 @@ def _syslog(L):
     """The system's log: shown with MACTOWIN_LOG, otherwise nobody would look."""
     if L.stub_kind.endswith("syslog") and os.environ.get("MACTOWIN_LOG"):
         text = L.vformat(1, L.arg(2)) if L.stub_kind == "vsyslog" else L.vformat(1)
-        sys.stderr.write(f"[syslog] {text.decode('utf-8', 'replace').rstrip()}\n")
+        said = f"[syslog] {text.decode('utf-8', 'replace').rstrip()}"
+        if os.environ.get("MACTOWIN_CHILD"):              # (whoever started this program may read what it writes there)
+            from .cli import _log
+
+            _log(L.m.argv, said)
+        else:
+            sys.stderr.write(said + "\n")
     L.ret(0xFF if L.stub_kind == "setlogmask" else 0)
 
 

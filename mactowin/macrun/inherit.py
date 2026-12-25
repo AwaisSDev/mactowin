@@ -11,8 +11,8 @@ from typing import Dict, List, Tuple
 VARIABLE = "MACTOWIN_FDS"
 
 
-def inherited(L, fds: Dict[int, object]) -> Dict[int, object]:
-    return {n: f for n, f in fds.items() if n > 2 and f is not None and n not in L.cloexec and
+def inherited(L, fds: Dict[int, object], named=()) -> Dict[int, object]:
+    return {n: f for n, f in fds.items() if n > 2 and f is not None and (n not in L.cloexec or n in named) and
             getattr(f, "fh", None) is not None and (os.name != "nt" or not hasattr(f.fh, "sock"))}
 
 

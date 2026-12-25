@@ -273,6 +273,12 @@ def _fa_dup2(L):
     L.ret(0)
 
 
+@libc("posix_spawn_file_actions_addinherit_np")
+def _fa_inherit(L):
+    _actions(L).setdefault(L.m.u64(L.arg(0)), []).append(("dup2", L.iarg(1), L.iarg(1)))
+    L.ret(0)
+
+
 @libc("posix_spawn_file_actions_addclose")
 def _fa_close(L):
     _actions(L).setdefault(L.m.u64(L.arg(0)), []).append(("close", L.iarg(1)))
@@ -282,7 +288,7 @@ def _fa_close(L):
 @libc("posix_spawn_file_actions_addopen")
 def _fa_open(L):
     path = L.m.map_path(L.s(2).decode("utf-8", "replace"))
-    _actions(L).setdefault(L.m.u64(L.arg(0)), []).append(("open", L.iarg(1), path, L.iarg(3)))
+    _actions(L).setdefault(L.m.u64(L.arg(0)), []).append(("open", L.iarg(1), path, L.iarg(3), L.iarg(4)))
     L.ret(0)
 
 
@@ -342,7 +348,7 @@ def _sa_group(L):
 
 
 @libc("posix_spawnattr_setsigdefault", "posix_spawnattr_setsigmask",
-      "posix_spawnattr_setqos_class_np", "posix_spawnattr_set_qos_class_np")
+      "posix_spawnattr_setqos_class_np", "posix_spawnattr_set_qos_class_np", "responsibility_spawnattrs_setdisclaim")
 def _sa_ok(L):
     L.ret(0)
 
@@ -350,26 +356,35 @@ def _sa_ok(L):
 def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list, search: bool, more_files: bool = True,
           wishes: Optional[Dict[str, object]] = None):
     """Starts a program: (its process id, 0) or (None, the error). wishes: its session, group and terminal (see ttys)."""
+    from . import ttys
+    from .filelocks import open_file
+    from .inherit import hand_over, inherited
+
     cmd = resolve(L.m.map_path, path_arg, argv or [path_arg], search, env)
     if cmd is None:
         return None, ENOENT
     fds = {0: None, 1: None, 2: None, **L.fds}
     cwd = None
-    opened = []
+    opened, named = [], set()                             # (named: what the actions give the program, whatever else it gets)
     for act in actions:
         if act[0] == "dup2":
             src = fds.get(act[1], L.fds.get(act[1]))
             if src is None:
                 return None, EBADF
             fds[act[2]] = src
+            named.add(act[2])
         elif act[0] == "close":
             fds[act[1]] = None
         elif act[0] == "open":
             flags = act[3]
-            mode = "rb" if flags & 3 == 0 else ("ab" if flags & 8 else "wb")
-            fh = open(act[2], mode)
+            try:
+                where = "NUL" if os.name == "nt" and act[2] == "/dev/null" else ttys.host_name(act[2])
+                fh, _waits = open_file(where, flags, act[4])
+            except OSError as e:
+                return None, L.errno_from(e)
             opened.append(fh)
-            fds[act[1]] = GuestFile(fh, act[2], True, True, act[1])
+            fds[act[1]] = GuestFile(fh, act[2], flags & 3 != 1, flags & 3 != 0, act[1])
+            named.add(act[1])
         elif act[0] == "chdir":
             cwd = act[1]
 
@@ -388,10 +403,8 @@ def spawn(L, path_arg: str, argv: List[str], env: Dict[str, str], actions: list,
 
     L.flush_all()
     host_env = child_environment(cmd, argv, env)
-    from . import ttys
-    from .inherit import hand_over, inherited
-
-    cmd, extra, more_env = hand_over(inherited(L, fds) if more_files else {}, cmd[0] == sys.executable, cmd, ttys.as_text(wishes))
+    files = {n: f for n, f in inherited(L, fds, named).items() if more_files or n in named}
+    cmd, extra, more_env = hand_over(files, cmd[0] == sys.executable, cmd, ttys.as_text(wishes))
     host_env.update(more_env)
     try:
         proc = subprocess.Popen(cmd, stdin=stream(0), stdout=stream(1), stderr=stream(2), env=host_env, cwd=cwd, **extra)

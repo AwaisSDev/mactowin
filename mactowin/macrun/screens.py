@@ -169,6 +169,27 @@ def _rate(R, obj, sel):
     R.ret(60)
 
 
+@method("NSScreen", "colorSpace")
+def _color_space(R, obj, sel):
+    R.ret(R.send(R.host("NSColorSpace").addr, "sRGBColorSpace"))
+
+
+@method("NSScreen", "maximumExtendedDynamicRangeColorComponentValue", "maximumPotentialExtendedDynamicRangeColorComponentValue",
+        "maximumReferenceExtendedDynamicRangeColorComponentValue")
+def _brightest(R, obj, sel):
+    R.ret_d(0.0 if "Reference" in sel else 1.0)           # (white is as bright as it gets)
+
+
+@method("NSScreen", "minimumRefreshInterval", "maximumRefreshInterval", "displayUpdateGranularity")
+def _interval(R, obj, sel):
+    R.ret_d(0.0 if sel.startswith("display") else 1 / 60)
+
+
+@method("NSScreen", "canRepresentDisplayGamut:")
+def _gamut(R, obj, sel):
+    R.ret(int(R.x(2) == 2))                               # NSDisplayGamutSRGB
+
+
 @method("NSScreen", "deviceDescription")
 def _device(R, obj, sel):
     s = _screen(R, obj)
