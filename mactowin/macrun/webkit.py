@@ -8,6 +8,7 @@ run: asking for a script's result gives an error, as a page whose script fails d
 from __future__ import annotations
 
 import urllib.parse
+from contextlib import contextmanager
 from typing import List, Optional
 
 from .appkit import view
@@ -15,6 +16,7 @@ from .appkit_extras import APPKIT_MODULES
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _cls_new, _new
 from .foundation_extras import data_bytes, new_url, url_text
+from .libsystem import host_path_str
 from .objc import Runtime, call_block, host_block, host_class, method
 
 APPKIT_MODULES.add("webkit")
@@ -31,7 +33,8 @@ for _name, _super in (
         ("WebFrameView", "NSView"), ("WebPreferences", "NSObject"), ("WebDataSource", "NSObject"),
         ("WebScriptObject", "NSObject"), ("WebHistory", "NSObject"), ("WebHistoryItem", "NSObject"),
         ("WebBackForwardList", "NSObject"), ("WebResource", "NSObject"), ("WebArchive", "NSObject"),
-        ("WebUndefined", "NSObject"), ("_MTWWebHelper", "NSObject")):
+        ("WebUndefined", "NSObject"), ("_MTWWebHelper", "NSObject"), ("_MTWSchemeTask", "NSObject"), ("WKDownload", "NSObject"),
+        ("WKSecurityOrigin", "NSObject")):
     host_class(_name, _super)
 
 
@@ -42,7 +45,7 @@ class Page:
         self.html = ""
         self.loading = False
         self.turn = 0                                         # a newer load makes an older one stop
-        self.history: List[tuple] = []                        # (url, html or None: read it again)
+        self.history: List["Entry"] = []
         self.at = -1
         self.text = 0                                         # the text view
         self.scroll = 0
@@ -107,51 +110,195 @@ def _soon(R: Runtime, fn) -> None:
     later(R, 0.0, fn)
 
 
+class Entry:
+    """A page that was shown, for going back and forward."""
+
+    def __init__(self, url: str, html: Optional[str]):
+        self.url, self.html, self.title, self.obj = url, html, "", 0            # (html None: it is read again)
+
+
+@contextmanager
+def changing(R: Runtime, web: int, *keys: str):
+    """While these properties change: their observers hear of it."""
+    names = [new_string(R, k) for k in keys] if R.is_kind(web, "WKWebView") else []
+    for n in names:
+        R.send(web, "willChangeValueForKey:", n)
+    try:
+        yield
+    finally:
+        for n in reversed(names):
+            R.send(web, "didChangeValueForKey:", n)
+
+
 def navigate(R: Runtime, web: int, url: str, html: Optional[str], link: bool = False, step: int = 0,
-             request: int = 0) -> int:
+             request: int = 0, again: bool = False) -> int:
     """Load a page: its text, or what is at the address. The delegate decides first, as in WebKit."""
-    from .foundation_net import new_request
+    from .foundation_net import Response, _req, fetch_later, new_request, new_response
 
     p = page(R, web)
     p.turn += 1
-    turn, p.loading = p.turn, True
+    turn = p.turn
     navigation = R.alloc(R.host("WKNavigation"))
     request = request or new_request(R, url)
 
-    def go():
+    def stopped() -> None:
+        if p.turn == turn and p.loading:
+            with changing(R, web, "loading", "estimatedProgress"):
+                p.loading = False
+
+    def go() -> None:
         if p.turn != turn:
             return
         _tell(R, web, "webView:didStartProvisionalNavigation:", navigation)
         _tell_old(R, web, "webView:didStartProvisionalLoadForFrame:")
+        handler = _handlers(R, web).get(urllib.parse.urlsplit(url).scheme.lower(), 0)
         if html is not None:
-            return arrived(html, 0)
-        data, mime, error = _read(R, request, url)
-        arrived(None if error else _as_page(data, mime, url), error)
+            arrived(html, 0)
+        elif url in ("", "about:blank"):
+            arrived("", 0)
+        elif url.startswith("data:"):
+            arrived(_as_page(*_from_data_url(url), url), 0)
+        elif handler:
+            _ask_handler(R, web, handler, request, answered)
+        else:
+            fetch_later(R, _req(R, request), answered)
 
-    def arrived(text, error):
+    def answered(data: bytes, response, error: int) -> None:
         if p.turn != turn:
             return
-        p.loading = False
         if error:
+            return arrived(None, error)
+        obj = response if isinstance(response, int) else new_response(R, response or Response(url, 200, {}))
+        mime = py_str(R, R.send(obj, "MIMEType") or new_string(R, "")) if isinstance(response, int) else \
+            response.mime if response and "Content-Type" in response.headers else ""
+        _decide_answer(R, web, obj, mime, data, lambda: arrived(_as_page(data, mime, url), 0), lambda: arrived(None, interrupted()))
+
+    def interrupted() -> int:
+        return _error(R, "WebKitErrorDomain", 102, "Frame load interrupted")
+
+    def arrived(text: Optional[str], error: int) -> None:
+        if p.turn != turn:
+            return
+        if error:
+            stopped()
             _tell(R, web, "webView:didFailProvisionalNavigation:withError:", navigation, error)
             _tell_old(R, web, "webView:didFailProvisionalLoadWithError:forFrame:", error)
             return
-        p.url = url
-        if step:
-            p.at += step
-        else:
-            p.history[p.at + 1:] = [(url, html)]
-            p.at += 1
-        _show(R, web, text)
+        with changing(R, web, "URL", "title", "canGoBack", "canGoForward", "hasOnlySecureContent"):
+            p.url = url
+            if step:
+                p.at += step
+            elif not again or not p.history:
+                p.history[p.at + 1:] = [Entry(url, html)]
+                p.at += 1
+            _show(R, web, text or "")
+            p.history[p.at].title = p.title
         _tell(R, web, "webView:didCommitNavigation:", navigation)
         _tell_old(R, web, "webView:didCommitLoadForFrame:")
         if p.title:
             _tell_old(R, web, "webView:didReceiveTitle:forFrame:", new_string(R, p.title))
+        stopped()
         _tell(R, web, "webView:didFinishNavigation:", navigation)
         _tell_old(R, web, "webView:didFinishLoadForFrame:")
 
-    _soon(R, lambda: _decide(R, web, request, 0 if link else 2 if step else None, go, lambda: setattr(p, "loading", False)))
+    with changing(R, web, "loading", "estimatedProgress"):
+        p.loading = True
+    _soon(R, lambda: _decide(R, web, request, 0 if link else 2 if step else 3 if again else None, go, stopped))
     return navigation
+
+
+def _error(R: Runtime, domain: str, code: int, message: str) -> int:
+    from .foundation import fill_error, from_python
+
+    error = R.alloc(R.host("NSError"))
+    fill_error(R, error, new_string(R, domain), code, from_python(R, {"NSLocalizedDescription": message}))
+    return error
+
+
+def _handlers(R: Runtime, web: int) -> dict:
+    """The program's own schemes: name -> the object that answers."""
+    return R.state.get(("schemes", R.state.get(("wk-configuration", web), 0)), {})
+
+
+def _ask_handler(R: Runtime, web: int, handler: int, request: int, answered) -> None:
+    """Let the program make the page."""
+    task = R.alloc(R.host("_MTWSchemeTask"))
+    R.state[task] = {"request": request, "response": 0, "data": bytearray(), "done": answered}
+    R.send(handler, "webView:startURLSchemeTask:", web, task)
+
+
+@method("_MTWSchemeTask", "request", "didReceiveResponse:", "didReceiveData:", "didFinish", "didFailWithError:")
+def _scheme_task(R, obj, sel):
+    t = R.state[obj]
+    if sel == "request":
+        R.ret(t["request"])
+    elif sel == "didReceiveResponse:":
+        t["response"] = R.x(2)
+    elif sel == "didReceiveData:":
+        t["data"] += data_bytes(R, R.x(2))
+    else:
+        data, response, error, done = bytes(t["data"]), t["response"], R.x(2) if sel.endswith("Error:") else 0, t.pop("done", None)
+        if done:                                           # (from whatever thread, the page comes in the main one)
+            _soon(R, lambda: done(data, response, error))
+
+
+def _decide_answer(R: Runtime, web: int, response: int, mime: str, data: bytes, show, stop) -> None:
+    """The delegate sees what the server answers before it is shown; it may want it as a file."""
+    d = R.state.get(("props", web), {}).get("navigationDelegate", (0,))[0]
+    sel = "webView:decidePolicyForNavigationResponse:decisionHandler:"
+    if not (d and R.responds(d, sel) and R.is_kind(web, "WKWebView")):
+        return show()
+    answer = R.alloc(R.host("WKNavigationResponse"))
+    can = not mime or mime.startswith(("text/", "image/")) or mime in ("application/json", "application/xml", "application/xhtml+xml",
+                                                                    "application/javascript", "application/pdf")
+    R.state[answer] = {"response": response, "canShowMIMEType": int(can), "isForMainFrame": 1}
+
+    def decided(L) -> None:
+        policy = L.arg(1) & 0xFFFFFFFF
+        if policy == 2:
+            stop()
+            _download(R, web, d, "webView:navigationResponse:didBecomeDownload:", answer, response, data)
+        else:
+            show() if policy else stop()
+    R.send(d, sel, web, answer, host_block(R, decided))
+
+
+@method("WKNavigationResponse", "response", "canShowMIMEType", "isForMainFrame")
+def _answer(R, obj, sel):
+    R.ret(R.state[obj][sel])
+
+
+def _download(R: Runtime, web: int, d: int, sel: str, about: int, response: int, data: bytes) -> None:
+    """Data that came as a file: the download's delegate says where it goes."""
+    if not R.responds(d, sel):
+        return
+    load = R.alloc(R.host("WKDownload"))
+    R.state[load] = {"web": web, "request": 0}
+    R.send(d, sel, web, about, load)
+    to = R.state.get(("props", load), {}).get("delegate", (0,))[0]
+    ask = "download:decideDestinationUsingResponse:suggestedFilename:completionHandler:"
+    if not to or not R.responds(to, ask):
+        return
+
+    def chosen(L) -> None:
+        where = L.arg(1)
+        if not where:
+            return
+        try:
+            with open(host_path_str(urllib.parse.unquote(urllib.parse.urlsplit(url_text(R, where)).path)), "xb") as f:
+                f.write(data)
+        except OSError as e:
+            if R.responds(to, "download:didFailWithError:resumeData:"):
+                R.send(to, "download:didFailWithError:resumeData:", load, _error(R, "NSCocoaErrorDomain", 512, e.strerror or str(e)), 0)
+            return
+        if R.responds(to, "downloadDidFinish:"):
+            R.send(to, "downloadDidFinish:", load)
+    R.send(to, ask, load, response, R.send(response, "suggestedFilename"), host_block(R, chosen))
+
+
+@method("WKDownload", "webView", "originalRequest", "cancel:")
+def _download_get(R, obj, sel):
+    R.ret(R.state[obj]["web"] if sel == "webView" else 0)
 
 
 def _tell(R: Runtime, web: int, sel: str, *args) -> None:
@@ -190,7 +337,8 @@ def _decide(R: Runtime, web: int, request: int, kind: Optional[int], go, stop) -
         if d and R.responds(d, sel):
             action = R.alloc(R.host("WKNavigationAction"))
             R.state[action] = {"web": web, "request": request, "kind": kind}
-            block = host_block(R, lambda L: go() if L.arg(1) & 0xFFFFFFFF == 1 else stop())
+            # (1 allow, 3 the same without asking whether an app wants the link; 0 cancel, 2 download)
+            block = host_block(R, lambda L: go() if L.arg(1) & 0xFFFFFFFF in (1, 3) else stop())
             if "preferences" in sel:
                 R.send(d, sel, web, action, R.send(R.host("WKWebpagePreferences").addr, "new"), block)
             else:
@@ -206,20 +354,12 @@ def _listener(R, obj, sel):
         (go if sel == "use" else stop)()
 
 
-def _read(R: Runtime, request: int, url: str):
-    from .foundation_net import _req, fetch
+def _from_data_url(url: str):
+    import base64
 
-    if url in ("", "about:blank"):
-        return b"", "text/html", 0
-    if url.startswith("data:"):
-        import base64
-
-        head, _, body = url[5:].partition(",")
-        raw = urllib.parse.unquote_to_bytes(body)
-        return base64.b64decode(raw) if head.endswith("base64") else raw, head.split(";")[0] or "text/plain", 0
-    data, response, error = fetch(R, _req(R, request))
-    mime = response.mime if response and "Content-Type" in response.headers else ""
-    return data, mime, error
+    head, _, body = url[5:].partition(",")
+    raw = urllib.parse.unquote_to_bytes(body)
+    return base64.b64decode(raw) if head.endswith("base64") else raw, head.split(";")[0] or "text/plain"
 
 
 def _as_page(data: bytes, mime: str, url: str) -> str:
@@ -332,24 +472,27 @@ def _script_value(R, obj, sel):
     values[py_str(R, R.x(3))] = R.x(2)
 
 
+def go_to(R: Runtime, web: int, step: int) -> int:
+    p = page(R, web)
+    if not step or not 0 <= p.at + step < len(p.history):
+        return 0
+    entry = p.history[p.at + step]
+    return navigate(R, web, entry.url, entry.html, step=step)
+
+
 for _cls in ("WKWebView", "WebView"):
     @method(_cls, "reload", "reloadFromOrigin", "reload:", "reloadFromOrigin:")
     def _reload(R, obj, sel):
         p = page(R, obj)
-        n = navigate(R, obj, *p.history[p.at], step=0) if p.history else 0
-        if p.history:
-            p.history.pop(p.at)
-            p.at -= 1
+        n = navigate(R, obj, p.history[p.at].url, p.history[p.at].html, again=True) if p.history else 0
         if ":" not in sel:
             R.ret(n)
 
     @method(_cls, "goBack", "goForward", "goBack:", "goForward:")
     def _go(R, obj, sel):
-        p, step = page(R, obj), -1 if "Back" in sel else 1
-        ok = 0 <= p.at + step < len(p.history)
-        n = navigate(R, obj, *p.history[p.at + step], step=step) if ok else 0
+        n = go_to(R, obj, -1 if "Back" in sel else 1)
         if ":" not in sel:
-            R.ret(n if obj and R.is_kind(obj, "WKWebView") else int(ok))
+            R.ret(n if obj and R.is_kind(obj, "WKWebView") else int(bool(n)))
 
     @method(_cls, "canGoBack", "canGoForward")
     def _can_go(R, obj, sel):
@@ -360,7 +503,9 @@ for _cls in ("WKWebView", "WebView"):
     def _stop(R, obj, sel):
         p = page(R, obj)
         p.turn += 1
-        p.loading = False
+        if p.loading:
+            with changing(R, obj, "loading", "estimatedProgress"):
+                p.loading = False
 
     @method(_cls, "isLoading")
     def _is_loading(R, obj, sel):
@@ -535,6 +680,33 @@ def _source(R, obj, sel):
            "isLoading": lambda: int(p.loading)}.get(sel, lambda: new_request(R, p.url))())
 
 
+# ======================================================================= events: a web view gets those of all in it itself
+
+@method("WKWebView", "hitTest:")
+def _wk_hit(R, obj, sel):
+    hit = R.send(obj, "hitTest:", cls=R.host("NSView"), fargs=(R.d(0), R.d(1)))
+    p = page(R, obj)
+    R.ret(obj if hit and hit in (p.text, p.scroll, R.send(p.scroll, "contentView") if p.scroll else 0) else hit)
+
+
+@method("WKWebView", "acceptsFirstResponder", "becomeFirstResponder", "resignFirstResponder")
+def _wk_responds(R, obj, sel):
+    R.ret(1)
+
+
+def _pass_on(name: str) -> None:
+    @method("WKWebView", name)
+    def handle(R, obj, sel):
+        p = page(R, obj)
+        if p.text:
+            R.send(p.scroll if sel == "scrollWheel:" else p.text, sel, R.x(2))
+
+
+for _name in ("mouseDown:", "mouseDragged:", "mouseUp:", "rightMouseDown:", "scrollWheel:", "keyDown:", "copy:", "selectAll:", "moveUp:", "moveDown:",
+              "scrollPageUp:", "scrollPageDown:", "scrollToBeginningOfDocument:", "scrollToEndOfDocument:"):
+    _pass_on(_name)
+
+
 # ======================================================================= the objects around them
 
 @method("WKNavigationAction", "request", "navigationType", "targetFrame", "sourceFrame", "buttonNumber",
@@ -547,6 +719,20 @@ def _action(R, obj, sel):
         return R.ret(frame)
     R.ret({"request": st["request"], "navigationType": 0xFFFFFFFFFFFFFFFF if st["kind"] is None else st["kind"],
            "buttonNumber": int(st["kind"] == 0)}.get(sel, 0))
+
+
+@method("WKFrameInfo", "securityOrigin")
+@method("WKScriptMessage", "securityOrigin")
+def _frame_origin(R, obj, sel):
+    origin = R.alloc(R.host("WKSecurityOrigin"))
+    R.state[origin] = urllib.parse.urlsplit(page(R, R.state[obj]["web"]).url)
+    R.ret(origin)
+
+
+@method("WKSecurityOrigin", "protocol", "host", "port")
+def _origin(R, obj, sel):
+    parts = R.state[obj]
+    R.ret((parts.port or 0) if sel == "port" else new_string(R, parts.scheme if sel == "protocol" else parts.hostname or ""))
 
 
 @method("WKFrameInfo", "isMainFrame", "request", "webView")
@@ -572,7 +758,6 @@ _part("WKWebViewConfiguration", "websiteDataStore", "WKWebsiteDataStore")
 _part("WKWebViewConfiguration", "processPool", "WKProcessPool")
 _part("WKWebsiteDataStore", "httpCookieStore", "WKHTTPCookieStore")
 _part("WebView", "preferences", "WebPreferences")
-_part("WKWebView", "backForwardList", "WKBackForwardList")
 _part("WebView", "backForwardList", "WebBackForwardList")
 
 
@@ -580,12 +765,144 @@ _part("WebView", "backForwardList", "WebBackForwardList")
 def _configuration_copy(R, obj, sel):
     copy = R.alloc(R.host("WKWebViewConfiguration"))
     R.state[("props", copy)] = dict(R.state.get(("props", obj), {}))
+    R.state[("schemes", copy)] = dict(R.state.get(("schemes", obj), {}))
     R.ret(copy)
+
+
+@method("WKWebView", "backForwardList")
+def _wk_history(R, obj, sel):
+    key = ("wk-history", obj)
+    if key not in R.state:
+        R.state[key] = made = R.alloc(R.host("WKBackForwardList"))
+        R.state[made] = obj
+    R.ret(R.state[key])
+
+
+def _entry(R: Runtime, web: int, at: int) -> int:
+    p = page(R, web)
+    if not 0 <= at < len(p.history):
+        return 0
+    entry = p.history[at]
+    if not entry.obj:
+        entry.obj = R.alloc(R.host("WKBackForwardListItem"))
+        R.state[entry.obj] = entry
+    return entry.obj
+
+
+@method("WKBackForwardList", "currentItem", "backItem", "forwardItem", "itemAtIndex:", "backList", "forwardList")
+def _history(R, obj, sel):
+    web = R.state[obj]
+    p = page(R, web)
+    if sel == "backList":
+        return R.ret(new_array(R, [_entry(R, web, i) for i in range(max(p.at, 0))]))
+    if sel == "forwardList":
+        return R.ret(new_array(R, [_entry(R, web, i) for i in range(p.at + 1, len(p.history))]))
+    step = {"currentItem": 0, "backItem": -1, "forwardItem": 1}.get(sel)
+    if step is None:
+        step = R.x(2) - (1 << 64) if R.x(2) >> 63 else R.x(2)
+    R.ret(_entry(R, web, p.at + step))
+
+
+@method("WKBackForwardListItem", "URL", "initialURL", "title")
+def _history_item(R, obj, sel):
+    entry = R.state[obj]
+    R.ret(new_string(R, entry.title) if sel == "title" else new_url(R, entry.url))
+
+
+@method("WKWebView", "goToBackForwardListItem:")
+def _go_to_item(R, obj, sel):
+    p, entry = page(R, obj), R.state.get(R.x(2))
+    R.ret(go_to(R, obj, p.history.index(entry) - p.at) if entry in p.history else 0)
+
+
+# ======================================================================= what a page does not do here: play, record, fill the screen
+
+@_new("WKWebView", "cameraCaptureState", "microphoneCaptureState", "fullscreenState", "serverTrust", "themeColor", "underPageBackgroundColor")
+def _wk_no_state(R, obj, sel):
+    R.ret(0)
+
+
+@_new("WKWebView", "interactionState")
+def _wk_interaction(R, obj, sel):
+    p = page(R, obj)
+    R.ret(new_string(R, p.url) if p.history else 0)
+
+
+@_new("WKWebView", "setInteractionState:")
+def _wk_set_interaction(R, obj, sel):
+    if R.x(2) and R.is_kind(R.x(2), "NSString") and py_str(R, R.x(2)):
+        navigate(R, obj, py_str(R, R.x(2)), None)
+
+
+@_new("WKWebView", "pauseAllMediaPlaybackWithCompletionHandler:", "closeAllMediaPresentationsWithCompletionHandler:",
+      "setAllMediaPlaybackSuspended:completionHandler:", "requestMediaPlaybackStateWithCompletionHandler:",
+      "setCameraCaptureState:completionHandler:", "setMicrophoneCaptureState:completionHandler:")
+def _wk_media(R, obj, sel):
+    _call_soon(R, R.x(3) if sel.count(":") > 1 else R.x(2), 0)
+
+
+@_new("WKWebView", "takeSnapshotWithConfiguration:completionHandler:")
+def _wk_snapshot(R, obj, sel):
+    x, y, w, h = R.send(obj, "bounds", full=True)[2]
+    rep = R.send(obj, "bitmapImageRepForCachingDisplayInRect:", fargs=(x, y, w, h))
+    image = 0
+    if rep:
+        R.send(obj, "cacheDisplayInRect:toBitmapImageRep:", rep, fargs=(x, y, w, h))
+        image = R.send(R.send(R.host("NSImage").addr, "alloc"), "initWithSize:", fargs=(w, h))
+        R.send(image, "addRepresentation:", rep)
+    _call_soon(R, R.x(3), image, 0)
+
+
+def _call_soon(R: Runtime, block: int, *args) -> None:
+    if block:
+        block = R.m.call(R.m.stub_for("__Block_copy"), block)
+        _soon(R, lambda: call_block(R, block, *args))
+
+
+# ======================================================================= cookies: those of the program's other connections
+
+@_new("WKHTTPCookieStore", "getAllCookies:")
+def _wk_cookies(R, obj, sel):
+    from .cookies import jar, new_cookie
+
+    _call_soon(R, R.x(2), new_array(R, [new_cookie(R, c) for c in jar(R).cookies.values()]))
+
+
+@_new("WKHTTPCookieStore", "setCookie:completionHandler:", "setCookies:completionHandler:", "deleteCookie:completionHandler:")
+def _wk_set_cookies(R, obj, sel):
+    from .cookies import _objects, jar
+
+    for c in _objects(R, R.x(2)) if sel.startswith("setCookies") else [R.x(2)]:
+        cookie = R.state.get(c)
+        if cookie is None:
+            continue
+        if sel.startswith("set"):
+            jar(R).add(cookie)
+        else:
+            jar(R).cookies.pop((cookie.name, cookie.domain.lower(), cookie.path), None)
+    _call_soon(R, R.x(3))
+    for o in R.state.get(("observers", obj), []):
+        if R.responds(o, "cookiesDidChangeInCookieStore:"):
+            R.send(o, "cookiesDidChangeInCookieStore:", obj)
+
+
+@_new("WKHTTPCookieStore", "addObserver:", "removeObserver:")
+def _wk_cookie_observers(R, obj, sel):
+    every = R.state.setdefault(("observers", obj), [])
+    if sel.startswith("add"):
+        every.append(R.x(2))
+    elif R.x(2) in every:
+        every.remove(R.x(2))
 
 
 @_new("WKWebViewConfiguration", "setURLSchemeHandler:forURLScheme:")
 def _scheme_handler(R, obj, sel):
-    pass
+    R.state.setdefault(("schemes", obj), {})[py_str(R, R.x(3)).lower()] = R.x(2)
+
+
+@_new("WKWebViewConfiguration", "urlSchemeHandlerForURLScheme:")
+def _scheme_handler_for(R, obj, sel):
+    R.ret(R.state.get(("schemes", obj), {}).get(py_str(R, R.x(2)).lower(), 0))
 
 
 @_new("WKUserContentController", "addUserScript:", "removeAllUserScripts", "userScripts")
@@ -600,6 +917,7 @@ def _user_scripts(R, obj, sel):
 
 
 @_new("WKUserContentController", "addScriptMessageHandler:name:", "removeScriptMessageHandlerForName:",
+      "removeScriptMessageHandlerForName:contentWorld:", "removeAllScriptMessageHandlersFromContentWorld:",
       "addScriptMessageHandler:contentWorld:name:", "addScriptMessageHandlerWithReply:contentWorld:name:",
       "removeAllScriptMessageHandlers", "addContentRuleList:", "removeContentRuleList:", "removeAllContentRuleLists")
 def _message_handlers(R, obj, sel):

@@ -285,6 +285,26 @@ struct Styles: View {
   }
 }
 
+/// Shapes put together, and links in text.
+struct Shapes: View {
+  @State var opened = "nothing"
+  let square = Path(CGRect(x: 10, y: 10, width: 60, height: 60)), circle = Path(ellipseIn: CGRect(x: 40, y: 40, width: 60, height: 60))
+  var body: some View {
+    VStack(spacing: 10) {
+      HStack(spacing: 0) {
+        square.union(circle).fill(.red).frame(width: 110, height: 110)
+        square.intersection(circle).fill(.blue).frame(width: 110, height: 110)
+        square.subtracting(circle).fill(.green).frame(width: 110, height: 110)
+        square.symmetricDifference(circle).stroke(.black, lineWidth: 2).frame(width: 110, height: 110)
+      }
+      square.offsetBy(dx: 5, dy: -5).lineSubtraction(circle).stroke(.purple, lineWidth: 4).frame(width: 110, height: 110)
+      Text("Read [the manual](https://example.com/manual) first").environment(\.openURL, OpenURLAction { opened = $0.absoluteString; return .handled })
+      Text("opened \(opened)")
+    }
+    .frame(width: 460, height: 320).background(Color.white)
+  }
+}
+
 /// One of AppKit's text fields, without its frame, above a list that takes all the rest.
 struct PlainField: NSViewRepresentable {
   @Binding var text: String
@@ -329,6 +349,7 @@ struct GalleryApp: App {
       case "watching": Watching()
       case "masks": Masks()
       case "hosted": Hosted()
+      case "shapes": Shapes()
       case "styles": Styles()
       default: Controls()
       }

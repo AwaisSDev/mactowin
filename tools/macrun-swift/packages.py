@@ -138,6 +138,8 @@ PATCHES = {                                               # file: (what is writt
     "DisplayListViewPlatform.swift": [("try? ctx.drawLayer(flags: []) { _ in\n            // TODO: Blocked by GraphicsContext\n            _openSwiftUIUnimplementedFailure()\n",
                                        "ctx.withCGContext { layer.render(in: $0) \n")],
     "SymbolEffect.swift": [("        get { _openSwiftUIUnimplementedFailure() }\n        set { _openSwiftUIUnimplementedFailure() }\n", "        get { [] }\n        set {}\n")],
+    "Path.swift": [("        default:\n            _openSwiftUIUnimplementedFailure()\n        }\n    }\n\n    public func offsetBy(",
+                    "        default:\n            var path = Path()\n            path.addPath(self, transform: transform)\n            return path\n        }\n    }\n\n    public func offsetBy(")],
     "ShapeLayer.swift": [("    mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint {\n        _openSwiftUIUnimplementedFailure()\n    }\n",
                           """    mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint {
         let color = paint as? Color.Resolved
@@ -211,6 +213,37 @@ PATCHES = {                                               # file: (what is writt
 
 # what OpenSwiftUI stops the program for where it is not done, with something that does no harm instead: file -> (the lines before, what to do)
 GAPS = {
+    "OpenSwiftUIGlue.swift": [("    override public final func linkURL(_ parameters: LinkURLParameters) -> URL? {\n", """        guard let text = parameters.stringDrawing.storage else { return nil }
+        let storage = NSTextStorage(attributedString: text), manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: parameters.size.width + 1, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyph = manager.glyphIndex(for: parameters.point, in: container)
+        guard glyph < manager.numberOfGlyphs,
+              manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).insetBy(dx: -1, dy: -1).contains(parameters.point)
+        else { return nil }
+        let link = storage.attribute(.link, at: manager.characterIndexForGlyph(at: glyph), effectiveRange: nil)
+        return link as? URL ?? (link as? String).flatMap { URL(string: $0) }
+""")],
+    "AccessibilityLargeContentView.swift": [("        transformPreference(AccessibilityLargeContentViewTree.Key.self) { value in\n    ", "")],
+    "OffsetEffect.swift": [("        animation: Animation = Animation.default\n    ) -> some View {\n", "        offset(from)\n")],
+    "GraphicsImage.swift": [("        default: return nil\n        }\n        #else\n", "        return nil\n")],
+    "Path.swift": [
+        ("    public func normalized(eoFill: Bool = true) -> Path {\n", "        Path(CGPathCreateCopyByNormalizing(cgPath, eoFill))\n"),
+        ("    public func intersection(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyByIntersectingPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func union(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyByUnioningPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func subtracting(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyBySubtractingPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func symmetricDifference(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyBySymmetricDifferenceOfPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func lineIntersection(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyOfLineByIntersectingPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func lineSubtraction(\n        _ other: Path,\n        eoFill: Bool = false\n    ) -> Path {\n",
+         "        Path(CGPathCreateCopyOfLineBySubtractingPath(cgPath, other.cgPath, eoFill))\n"),
+        ("    public func offsetBy(\n        dx: CGFloat,\n        dy: CGFloat\n    ) -> Path {\n", "        applying(CGAffineTransform(translationX: dx, y: dy))\n")],
     "Material.swift": [("    package func _apply(to shape: inout _ShapeStyle_Shape) {\n", "        material._apply(to: &shape)\n")],
     "ContentTransition.swift": [
         ("        layoutDirection: LayoutDirection\n    ) {\n", ""),
@@ -391,6 +424,15 @@ class SwiftUI:
         if new == body or not table:
             raise SystemExit("BaseDateProvider.m: LocalizedString is not what it was")
         text.write_text(new, "utf-8")
+        text = source / "COpenSwiftUI/Overlay/CoreVideo/DisplayLink.c"          # (a display's timer stays, paused, when nothing uses it:
+        body = text.read_text("utf-8")                                          #  freeing it, one tick more could be on its way)
+        for old, new in (("manager->state == 0 && manager->pausedDisplayLinks != 0", "manager->state == 0"),
+                         ("    if (manager->pausedDisplayLinks == 0 &&\n        manager->totalDisplayLinks == 0) {", "    if (false) {"),
+                         ("(manager->totalDisplayLinks == 0 &&\n                                 manager->state == 0)", "false")):
+            if body.count(old) != 1:
+                raise SystemExit(f"DisplayLink.c: {old!r} is not there")
+            body = body.replace(old, new)
+        text.write_text(body, "utf-8")
         own = HERE / "packages" / "SwiftUI" / "shims"        # (instead of headers whose licences do not fit, and of AppKit's own)
         for header in own.glob("*.h"):
             for there in source.rglob(header.name):

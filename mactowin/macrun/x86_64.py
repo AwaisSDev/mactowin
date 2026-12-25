@@ -207,6 +207,8 @@ def _low_halves(uc) -> Callable[[int], int]:
 
 class MachineX86(Machine):
     ARCH = "x86_64"
+    if Uc is not None:
+        ALL_WORDS, ALL_FLOATS, STACK_POINTER = ALL, [X.UC_X86_REG_XMM0 + i for i in range(16)], RSP
     TIMEBASE = 1, 1
     PAGE = 0x1000
     RETURN = b"\xC3\x90\x90\x90"

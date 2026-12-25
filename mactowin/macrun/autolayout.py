@@ -839,7 +839,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         # a view whose autoresizing mask becomes constraints (translatesAutoresizingMaskIntoConstraints,
         # the default for views made in code) keeps its frame even when constraints mention it, e.g. those
         # placing its own subviews; views a nib laid out with constraints archive translates = NO
-        if v.placed or getattr(v, "translates", True) and not in_stack(R, v) and not in_grid(R, v) and \
+        if v.placed or R.state.get(("hosted", v.superview)) == v.obj and not _positioned_by_constraints(v, cons) or getattr(v, "translates", True) and not in_stack(R, v) and not in_grid(R, v) and \
                 (v.obj not in constrained or not _positioned_by_constraints(v, cons)):
             # a frame-based view: where its frame says (relative to its superview)
             parent = var[v.superview]

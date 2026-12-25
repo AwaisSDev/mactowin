@@ -1210,6 +1210,42 @@ def test_gui_web_view():
                    "decide https://exam type 2", "finished One back 0", "script  WKErrorDomain 4"]
 
 
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_web_site(tmp_path):
+    """What observers of a web view hear, its history, a scheme of the program's own, a server's answers, a download, cookies."""
+    import http.server
+    import threading
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            page = self.path == "/"
+            body = b"<title>Served</title><p>From a server</p>" if page else b"\0\1\2"
+            self.send_response(200)
+            self.send_header("content-type", "text/html" if page else "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            if page:
+                self.send_header("Set-Cookie", "taste=sweet")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+    server = http.server.HTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        r = run_mac(DATA / "gui" / "guitest", "site", f"http://127.0.0.1:{server.server_port}/", str(tmp_path),
+                    env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": "wait:3000;quit"})
+    finally:
+        server.shutdown()
+    assert r.returncode == 0, r.stderr.decode()
+    mine = ["loading is 1", "asked for mine://home/start", "answer text/html can show 1", "canGoBack is 0", "title is Mine", "loading is 0"]
+    assert r.stdout.decode().splitlines() == [
+        *mine, "at Mine back 0  forward 0 ", "loading is 1", "answer text/html can show 1", "canGoBack is 1", "title is Served", "loading is 0",
+        "at Served back 1 Mine forward 0 ", *mine, "at Mine back 0  forward 1 Served", "loading is 1",
+        "answer application/octet-stream can show 0", "loading is 0", "failed WebKitErrorDomain 102", "file file.bin", "cookie taste is sweet"]
+    assert (tmp_path / "file.bin").read_bytes() == b"\0\1\2"
+
+
 @needs_unicorn
 def test_directory_walks_and_names(tmp_path):
     for folder in ("a/deep", "skipped", "empty"):
@@ -1500,6 +1536,50 @@ def test_swiftui_styles(tmp_path):
     left, right = word[:35 * 20], word[-35 * 20:]
     assert any(r > 200 and b < 110 for r, _g, b in left) and any(b > 200 and r < 90 for r, _g, b in right)
     assert not any(b > 200 and r < 90 for r, _g, b in left) and not any(r > 200 and b < 110 for r, _g, b in right)
+
+
+@needs_unicorn
+def test_swiftui_shapes_and_links(tmp_path):
+    """Paths joined, cut and subtracted; a link in text opens where the program says."""
+    from PIL import Image
+
+    (texts,), picture = gallery("shapes", "clicktext:the manual;wait:200;texts", tmp_path)
+    assert "opened https://example.com/manual" in texts
+    img = Image.open(picture).convert("RGB")
+    white, top = (255, 255, 255), img.height - 320
+    joined, common, without = ([img.getpixel((x0 + x, top + y)) for x, y in ((25, 45), (65, 75), (95, 100), (95, 45))] for x0 in (10, 120, 230))
+    assert joined[3] == common[0] == common[2] == without[1] == without[2] == white
+    assert white not in joined[:3] and common[1] != white and without[0] != white
+
+
+def test_shapes_put_together():
+    """The outlines of random shapes hold the points they should, for each way of putting two together."""
+    import math
+    import random
+
+    from mactowin.macrun.pathops import KEEP, combined, components, of_line
+
+    def turns(loops, x, y):
+        return sum((1 if by > ay else -1) for pts in loops for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1])
+                   if (ay <= y) != (by <= y) and ax + (y - ay) * (bx - ax) / (by - ay) > x)
+    rnd = random.Random(7)
+    for i in range(12):
+        if i % 2:                                              # corners on whole numbers: many lie on the other's lines
+            a, b = ([(rnd.randint(0, 8), rnd.randint(0, 8)) for _ in range(6)] for _ in range(2))
+        else:
+            a = [(rnd.uniform(0, 20), rnd.uniform(0, 20)) for _ in range(rnd.randint(3, 9))]
+            b = [(10 + 6 * math.cos(t * math.tau / 40), 10 + 6 * math.sin(t * math.tau / 40)) for t in range(40)]
+        for even_odd in (False, True):
+            for keep in KEEP.values():
+                out = combined([(a, True)], [(b, True)], keep, even_odd)
+                for _ in range(20):
+                    x, y = rnd.uniform(0, 20), rnd.uniform(0, 20)
+                    inside = [bool(n & 1 if even_odd else n) for n in (turns([a], x, y), turns([b], x, y))]
+                    assert turns(out, x, y) == int(keep(*inside)), (a, b, x, y)
+    box = [([(0, 0), (10, 0), (10, 10), (0, 10)], True)]
+    assert of_line([([(-5, 5), (15, 5)], False)], box, True) == [[(0, 5), (10, 5)]]
+    ring = combined(box, [([(2, 2), (5, 2), (5, 5), (2, 5)], True)], KEEP["Subtracting"])
+    assert [len(shape) for shape in components(ring + [[(20.0, 0.0), (30.0, 0.0), (30.0, 9.0)]])] in ([1, 2], [2, 1])
 
 
 @needs_unicorn

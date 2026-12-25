@@ -73,8 +73,12 @@ static u64 kind(id x) {
  *
  * For elements: a word before a block says which list it goes back to. 0: it is the system's (Python makes such, too). */
 
-static struct Free { struct Free *next; } *lists[12];                          /* of blocks of 4, 8, 16... words */
+/* The word before a block: 1 + the list it goes back to; with FREE it is there, and the bits from the ninth on are the next one. So the
+ * collector of unused objects (tools/macrun-memory/collect.c) can go through an arena from its start; its first words name the last arena. */
+enum { FREE = 0x80 };
+static u64 *lists[12];                                                         /* of blocks of 4, 8, 16... words */
 static u64 *arena, *arena_end;
+__attribute__((visibility("default"))) u64 *mactowin_arenas;
 
 static void *take(u64 words) {
     u64 n = 0, size = 4;
@@ -84,12 +88,16 @@ static void *take(u64 words) {
         b = malloc((words + 1) * 8);
         n = ~0UL;
     } else if (lists[n]) {
-        b = (u64 *)lists[n];
-        lists[n] = lists[n]->next;
+        b = lists[n];
+        lists[n] = (u64 *)(b[0] >> 8);
     } else {
         if (arena_end - arena < (long)size) {
             arena = malloc(1 << 18);
             arena_end = arena + (1 << 15);
+            for (u64 *w = arena; w < arena_end; w++) *w = 0;                   /* (0: nothing was made from here on) */
+            arena[0] = (u64)mactowin_arenas;
+            mactowin_arenas = arena;
+            arena += 4;
         }
         b = arena;
         arena += size;
@@ -98,12 +106,13 @@ static void *take(u64 words) {
     return b + 1;
 }
 
-static void give(void *p) {
+API void mactowin_give(void *p) {
     u64 *b = (u64 *)p - 1, n = b[0];
     if (!n) return free(b);
-    ((struct Free *)b)->next = lists[n - 1];
-    lists[n - 1] = (struct Free *)b;
+    b[0] = n | FREE | (u64)lists[n - 1] << 8;
+    lists[n - 1] = b;
 }
+#define give mactowin_give
 
 /* ------------------------------------------------------------------ hashes: the same as collections.py computes */
 

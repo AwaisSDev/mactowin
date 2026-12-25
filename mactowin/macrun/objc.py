@@ -24,7 +24,7 @@ import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ..util import MacToWinError
-from . import containers
+from . import containers, garbage
 from .containers import Items, Table
 from .libsystem import libc
 
@@ -648,6 +648,7 @@ class Runtime:
         self.arc = _arc_code(m)
         self.sending: Optional[Sending] = Sending(m, self) if not os.environ.get("MACTOWIN_NO_FAST_SEND") else None
         self.swift_retain = 0             # set once libswiftCore is loaded
+        self.garbage = garbage.Collector(self)
         self.held: set = set()            # Swift objects kept alive because mactowin has a reference
         self.swift_counted: Dict[int, bool] = {}               # class address -> does it use Swift's counts
 
@@ -1199,6 +1200,8 @@ class Runtime:
         if c.guest:
             for imp in self._cxx_constructors(c):
                 self.m.call(imp, p, self.sel(".cxx_construct"))
+        elif c.name in garbage.VALUES:
+            self.garbage.born(p)
         return p
 
     def _cxx_constructors(self, c: ObjCClass) -> List[int]:

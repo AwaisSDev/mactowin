@@ -1326,6 +1326,8 @@ class Win32Backend(Backend):
                     self.worked = False
                     try:
                         guarded(self.R, lambda: about_to_wait(self.R))
+                        if self.R.garbage.due:
+                            self.R.garbage.here()
                     except BaseException as e:   # noqa: BLE001
                         self.error = e
                         break

@@ -156,6 +156,8 @@ typedef NS_ENUM(NSInteger, NSUserInterfaceLayoutOrientation) {
 typedef NSInteger NSControlStateValue NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSControl.StateValue);
 static const NSControlStateValue NSControlStateValueMixed = -1, NSControlStateValueOff = 0, NSControlStateValueOn = 1;
 @interface NSControl : NSView
+- (instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
 @property (nullable, weak) id target;
 @property (nullable) SEL action;
 @property (copy) NSString *stringValue;

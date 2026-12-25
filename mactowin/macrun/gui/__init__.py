@@ -409,8 +409,9 @@ class Backend:
                 [t for t in self.written(self.front_window()) if want in t[0]]
             if len(places) < int(number or 1):
                 raise RuntimeError(f"GUI script: {arg!r} is not written anywhere")
-            _t, x, y, tw, th = places[int(number or 1) - 1]
-            self.pointer(cmd[:-4] + "at", [x + tw / 2, y + th / 2])
+            text, x, y, tw, th = places[int(number or 1) - 1]
+            middle = (text.index(want) + len(want) / 2) / len(text)            # (of the words, in a longer line)
+            self.pointer(cmd[:-4] + "at", [x + tw * middle, y + th / 2])
         elif cmd == "dropfiles":    # dropfiles:x,y,<path>|<path>  files dropped on the front window
             from ..appkit_drag import drop_files
             from ..libsystem import guest_path_str

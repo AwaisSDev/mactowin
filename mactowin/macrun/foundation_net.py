@@ -190,9 +190,17 @@ def _request_copy(R, obj, sel):
 
 # ======================================================================= responses
 
+# names a server may write in any case, as macOS gives them to programs
+KNOWN_HEADERS = {name.lower(): name for name in (
+    "Accept-Ranges Access-Control-Allow-Origin Age Allow Authorization Cache-Control Connection Content-Disposition Content-Encoding "
+    "Content-Language Content-Length Content-Location Content-MD5 Content-Range Content-Security-Policy Content-Type Date Etag Expires "
+    "Keep-Alive Last-Modified Link Location P3P Pragma Proxy-Authenticate Referer Refresh Retry-After Server Set-Cookie "
+    "Strict-Transport-Security Trailer Transfer-Encoding Upgrade Vary Via Warning Www-Authenticate").split()}
+
+
 class Response:
     def __init__(self, url: str, status: int, headers: dict):
-        self.url, self.status, self.headers = url, status, headers
+        self.url, self.status, self.headers = url, status, {KNOWN_HEADERS.get(k.lower(), k): v for k, v in headers.items()}
 
     @property
     def mime(self) -> str:

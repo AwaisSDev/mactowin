@@ -25,6 +25,9 @@ SCALARS = {"c_double": "double", "c_float": "float", "c_int": "int", "c_uint": "
            "f32": "float", "f64": "double", "usize": "size_t", "isize": "intptr_t", "unichar": "unichar", "FourCharCode": "uint32_t",
            "OSType": "uint32_t", "libc::pid_t": "int", "pid_t": "int", "libc::FILE": "void", "libc::timespec": "void", "libc::dev_t": "int", "libc::boolean_t": "int", "libc::mach_port_t": "unsigned int",
            "libc::uid_t": "unsigned int", "libc::gid_t": "unsigned int", "libc::off_t": "long long", "libc::mode_t": "unsigned short", "c_bool": "bool", "wchar_t": "int", "CFBundleRefNum": "int"}
+# the initializers a subclass calls (with none named it takes over its superclass's)
+DESIGNATED = {"NSText": ("initWithFrame:", "initWithCoder:"), "NSTextView": ("initWithFrame:textContainer:", "initWithCoder:"),
+              "NSRulerView": ("initWithScrollView:orientation:", "initWithCoder:"), "NSPopUpButton": ("initWithFrame:pullsDown:", "initWithCoder:")}
 # enumerations whose Swift names do not follow from their own (the others: the class they begin with, a dot, the rest)
 NESTED = {
     "NSEventType": "NSEvent.EventType", "NSEventMask": "NSEvent.EventTypeMask", "NSEventSubtype": "NSEvent.EventSubtype",
@@ -721,7 +724,7 @@ class Writer:
                     text = self.method(m)
                     if text and re.match(r"[-+] \(\w+Ref _N", text):
                         text = text[:-1] + (" CF_RETURNS_RETAINED;" if re.match(r"new|copy|create|alloc", sel) else " CF_RETURNS_NOT_RETAINED;")
-                    lines.append(text[:-1] + (f" NS_SWIFT_NAME({said})" if said else "") + ";")
+                    lines.append(text[:-1] + (f" NS_SWIFT_NAME({said})" if said else "") + (" NS_DESIGNATED_INITIALIZER" if sel in DESIGNATED.get(name, ()) else "") + ";")
             except (ValueError, KeyError) as e:
                 self.skipped += 1
                 self.w.unknown[str(e)[:60]] = self.w.unknown.get(str(e)[:60], 0) + 1

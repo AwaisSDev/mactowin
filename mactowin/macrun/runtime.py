@@ -114,6 +114,9 @@ class Machine:
     PAGE = PAGE                                          # memory pages: 16 KB on Apple silicon
     RETURN = struct.pack("<I", 0xD65F03C0)               # RET, which a stub consists of
     LIBRARIES = Path(__file__).resolve().parent          # where mactowin's own builds of system libraries are
+    ALL_WORDS, ALL_FLOATS = _XREGS, [getattr(A, f"UC_ARM64_REG_Q{i}") for i in range(32)] if Uc is not None else []
+    STACK_POINTER = UC_ARM64_REG_SP if Uc is not None else 0
+    STUBS, HEAP = (STUB_BASE, STUB_BASE + STUB_SIZE), (HEAP_BASE, HEAP_END)
 
     def __new__(cls, exe=None, *_args, **_kw):
         if cls is Machine and exe is not None and architecture(str(exe)) == "x86_64":
@@ -517,6 +520,9 @@ class Machine:
                     self.exit_code = e.code
             uc.emu_stop()
             return
+        garbage = self.objc.garbage
+        if garbage.due and not self.call_depth:
+            garbage.here()                                # nothing written in Python is under way in this thread
         if self.interrupted and self.resume_pc is None and self.redirect_pc is None and not self.call_depth:
             try:
                 self.signals.deliver_all()                # a signal came: its handler runs here

@@ -573,6 +573,78 @@ static NSString *joined(NSArray *list) {
 - (void)back:(id)sender { [self.web goBack]; }
 @end
 
+// ---------------------------------------------------------------- a web view's observers, history, own scheme, answers, files, cookies
+@interface WKWebView (Site)
+- (id)loadRequest:(NSURLRequest *)r;
+- (id)goToBackForwardListItem:(id)item;
+@property (readonly) id backForwardList;
+@end
+@interface NSObject (Site)
++ (id)defaultDataStore; + (id)requestWithURL:(NSURL *)u; - (NSString *)stringByAppendingPathComponent:(NSString *)s;
+- (id)httpCookieStore;
+- (void)setURLSchemeHandler:(id)h forURLScheme:(NSString *)s;
+- (id)currentItem; - (id)backItem; - (id)forwardItem; - (NSArray *)backList; - (NSArray *)forwardList;
+- (NSString *)title; - (NSURL *)URL; - (NSString *)host; - (NSString *)protocol; - (NSInteger)port;
+- (id)securityOrigin; - (id)targetFrame; - (NSURLRequest *)request; - (id)response; - (BOOL)canShowMIMEType;
+- (void)didReceiveResponse:(id)r; - (void)didReceiveData:(NSData *)d; - (void)didFinish;
+- (void)setDelegate:(id)d;
+- (void)getAllCookies:(void (^)(NSArray *))h;
+- (NSString *)name; - (NSString *)value;
+- (id)initWithURL:(NSURL *)u MIMEType:(NSString *)m expectedContentLength:(NSInteger)n textEncodingName:(NSString *)e;
+- (NSString *)MIMEType; - (NSString *)suggestedFilename;
+@end
+
+@interface Site : NSObject @property (strong) WKWebView *web; @property int pages; @end
+@implementation Site
+- (void)start {
+    id c = [NSClassFromString(@"WKWebViewConfiguration") new];
+    [c setURLSchemeHandler:self forURLScheme:@"mine"];
+    self.web = [[NSClassFromString(@"WKWebView") alloc] initWithFrame:root.bounds configuration:c];
+    self.web.navigationDelegate = self;
+    for (NSString *key in @[@"title", @"loading", @"canGoBack"]) [self.web addObserver:self forKeyPath:key options:1 context:0];
+    [root addSubview:self.web];
+    [self load:@"mine://home/start"];
+}
+- (void)load:(NSString *)u { [self.web loadRequest:[(id)NSClassFromString(@"NSURLRequest") requestWithURL:[NSURL URLWithString:u]]]; }
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)o change:(NSDictionary *)c context:(void *)x {
+    say(@"%@ is %@", key, c[@"new"]);
+}
+- (void)webView:(id)w startURLSchemeTask:(id)task {
+    NSURL *u = [task request].URL;
+    say(@"asked for %@", u.absoluteString);
+    [task didReceiveResponse:[[NSClassFromString(@"NSURLResponse") alloc] initWithURL:u MIMEType:@"text/html" expectedContentLength:-1 textEncodingName:@"utf-8"]];
+    [task didReceiveData:[@"<title>Mine</title><p>" dataUsingEncoding:4]];
+    [task didReceiveData:[@"made here</p>" dataUsingEncoding:4]];
+    [task didFinish];
+}
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(id)a decisionHandler:(void (^)(NSInteger))decide { decide(3); }
+- (void)webView:(WKWebView *)w decidePolicyForNavigationResponse:(id)r decisionHandler:(void (^)(NSInteger))decide {
+    say(@"answer %@ can show %d", [[r response] MIMEType], [r canShowMIMEType]);
+    decide([r canShowMIMEType] ? 1 : 2);
+}
+- (void)webView:(WKWebView *)w didFinishNavigation:(id)n {
+    NSArray *arguments = [NSProcessInfo processInfo].arguments;
+    id list = w.backForwardList;
+    say(@"at %@ back %d %@ forward %d %@", [[list currentItem] title], (int)[list backList].count, [[list backItem] title],
+        (int)[list forwardList].count, [[list forwardItem] title]);
+    self.pages++;
+    if (self.pages == 1) [self load:arguments[2]];
+    if (self.pages == 2) [w goToBackForwardListItem:[list backItem]];
+    if (self.pages == 3) [self load:[arguments[2] stringByAppendingString:@"file.bin"]];
+}
+- (void)webView:(WKWebView *)w didFailProvisionalNavigation:(id)n withError:(NSError *)e { say(@"failed %@ %d", e.domain, (int)e.code); }
+- (void)webView:(WKWebView *)w navigationResponse:(id)r didBecomeDownload:(id)d { [d setDelegate:self]; }
+- (void)download:(id)d decideDestinationUsingResponse:(id)r suggestedFilename:(NSString *)name completionHandler:(void (^)(NSURL *))to {
+    say(@"file %@", name);
+    to([NSURL fileURLWithPath:[[NSProcessInfo processInfo].arguments[3] stringByAppendingPathComponent:name]]);
+}
+- (void)downloadDidFinish:(id)d {
+    [[[NSClassFromString(@"WKWebsiteDataStore") defaultDataStore] httpCookieStore] getAllCookies:^(NSArray *all) {
+        for (id c in all) say(@"cookie %@ is %@", [c name], [c value]);
+    }];
+}
+@end
+
 // ---------------------------------------------------------------- drawing: paths, clips, gradients, text, images
 static NSColor *rgb(CGFloat r, CGFloat g, CGFloat b) { return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:1]; }
 static NSAttributedString *text(NSString *s, CGFloat size) {

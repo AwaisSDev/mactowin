@@ -371,6 +371,8 @@ class ImageBackend(Backend):
     def _do(self, fn) -> None:
         self.worked = self.worked or not getattr(fn, "aside", False)
         guarded(self.R, fn)
+        if self.R.garbage.due:
+            self.R.garbage.here()
 
     def run(self, until: Optional[float] = None) -> None:
         if until is not None:

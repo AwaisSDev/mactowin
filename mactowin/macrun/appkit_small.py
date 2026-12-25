@@ -544,3 +544,18 @@ def _by_default(cls: str, value: int, *selectors: str) -> None:
 
 
 _by_default("NSWindow", 0, "titlebarSeparatorStyle", "toolbarStyle", "tabbingMode", "colorSpace", "sharingType", "occlusionStatus")
+
+
+@method("NSView", "sortSubviewsUsingFunction:context:")
+def _sort_subviews(R, obj, sel):
+    """In the order a C function (view, view, context) wants: -1, 0 or 1."""
+    from functools import cmp_to_key
+
+    compare, context = R.x(2), R.x(3)
+    v = view(R, obj)
+
+    def order(a: int, b: int) -> int:
+        r = R.m.call(compare, a, b, context) & 0xFFFFFFFFFFFFFFFF
+        return r - (1 << 64) if r >> 63 else r
+    v.subviews[:] = sorted(v.subviews, key=cmp_to_key(order))
+    appkit._changed(R, v)
