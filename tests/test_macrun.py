@@ -1626,6 +1626,40 @@ def test_paint_mixes_with_what_is_there(tmp_path):
 
 
 @needs_unicorn
+def test_apps_by_name_and_from_archives(tmp_path, monkeypatch):
+    """cask:<name>: looked up in Homebrew's catalogue, downloaded (its checksum compared), unpacked; and an app in a .zip."""
+    import hashlib
+    import json
+    import shutil
+
+    import maclayer.download as download
+    from maclayer.macrun.cli import resolve_program
+    from maclayer.util import MacLayerError
+
+    monkeypatch.setenv("MACLAYER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("MACLAYER_ARCH", raising=False)
+    shutil.copytree(DATA / "appkit" / "Counter.app", tmp_path / "x" / "Counter.app")
+    archive = Path(shutil.make_archive(str(tmp_path / "Counter-1.0"), "zip", tmp_path / "x"))
+    exe, _ = resolve_program(archive)
+    assert exe.name == "Counter" and "Counter.app" in str(exe) and str(exe).startswith(str(tmp_path / "cache"))
+    catalogue = {"version": "1.0,7", "url": archive.as_uri(), "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                 "artifacts": [{"uninstall": []}, {"app": ["Counter.app"]}], "variations": {"sequoia": {"sha256": "1" * 64}}}
+    asked = []
+    monkeypatch.setattr(download, "fetch_json", lambda url, **k: (asked.append(url), json.loads(json.dumps(catalogue)))[1])
+    exe, _ = resolve_program(Path("cask:counter"))
+    assert exe.name == "Counter" and asked == ["https://formulae.brew.sh/api/cask/counter.json"]
+    catalogue["sha256"], catalogue["version"] = "0" * 64, "1.1"
+    with pytest.raises(MacLayerError, match="Checksum"):
+        resolve_program(Path("cask:counter"))
+    with pytest.raises(MacLayerError, match="not a name"):
+        resolve_program(Path("cask:../counter"))
+    catalogue["sha256"], catalogue["version"] = hashlib.sha256(archive.read_bytes()).hexdigest(), "1.2"
+    monkeypatch.setenv("MACLAYER_ARCH", "x86_64")
+    with pytest.raises(MacLayerError, match="Checksum"):    # (the one for Intel is another)
+        resolve_program(Path("cask:counter"))
+
+
+@needs_unicorn
 def test_the_keychain_is_remembered(tmp_path):
     """Items added, found, changed and deleted; the older functions; and what the next run finds. On Windows, under its protection."""
     env = {"APPDATA": str(tmp_path)} if os.name == "nt" else {"MACLAYER_KEYCHAIN": str(tmp_path / "keychain")}

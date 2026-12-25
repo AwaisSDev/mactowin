@@ -21,21 +21,28 @@ def resolve_program(target: Path, workdir: Optional[Path] = None) -> Tuple[Path,
     """Find the Mach-O executable to run and the macOS->host path mappings it needs.
 
     Accepts a Mach-O file, a .app bundle, a Homebrew bottle (.tar.gz), an extracted keg or
-    ``brew:<formula>[/<program>]`` (downloads the formula's bottle, for Apple silicon unless MACLAYER_ARCH says x86_64).
+    ``brew:<formula>[/<program>]`` (downloads the formula's bottle, for Apple silicon unless MACLAYER_ARCH says x86_64),
+    ``cask:<name>`` (an app from Homebrew's catalogue, downloaded from its maker), or an app in a .dmg, .zip or .pkg.
     """
     if str(target).startswith("brew:"):
         from .homebrew import resolve_formula
 
         target = resolve_formula(str(target))
+    from .casks import is_archive, resolve_cask, unpacked_app
+
+    if str(target).startswith("cask:"):
+        target = resolve_cask(str(target))
     target = Path(target)
     if target.is_file() and target.name.endswith((".tar.gz", ".tgz")):
         dest = Path(workdir or tempfile.mkdtemp(prefix="maclayer-bottle-"))
         with tarfile.open(target) as tf:
             safe_extract_tar(tf, dest)
         kegs = [p for p in dest.glob("*/*") if (p / "bin").is_dir()]
-        if not kegs:
-            raise MacLayerError(f"{target.name} does not look like a Homebrew bottle")
-        target = kegs[0]
+        if not kegs and not list(dest.glob("**/*.app")):
+            raise MacLayerError(f"{target.name} does not look like a Homebrew bottle, and there is no app in it")
+        target = kegs[0] if kegs else target
+    if is_archive(target):
+        target = unpacked_app(target)
     if target.is_dir() and target.name.endswith(".app"):
         from ..bundle import MacBundle
 

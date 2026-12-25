@@ -23,7 +23,8 @@ MacLayer does three things:
 pip install "maclayer[run] @ git+https://github.com/AwaisSDev/MacLayer"
 
 maclayer run brew:figlet -f slant Hello      # a Mac program from Homebrew
-maclayer run SomeApp.app                     # an app: opens its windows
+maclayer run SomeApp.app                     # an app: opens its windows (or its .dmg, .zip or .pkg as downloaded)
+maclayer run cask:hex-fiend                  # an app by its name in Homebrew's catalogue: downloaded from its maker and opened
 maclayer wrap SomeApp.app -o out             # out/SomeApp-win-x64/SomeApp.exe, to copy to any PC
 maclayer analyze SomeApp.dmg                 # what kind of app is it, and what can be done with it?
 maclayer convert "Some Game.dmg"             # an Electron, Godot, Java... app as a native Windows app
@@ -136,6 +137,7 @@ constraint solver put it.*
 
 ```bash
 maclayer run MyApp.app            # opens its windows
+maclayer run cask:itsycal         # https://formulae.brew.sh/cask/ has the names; .dmg files need 7-Zip
 maclayer wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
 ```
 

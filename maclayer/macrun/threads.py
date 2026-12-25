@@ -366,6 +366,9 @@ class Scheduler:
                     m.stores.grow()
                     pc = m.pc
                     continue
+                if m.libc.forked is not None and m.pc != m.return_trap:
+                    pc = m.pc                                    # (a child that was just forked has no other threads)
+                    continue
                 if self.whole(m.pc) and m.pc != m.return_trap:
                     pc, turns.left = m.pc, turns.FEW             # (not here: a little further)
                     continue

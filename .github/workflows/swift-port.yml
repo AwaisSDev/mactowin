@@ -52,9 +52,9 @@ jobs:
           path: |
             out/MacNotes-swiftport/.build
             out/CapyTimer-swiftport/.build
-          key: swiftport-win2-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
+          key: swiftport-win3-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
           restore-keys: |
-            swiftport-win2-
+            swiftport-win3-
 
       - name: Port and build MacNotes (sample macOS SwiftUI app)
         run: python -m maclayer port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
@@ -70,7 +70,7 @@ jobs:
           path: |
             out/MacNotes-swiftport/.build
             out/CapyTimer-swiftport/.build
-          key: swiftport-win2-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
+          key: swiftport-win3-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
 
       - name: Install the Windows App Runtime (what end users get on first launch)
         run: |

@@ -260,13 +260,14 @@ def _types(R: Runtime, imp: int) -> str:
 def _wrap(R: Runtime, c, sel: str, orig, key: str) -> None:
     def wrapper(R, obj, sel, orig=orig, key=key):
         m = R.m
+        # (the first register is not read: retaining the new value, which a method that keeps it does first, leaves that in it)
+        xs, ds = (obj, *(m.x(i) for i in range(1, 8))), tuple(m.d(i) for i in range(8))
         if not observed(R, obj, key) or not sel.startswith("set") and _pending(R).get((obj, key)):
             if orig[0] == "guest":                        # (or it is being announced already)
-                m.call_method(orig[1], tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8)), _types(R, orig[1]))
+                m.call_method(orig[1], xs, ds, _types(R, orig[1]))
             else:
                 orig[1](R, obj, sel)
             return
-        xs, ds = tuple(m.x(i) for i in range(8)), tuple(m.d(i) for i in range(8))
         what = _announcement(R, sel, key)
         where = new_index_set(R, what[1]) if what else 0
         if what:

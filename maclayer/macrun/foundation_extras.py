@@ -17,7 +17,7 @@ import sys
 import unicodedata
 import urllib.parse
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from .foundation import (Plural, _dict, bundle_dir, fill_error, from_python, info_plist, new_array,
                          new_number, new_string, py_str, py_value)
@@ -1894,6 +1894,10 @@ _HOST_TYPES = {name: t for t, names in {
 }.items() for name in names.split()}
 
 
+# the same for getters that only one class has: (class, getter): type
+SCALARS_OF: Dict[Tuple[str, str], str] = {}
+
+
 def _value_type(R: Runtime, c, sel: str) -> Optional[str]:
     """The type code a getter returns (None: an object, or not known)."""
     types = R.method_types(c, sel)
@@ -1912,6 +1916,11 @@ def _host_type(R: Runtime, c, sel: str) -> Optional[str]:
     p = find(R, c, sel)
     if p is not None:
         return p.type
+    k = c
+    while k is not None:
+        if (k.name, sel) in SCALARS_OF:
+            return SCALARS_OF[(k.name, sel)]
+        k = k.superclass
     return _HOST_TYPES.get(sel[3].lower() + sel[4:-1] if sel.startswith("set") and sel.endswith(":") else sel)
 
 
@@ -1926,7 +1935,8 @@ def _kvc_get(R: Runtime, obj: int, key: str) -> int:
                 if t in ("d", "f"):
                     return box_scalar(R, t, 0, R.send(obj, sel, float_result=True))
                 return box_scalar(R, t, R.send(obj, sel))
-            return R.send(obj, sel)
+            value = R.send(obj, sel)
+            return new_number(R, value, "q") if 0 < value < 4096 else value      # (no address: a number after all)
     k = c
     while k is not None:
         for ivar in ("_" + key, key, "_is" + key[:1].upper() + key[1:], "is" + key[:1].upper() + key[1:]):

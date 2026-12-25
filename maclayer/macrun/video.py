@@ -6,6 +6,7 @@ from __future__ import annotations
 from .appkit_extras import bag_value
 from .dispatch import later
 from .foundation import fill_error, from_python, new_array, new_string
+from .foundation_extras import SCALARS_OF
 from .foundation_collections import _cls_new, _new
 from .objc import KNOWN_STRING_CONSTANTS, Runtime, call_block, host_class
 from .pixelbuffers import Time, give_time
@@ -54,6 +55,9 @@ def _give_time(R: Runtime, t: Time) -> None:
 def kept(cls: str, **defaults) -> None:
     """Properties of a class that keep what they are given: name=default, a number or "@" for an object."""
     for name, default in defaults.items():
+        if default != "@":
+            SCALARS_OF[(cls, name)] = "q"
+
         def read(R, obj, sel, k=name, d=default):
             R.ret(bag_value(R, obj, k, 0 if d == "@" else int(d)))
 
@@ -66,6 +70,8 @@ def kept(cls: str, **defaults) -> None:
 
 def kept_float(cls: str, **defaults) -> None:
     for name, default in defaults.items():
+        SCALARS_OF[(cls, name)] = "f"
+
         def read(R, obj, sel, k=name, d=default):
             R.ret_f(_bag(R, obj).get(k, (0, d))[1])
 
@@ -73,6 +79,14 @@ def kept_float(cls: str, **defaults) -> None:
             _bag(R, obj)[k] = (0, R.f(0))
         _new(cls, name)(read)
         _new(cls, f"set{name[0].upper()}{name[1:]}:")(write)
+
+
+SCALARS_OF.update({(c, name): t for c, names in {
+    "AVPlayer": {"status": "q", "timeControlStatus": "q", "rate": "f"}, "AVPlayerLooper": {"status": "q", "loopCount": "q"},
+    "AVPlayerItem": {"status": "q", "playbackLikelyToKeepUp": "B", "isPlaybackLikelyToKeepUp": "B", "isPlaybackBufferEmpty": "B",
+                     "isPlaybackBufferFull": "B"},
+    "AVPlayerLayer": {"isReadyForDisplay": "B", "readyForDisplay": "B"},
+}.items() for name, t in names.items()})
 
 
 # ======================================================================= recordings

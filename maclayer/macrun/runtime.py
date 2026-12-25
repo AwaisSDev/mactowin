@@ -573,6 +573,15 @@ class Machine:
         self.fault_told = True
         pc = self.pc
         print(f"[macrun] invalid memory access at {address:#x} (pc={pc:#x}, {self.describe(pc)})", file=sys.stderr)
+        runtime = getattr(self, "objc", None)
+        if runtime is not None and runtime.sending is not None and "?" in self.describe(pc):       # (in the code that finds methods)
+            def text(at, n):
+                try:
+                    return bytes(self.uc.mem_read(at, n))
+                except UcError:
+                    return b""
+            message = text(self.x(1), 80).split(b"\0")[0].decode("ascii", "replace")
+            print(f"[macrun]   (sending {message!r} to {self.x(0):#x}: {text(self.x(0), 32)!r})", file=sys.stderr)
         for i, where in enumerate(self.backtrace(), 1):
             print(f"[macrun]   #{i} {where}", file=sys.stderr)
         return False

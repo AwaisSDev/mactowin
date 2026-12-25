@@ -84,9 +84,10 @@ def _decode_chunk(kind: int, blob: bytes, out_len: int) -> bytes:
             import liblzfse  # type: ignore
 
             return liblzfse.decompress(blob)
-        except ImportError as e:
-            raise MacLayerError("This .dmg uses LZFSE compression; install it with `pip install pyliblzfse` "
-                                "or convert the image on a Mac (hdiutil convert -format UDZO)") from e
+        except ImportError:
+            from .macrun.lzfse import decompress
+
+            return decompress(blob)
     raise MacLayerError(f"Unsupported DMG block compression {kind:#x}")
 
 
