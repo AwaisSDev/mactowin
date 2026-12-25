@@ -989,6 +989,13 @@ def test_gui_printing(tmp_path):
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_sounds():
+    assert gui_test("sounds", "wait:15000") == [
+        "found 1 same 1 none 1", "play 1 again 0 playing 1 volume 0.5", "in the middle 1", "finished 1 playing 0",
+        "still 1", "finished 0 playing 0"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_scroll_view_as_wide_as_its_contents():
     """TextMate's margin of line numbers: the clip view follows its scroll view, a new intrinsic size is laid out."""
     pytest.importorskip("kiwisolver")

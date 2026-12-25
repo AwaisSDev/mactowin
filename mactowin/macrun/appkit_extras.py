@@ -28,7 +28,7 @@ _CLASSES = [
     ("NSImageRep", "NSObject"), ("NSBitmapImageRep", "NSImageRep"), ("NSController", "NSObject"),
     ("NSUserDefaultsController", "NSController"), ("NSObjectController", "NSController"),
     ("NSArrayController", "NSObjectController"), ("NSDocumentController", "NSObject"), ("NSDocument", "NSObject"),
-    ("NSSound", "NSObject"), ("NSCursor", "NSObject"), ("NSAppearance", "NSObject"), ("NSHelpManager", "NSObject"),
+    ("NSCursor", "NSObject"), ("NSAppearance", "NSObject"), ("NSHelpManager", "NSObject"),
     ("NSTrackingArea", "NSObject"), ("NSAnimationContext", "NSObject"), ("NSHapticFeedbackManager", "NSObject"),
     ("NSFontManager", "NSObject"), ("NSColorPanel", "NSPanel"), ("NSFontPanel", "NSPanel"), ("NSSavePanel", "NSPanel"), ("NSOpenPanel", "NSSavePanel"),
     ("NSToolbar", "NSObject"), ("NSToolbarItem", "NSObject"), ("NSPopover", "NSResponder"),
@@ -1759,46 +1759,6 @@ def _dc_noop(R, obj, sel):
 @_new("NSDocumentController", "autosavingDelay")
 def _dc_autosave(R, obj, sel):
     R.ret_d(0.0)
-
-
-@_cls_new("NSSound", "soundNamed:")
-def _sound_named(R, cls, sel):
-    snd = R.alloc(R.by_addr[cls])
-    R.state[snd] = py_str(R, R.x(2)) if R.x(2) else ""
-    R.ret(snd)
-
-
-@_new("NSSound", "initWithContentsOfFile:byReference:", "initWithContentsOfURL:byReference:", "initWithData:")
-def _sound_init(R, obj, sel):
-    R.state[obj] = "file"
-    R.ret(obj)
-
-
-@_new("NSSound", "play")
-def _sound_play(R, obj, sel):
-    if os.name == "nt" and os.environ.get("MACTOWIN_GUI") != "image":
-        try:
-            import winsound
-
-            winsound.MessageBeep()
-        except (ImportError, RuntimeError):
-            pass
-    R.ret(1)
-
-
-@_new("NSSound", "stop", "pause", "resume", "setVolume:", "setLoops:", "setDelegate:", "setName:")
-def _sound_noop(R, obj, sel):
-    R.ret(1)
-
-
-@_new("NSSound", "isPlaying")
-def _sound_playing(R, obj, sel):
-    R.ret(0)
-
-
-@libc("NSBeep")
-def _ns_beep(L):
-    L.ret(0)
 
 
 @_cls_new("NSCursor", "arrowCursor", "IBeamCursor", "pointingHandCursor", "closedHandCursor", "openHandCursor",

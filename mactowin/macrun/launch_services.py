@@ -259,6 +259,7 @@ def _sound_play(L):
     R, after = _R(L), L.arg(1)
     sound = R.data_cells.get("system-sounds", {}).get(L.arg(0) & 0xFFFFFFFF)
     if sound:
+        R.state[("sound", sound)].stop()                  # (from its beginning again)
         R.send(sound, "play")
     else:
         L.m.call(L.m.stub_for("_NSBeep"))

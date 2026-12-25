@@ -888,6 +888,14 @@ class Win32Backend(Backend):
         user32.MessageBoxW(owner, text, "", 0)
         return 0
 
+    def beep(self) -> None:
+        user32.MessageBeep(0)
+
+    def sound_output(self, sound):
+        from .win32_sound import Output
+
+        return Output(sound)
+
     def printers(self) -> List[str]:
         from .win32_print import printers
 

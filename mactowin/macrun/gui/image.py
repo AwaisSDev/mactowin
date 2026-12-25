@@ -265,6 +265,9 @@ class ImageBackend(Backend):
         return max(float(f.getlength(line)) for line in lines), len(lines) * font[0] * 1.25
 
     # ---------------------------------------------------------------- loop (virtual time)
+    def clock(self) -> float:
+        return self.now
+
     def after(self, seconds: float, fn: Callable[[], None]):
         entry = [self.now + max(seconds, 0.0), next(self.counter), fn, True]
         heapq.heappush(self.queue, entry)

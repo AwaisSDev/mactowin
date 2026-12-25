@@ -1370,6 +1370,32 @@ static void tie(NSView *a, NSInteger x, NSView *b, NSInteger y, CGFloat c) {
 }
 @end
 
+// ---------------------------------------------------------------- sounds: playing, stopping, their end
+@interface Sounds : NSObject @property (strong) NSSound *one; @end
+@implementation Sounds
+- (void)start {
+    NSSound *s = self.one = [NSSound soundNamed:@"Glass"];
+    say(@"found %d same %d none %d", s != nil, s == [NSSound soundNamed:@"Glass"], [NSSound soundNamed:@"No such"] == nil);
+    s.delegate = self;
+    s.volume = 0.5;
+    say(@"play %d again %d playing %d volume %g", [s play], [s play], [s isPlaying], s.volume);
+    [self performSelector:@selector(middle) withObject:nil afterDelay:0.5];
+    [self performSelector:@selector(later) withObject:nil afterDelay:3];
+}
+- (void)middle { say(@"in the middle %d", self.one.currentTime > 0.4 && self.one.currentTime < 0.7); }
+- (void)later {
+    self.one.loops = YES;
+    [self.one play];
+    [self performSelector:@selector(end) withObject:nil afterDelay:10];
+}
+- (void)end {
+    say(@"still %d", [self.one isPlaying]);
+    [self.one stop];
+    NSBeep();
+}
+- (void)sound:(NSSound *)s didFinishPlaying:(BOOL)whole { say(@"finished %d playing %d", whole, [s isPlaying]); }
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

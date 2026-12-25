@@ -808,3 +808,16 @@ void CGPDFContextBeginPage(CGContextRef c, id about);
 void CGPDFContextEndPage(CGContextRef c);
 void CGPDFContextClose(CGContextRef c);
 
+@interface NSSound : NSObject
++ (NSSound *)soundNamed:(NSString *)n;
+- (BOOL)play;
+- (BOOL)stop;
+- (BOOL)isPlaying;
+@property BOOL loops;
+@property float volume;
+@property double currentTime;
+@property (readonly) double duration;
+@property (weak) id delegate;
+@end
+void NSBeep(void);
+

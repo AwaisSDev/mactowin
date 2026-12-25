@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from typing import Callable, List, Optional, Tuple
 
 
@@ -205,6 +206,20 @@ class Backend:
     def notify(self, title: str, text: str) -> None:
         """A notification banner."""
         sys.stderr.write(f"[notification] {title}: {text}\n")
+
+    def clock(self) -> float:
+        """Seconds, from whatever moment."""
+        return time.monotonic()
+
+    def beep(self) -> None:
+        sys.stderr.write("[beep]\n")
+
+    def sound_output(self, sound):
+        """What plays a sound (audio.Sound): with play(from), stop(), volume(0...1) and close()."""
+        from ..audio import Silent
+
+        sys.stderr.write(f"[sound] {sound.extension}, {sound.seconds:.2f} s\n")
+        return Silent(sound)
 
     def printers(self) -> List[str]:
         """Their names, the default one first."""
