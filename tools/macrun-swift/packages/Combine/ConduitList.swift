@@ -1,4 +1,4 @@
-// ConduitList.swift: a subject's subscribers, told in the order they came. (mactowin; it takes the place of OpenCombine's file, which
+// ConduitList.swift: a subject's subscribers, told in the order they came. (maclayer; it takes the place of OpenCombine's file, which
 // has them in a Set, whose order is another one in every run)
 
 /// Objects in the order they were added; adding and removing take no time however many there are.

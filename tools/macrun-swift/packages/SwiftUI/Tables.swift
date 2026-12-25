@@ -1,5 +1,5 @@
 //
-//  Tables.swift: rows with columns. (mactowin; the sorting and the resizing of columns as OpenSwiftUI has them)
+//  Tables.swift: rows with columns. (maclayer; the sorting and the resizing of columns as OpenSwiftUI has them)
 //
 //  replaces: Table.swift
 //

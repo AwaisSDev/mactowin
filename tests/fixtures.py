@@ -8,8 +8,8 @@ import zipfile
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
-from mactowin import asar
-from mactowin.icons import Image, png_encode
+from maclayer import asar
+from maclayer.icons import Image, png_encode
 
 CPU = {"x86_64": 0x01000007, "arm64": 0x0100000C}
 

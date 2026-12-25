@@ -1,0 +1,10 @@
+{
+ "linux-x86_64": {
+  "file": "libmaclayer_metal.so",
+  "sha256": "ecf6b1044bfc99e0a5463531207da2e50811dda25b7af04baf1a3174db29561b"
+ },
+ "windows-x86_64": {
+  "file": "maclayer_metal.dll",
+  "sha256": "b8cd2c4641295661b253009bf05e2a18b5df67f7ddcbe76500d846984879b926"
+ }
+}

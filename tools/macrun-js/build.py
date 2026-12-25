@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build JavaScriptCore.dylib for emulated macOS programs: QuickJS-ng (MIT) with JavaScriptCore's C interface
 (jsc.c). It runs inside the emulator like the program itself; JSContext and JSValue are in
-mactowin/macrun/javascriptcore.py. Needs clang, ld64.lld and the headers tools/macrun-libcxx/build.py prepares.
+maclayer/macrun/javascriptcore.py. Needs clang, ld64.lld and the headers tools/macrun-libcxx/build.py prepares.
 
     python tools/macrun-js/build.py [--arch x86_64]
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-OUT = ROOT / "mactowin" / "macrun"
+OUT = ROOT / "maclayer" / "macrun"
 VERSION = "0.11.0"
 URL = f"https://github.com/quickjs-ng/quickjs/archive/refs/tags/v{VERSION}.tar.gz"
 SHA256 = "b456e6aa05522eed9cbf9dec1e947ba1ba6578fd09386391e581339ddabaa641"
@@ -69,7 +69,7 @@ def main() -> None:
          "-install_name", "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore", "-o", out, *[o for _s, o in jobs]])
     shutil.copy(src / "LICENSE", OUT / "LICENSE.quickjs")
     sys.path.insert(0, str(ROOT))
-    from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
+    from maclayer.macrun.libsystem import _FUNCS  # noqa: E402
 
     known = set(run([a.nm, "-gU", "-j", out.parent / "libc.dylib"]).split()) | {"___stdinp", "___stdoutp", "___stderrp"}
     missing = sorted(u for u in set(run([a.nm, "-u", "-j", out]).split()) if u not in known and u[1:].split("$")[0] not in _FUNCS)

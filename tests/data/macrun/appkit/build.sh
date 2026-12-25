@@ -32,5 +32,5 @@ app Counter
 LIBS="CoreGraphics.tbd CoreText.tbd CoreFoundation.tbd" app Quartz
 app Tally "
 <key>NSMainStoryboardFile</key><string>Main</string>"
-# Tally's storyboard, written with mactowin's own NIBArchive encoder (Interface Builder is macOS-only)
+# Tally's storyboard, written with maclayer's own NIBArchive encoder (Interface Builder is macOS-only)
 python3 make_storyboard.py Tally.app/Contents/Resources/Base.lproj/Main.storyboardc

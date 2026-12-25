@@ -1,5 +1,5 @@
 // What Combine has and OpenCombine does not: values gathered by time, and comparing zipped publishers.
-// mactowin's own, MIT, after Combine's documentation.
+// maclayer's own, MIT, after Combine's documentation.
 
 extension Publishers {
   /// How `collect(_:options:)` groups what comes.

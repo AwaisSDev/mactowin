@@ -1,4 +1,4 @@
-// Connections and listeners. The sockets are the host's (mactowin/macrun/nw.py): each has a number there, and says what happens to it
+// Connections and listeners. The sockets are the host's (maclayer/macrun/nw.py): each has a number there, and says what happens to it
 // through one block.
 import Dispatch
 import Foundation
@@ -10,11 +10,11 @@ private typealias Listen = @convention(block) (Int, UnsafeRawPointer?, Int, Int)
 
 private enum Operation: Int { case connect, listen, send, close, finish, adopt }
 
-@_silgen_name("mactowin_nw")
-private func mactowin_nw(_ operation: Int, _ socket: Int, _ bytes: UnsafeRawPointer?, _ count: Int, _ number: Int, _ events: Listen?) -> Int
+@_silgen_name("maclayer_nw")
+private func maclayer_nw(_ operation: Int, _ socket: Int, _ bytes: UnsafeRawPointer?, _ count: Int, _ number: Int, _ events: Listen?) -> Int
 
 private func call(_ operation: Operation, _ socket: Int = 0, _ data: Data = Data(), number: Int = 0, events: Listen? = nil) -> Int {
-    return data.withUnsafeBytes { mactowin_nw(operation.rawValue, socket, $0.baseAddress, $0.count, number, events) }
+    return data.withUnsafeBytes { maclayer_nw(operation.rawValue, socket, $0.baseAddress, $0.count, number, events) }
 }
 
 private func error(_ domain: Int, _ code: Int) -> NWError {

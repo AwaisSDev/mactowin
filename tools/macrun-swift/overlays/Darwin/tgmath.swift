@@ -1,4 +1,4 @@
-// (mactowin: the template expanded with its own tool, without the 80-bit variants)
+// (maclayer: the template expanded with its own tool, without the 80-bit variants)
 //
 // This source file is part of the Swift.org open source project
 //

@@ -9,8 +9,8 @@ pypdf = pytest.importorskip("pypdf")
 
 
 def _file():
-    from mactowin.macrun.gui.image import _font
-    from mactowin.macrun.pdfwriter import PdfFile
+    from maclayer.macrun.gui.image import _font
+    from maclayer.macrun.pdfwriter import PdfFile
 
     f = _font(12.0, False)
     if not hasattr(f, "path") or not isinstance(f.path, str):
@@ -23,7 +23,7 @@ def _file():
 
 
 def _page(file, w=200, h=100):
-    from mactowin.macrun.pdfwriter import PdfPainter
+    from maclayer.macrun.pdfwriter import PdfPainter
 
     return PdfPainter(file, w, h)
 
@@ -70,7 +70,7 @@ def test_where_things_are():
 
 def test_pages_onto_paper():
     """What PDFKit prints: as large as fits, turned when they lie; or as they are."""
-    from mactowin.macrun.appkit_print import _some, on_paper
+    from maclayer.macrun.appkit_print import _some, on_paper
 
     file = _file()
     for w, h in ((200, 100), (100, 200), (1000, 1000)):

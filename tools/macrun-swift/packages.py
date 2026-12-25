@@ -3,7 +3,7 @@ what it stands on (OpenSwiftUI, in Darling's version for compiled Mac programs).
 
     python tools/macrun-swift/packages.py --toolchain ~/swift-6.4.4-ubuntu24.04 --sources ~/src [--arch x86_64] [Combine ...]
 
-The sources are not part of mactowin. --sources names a folder of checkouts, <owner>/<repository> in small letters; what is
+The sources are not part of maclayer. --sources names a folder of checkouts, <owner>/<repository> in small letters; what is
 missing there is fetched, at the commits below. Nothing in the checkouts is changed: patched copies go to build/packages.
 Each project's licence goes next to the library made of it."""
 
@@ -58,7 +58,7 @@ def library(tools, name: str, objects, install: str = "", link=()) -> Path:
 
 
 def native(tools, source: Path, flags=(), name: str = "") -> Path:
-    """C, C++ or Objective-C, with the headers made for mactowin's C++ library (tools/macrun-libcxx, which has to be built)."""
+    """C, C++ or Objective-C, with the headers made for maclayer's C++ library (tools/macrun-libcxx, which has to be built)."""
     cxx = HERE.parent / "macrun-libcxx"
     made = cxx / ("build" if B.ARCH == "arm64" else f"build-{B.ARCH}")
     clang = tools[0] / "usr/bin/clang"
@@ -93,9 +93,9 @@ def combine(tools, folder: Path) -> None:
 # ======================================================================= SwiftUI
 
 BITMAP = ("CGBitmapInfo(rawValue: flags))?.takeRetainedValue()", "flags)")
-PATCHES = {                                               # file: (what is written there, what mactowin's headers want)
+PATCHES = {                                               # file: (what is written there, what maclayer's headers want)
     "ImageRenderer.swift": [BITMAP],
-    # what mactowin's own files (packages/SwiftUI) need of the others
+    # what maclayer's own files (packages/SwiftUI) need of the others
     "PlatformItemList.swift": [("struct SelectionBehavior {}", "struct SelectionBehavior {\n            var onSelect: (() -> Void)?\n        }")],
     "ActionModifiers.swift": [(re.compile(r"    /// Adds a context menu to the view.*?(?=    /// Registers the action that)", re.S), "")],
     "AppGraph.swift": [
@@ -302,7 +302,7 @@ class SwiftUI:
         self.shims_ready = None
 
     def apples_way(self) -> None:
-        """Darling's headers are not quite Apple's, and where that matters its sources have both ways; mactowin's are written
+        """Darling's headers are not quite Apple's, and where that matters its sources have both ways; maclayer's are written
         like Apple's. (Its own additions, like ImageRenderer, stay.)"""
         root = self.stage / "Sources"
         for mine in sorted((HERE / "packages/OpenSwiftUI").glob("*.swift")):       # whole files (most from a newer OpenSwiftUI), its own way or missing there
@@ -363,7 +363,7 @@ class SwiftUI:
 
     def logging(self) -> None:
         self.swift("Logging", self.sources("swift-log", "Logging/**/*.swift"), [
-            "-module-abi-name", "MactowinSwiftLog", "-package-name", "swift_log", "-DSWIFT_PACKAGE", "-enable-upcoming-feature", "ExistentialAny",
+            "-module-abi-name", "MaclayerSwiftLog", "-package-name", "swift_log", "-DSWIFT_PACKAGE", "-enable-upcoming-feature", "ExistentialAny",
             "-enable-upcoming-feature", "MemberImportVisibility"], evolution=False, version="6")
 
     def attribute_graph(self) -> None:
@@ -455,7 +455,7 @@ class SwiftUI:
 
     def swift_ui(self) -> None:
         own = sorted((HERE / "packages" / "SwiftUI").glob("*.swift"))
-        # mactowin's files take the place of those with the same name, and of those they say they replace
+        # maclayer's files take the place of those with the same name, and of those they say they replace
         gone = {"PreviewMacro.swift"} | {p.name for p in own}
         for p in own:
             for line in re.findall(r"^//  replaces: (.*)$", p.read_text("utf-8"), re.M):
@@ -492,7 +492,7 @@ class SwiftUI:
             *[B.OUT / f"{m}.dylib" for m in ("Combine", "Symbols", "DeveloperToolsSupport", "CoreTransferable", "UniformTypeIdentifiers")],
             *[f for m in ("AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "Foundation") for f in ("-framework", m)],
             self.tools[1] / "macosx/libswift_Concurrency.dylib", self.tools[1] / "macosx/libswiftObservation.dylib", self.tools[1] / "macosx/libswiftSynchronization.dylib",
-            B.REPO / "mactowin/macrun" / ("libc++.1.dylib" if B.ARCH == "arm64" else f"{B.ARCH}/libc++.1.dylib")])
+            B.REPO / "maclayer/macrun" / ("libc++.1.dylib" if B.ARCH == "arm64" else f"{B.ARCH}/libc++.1.dylib")])
         (B.BUILD / "swiftui.flags").write_text("\n".join(f for c in self.c_flags() for f in ("-Xcc", c)))       # (for programs that import it)
         for name in ("openswiftui", "openattributegraph", "openrenderbox", "opencoregraphics", "swift-log"):
             shutil.copy(next(self.at[name].glob("LICENSE*")), B.OUT / f"LICENSE.{name}.txt")
@@ -500,7 +500,7 @@ class SwiftUI:
 
 
 def small_frameworks(tools, folder: Path) -> None:
-    """Those SwiftUI and its programs use, mactowin's own but for CoreTransferable (Darling's, Apache-2.0)."""
+    """Those SwiftUI and its programs use, maclayer's own but for CoreTransferable (Darling's, Apache-2.0)."""
     transfer = copy_of(checkout(folder, "darlinghq/darling-swift") / "overlays" / "CoreTransferable", "transferable")
     named = transfer / "NSItemProvider+Transferable.swift"                      # (their header has no Swift name for this one)
     named.write_text(named.read_text().replace("NSItemProviderRepresentationVisibility", "NSItemProvider.RepresentationVisibility").replace(

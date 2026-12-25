@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: JSONEncoder and JSONDecoder.
+// maclayer's Swift Foundation overlay: JSONEncoder and JSONDecoder.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation
 #if arch(i386) || arch(arm)
@@ -2572,7 +2572,7 @@ extension EncodingError {
 }
 
 
-// mactowin: macOS's two shared CFBoolean objects; mactowin's NSNumber(value:) for a Bool returns the same
+// maclayer: macOS's two shared CFBoolean objects; maclayer's NSNumber(value:) for a Bool returns the same
 // two objects, so the identity checks above work.
 internal let _kCFBooleanTrue: NSNumber = NSNumber(value: true)
 internal let _kCFBooleanFalse: NSNumber = NSNumber(value: false)

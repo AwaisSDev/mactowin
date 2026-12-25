@@ -1,4 +1,4 @@
-/* Metal (mactowin's Swift SDK): everything is made by tools/macrun-swift/headers.py. */
+/* Metal (maclayer's Swift SDK): everything is made by tools/macrun-swift/headers.py. */
 #pragma once
 #include <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>

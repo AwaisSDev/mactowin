@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: availability macros (no restrictions). */
+/* maclayer's Swift SDK: availability macros (no restrictions). */
 #pragma once
 #define API_AVAILABLE(...)
 #define API_DEPRECATED(...)

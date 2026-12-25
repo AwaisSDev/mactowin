@@ -1,5 +1,5 @@
 //
-//  Buttons.swift: buttons, their styles, and how they look on a Mac. (mactowin)
+//  Buttons.swift: buttons, their styles, and how they look on a Mac. (maclayer)
 //
 //  replaces: Button.swift ButtonStyle.swift PrimitiveButtonStyle.swift ButtonStyleConfiguration.swift
 //  replaces: PrimitiveButtonStyleConfiguration.swift ButtonStyleConvertible.swift BorderedButtonStyle.swift

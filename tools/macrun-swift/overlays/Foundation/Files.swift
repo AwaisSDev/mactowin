@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: FileManager, UndoManager and Progress.
+// maclayer's Swift Foundation overlay: FileManager, UndoManager and Progress.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 @_implementationOnly import _SwiftFoundationOverlayShims

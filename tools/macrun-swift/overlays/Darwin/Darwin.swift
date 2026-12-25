@@ -1,9 +1,9 @@
-// mactowin's Swift Darwin overlay: what Apple's Darwin module adds in Swift over the C library.
+// maclayer's Swift Darwin overlay: what Apple's Darwin module adds in Swift over the C library.
 //
 // Parts are from the Swift project (Swift 5.3, stdlib/public/Platform: Platform.swift, POSIXError.swift,
 // TiocConstants.swift, MachError.swift): Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors,
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// The libc calls go through mactowin's non-variadic helpers (mactowin_open, ...), standing in for Apple's
+// The libc calls go through maclayer's non-variadic helpers (maclayer_open, ...), standing in for Apple's
 // private shims.
 
 @_exported import Darwin   // the C module
@@ -101,43 +101,43 @@ public var environ: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?> {
 // MARK: - fcntl.h, sys/ioctl.h
 
 public func open(_ path: UnsafePointer<CChar>, _ oflag: Int32) -> Int32 {
-  return mactowin_open(path, oflag, 0)
+  return maclayer_open(path, oflag, 0)
 }
 
 public func open(_ path: UnsafePointer<CChar>, _ oflag: Int32, _ mode: mode_t) -> Int32 {
-  return mactowin_open(path, oflag, mode)
+  return maclayer_open(path, oflag, mode)
 }
 
 public func openat(_ fd: Int32, _ path: UnsafePointer<CChar>, _ oflag: Int32) -> Int32 {
-  return mactowin_openat(fd, path, oflag, 0)
+  return maclayer_openat(fd, path, oflag, 0)
 }
 
 public func openat(_ fd: Int32, _ path: UnsafePointer<CChar>, _ oflag: Int32, _ mode: mode_t) -> Int32 {
-  return mactowin_openat(fd, path, oflag, mode)
+  return maclayer_openat(fd, path, oflag, mode)
 }
 
 public func fcntl(_ fd: Int32, _ cmd: Int32) -> Int32 {
-  return mactowin_fcntl(fd, cmd, 0)
+  return maclayer_fcntl(fd, cmd, 0)
 }
 
 public func fcntl(_ fd: Int32, _ cmd: Int32, _ value: Int32) -> Int32 {
-  return mactowin_fcntl(fd, cmd, Int(value))
+  return maclayer_fcntl(fd, cmd, Int(value))
 }
 
 public func fcntl(_ fd: Int32, _ cmd: Int32, _ ptr: UnsafeMutableRawPointer) -> Int32 {
-  return mactowin_fcntl(fd, cmd, Int(bitPattern: ptr))
+  return maclayer_fcntl(fd, cmd, Int(bitPattern: ptr))
 }
 
 public func ioctl(_ fd: CInt, _ request: UInt, _ value: CInt) -> CInt {
-  return mactowin_ioctl(fd, request, Int(value))
+  return maclayer_ioctl(fd, request, Int(value))
 }
 
 public func ioctl(_ fd: CInt, _ request: UInt, _ ptr: UnsafeMutableRawPointer) -> CInt {
-  return mactowin_ioctl(fd, request, Int(bitPattern: ptr))
+  return maclayer_ioctl(fd, request, Int(bitPattern: ptr))
 }
 
 public func ioctl(_ fd: CInt, _ request: UInt) -> CInt {
-  return mactowin_ioctl(fd, request, 0)
+  return maclayer_ioctl(fd, request, 0)
 }
 
 // MARK: - sys/stat.h

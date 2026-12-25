@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 
 import fixtures as fx
-from mactowin.bundle import MacBundle
-from mactowin.cli import main
-from mactowin.converters import FULL, NONE
-from mactowin.converters.godot import list_pck_files
-from mactowin.core import analyze_bundle, convert_bundle
-from mactowin.npm import _win_platform_names, find_package_root
-from mactowin.util import MacToWinError, windows_safe_name
+from maclayer.bundle import MacBundle
+from maclayer.cli import main
+from maclayer.converters import FULL, NONE
+from maclayer.converters.godot import list_pck_files
+from maclayer.core import analyze_bundle, convert_bundle
+from maclayer.npm import _win_platform_names, find_package_root
+from maclayer.util import MacLayerError, windows_safe_name
 
 DATA = Path(__file__).parent / "data"
 
@@ -69,7 +69,7 @@ def test_godot_patch_and_status(tmp_path):
 def test_godot_encrypted_is_not_convertible(tmp_path):
     d = best(fx.godot_app(tmp_path, fx.fake_pck(flags=1)))
     assert d.framework == "godot" and d.support == NONE
-    with pytest.raises(MacToWinError, match="encrypted"):
+    with pytest.raises(MacLayerError, match="encrypted"):
         convert_bundle(MacBundle.open(tmp_path / "Hello Godot.app"), tmp_path / "out")
 
 
@@ -145,7 +145,7 @@ def test_native_swift(tmp_path):
     d = best(fx.native_swift_app(tmp_path))
     assert d.framework == "native" and d.support == NONE
     assert "Swift" in d.title
-    with pytest.raises(MacToWinError, match="cannot be converted"):
+    with pytest.raises(MacLayerError, match="cannot be converted"):
         convert_bundle(MacBundle.open(tmp_path / "Swifty.app"), tmp_path / "out")
 
 
@@ -213,10 +213,10 @@ def test_cli_frameworks(capsys):
 
 
 def test_offline_conversion_fails_cleanly(tmp_path, monkeypatch):
-    monkeypatch.setenv("MACTOWIN_OFFLINE", "1")
-    monkeypatch.setenv("MACTOWIN_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("MACLAYER_OFFLINE", "1")
+    monkeypatch.setenv("MACLAYER_CACHE", str(tmp_path / "cache"))
     app = fx.love_app(tmp_path)
-    with pytest.raises(MacToWinError, match="Offline"):
+    with pytest.raises(MacLayerError, match="Offline"):
         convert_bundle(MacBundle.open(app), tmp_path / "out")
     assert not (tmp_path / "out" / "Hello Love-win-x64").exists()  # partial output removed
 
@@ -225,5 +225,5 @@ def test_output_exists_requires_force(tmp_path):
     out = tmp_path / "out" / "Hello Love-win-x64"
     out.mkdir(parents=True)
     (out / "x").write_text("x")
-    with pytest.raises(MacToWinError, match="--force"):
+    with pytest.raises(MacLayerError, match="--force"):
         convert_bundle(MacBundle.open(fx.love_app(tmp_path)), tmp_path / "out")

@@ -1,5 +1,5 @@
 //
-//  Navigation.swift: stacks of views, windows with a sidebar, split views, and the links that lead through them. (mactowin)
+//  Navigation.swift: stacks of views, windows with a sidebar, split views, and the links that lead through them. (maclayer)
 //
 //  replaces: NavigationLink.swift NavigationModifiers.swift
 //

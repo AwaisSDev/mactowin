@@ -3,14 +3,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mactowin"
+name = "maclayer"
 version = "0.1.0"
 description = "Run macOS programs and apps on Windows, convert apps built on cross-platform runtimes, and port SwiftUI source code."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE", "mactowin/macrun/NOTICES.md"]
+license-files = ["LICENSE", "maclayer/macrun/NOTICES.md"]
 requires-python = ">=3.9"
-authors = [{ name = "mactowin contributors" }]
+authors = [{ name = "MacLayer contributors" }]
 keywords = ["macos", "windows", "converter", "electron", "godot", "love2d", "java", "nwjs", "porting"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -29,20 +29,20 @@ run = ["unicorn>=2.1", "kiwisolver>=1.4", "Pillow>=9", "pypdfium2>=4.20", "pypdf
 dev = ["pytest>=7"]
 
 [project.scripts]
-mactowin = "mactowin.cli:main"
+maclayer = "maclayer.cli:main"
 
 [project.gui-scripts]
-mactowin-gui = "mactowin.gui:main"
+maclayer-gui = "maclayer.gui:main"
 
 [project.urls]
-Homepage = "https://github.com/AwaisSDev/mactowin"
-Issues = "https://github.com/AwaisSDev/mactowin/issues"
+Homepage = "https://github.com/AwaisSDev/MacLayer"
+Issues = "https://github.com/AwaisSDev/MacLayer/issues"
 
 [tool.setuptools]
-packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.macrun", "mactowin.macrun.gui", "mactowin.macrun.tools"]
+packages = ["maclayer", "maclayer.converters", "maclayer.swiftport", "maclayer.macrun", "maclayer.macrun.gui", "maclayer.macrun.tools"]
 
 [tool.setuptools.package-data]
-mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
+maclayer = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
             "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/memory.dylib", "macrun/x86_64/*.dylib", "macrun/x86_64/swift/*", "macrun/terminfo.txt", "macrun/properties.txt", "macrun/libc++.1.dylib", "macrun/libunwind.dylib",
             "macrun/libsqlite3.dylib", "macrun/libz.1.dylib", "macrun/libbz2.1.0.dylib",
             "macrun/LICENSE.*", "macrun/NOTICES.md", "macrun/JavaScriptCore.dylib", "macrun/collections.dylib", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.*.txt", "macrun/swift/NOTICE.*.txt",

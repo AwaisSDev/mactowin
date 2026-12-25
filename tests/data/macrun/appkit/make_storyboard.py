@@ -1,6 +1,6 @@
 """Write Tally's compiled storyboard (Main.storyboardc) the way Xcode's ibtool lays one out.
 
-Interface Builder only runs on macOS, so the test app's storyboard is produced with mactowin's own
+Interface Builder only runs on macOS, so the test app's storyboard is produced with maclayer's own
 NIBArchive encoder. The object graph follows what ibtool emits for real apps (checked against the
 compiled storyboards and nibs of shipping apps): class swappers for the program's classes, external
 placeholders between scenes, NSWindowTemplate, archived cells and constraints.
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 _spec = importlib.util.spec_from_file_location(
-    "nibarchive", Path(__file__).resolve().parents[4] / "mactowin" / "macrun" / "nibarchive.py")
+    "nibarchive", Path(__file__).resolve().parents[4] / "maclayer" / "macrun" / "nibarchive.py")
 nibarchive = importlib.util.module_from_spec(_spec)
 sys.modules["nibarchive"] = nibarchive
 _spec.loader.exec_module(nibarchive)

@@ -5,7 +5,7 @@ LLVM's libc++, libc++abi and libunwind (Apache-2.0 WITH LLVM-exception) compiled
 - libc++.1.dylib (libc++ and libc++abi) stands in for /usr/lib/libc++.1.dylib and libc++abi.dylib,
   with Apple's arm64 ABI choices (alternate string layout, NonUniqueARMRTTIBit type_info),
 - libunwind.dylib gives every program real exception unwinding (C++ exceptions, Rust panics); it
-  finds unwind tables through _dyld_find_unwind_sections, which mactowin implements.
+  finds unwind tables through _dyld_find_unwind_sections, which maclayer implements.
 
 The C headers are musl's from tools/macrun-libc (Darwin errno values, 64-bit long double), with the
 types that cross the C++ ABI given their Darwin sizes (mbstate_t is part of std::streampos;
@@ -31,7 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-OUT_DIR = ROOT / "mactowin" / "macrun"
+OUT_DIR = ROOT / "maclayer" / "macrun"
 LLVM_VERSION = "18.1.8"
 LLVM_URL = f"https://deb.debian.org/debian/pool/main/l/llvm-toolchain-18/llvm-toolchain-18_{LLVM_VERSION}.orig.tar.xz"
 LLVM_SHA256 = "260836e9aefe43fa0f3065c5cc5d502a52e1c4cf03396c1982ddc886f912cbc7"
@@ -164,7 +164,7 @@ def musl_sysroot(build: Path, arch: str) -> Path:
     (inc / "stdlib.h").write_text(head + """#ifdef __cplusplus
 extern "C" {
 #endif
-/* Darwin's libc has these; mactowin's libSystem implements them */
+/* Darwin's libc has these; maclayer's libSystem implements them */
 unsigned int arc4random(void);
 void arc4random_buf(void *, size_t);
 unsigned int arc4random_uniform(unsigned int);
@@ -250,7 +250,7 @@ def main() -> None:
     run(base + ["-install_name", "/usr/lib/libc++.1.dylib", "-o", str(out_dir / "libc++.1.dylib"), *cxx_objs])
 
     sys.path.insert(0, str(ROOT))
-    from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
+    from maclayer.macrun.libsystem import _FUNCS  # noqa: E402
 
     libc_exports = set(run([a.nm, "-gU", "-j", str(out_dir / "libc.dylib")]).split())
     unw_exports = set(run([a.nm, "-gU", "-j", str(out_dir / "libunwind.dylib")]).split())

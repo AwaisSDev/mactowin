@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from mactowin.macrun import encodings
-from mactowin.macrun import foundation_decimal as dec
-from mactowin.macrun.coregraphics_image import (ALPHA_LAST, ALPHA_NONE, ALPHA_PREMUL_FIRST, ORDER_32_LITTLE,
+from maclayer.macrun import encodings
+from maclayer.macrun import foundation_decimal as dec
+from maclayer.macrun.coregraphics_image import (ALPHA_LAST, ALPHA_NONE, ALPHA_PREMUL_FIRST, ORDER_32_LITTLE,
                                                 Format, from_rgba, to_rgba)
-from mactowin.macrun.foundation_calendar import NEXT_PRESERVING, NEXT_TIME, STRICT, UNITS, Calendar
-from mactowin.macrun.foundation_misc import json5_loads
+from maclayer.macrun.foundation_calendar import NEXT_PRESERVING, NEXT_TIME, STRICT, UNITS, Calendar
+from maclayer.macrun.foundation_misc import json5_loads
 
 
 def test_json5_features():
@@ -142,8 +142,8 @@ RSS = (b'<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:sparkle=
 
 
 def test_xpath():
-    from mactowin.macrun.foundation_xml import parse
-    from mactowin.macrun.xpath import XPathError, evaluate
+    from maclayer.macrun.foundation_xml import parse
+    from maclayer.macrun.xpath import XPathError, evaluate
 
     doc = parse(RSS)
 
@@ -165,7 +165,7 @@ def test_xpath():
 
 
 def test_xml_documents():
-    from mactowin.macrun.foundation_xml import COMPACT_EMPTY, KEEP_CDATA, PRETTY, parse, write
+    from maclayer.macrun.foundation_xml import COMPACT_EMPTY, KEEP_CDATA, PRETTY, parse, write
 
     doc = parse(RSS)
     assert write(parse(write(doc).encode())) == write(doc)
@@ -182,7 +182,7 @@ def test_xml_documents():
 # ---------------------------------------------------------------- icons
 
 def test_symbols():
-    from mactowin.macrun import symbols
+    from maclayer.macrun import symbols
 
     for name in [*symbols.GLYPHS, *symbols.ALIASES, *symbols.NAMED.values(), "doc.badge.plus", "bell.slash",
                  "pause.circle.fill", "checkmark.circle.dotted", "exclamationmark.triangle.fill"]:
@@ -198,8 +198,8 @@ def test_symbols():
 
 def test_imported_constants_and_functions():
     """An import that a stub calls is a function; one only read is taken for a constant."""
-    from mactowin.macrun.loader import load_macho
-    from mactowin.macrun.runtime import _called_slots
+    from maclayer.macrun.loader import load_macho
+    from maclayer.macrun.runtime import _called_slots
 
     image = load_macho(str(Path(__file__).parent / "data" / "macrun" / "gui" / "guitest"))
     called = {i.symbol for i in image.imports if i.address in _called_slots(image)}
@@ -210,7 +210,7 @@ def test_imported_constants_and_functions():
 
 def test_public_class_names():
     """Programs see a Swift class as Module.Class, unless it is nested in another type."""
-    from mactowin.macrun.objc import public_name
+    from maclayer.macrun.objc import public_name
 
     assert public_name("_TtC6Vienna10MainWindow") == "Vienna.MainWindow"
     assert public_name("_TtCC6Vienna5Outer5Inner") == "_TtCC6Vienna5Outer5Inner"
@@ -218,7 +218,7 @@ def test_public_class_names():
 
 
 def test_locale_names():
-    from mactowin.macrun.locale_names import identifier_name
+    from maclayer.macrun.locale_names import identifier_name
 
     assert identifier_name("en") == "English"
     assert identifier_name("en_GB") == "English (United Kingdom)"
@@ -227,7 +227,7 @@ def test_locale_names():
 
 
 def test_windows_clipboard_formats():
-    from mactowin.macrun.gui import clipboard as c
+    from maclayer.macrun.gui import clipboard as c
 
     clip = c.html_clip("<b>\u00e9t\u00e9</b>")
     assert clip.startswith(b"Version:0.9") and c.html_fragment(clip) == "<b>\u00e9t\u00e9</b>"
@@ -236,8 +236,8 @@ def test_windows_clipboard_formats():
 
 def test_label_line_breaks():
     """Wrapping, and where a text that is too long loses letters (NSLineBreakMode)."""
-    from mactowin.macrun.appkit_labels import nib_mode
-    from mactowin.macrun.gui.draw import truncated, wrap
+    from maclayer.macrun.appkit_labels import nib_mode
+    from maclayer.macrun.gui.draw import truncated, wrap
 
     class Ten:                                            # every letter is ten wide
         def text_width(self, text, font):
@@ -258,7 +258,7 @@ def test_layout_priorities_rank():
     """A higher priority wins over many points of a lower one, and required ones over all."""
     import kiwisolver as kiwi
 
-    from mactowin.macrun.autolayout import STAY_NEAR, _strength
+    from maclayer.macrun.autolayout import STAY_NEAR, _strength
 
     solver, x = kiwi.Solver(), kiwi.Variable("x")
     solver.addConstraint((x == 0) | _strength(kiwi, 750.0))
@@ -289,12 +289,12 @@ def test_every_import_inside_the_package_exists():
     """Imports made inside functions fail only when that function runs: check them all."""
     import ast
 
-    import mactowin.macrun as package
-    import mactowin.macrun.libsystem  # noqa: F401 - all modules, in their order
+    import maclayer.macrun as package
+    import maclayer.macrun.libsystem  # noqa: F401 - all modules, in their order
 
     root, stale = Path(package.__file__).parent, []
     for f in sorted(root.rglob("*.py")):
-        home = ["mactowin", "macrun", *f.parent.relative_to(root).parts]
+        home = ["maclayer", "macrun", *f.parent.relative_to(root).parts]
         for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
             if not isinstance(n, ast.ImportFrom) or not n.level:
                 continue
@@ -311,7 +311,7 @@ def test_every_import_inside_the_package_exists():
 
 
 def test_standard_paths():
-    from mactowin.macrun.foundation_extras import standard_path
+    from maclayer.macrun.foundation_extras import standard_path
 
     home = "/Users/ada"
     assert standard_path("~/.config//x/", home) == "/Users/ada/.config/x"
@@ -322,7 +322,7 @@ def test_standard_paths():
 
 
 def test_date_patterns_from_templates():
-    from mactowin.macrun.foundation_time import pattern_from_template as p
+    from maclayer.macrun.foundation_time import pattern_from_template as p
 
     assert [p(t) for t in ("yMMMd", "MMMd", "MMMMEEEEd", "yMd", "MEd", "yMMMM", "d", "Ed", "yMMMEd")] == [
         "MMM d, y", "MMM d", "EEEE, MMMM d", "M/d/y", "E, M/d", "MMMM y", "d", "d E", "E, MMM d, y"]
@@ -338,7 +338,7 @@ def test_trash_keeps_what_it_is_given(tmp_path):
 
     if os.name == "nt":
         pytest.skip("Windows has the Recycle Bin")
-    from mactowin.macrun.trash import to_trash
+    from maclayer.macrun.trash import to_trash
 
     class R:
         class m:
@@ -353,7 +353,7 @@ def test_trash_keeps_what_it_is_given(tmp_path):
 
 
 def test_file_icons():
-    from mactowin.macrun import file_icons
+    from maclayer.macrun import file_icons
 
     for draw in (file_icons.folder, file_icons.page, file_icons.program, file_icons.command, file_icons.drive):
         w, h, pixels = draw()
@@ -362,7 +362,7 @@ def test_file_icons():
 
 
 def test_encoding_what_fits():
-    from mactowin.macrun.corefoundation import _sub16, encoded
+    from maclayer.macrun.corefoundation import _sub16, encoded
 
     assert encoded("abc", "utf-8", 0, None) == (b"abc", 3) and encoded("", "utf-8", 0, 0) == (b"", 0)
     assert encoded("a\u00e9\U0001f600", "utf-8", 0, None) == ("a\u00e9\U0001f600".encode(), 4)
@@ -375,11 +375,11 @@ def test_the_machine_has_what_is_called():
     """R.m.something() fails only when that line runs: look at all of them."""
     import re
 
-    import mactowin.macrun as package
-    from mactowin.macrun.runtime import Machine
+    import maclayer.macrun as package
+    from maclayer.macrun.runtime import Machine
 
     root = Path(package.__file__).parent
-    from mactowin.macrun.x86_64 import MachineX86
+    from maclayer.macrun.x86_64 import MachineX86
 
     have = set(dir(Machine)) | set(dir(MachineX86)) | {"signals", "carbon"}        # (these two are made when first needed)
     text = (root / "runtime.py").read_text("utf-8")
@@ -390,7 +390,7 @@ def test_the_machine_has_what_is_called():
 
 def test_typed_streams():
     """What NSArchiver wrote; the first two from a real program's preferences, in either byte order."""
-    from mactowin.macrun.typedstream import is_typedstream, read, split_types
+    from maclayer.macrun.typedstream import is_typedstream, read, split_types
 
     little = (b"\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x07NSColor\x00\x84\x84\x08NSObject\x00\x85\x84\x01c\x01"
               b"\x84\x04ffff\x83@p|?\x83Rn|?\x83jo|?\x01\x86")

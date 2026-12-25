@@ -1,4 +1,4 @@
-; Shaders for MetalDraw.m in AIR (Apple's shader IR), written by hand for mactowin's tests: the Metal source would be
+; Shaders for MetalDraw.m in AIR (Apple's shader IR), written by hand for maclayer's tests: the Metal source would be
 ;
 ;   struct Corner { float2 at; float2 uv; float4 color; };
 ;   struct Varying { float4 position [[position]]; float2 uv; float4 color; };

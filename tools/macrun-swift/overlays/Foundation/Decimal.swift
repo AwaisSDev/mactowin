@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: Decimal.
+// maclayer's Swift Foundation overlay: Decimal.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 
@@ -83,7 +83,7 @@ extension Decimal : Hashable, Comparable {
 
 extension Decimal : CustomStringConvertible {
     public init?(string: __shared String, locale: __shared Locale? = nil) {
-        // mactowin: Apple's overlay uses Scanner.scanDecimal; NSDecimalNumber reads the same prefix.
+        // maclayer: Apple's overlay uses Scanner.scanDecimal; NSDecimalNumber reads the same prefix.
         var theDecimal = NSDecimalNumber(string: string, locale: locale).decimalValue
         if NSDecimalIsNotANumber(&theDecimal) {
             return nil

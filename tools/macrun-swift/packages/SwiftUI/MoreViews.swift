@@ -1,5 +1,5 @@
 //
-//  MoreViews.swift: dragging and dropping, commands of the keyboard, values of what has the focus, and what is left. (mactowin)
+//  MoreViews.swift: dragging and dropping, commands of the keyboard, values of what has the focus, and what is left. (maclayer)
 //
 //  replaces: Draggable.swift
 //

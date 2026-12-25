@@ -1,5 +1,5 @@
 //
-//  Label+Resources.swift: labels with the pictures Xcode has names for. (mactowin)
+//  Label+Resources.swift: labels with the pictures Xcode has names for. (maclayer)
 //
 
 #if canImport(DeveloperToolsSupport)

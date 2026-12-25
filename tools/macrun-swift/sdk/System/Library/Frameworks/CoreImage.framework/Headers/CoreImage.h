@@ -1,4 +1,4 @@
-/* Core Image (mactowin's Swift SDK): what SwiftUI needs of it to filter what a canvas draws. */
+/* Core Image (maclayer's Swift SDK): what SwiftUI needs of it to filter what a canvas draws. */
 #pragma once
 #include <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>

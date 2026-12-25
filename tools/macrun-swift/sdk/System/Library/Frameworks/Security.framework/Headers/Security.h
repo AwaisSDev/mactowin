@@ -1,4 +1,4 @@
-/* The part of Apple's Security framework that mactowin's Swift overlays need: the settings of a TLS connection. */
+/* The part of Apple's Security framework that maclayer's Swift overlays need: the settings of a TLS connection. */
 #pragma once
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>

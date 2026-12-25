@@ -1,4 +1,4 @@
-"""Assembles arc.s, send.s and their Intel versions into mactowin/macrun/send_code.py (needs llvm-mc, llvm-objcopy, llvm-nm)."""
+"""Assembles arc.s, send.s and their Intel versions into maclayer/macrun/send_code.py (needs llvm-mc, llvm-objcopy, llvm-nm)."""
 
 import re
 import subprocess
@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE.parent.parent / "mactowin" / "macrun" / "send_code.py"
+OUT = HERE.parent.parent / "maclayer" / "macrun" / "send_code.py"
 
 
 NAMES = ("msg_send", "length", "char_at", "get_class", "same", "fast_cstring", "count", "object_at", "is_kind", "is_kind_opt", "is_meta",

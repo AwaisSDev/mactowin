@@ -1,4 +1,4 @@
-// mactowin's Swift Foundation overlay: CharacterSet.
+// maclayer's Swift Foundation overlay: CharacterSet.
 //
 // The public declarations follow Apple's Foundation overlay (Swift 5.3, Apache-2.0 with the runtime
 // library exception) so the mangled names match. Apple's implementation sits on private

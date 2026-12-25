@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of QuartzCore.
+// maclayer's Swift overlay of QuartzCore.
 @_exported import QuartzCore
 
 extension CAFrameRateRange {

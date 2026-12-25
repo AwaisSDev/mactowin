@@ -1,4 +1,4 @@
-/* IOSurface (mactowin's Swift SDK): memory for pictures that programs can share. */
+/* IOSurface (maclayer's Swift SDK): memory for pictures that programs can share. */
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>
 #include <Foundation/Foundation.h>

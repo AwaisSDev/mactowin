@@ -1,5 +1,5 @@
 //
-//  Values.swift: controls for numbers, dates and colours, and buttons that hand something on. (mactowin)
+//  Values.swift: controls for numbers, dates and colours, and buttons that hand something on. (maclayer)
 //
 //  replaces: SystemSliderStyle.swift Stepper.swift
 //

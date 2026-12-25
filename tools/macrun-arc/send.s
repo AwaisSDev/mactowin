@@ -1,5 +1,5 @@
 .arch armv8.1-a
-// Sending messages without leaving the emulated processor (the bytes of SEND_CODE in mactowin/macrun/send_code.py).
+// Sending messages without leaving the emulated processor (the bytes of SEND_CODE in maclayer/macrun/send_code.py).
 // Build: python3 tools/macrun-arc/build.py
 //
 // objc_msgSend looks (class, selector) up in a table of 16384 entries of four words: class, selector, implementation,

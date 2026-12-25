@@ -1,4 +1,4 @@
-/* The part of Apple's ExtensionKit that mactowin's Swift overlay adds to. */
+/* The part of Apple's ExtensionKit that maclayer's Swift overlay adds to. */
 #pragma once
 #import <AppKit/AppKit.h>
 

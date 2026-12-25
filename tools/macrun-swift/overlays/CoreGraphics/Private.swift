@@ -228,7 +228,7 @@ public var kCGColorClear: CFString
 
 // TODO: also add migration support from previous Swift3 betas?
 
-// (mactowin: since macOS 15 these are Hashable)
+// (maclayer: since macOS 15 these are Hashable)
 extension CGPoint: Hashable { public func hash(into h: inout Hasher) { h.combine(x); h.combine(y) } }
 extension CGSize: Hashable { public func hash(into h: inout Hasher) { h.combine(width); h.combine(height) } }
 extension CGVector: Hashable { public func hash(into h: inout Hasher) { h.combine(dx); h.combine(dy) } }

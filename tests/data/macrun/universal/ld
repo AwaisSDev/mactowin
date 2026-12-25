@@ -4,7 +4,7 @@ real=${REAL_LD:-ld64.lld-18}
 out= previous=
 for a in "$@"; do [ "$previous" = -o ] && out=$a; previous=$a; done
 "$real" "$@" || exit
-here=$(cd "$(dirname "$0")/../../../../mactowin/macrun" && pwd)
+here=$(cd "$(dirname "$0")/../../../../maclayer/macrun" && pwd)
 for a in "$@"; do
     shift
     case "$a" in

@@ -1,6 +1,6 @@
 ---
 Name: Dispatch
-# mactowin: the Swift names Apple's SDK gives libdispatch (its overlay is written against them)
+# maclayer: the Swift names Apple's SDK gives libdispatch (its overlay is written against them)
 Classes:
 - Name: OS_dispatch_object
   SwiftName: DispatchObject

@@ -1,5 +1,5 @@
 //
-//  HostingView+Mac.swift: what a hosting view has to do with its window, beside showing its views. (mactowin)
+//  HostingView+Mac.swift: what a hosting view has to do with its window, beside showing its views. (maclayer)
 //
 //  replaces: HoverRegionModifier.swift HelpText.swift
 //

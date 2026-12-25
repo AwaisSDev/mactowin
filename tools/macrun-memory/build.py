@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE.parent.parent / "mactowin" / "macrun"
+OUT = HERE.parent.parent / "maclayer" / "macrun"
 
 for arch, folder in (("arm64", OUT), ("x86_64", OUT / "x86_64")):
     parts, out = [HERE / f"{name}-{arch}.o" for name in ("memory", "collect")], folder / "memory.dylib"
@@ -18,7 +18,7 @@ for arch, folder in (("arm64", OUT), ("x86_64", OUT / "x86_64")):
                         "-fno-stack-protector", "-fexceptions", "-funwind-tables", "-fvisibility=hidden", "-Wall", "-Wno-parentheses",
                         "-Wno-shift-op-parentheses", "-c", str(HERE / (obj.name.split("-")[0] + ".c")), "-o", str(obj)], check=True)
     subprocess.run([shutil.which("ld64.lld-18") or "ld64.lld", "-dylib", "-arch", arch, "-platform_version", "macos", "11.0", "11.0", "-undefined",
-                    "dynamic_lookup", "-dead_strip", "-x", "-install_name", "/usr/lib/mactowin/memory.dylib", "-o", str(out), *map(str, parts)], check=True)
+                    "dynamic_lookup", "-dead_strip", "-x", "-install_name", "/usr/lib/maclayer/memory.dylib", "-o", str(out), *map(str, parts)], check=True)
     for obj in parts:
         obj.unlink()
     print(f"{out}: {out.stat().st_size // 1024} KB")

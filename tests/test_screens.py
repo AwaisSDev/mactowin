@@ -2,7 +2,7 @@
 
 import pytest
 
-from mactowin.macrun import screens
+from maclayer.macrun import screens
 
 
 @pytest.fixture
@@ -36,6 +36,6 @@ def test_windows_stay_within_reach(two):
 
 
 def test_screens_asked_for(monkeypatch):
-    monkeypatch.setenv("MACTOWIN_SCREEN", "1920x1080/40,1280x1024+1920+0")
+    monkeypatch.setenv("MACLAYER_SCREEN", "1920x1080/40,1280x1024+1920+0")
     a, b = screens._wanted()
     assert a.free == (0, 40, 1920, 1040) and b.frame == (1920, 0, 1280, 1024)

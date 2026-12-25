@@ -1,2 +1,2 @@
-/* mactowin Swift SDK stand-in */
+/* maclayer Swift SDK stand-in */
 #pragma once

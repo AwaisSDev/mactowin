@@ -1,5 +1,5 @@
-/* The part of Apple's Foundation headers that mactowin implements, for compiling Swift (and
- * Objective-C) against mactowin's macOS layer without Apple's SDK. Names, types, nullability and
+/* The part of Apple's Foundation headers that maclayer implements, for compiling Swift (and
+ * Objective-C) against maclayer's macOS layer without Apple's SDK. Names, types, nullability and
  * Swift names match Apple's headers, so compiled code has Apple's ABI and symbol names. */
 #pragma once
 #include <objc/objc.h>
@@ -284,7 +284,7 @@ FOUNDATION_EXPORT NSAttributedStringKey const NSMarkdownSourcePositionAttributeN
 - (void)appendAttributedString:(NSAttributedString *)attrString;
 @end
 
-/* ---- the rest of what mactowin's Foundation offers ---- */
+/* ---- the rest of what maclayer's Foundation offers ---- */
 void NSLog(NSString *format, ...) NS_FORMAT_FUNCTION(1,2);
 void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION(1,0);
 

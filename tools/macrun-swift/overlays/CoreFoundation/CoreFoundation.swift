@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of CoreFoundation: its objects compare and hash as CoreFoundation says.
+// maclayer's Swift overlay of CoreFoundation: its objects compare and hash as CoreFoundation says.
 @_exported import CoreFoundation
 @_exported import Darwin
 

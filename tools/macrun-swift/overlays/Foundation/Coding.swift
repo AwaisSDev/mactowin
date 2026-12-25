@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: NSCoder, NSKeyedArchiver and NSKeyedUnarchiver.
+// maclayer's Swift Foundation overlay: NSCoder, NSKeyedArchiver and NSKeyedUnarchiver.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 @_implementationOnly import _SwiftFoundationOverlayShims
@@ -203,7 +203,7 @@ extension NSKeyedUnarchiver {
       do {
           return try plistDecoder.decode(T.self, fromTopLevel: value)
       } catch {
-          self.failWithError(error as NSError) /* mactowin */
+          self.failWithError(error as NSError) /* maclayer */
           return nil
       }
   }
@@ -219,7 +219,7 @@ extension NSKeyedUnarchiver {
     do {
       return try plistDecoder.decode(T.self, fromTopLevel: value)
     } catch {
-      self.failWithError(error as NSError) /* mactowin */
+      self.failWithError(error as NSError) /* maclayer */
       throw error;
     }
   }

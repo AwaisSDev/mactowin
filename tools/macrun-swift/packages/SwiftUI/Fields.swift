@@ -1,5 +1,5 @@
 //
-//  Fields.swift: the other ways to make a text field, searching, and dialogs for files. (mactowin)
+//  Fields.swift: the other ways to make a text field, searching, and dialogs for files. (maclayer)
 //
 
 public import AppKit

@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: the types of <sys/types.h> (Darwin arm64). */
+/* maclayer's Swift SDK: the types of <sys/types.h> (Darwin arm64). */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

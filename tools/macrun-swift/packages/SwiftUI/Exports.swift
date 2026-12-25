@@ -1,5 +1,5 @@
 //
-//  Exports.swift: what `import SwiftUI` brings along. (mactowin)
+//  Exports.swift: what `import SwiftUI` brings along. (maclayer)
 //
 
 @_exported public import AppKit

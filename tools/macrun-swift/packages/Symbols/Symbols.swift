@@ -1,4 +1,4 @@
-// mactowin's Symbols: the movements a symbol picture can make, as values. They are remembered and not shown. After Apple's
+// maclayer's Symbols: the movements a symbol picture can make, as values. They are remembered and not shown. After Apple's
 // public documentation. MIT.
 
 public struct SymbolEffectConfiguration: Hashable, Sendable {

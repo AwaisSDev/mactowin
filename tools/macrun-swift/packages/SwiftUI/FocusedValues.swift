@@ -1,5 +1,5 @@
 //
-//  FocusedValues.swift: what the views of the window in front hand to the menus. (mactowin)
+//  FocusedValues.swift: what the views of the window in front hand to the menus. (maclayer)
 //
 //  replaces: FocusedValueKey.swift
 //

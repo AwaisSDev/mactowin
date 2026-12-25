@@ -4,8 +4,8 @@ import struct
 
 import pytest
 
-from mactowin.macrun import lzfse
-from mactowin.macrun.assets_car import AssetCatalog
+from maclayer.macrun import lzfse
+from maclayer.macrun.assets_car import AssetCatalog
 
 
 def test_lzfse_uncompressed_block():
@@ -34,7 +34,7 @@ def test_asset_catalog_rejects_non_bom(tmp_path):
 
 def test_deepmap2_select_goes_by_brightness():
     """Row 2 takes each pixel from the left or from above, as the first channel says, for all three channels."""
-    from mactowin.macrun.assets_car import _deepmap2_unfilter
+    from maclayer.macrun.assets_car import _deepmap2_unfilter
 
     def residuals(*values):
         coded = [(-v << 1) | 1 if v < 0 else v << 1 for v in values]

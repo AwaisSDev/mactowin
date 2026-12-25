@@ -1,5 +1,5 @@
 //
-//  Windows.swift: a SwiftUI application's windows, made from its scenes. (mactowin)
+//  Windows.swift: a SwiftUI application's windows, made from its scenes. (maclayer)
 //
 //  replaces: AppKitAppDelegate.swift
 //

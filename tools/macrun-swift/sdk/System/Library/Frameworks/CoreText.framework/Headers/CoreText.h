@@ -1,4 +1,4 @@
-/* The part of Apple's CoreText headers that mactowin implements (mactowin's Swift SDK). */
+/* The part of Apple's CoreText headers that maclayer implements (maclayer's Swift SDK). */
 #pragma once
 #include <CoreGraphics/CoreGraphics.h>
 #include <Foundation/Foundation.h>

@@ -1,4 +1,4 @@
-/* The part of Apple's AppKit headers that mactowin implements (mactowin's Swift SDK). Names, types
+/* The part of Apple's AppKit headers that maclayer implements (maclayer's Swift SDK). Names, types
  * and ABI match Apple's; Swift names follow Apple's API notes. */
 #pragma once
 #include <Foundation/Foundation.h>

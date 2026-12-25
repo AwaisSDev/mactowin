@@ -16,9 +16,9 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
-    if config.getoption("--e2e") or os.environ.get("MACTOWIN_E2E") == "1":
+    if config.getoption("--e2e") or os.environ.get("MACLAYER_E2E") == "1":
         return
-    skip = pytest.mark.skip(reason="end-to-end test: run with --e2e or MACTOWIN_E2E=1")
+    skip = pytest.mark.skip(reason="end-to-end test: run with --e2e or MACLAYER_E2E=1")
     for item in items:
         if "network" in item.keywords:
             item.add_marker(skip)
@@ -27,13 +27,13 @@ def pytest_collection_modifyitems(config, items):
 @pytest.fixture(autouse=True)
 def _no_swiftcrossui_clone(request, monkeypatch, tmp_path_factory):
     """Unit tests generate Swift packages without fetching SwiftCrossUI."""
-    if "network" not in request.keywords and not os.environ.get("MACTOWIN_SCUI_PATH"):
-        monkeypatch.setenv("MACTOWIN_SCUI_PATH", str(tmp_path_factory.mktemp("scui") / "swift-cross-ui"))
+    if "network" not in request.keywords and not os.environ.get("MACLAYER_SCUI_PATH"):
+        monkeypatch.setenv("MACLAYER_SCUI_PATH", str(tmp_path_factory.mktemp("scui") / "swift-cross-ui"))
 
 
 @pytest.fixture(autouse=True)
 def _quiet_logs():
-    from mactowin.util import Log
+    from maclayer.util import Log
 
     Log.verbosity = 0
     yield

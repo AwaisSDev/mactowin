@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of CoreText: the C interface (there is little more that programs bind to). MIT.
+// maclayer's Swift overlay of CoreText: the C interface (there is little more that programs bind to). MIT.
 @_exported import CoreText
 import Foundation
 

@@ -1,4 +1,4 @@
-/* The base of Apple's CoreFoundation headers (mactowin's Swift SDK): the plain types, the marks the other headers use, and what
+/* The base of Apple's CoreFoundation headers (maclayer's Swift SDK): the plain types, the marks the other headers use, and what
  * concerns every object. Names, types and ABI match Apple's. The rest is made by tools/macrun-swift/headers.py. */
 #pragma once
 #include <stdbool.h>

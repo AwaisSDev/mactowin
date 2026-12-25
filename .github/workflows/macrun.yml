@@ -1,15 +1,15 @@
 name: macOS programs on Windows (no source)
 
 # Runs real Apple Silicon programs from Homebrew, compiled for macOS, on Windows:
-# directly with `mactowin run`, and as self-contained folders made by `mactowin wrap`.
+# directly with `maclayer run`, and as self-contained folders made by `maclayer wrap`.
 
 on:
   push:
     branches: [main]
-    paths: ["mactowin/macrun/**", "mactowin/download.py", "mactowin/launcher/**", "tests/test_macrun.py", "tests/data/macrun/**", "tests/check_dots.py",
+    paths: ["maclayer/macrun/**", "maclayer/download.py", "maclayer/launcher/**", "tests/test_macrun.py", "tests/data/macrun/**", "tests/check_dots.py",
             "tools/macrun-*/**", "pyproject.toml", ".github/workflows/macrun.yml"]
   pull_request:
-    paths: ["mactowin/macrun/**", "tools/macrun-*/**", "tests/test_macrun.py", "tests/data/macrun/**"]
+    paths: ["maclayer/macrun/**", "tools/macrun-*/**", "tests/test_macrun.py", "tests/data/macrun/**"]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,7 @@ jobs:
       - name: Test suite (test programs and real Homebrew bottles)
         run: pytest --e2e -v -n auto tests/test_macrun.py
 
-      - name: mactowin run - real Homebrew programs
+      - name: maclayer run - real Homebrew programs
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
@@ -46,73 +46,73 @@ jobs:
             if (-not ($out -match [regex]::Escape($want))) { throw "$what`: expected '$want' in:`n$out" }
             Write-Host "ok: $what"
           }
-          $out = (python -m mactowin run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
+          $out = (python -m maclayer run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
           Check "figlet" $out "| | /| / / / __"
-          $out = ('{"user":{"name":"Ada","langs":["C","Lisp"]}}' | python -m mactowin run brew:jq -c '.user | [.name, (.langs|length), (.name|test("^A"))]') -join ""
+          $out = ('{"user":{"name":"Ada","langs":["C","Lisp"]}}' | python -m maclayer run brew:jq -c '.user | [.name, (.langs|length), (.name|test("^A"))]') -join ""
           Check "jq (+ oniguruma)" $out '["Ada",2,true]'
-          $out = (python -m mactowin run brew:lua -e 'print(string.format("%d %.2f", 6*7, math.pi))') -join ""
+          $out = (python -m maclayer run brew:lua -e 'print(string.format("%d %.2f", 6*7, math.pi))') -join ""
           Check "lua" $out "42 3.14"
-          $out = (python -m mactowin run brew:tokei mactowin) -join "`n"; Write-Host $out
+          $out = (python -m maclayer run brew:tokei maclayer) -join "`n"; Write-Host $out
           Check "tokei (Rust, threads)" $out "Python"
-          $out = (python -m mactowin run brew:fd -e dylib . mactowin) -join "`n"
+          $out = (python -m maclayer run brew:fd -e dylib . maclayer) -join "`n"
           Check "fd (Rust, threads)" $out "libc.dylib"
-          $out = (python -m mactowin run brew:tree -L 1 mactowin) -join "`n"
+          $out = (python -m maclayer run brew:tree -L 1 maclayer) -join "`n"
           Check "tree" $out "macrun"
-          $out = ("create table t(a); insert into t values (20),(22); select sum(a) || '|' || sqlite_version() from t;" | python -m mactowin run brew:sqlite/sqlite3) -join ""
+          $out = ("create table t(a); insert into t values (20),(22); select sum(a) || '|' || sqlite_version() from t;" | python -m maclayer run brew:sqlite/sqlite3) -join ""
           Check "sqlite (+ libedit, ncurses, zlib from Homebrew)" $out "42|"
-          $out = ("a 1`nb 2`nc 3" | python -m mactowin run brew:gawk/gawk '{s+=$2} END {print s, toupper("ok")}') -join ""
+          $out = ("a 1`nb 2`nc 3" | python -m maclayer run brew:gawk/gawk '{s+=$2} END {print s, toupper("ok")}') -join ""
           Check "gawk (+ gettext, CoreFoundation queries)" $out "6 OK"
-          $out = ("alpha`nbeta`ngamma" | python -m mactowin run brew:grep/ggrep -c -E "^[ab]") -join ""
+          $out = ("alpha`nbeta`ngamma" | python -m maclayer run brew:grep/ggrep -c -E "^[ab]") -join ""
           Check "GNU grep" $out "2"
-          $out = ("hello world" | python -m mactowin run brew:gnu-sed/gsed -E "s/(\w+) (\w+)/\2 \1/") -join ""
+          $out = ("hello world" | python -m maclayer run brew:gnu-sed/gsed -E "s/(\w+) (\w+)/\2 \1/") -join ""
           Check "GNU sed" $out "world hello"
           # PowerShell pipes text with CR LF line ends, which macOS's bc rejects: use a file
           "scale=10; 4*a(1)`nquit`n" | Set-Content -NoNewline pi.bc
-          $out = (python -m mactowin run brew:bc/bc -l pi.bc) -join ""
+          $out = (python -m maclayer run brew:bc/bc -l pi.bc) -join ""
           Check "bc" $out "3.1415926532"
-          $out = (python -m mactowin run brew:ripgrep/rg -c "def preempt" mactowin/macrun) -join ""
+          $out = (python -m maclayer run brew:ripgrep/rg -c "def preempt" maclayer/macrun) -join ""
           Check "ripgrep (Rust + pcre2)" $out "threads.py:1"
-          $out = (python -m mactowin run brew:cmake --version) -join ""
+          $out = (python -m maclayer run brew:cmake --version) -join ""
           Check "cmake (C++, Apple's libc++ ABI)" $out "cmake version"
-          $out = (python -m mactowin run brew:ninja --version) -join ""
+          $out = (python -m maclayer run brew:ninja --version) -join ""
           Check "ninja (C++)" $out "1."
           1..20000 | Set-Content nums.txt
-          python -m mactowin run brew:zstd/pzstd -q -f -p 2 nums.txt -o nums.pz
-          $out = (python -m mactowin run brew:zstd -d -q -c nums.pz) -join "`n"
+          python -m maclayer run brew:zstd/pzstd -q -f -p 2 nums.txt -o nums.pz
+          $out = (python -m maclayer run brew:zstd -d -q -c nums.pz) -join "`n"
           Check "pzstd (C++, threads)" $out "19999"
-          $out = ("apple`nbanana`ncherry" | python -m mactowin run brew:fzf --filter=an) -join ""
+          $out = ("apple`nbanana`ncherry" | python -m maclayer run brew:fzf --filter=an) -join ""
           Check "fzf (Go)" $out "banana"
-          $out = ("a:`n  b: [1, 2]`n  c: hi" | python -m mactowin run brew:yq ".a.b | length") -join ""
+          $out = ("a:`n  b: [1, 2]`n  c: hi" | python -m maclayer run brew:yq ".a.b | length") -join ""
           Check "yq (Go)" $out "2"
-          $out = (python -m mactowin run brew:bat --color=never --style=plain mactowin/macrun/__main__.py) -join ""
+          $out = (python -m maclayer run brew:bat --color=never --style=plain maclayer/macrun/__main__.py) -join ""
           Check "bat (Rust)" $out "raise SystemExit"
-          $out = (python -m mactowin run brew:eza -1 mactowin/macrun) -join "`n"
+          $out = (python -m maclayer run brew:eza -1 maclayer/macrun) -join "`n"
           Check "eza (Rust)" $out "threads.py"
-          $out = (python -m mactowin run brew:python@3.13/python3.13 -c "import sys, math, sqlite3; print(sys.platform, math.factorial(10), sqlite3.sqlite_version)") -join ""
+          $out = (python -m maclayer run brew:python@3.13/python3.13 -c "import sys, math, sqlite3; print(sys.platform, math.factorial(10), sqlite3.sqlite_version)") -join ""
           Check "Python 3.13 for macOS (extension modules via dlopen)" $out "darwin 3628800"
           "fetched from a local server" | Set-Content -NoNewline served.txt
           $srv = Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1" -PassThru -WindowStyle Hidden
           Start-Sleep 2
           $env:NO_PROXY = "127.0.0.1"
-          $out = (python -m mactowin run brew:curl -s -w "|%{http_code}" http://127.0.0.1:8765/served.txt) -join ""
+          $out = (python -m maclayer run brew:curl -s -w "|%{http_code}" http://127.0.0.1:8765/served.txt) -join ""
           Stop-Process $srv
           Check "curl (sockets, + OpenSSL, nghttp2...)" $out "fetched from a local server|200"
-          $out = (python -m mactowin run brew:sl) -join "`n"
+          $out = (python -m maclayer run brew:sl) -join "`n"
           Check "sl (full-screen ncurses)" $out "(@@)"
           "hello from windows" | Set-Content -NoNewline in.txt
-          python -m mactowin run brew:xz -k -9 in.txt
-          python -m mactowin run brew:xz -d -c in.txt.xz > roundtrip.txt
+          python -m maclayer run brew:xz -k -9 in.txt
+          python -m maclayer run brew:xz -d -c in.txt.xz > roundtrip.txt
           Check "xz round trip" (Get-Content roundtrip.txt -Raw) "hello from windows"
-          python -m mactowin run brew:zstd -q -19 in.txt -o in.txt.zst
-          $out = (python -m mactowin run brew:zstd -d -q -c in.txt.zst) -join ""
+          python -m maclayer run brew:zstd -q -19 in.txt -o in.txt.zst
+          $out = (python -m maclayer run brew:zstd -d -q -c in.txt.zst) -join ""
           Check "zstd round trip (+ zlib, xz, lz4)" $out "hello from windows"
 
-      - name: mactowin wrap - a folder with a real .exe
+      - name: maclayer wrap - a folder with a real .exe
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          python -m mactowin wrap brew:figlet -o wrapped
-          python -m mactowin wrap brew:jq -o wrapped
+          python -m maclayer wrap brew:figlet -o wrapped
+          python -m maclayer wrap brew:jq -o wrapped
           Get-ChildItem wrapped
           $out = (& wrapped\figlet-win-x64\figlet.exe -f small "exe works") -join "`n"; Write-Host $out
           if ($LASTEXITCODE -ne 0 -or $out.Length -lt 40) { throw "figlet.exe failed" }
@@ -153,12 +153,12 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,run]" pillow
 
-      - name: Run Counter.app (arm64 macOS AppKit binary) with mactowin run
+      - name: Run Counter.app (arm64 macOS AppKit binary) with maclayer run
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force shots | Out-Null
-          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;shot:shots\counter-start.png;click:Click me;click:Click me;click:Click me;wait:1000;shot:shots\counter-3-clicks.png;close"
-          python -m mactowin run tests/data/macrun/appkit/Counter.app
+          $env:MACLAYER_GUI_SCRIPT = "wait:2500;shot:shots\counter-start.png;click:Click me;click:Click me;click:Click me;wait:1000;shot:shots\counter-3-clicks.png;close"
+          python -m maclayer run tests/data/macrun/appkit/Counter.app
           if ($LASTEXITCODE -ne 0) { throw "Counter.app exited with $LASTEXITCODE" }
           python tests/check_dots.py shots\counter-start.png 0
           python tests/check_dots.py shots\counter-3-clicks.png 3
@@ -167,21 +167,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          python -m mactowin wrap tests/data/macrun/appkit/Counter.app -o wrapped
-          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Click me;click:Click me;wait:1000;shot:shots\counter-exe.png;close"
+          python -m maclayer wrap tests/data/macrun/appkit/Counter.app -o wrapped
+          $env:MACLAYER_GUI_SCRIPT = "wait:3000;click:Click me;click:Click me;wait:1000;shot:shots\counter-exe.png;close"
           $p = Start-Process -FilePath wrapped\Counter-win-x64\Counter.exe -PassThru -Wait
           if ($p.ExitCode -ne 0) {
-            Get-Content "$env:TEMP\mactowin-Counter.log" -ErrorAction SilentlyContinue
+            Get-Content "$env:TEMP\maclayer-Counter.log" -ErrorAction SilentlyContinue
             throw "Counter.exe exited with $($p.ExitCode)"
           }
           python tests/check_dots.py shots\counter-exe.png 2
 
-      - name: Run Tally.app (storyboard, nibs, Auto Layout) with mactowin run
+      - name: Run Tally.app (storyboard, nibs, Auto Layout) with maclayer run
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally.png;dump;menu:Quit Tally"
-          cmd /c "python -m mactowin run tests/data/macrun/appkit/Tally.app > tally.log 2>&1"
+          $env:MACLAYER_GUI_SCRIPT = "wait:2500;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally.png;dump;menu:Quit Tally"
+          cmd /c "python -m maclayer run tests/data/macrun/appkit/Tally.app > tally.log 2>&1"
           $code = $LASTEXITCODE
           Get-Content tally.log
           if ($code -ne 0) { throw "Tally.app exited with $code" }
@@ -192,8 +192,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          $env:MACTOWIN_GUI_SCRIPT = "wait:2500;shot:shots\quartz.png;close"
-          python -m mactowin run tests/data/macrun/appkit/Quartz.app
+          $env:MACLAYER_GUI_SCRIPT = "wait:2500;shot:shots\quartz.png;close"
+          python -m maclayer run tests/data/macrun/appkit/Quartz.app
           if ($LASTEXITCODE -ne 0) { throw "Quartz.app exited with $LASTEXITCODE" }
           python tests/check_quartz.py shots\quartz.png
           if ($LASTEXITCODE -ne 0) { throw "Quartz.app drawing check failed" }
@@ -202,8 +202,8 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch.png;dump;close"
-          cmd /c "python -m mactowin run tests/data/macrun/swift/Sketch.app > sketch.log 2>&1"
+          $env:MACLAYER_GUI_SCRIPT = "wait:3000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch.png;dump;close"
+          cmd /c "python -m maclayer run tests/data/macrun/swift/Sketch.app > sketch.log 2>&1"
           $code = $LASTEXITCODE
           Get-Content sketch.log
           if ($code -ne 0) { throw "Sketch.app exited with $code" }
@@ -214,12 +214,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          python -m mactowin wrap tests/data/macrun/swift/Sketch.app -o wrapped
-          $env:MACTOWIN_GUI_SCRIPT = "wait:4000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch-exe.png;dump;close"
+          python -m maclayer wrap tests/data/macrun/swift/Sketch.app -o wrapped
+          $env:MACLAYER_GUI_SCRIPT = "wait:4000;click:Add mark;click:Add mark;click:Add mark;wait:1000;shot:shots\sketch-exe.png;dump;close"
           $p = Start-Process -FilePath wrapped\Sketch-win-x64\Sketch.exe -PassThru -Wait
-          Get-Content "$env:TEMP\mactowin-Sketch.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:TEMP\maclayer-Sketch.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Sketch.exe exited with $($p.ExitCode)" }
-          python tests/check_sketch.py "$env:TEMP\mactowin-Sketch.log" shots\sketch-exe.png
+          python tests/check_sketch.py "$env:TEMP\maclayer-Sketch.log" shots\sketch-exe.png
           if ($LASTEXITCODE -ne 0) { throw "Sketch.exe check failed" }
 
       - name: Metal compute through metal2vulkan (Mesa's lavapipe as the Vulkan device)
@@ -227,7 +227,7 @@ jobs:
         continue-on-error: true    # the Windows Metal library is opt-in while it is validated
         env:
           GH_TOKEN: ${{ github.token }}
-          MACTOWIN_METAL: "1"
+          MACLAYER_METAL: "1"
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force vk | Out-Null
@@ -242,29 +242,29 @@ jobs:
           New-ItemProperty -Path "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers" -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
           Write-Host "lavapipe: $icd"
           $env:PATH = "$((Resolve-Path vk).Path);$env:PATH"
-          $env:MACTOWIN_METAL_DEBUG = "1"    # lists the Vulkan devices tried
+          $env:MACLAYER_METAL_DEBUG = "1"    # lists the Vulkan devices tried
           $env:VK_LOADER_DEBUG = "error,warn,driver"
           # the shim on its own first (no emulator), three times: a driver problem shows here
           python tools/macrun-metal/probe.py 3
           Write-Host "probe exit: $LASTEXITCODE"
-          $env:MACTOWIN_PROBE_THREAD_STACK_MB = "64"
+          $env:MACLAYER_PROBE_THREAD_STACK_MB = "64"
           python tools/macrun-metal/probe.py 3
           Write-Host "probe on a 64 MB stack, exit: $LASTEXITCODE"
-          $env:MACTOWIN_PROBE_THREAD_STACK_MB = ""
+          $env:MACLAYER_PROBE_THREAD_STACK_MB = ""
           $env:VK_LOADER_DEBUG = ""
-          python -m mactowin run tests/data/macrun/metal/MetalAdd
+          python -m maclayer run tests/data/macrun/metal/MetalAdd
           if ($LASTEXITCODE -ne 0) { throw "MetalAdd exited with $LASTEXITCODE" }
 
       - name: Wrap it as Tally.exe and run that
         if: ${{ !cancelled() }}
         run: |
           $ErrorActionPreference = "Stop"
-          python -m mactowin wrap tests/data/macrun/appkit/Tally.app -o wrapped
-          $env:MACTOWIN_GUI_SCRIPT = "wait:3000;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally-exe.png;dump;menu:Quit Tally"
+          python -m maclayer wrap tests/data/macrun/appkit/Tally.app -o wrapped
+          $env:MACLAYER_GUI_SCRIPT = "wait:3000;click:Add item;select:Newest first;click:Add item;menu:Add Item;wait:1000;shot:shots\tally-exe.png;dump;menu:Quit Tally"
           $p = Start-Process -FilePath wrapped\Tally-win-x64\Tally.exe -PassThru -Wait
-          Get-Content "$env:TEMP\mactowin-Tally.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:TEMP\maclayer-Tally.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { throw "Tally.exe exited with $($p.ExitCode)" }
-          python tests/check_tally.py "$env:TEMP\mactowin-Tally.log"
+          python tests/check_tally.py "$env:TEMP\maclayer-Tally.log"
           if ($LASTEXITCODE -ne 0) { throw "Tally.exe layout check failed" }
 
       - name: Pack what is to be published
@@ -310,5 +310,5 @@ jobs:
           [ ${#files[@]} -gt 0 ] || exit 0
           gh release view macrun-preview >/dev/null 2>&1 || gh release create macrun-preview --prerelease \
             --title "macrun preview: compiled macOS apps on Windows" \
-            --notes "Test apps compiled for macOS, running on Windows through mactowin (CI build of $SHA). Unzip and run the .exe. The folders contain the Unicorn CPU emulator, GPL-2.0, source: https://github.com/unicorn-engine/unicorn"
+            --notes "Test apps compiled for macOS, running on Windows through maclayer (CI build of $SHA). Unzip and run the .exe. The folders contain the Unicorn CPU emulator, GPL-2.0, source: https://github.com/unicorn-engine/unicorn"
           gh release upload macrun-preview "${files[@]}" --clobber

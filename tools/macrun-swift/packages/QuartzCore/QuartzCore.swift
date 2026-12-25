@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of QuartzCore: a transform as an object, and ranges of frame rates. MIT.
+// maclayer's Swift overlay of QuartzCore: a transform as an object, and ranges of frame rates. MIT.
 @_exported import QuartzCore
 import Foundation
 

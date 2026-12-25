@@ -1,4 +1,4 @@
-// mactowin's Swift Foundation overlay: Swift-only API that Apple's Foundation overlay adds.
+// maclayer's Swift Foundation overlay: Swift-only API that Apple's Foundation overlay adds.
 
 @_exported import Foundation
 @_exported import Darwin

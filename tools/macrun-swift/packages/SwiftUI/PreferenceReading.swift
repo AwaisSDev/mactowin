@@ -1,5 +1,5 @@
 //
-//  PreferenceReading.swift: anchors as preferences, and views made from what the views under them say. (mactowin)
+//  PreferenceReading.swift: anchors as preferences, and views made from what the views under them say. (maclayer)
 //
 //  The frozen structs are laid out as compiled programs fill them.
 //

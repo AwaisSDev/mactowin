@@ -1,19 +1,19 @@
-// mactowin's Swift overlay of the os module: log objects, Logger and the unfair lock. What programs log is shown on request
-// (MACTOWIN_LOG, see mactowin/macrun/unified_log.py). Logger's messages go through os_log's C functions: programs have those parts inside.
+// maclayer's Swift overlay of the os module: log objects, Logger and the unfair lock. What programs log is shown on request
+// (MACLAYER_LOG, see maclayer/macrun/unified_log.py). Logger's messages go through os_log's C functions: programs have those parts inside.
 @_exported import os
 @_exported import Darwin
 
-@_silgen_name("mactowin_os_log")
-private func mactowin_os_log(_ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>) -> UnsafeRawPointer
+@_silgen_name("maclayer_os_log")
+private func maclayer_os_log(_ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>) -> UnsafeRawPointer
 
-@_silgen_name("mactowin_os_log_named")
-private func mactowin_os_log_named(_ log: UnsafeRawPointer, _ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>)
+@_silgen_name("maclayer_os_log_named")
+private func maclayer_os_log_named(_ log: UnsafeRawPointer, _ subsystem: UnsafePointer<CChar>, _ category: UnsafePointer<CChar>)
 
 @_silgen_name("os_log_type_enabled")
 private func wanted(_ log: UnsafeRawPointer, _ type: UInt8) -> Bool
 
 private func log(_ subsystem: String, _ category: String) -> OSLog {
-  return Unmanaged<OSLog>.fromOpaque(mactowin_os_log(subsystem, category)).takeUnretainedValue()
+  return Unmanaged<OSLog>.fromOpaque(maclayer_os_log(subsystem, category)).takeUnretainedValue()
 }
 
 extension OSLog {
@@ -21,7 +21,7 @@ extension OSLog {
   public static var disabled: OSLog { return log("", "disabled") }
   public convenience init(subsystem: String, category: String) {
     self.init()
-    mactowin_os_log_named(Unmanaged.passUnretained(self).toOpaque(), subsystem, category)
+    maclayer_os_log_named(Unmanaged.passUnretained(self).toOpaque(), subsystem, category)
   }
   public struct Category {
     public let rawValue: String
@@ -48,12 +48,12 @@ public func os_log(_ message: StaticString, dso: UnsafeRawPointer? = #dsohandle,
 public func os_log(_ type: OSLogType, dso: UnsafeRawPointer = #dsohandle, log: OSLog = .default, _ message: StaticString,
                    _ args: CVarArg...) { say(message, log, type, args) }
 
-@_silgen_name("mactowin_os_logv")
-private func mactowin_os_logv(_ log: UnsafeRawPointer, _ type: UInt8, _ format: UnsafePointer<UInt8>, _ arguments: CVaListPointer)
+@_silgen_name("maclayer_os_logv")
+private func maclayer_os_logv(_ log: UnsafeRawPointer, _ type: UInt8, _ format: UnsafePointer<UInt8>, _ arguments: CVaListPointer)
 
 private func say(_ message: StaticString, _ log: OSLog, _ type: OSLogType, _ args: [CVarArg]) {
   guard log.isEnabled(type: type) else { return }
-  withVaList(args) { mactowin_os_logv(Unmanaged.passUnretained(log).toOpaque(), type.rawValue, message.utf8Start, $0) }
+  withVaList(args) { maclayer_os_logv(Unmanaged.passUnretained(log).toOpaque(), type.rawValue, message.utf8Start, $0) }
 }
 
 public struct Logger: @unchecked Sendable {

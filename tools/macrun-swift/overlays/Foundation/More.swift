@@ -1,5 +1,5 @@
-// mactowin's Swift Foundation overlay: geometry as values of NSValue, file handles that throw, URL loading with async and
-// await, web socket messages, measurements, coding with a configuration. (This file is mactowin's own.)
+// maclayer's Swift Foundation overlay: geometry as values of NSValue, file handles that throw, URL loading with async and
+// await, web socket messages, measurements, coding with a configuration. (This file is maclayer's own.)
 @_exported import Foundation
 import _Concurrency
 

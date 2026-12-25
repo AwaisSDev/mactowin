@@ -1,4 +1,4 @@
-/* The part of Apple's WebKit headers mactowin's overlay needs (mactowin's Swift SDK). */
+/* The part of Apple's WebKit headers maclayer's overlay needs (maclayer's Swift SDK). */
 #pragma once
 #include <Foundation/Foundation.h>
 NS_ASSUME_NONNULL_BEGIN

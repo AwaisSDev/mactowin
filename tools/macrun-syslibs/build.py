@@ -26,7 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-OUT = ROOT / "mactowin" / "macrun"
+OUT = ROOT / "maclayer" / "macrun"
 SOURCES = {
     "sqlite-amalgamation-3500400": ("https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip",
                                     "1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032"),
@@ -130,7 +130,7 @@ def main() -> None:
     shutil.copy(bzip2 / "LICENSE", OUT / "LICENSE.bzip2")
 
     sys.path.insert(0, str(ROOT))
-    from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
+    from maclayer.macrun.libsystem import _FUNCS  # noqa: E402
 
     known = set(run([a.nm, "-gU", "-j", out / "libc.dylib"]).split()) | {"___stdinp", "___stdoutp", "___stderrp"}
     for lib in libs:

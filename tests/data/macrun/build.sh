@@ -17,7 +17,7 @@ build suite.c suite
 build suite.c suite_chained -fixup_chains
 build threadtest.c threadtest
 build libctest.c libctest
-LIBS=../../../mactowin/macrun            # (what tools/macrun-syslibs builds)
+LIBS=../../../maclayer/macrun            # (what tools/macrun-syslibs builds)
 build libstest.c libstest $LIBS/libsqlite3.dylib $LIBS/libz.1.dylib $LIBS/libbz2.1.0.dylib
 build spawntest.c spawntest
 build ptytest.c ptytest

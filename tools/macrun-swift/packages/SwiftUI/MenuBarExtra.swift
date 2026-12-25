@@ -1,5 +1,5 @@
 //
-//  MenuBarExtra.swift: a scene in the menu bar (on Windows: in the notification area). (mactowin)
+//  MenuBarExtra.swift: a scene in the menu bar (on Windows: in the notification area). (maclayer)
 //
 
 #if canImport(DeveloperToolsSupport)

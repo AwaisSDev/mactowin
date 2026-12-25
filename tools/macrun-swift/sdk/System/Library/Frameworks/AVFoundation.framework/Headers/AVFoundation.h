@@ -1,4 +1,4 @@
-/* The part of Apple's AVFoundation that mactowin's Swift overlay adds to. */
+/* The part of Apple's AVFoundation that maclayer's Swift overlay adds to. */
 #pragma once
 #import <Foundation/Foundation.h>
 #import <CoreMedia/CoreMedia.h>

@@ -1,4 +1,4 @@
-/* The part of Apple's os/log.h that mactowin's os overlay needs (mactowin's Swift SDK). */
+/* The part of Apple's os/log.h that maclayer's os overlay needs (maclayer's Swift SDK). */
 #pragma once
 #ifdef __OBJC__
 #include <objc/NSObject.h>

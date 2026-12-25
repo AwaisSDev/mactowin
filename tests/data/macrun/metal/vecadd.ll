@@ -1,4 +1,4 @@
-; A Metal compute kernel in AIR (Apple's shader IR), written by hand for mactowin's tests: the
+; A Metal compute kernel in AIR (Apple's shader IR), written by hand for maclayer's tests: the
 ; Metal source would be
 ;
 ;   kernel void add_arrays(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],

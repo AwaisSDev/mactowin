@@ -1,5 +1,5 @@
 //
-//  Effects.swift: the colour effects, and what programs of newer systems put on views: symbol effects, glass, pointers. (mactowin)
+//  Effects.swift: the colour effects, and what programs of newer systems put on views: symbol effects, glass, pointers. (maclayer)
 //
 
 public import AppKit

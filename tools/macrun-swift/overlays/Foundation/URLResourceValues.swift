@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: URLResourceValues.
+// maclayer's Swift Foundation overlay: URLResourceValues.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 
@@ -15,7 +15,7 @@
  As a convenience, volume resource values can be requested from any file system URL. The value returned will reflect the property value for the volume on which the resource is located.
 */
 public struct URLResourceValues {
-    internal /* mactowin: used from URL.swift */ var _values: [URLResourceKey: Any]
+    internal /* maclayer: used from URL.swift */ var _values: [URLResourceKey: Any]
     fileprivate var _keys: Set<URLResourceKey>
     
     public init() {
@@ -23,7 +23,7 @@ public struct URLResourceValues {
         _keys = []
     }
     
-    internal /* mactowin */ init(keys: Set<URLResourceKey>, values: [URLResourceKey: Any]) {
+    internal /* maclayer */ init(keys: Set<URLResourceKey>, values: [URLResourceKey: Any]) {
         _values = values
         _keys = keys
     }

@@ -2,7 +2,7 @@
 
     python tools/macrun-metal/probe.py [repeat]
 
-Prints what the shim saw (set MACTOWIN_METAL_DEBUG=1 for the device list); used by CI to tell a
+Prints what the shim saw (set MACLAYER_METAL_DEBUG=1 for the device list); used by CI to tell a
 Vulkan driver problem from an emulator one."""
 
 from __future__ import annotations
@@ -14,11 +14,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from mactowin.macrun.metal import Backend, library_path, vulkan_loader_present  # noqa: E402
+from maclayer.macrun.metal import Backend, library_path, vulkan_loader_present  # noqa: E402
 
 
 def main() -> int:
-    os.environ.setdefault("MACTOWIN_METAL", "1")
+    os.environ.setdefault("MACLAYER_METAL", "1")
     repeat = int(sys.argv[1]) if len(sys.argv) > 1 else 1
     print(f"Vulkan loader present: {vulkan_loader_present()}", flush=True)
     path = library_path()
@@ -36,11 +36,11 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if os.environ.get("MACTOWIN_PROBE_THREAD_STACK_MB"):
+    if os.environ.get("MACLAYER_PROBE_THREAD_STACK_MB"):
         # the same work on a thread with a large stack: tells a stack-depth crash from another
         import threading
 
-        threading.stack_size(int(os.environ["MACTOWIN_PROBE_THREAD_STACK_MB"]) * 1024 * 1024)
+        threading.stack_size(int(os.environ["MACLAYER_PROBE_THREAD_STACK_MB"]) * 1024 * 1024)
         result = []
         worker = threading.Thread(target=lambda: result.append(main()))
         worker.start()

@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of CoreMedia: CMTime's arithmetic, done here (a value over a scale, or a special one).
+// maclayer's Swift overlay of CoreMedia: CMTime's arithmetic, done here (a value over a scale, or a special one).
 @_exported import CoreMedia
 
 extension CMTime {

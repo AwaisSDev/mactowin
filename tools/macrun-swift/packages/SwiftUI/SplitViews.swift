@@ -1,5 +1,5 @@
 //
-//  SplitViews.swift: views side by side with lines between them that can be moved, and windows with a sidebar. (mactowin)
+//  SplitViews.swift: views side by side with lines between them that can be moved, and windows with a sidebar. (maclayer)
 //
 
 public import AppKit

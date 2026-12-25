@@ -9,11 +9,11 @@ import zlib
 import pytest
 
 import fixtures as fx
-from mactowin import asar, icons, pe
-from mactowin.inputs import InputWorkspace, _cpio_extract
-from mactowin.launcher_build import LAUNCHER_DIR, launch_config, make_launcher
-from mactowin.macho import is_macho, is_macho_magic, parse_macho, scan_strings
-from mactowin.pyinstaller import PYZ, CArchive
+from maclayer import asar, icons, pe
+from maclayer.inputs import InputWorkspace, _cpio_extract
+from maclayer.launcher_build import LAUNCHER_DIR, launch_config, make_launcher
+from maclayer.macho import is_macho, is_macho_magic, parse_macho, scan_strings
+from maclayer.pyinstaller import PYZ, CArchive
 
 
 # --------------------------------------------------------------------------- Mach-O
@@ -118,10 +118,10 @@ def test_pe_resource_edit_roundtrip(tmp_path, stub):
     pe.edit_executable(stub, icon_entries=entries,
                        version=dict(product_name="Ünïcode App", file_description="Desc", version="2.5.1",
                                     copyright="(c) 2026", original_filename="x.exe"),
-                       rcdata={"MACTOWIN": b"exe=a.exe\n"}, out=out)
+                       rcdata={"MACLAYER": b"exe=a.exe\n"}, out=out)
     f = pe.PEFile(out.read_bytes())
     tree = f.read_resources()
-    assert tree[pe.RT_RCDATA]["MACTOWIN"][pe.LANG_EN_US].data == b"exe=a.exe\n"
+    assert tree[pe.RT_RCDATA]["MACLAYER"][pe.LANG_EN_US].data == b"exe=a.exe\n"
     group = next(iter(tree[pe.RT_GROUP_ICON].values()))
     ids = pe._group_ids(next(iter(group.values())).data)
     assert len(ids) == 3 and all(i in tree[pe.RT_ICON] for i in ids)
@@ -136,12 +136,12 @@ def test_pe_resource_edit_roundtrip(tmp_path, stub):
 
 def test_pe_edit_twice_in_place(tmp_path, stub):
     a, b = tmp_path / "a.exe", tmp_path / "b.exe"
-    pe.edit_executable(stub, rcdata={"MACTOWIN": b"1"}, out=a)
+    pe.edit_executable(stub, rcdata={"MACLAYER": b"1"}, out=a)
     n1 = pe.PEFile(a.read_bytes()).nsections
-    pe.edit_executable(a, rcdata={"MACTOWIN": b"22"}, out=b)
+    pe.edit_executable(a, rcdata={"MACLAYER": b"22"}, out=b)
     f = pe.PEFile(b.read_bytes())
     assert f.nsections == n1  # second edit reused the (now last) resource section
-    assert f.read_resources()[pe.RT_RCDATA]["MACTOWIN"][pe.LANG_EN_US].data == b"22"
+    assert f.read_resources()[pe.RT_RCDATA]["MACLAYER"][pe.LANG_EN_US].data == b"22"
 
 
 def test_pe_preserves_overlay(tmp_path, stub):
@@ -156,7 +156,7 @@ def test_pe_with_pefile_if_available(tmp_path, stub):
     pefile = pytest.importorskip("pefile")
     out = tmp_path / "x.exe"
     pe.edit_executable(stub, version=dict(product_name="Check", file_description="Check", version="1.2.3.4"),
-                       rcdata={"MACTOWIN": b"cfg"}, out=out)
+                       rcdata={"MACLAYER": b"cfg"}, out=out)
     p = pefile.PE(str(out))
     assert p.verify_checksum()
     p.parse_data_directories()
@@ -172,7 +172,7 @@ def test_make_launcher(tmp_path, stub):
                                 "cwd={app}\\app", "wait=1"]
     exe = make_launcher(tmp_path / "L.exe", cfg)
     tree = pe.PEFile(exe.read_bytes()).read_resources()
-    assert tree[pe.RT_RCDATA]["MACTOWIN"][pe.LANG_EN_US].data.decode() == cfg
+    assert tree[pe.RT_RCDATA]["MACLAYER"][pe.LANG_EN_US].data.decode() == cfg
 
 
 # --------------------------------------------------------------------------- asar
@@ -238,9 +238,9 @@ def test_input_rejects_traversal(tmp_path):
     z = tmp_path / "evil.zip"
     with zipfile.ZipFile(z, "w") as zf:
         zf.writestr("../evil.txt", "x")
-    from mactowin.util import MacToWinError
+    from maclayer.util import MacLayerError
 
-    with pytest.raises(MacToWinError):
+    with pytest.raises(MacLayerError):
         with InputWorkspace(z):
             pass
 
@@ -303,13 +303,13 @@ def test_cpio_newc(tmp_path):
     assert (tmp_path / "a" / "b.txt").read_bytes() == b"hello"
 
 
-@pytest.mark.skipif(not __import__("shutil").which("genisoimage") or not __import__("mactowin.inputs").inputs.find_7zip(),
+@pytest.mark.skipif(not __import__("shutil").which("genisoimage") or not __import__("maclayer.inputs").inputs.find_7zip(),
                     reason="needs genisoimage and 7-Zip")
 def test_input_dmg(tmp_path):
     app = fx.love_app(tmp_path / "src", name="DmgGame")
     dmg = fx.make_dmg(app, tmp_path / "DmgGame.dmg")
     assert dmg.read_bytes()[-512:-508] == b"koly"
-    from mactowin.core import analyze_path
+    from maclayer.core import analyze_path
 
     [an] = analyze_path(dmg)
     assert an.best.framework == "love"
@@ -318,7 +318,7 @@ def test_input_dmg(tmp_path):
 
 @pytest.mark.parametrize("method", ["zlib", "lzma"])
 def test_udif_decoder(tmp_path, method):
-    from mactowin.udif import is_udif, udif_to_raw
+    from maclayer.udif import is_udif, udif_to_raw
 
     raw = (b"APFS-or-HFS-volume" * 1000).ljust(2048 * 512 * 2 + 1024, b"\0")  # spans several chunks + zero tail
     dmg = fx.udif_wrap(raw, tmp_path / "x.dmg", method=method)
@@ -328,7 +328,7 @@ def test_udif_decoder(tmp_path, method):
 
 
 def test_adc_decompress():
-    from mactowin.udif import adc_decompress
+    from maclayer.udif import adc_decompress
 
     # literal "abc" then a 2-byte copy (length 3, offset 2 -> distance 3) -> "abcabc"
     assert adc_decompress(bytes([0x82]) + b"abc" + bytes([0x00, 0x02]), 6) == b"abcabc"

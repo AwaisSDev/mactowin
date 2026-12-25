@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: <sys/qos.h> (quality-of-service classes, as on macOS). */
+/* maclayer's Swift SDK: <sys/qos.h> (quality-of-service classes, as on macOS). */
 #pragma once
 #define __QOS_ENUM(name, type, ...) typedef enum : type { __VA_ARGS__ } name##_t
 __QOS_ENUM(qos_class, unsigned int,

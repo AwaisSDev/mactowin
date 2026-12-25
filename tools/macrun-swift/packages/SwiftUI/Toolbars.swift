@@ -1,5 +1,5 @@
 //
-//  Toolbars.swift: what programs put into the toolbar of a window; in sheets it stands at the bottom. (mactowin)
+//  Toolbars.swift: what programs put into the toolbar of a window; in sheets it stands at the bottom. (maclayer)
 //
 //  replaces: ToolbarContent.swift ToolbarModifier.swift ToolbarViewContent.swift AppKitToolbarBridge.swift
 //

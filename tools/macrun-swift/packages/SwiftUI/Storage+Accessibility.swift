@@ -1,5 +1,5 @@
 //
-//  Storage+Accessibility.swift: more kinds of stored settings, and what views say to assistive programs. (mactowin)
+//  Storage+Accessibility.swift: more kinds of stored settings, and what views say to assistive programs. (maclayer)
 //
 //  replaces: AccessibilityActionKind.swift AccessibilityAttachmentAdditions.swift
 //

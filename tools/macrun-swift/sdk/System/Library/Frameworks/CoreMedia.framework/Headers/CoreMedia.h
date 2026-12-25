@@ -1,4 +1,4 @@
-/* The part of Apple's CoreMedia headers mactowin's overlay needs (mactowin's Swift SDK): times. */
+/* The part of Apple's CoreMedia headers maclayer's overlay needs (maclayer's Swift SDK): times. */
 #pragma once
 #include <stdint.h>
 typedef int64_t CMTimeValue;

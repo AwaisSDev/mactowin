@@ -1,4 +1,4 @@
-/* <objc/message.h> for mactowin's Swift SDK. */
+/* <objc/message.h> for maclayer's Swift SDK. */
 #pragma once
 #include <objc/objc.h>
 #ifdef __cplusplus

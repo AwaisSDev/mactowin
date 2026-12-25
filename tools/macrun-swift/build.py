@@ -1,15 +1,15 @@
-"""Build mactowin's Swift overlays for arm64 macOS, and compile Swift test programs.
+"""Build maclayer's Swift overlays for arm64 macOS, and compile Swift test programs.
 
 macOS ships Swift "overlays" next to the Swift runtime (/usr/lib/swift/libswiftObjectiveC.dylib, the
-Swift layer of Foundation, ...). The open-source Swift toolchain does not include them, so mactowin
+Swift layer of Foundation, ...). The open-source Swift toolchain does not include them, so maclayer
 builds its own from Swift source with a Linux Swift toolchain cross-compiling to arm64-apple-macos:
 
     python tools/macrun-swift/build.py --toolchain ~/swift-6.4.4-ubuntu24.04 \\
         --macos-pkg swift-6.4.4-RELEASE-osx.pkg
 
 needs: the Linux Swift toolchain (swift.org), the macOS toolchain package (for the macOS standard
-library modules), and ld64.lld (LLVM). Output: mactowin/macrun/swift/*.dylib, and the compiled
-.swiftmodule files in build/swift-sdk (to compile Swift programs against mactowin's SDK:
+library modules), and ld64.lld (LLVM). Output: maclayer/macrun/swift/*.dylib, and the compiled
+.swiftmodule files in build/swift-sdk (to compile Swift programs against maclayer's SDK:
 `build.py --compile main.swift -o prog`).
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SDK = HERE / "sdk"
-OUT = REPO / "mactowin" / "macrun" / "swift"
+OUT = REPO / "maclayer" / "macrun" / "swift"
 BUILD = REPO / "build" / "swift-sdk"
 ARCH = "arm64"                                           # (--arch x86_64: the overlays for Intel programs)
 TARGET = "arm64-apple-macos13"
@@ -202,7 +202,7 @@ def new_foundation(toolchain: Path, res: Path, folder: Path):
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "signals", "forking", "ttys", "watchers", "posix_more", "system_functions", "processes",
                                                  "libsystem", "unified_log", "darwin", "mach_ports", "threads", "net", "process",
-                                                 "terminal", "events", "swift", "dispatch", "cryptokit", "icu", "icu_formats", "swift_os:mactowin", "nw:mactowin", "xpc:mactowin", "*:OS_os"}),
+                                                 "terminal", "events", "swift", "dispatch", "cryptokit", "icu", "icu_formats", "swift_os:maclayer", "nw:maclayer", "xpc:maclayer", "*:OS_os"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
                    {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
@@ -244,13 +244,13 @@ def _tbd(path: Path, install: str, symbols, classes=()) -> None:
 
 
 def write_sdk_libraries() -> None:
-    """Link stubs (.tbd) listing exactly what mactowin's macOS layer implements."""
+    """Link stubs (.tbd) listing exactly what maclayer's macOS layer implements."""
     sys.path.insert(0, str(REPO))
-    import mactowin.macrun  # noqa: F401  (registers everything)
-    from mactowin.macrun.libsystem import FUNC_MODULES
-    from mactowin.macrun.loader import load_macho
-    from mactowin.macrun.objc import _HOST_CLASSES, DATA_MODULES
-    from mactowin.macrun.runtime import Machine
+    import maclayer.macrun  # noqa: F401  (registers everything)
+    from maclayer.macrun.libsystem import FUNC_MODULES
+    from maclayer.macrun.loader import load_macho
+    from maclayer.macrun.objc import _HOST_CLASSES, DATA_MODULES
+    from maclayer.macrun.runtime import Machine
 
     for lib, (install, modules) in LIBRARIES.items():
         syms = ["_" + n for n, m in FUNC_MODULES.items() if _in(modules, m, n) and not n.startswith("$")]
@@ -371,7 +371,7 @@ def for_arch(arch: str) -> None:
     global ARCH, TARGET, OUT, BUILD
     shared = BUILD / "resource-dir"
     ARCH, TARGET = arch, f"{arch}-apple-macos13"
-    OUT, BUILD = REPO / "mactowin" / "macrun" / arch / "swift", REPO / "build" / f"swift-sdk-{arch}"
+    OUT, BUILD = REPO / "maclayer" / "macrun" / arch / "swift", REPO / "build" / f"swift-sdk-{arch}"
     BUILD.mkdir(parents=True, exist_ok=True)
     if shared.is_dir() and not (BUILD / "resource-dir").exists():       # (the modules are for both processors)
         (BUILD / "resource-dir").symlink_to(shared)

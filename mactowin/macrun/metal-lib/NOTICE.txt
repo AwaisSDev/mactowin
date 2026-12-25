@@ -1,9 +1,0 @@
-mactowin_metal (the *.xz libraries in this folder) is mactowin's Metal library: the C interface in
-mactowin's tools/macrun-metal (MIT), built with metal2vulkan (https://github.com/steelbrain/metal2vulkan,
-revision 2868a1c5a469ece9941a7c93ea940999e08739cd), which is licensed GPL-2.0-or-later OR
-LGPL-3.0-or-later (LICENSE.metal2vulkan.txt). The built libraries are distributed under
-LGPL-3.0-or-later (LICENSE-LGPL-3.0.txt, which incorporates LICENSE-GPL-3.0.txt), or, if you prefer,
-under GPL-2.0-or-later (the choice for a folder that also holds Unicorn, which is GPL-2.0). The other
-Rust libraries in them are listed in LICENSE.rust-crates.txt. Corresponding
-source: mactowin's tools/macrun-metal and metal2vulkan at that revision; tools/macrun-metal/build.py
-builds them. mactowin loads the library as a separate shared library and works without it.

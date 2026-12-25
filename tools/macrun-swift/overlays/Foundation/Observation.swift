@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: key-value observing with key paths.
+// maclayer's Swift Foundation overlay: key-value observing with key paths.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 import ObjectiveC
@@ -32,8 +32,8 @@ public protocol NSKeyValueObservingCustomization : NSObjectProtocol {
     static func automaticallyNotifiesObservers(for key: AnyKeyPath) -> Bool
 }
 
-// mactowin: Apple's overlay also swaps NSObject's keyPathsForValuesAffectingValueForKey: and
-// automaticallyNotifiesObserversForKey: for versions that ask NSKeyValueObservingCustomization. mactowin
+// maclayer: Apple's overlay also swaps NSObject's keyPathsForValuesAffectingValueForKey: and
+// automaticallyNotifiesObserversForKey: for versions that ask NSKeyValueObservingCustomization. maclayer
 // leaves NSObject's own in place: classes that implement the Objective-C methods work, and the Swift
 // protocol above is not asked.
 

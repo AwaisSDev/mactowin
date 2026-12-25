@@ -1,4 +1,4 @@
-// mactowin's Swift Foundation overlay: Notification, the value type Swift code sees for NSNotification.
+// maclayer's Swift Foundation overlay: Notification, the value type Swift code sees for NSNotification.
 
 @_exported import Foundation
 

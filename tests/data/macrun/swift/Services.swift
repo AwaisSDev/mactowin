@@ -6,7 +6,7 @@ import Network
 import os
 
 func files() async throws {
-  let url = URL.temporaryDirectory.appending(path: "mactowin-\(UUID().uuidString)", directoryHint: .notDirectory)
+  let url = URL.temporaryDirectory.appending(path: "maclayer-\(UUID().uuidString)", directoryHint: .notDirectory)
   try Data("one\n\ntwo\r\nthrée\nlast".utf8).write(to: url)
   var lines: [String] = []
   for try await line in url.lines { lines.append(line) }

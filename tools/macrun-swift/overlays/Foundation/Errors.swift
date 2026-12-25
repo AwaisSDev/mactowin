@@ -1,10 +1,10 @@
-// mactowin's Swift Foundation overlay: the errors Objective-C frameworks report, as Swift errors
+// maclayer's Swift Foundation overlay: the errors Objective-C frameworks report, as Swift errors
 // (CocoaError, URLError, POSIXError, MachError).
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 import Darwin
@@ -1665,7 +1665,7 @@ extension URLError {
     return _nsUserInfo[NSURLErrorFailingURLStringErrorKey as NSString] as? String
   }
 
-  // mactowin: failureURLPeerTrust (Security.framework's SecTrust) is left out.
+  // maclayer: failureURLPeerTrust (Security.framework's SecTrust) is left out.
 
   /// The reason why a background URLSessionTask was cancelled.
   @available(macOS 10.15, iOS 13.0, watchOS 6.0, tvOS 13.0, *)

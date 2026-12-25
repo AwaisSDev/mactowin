@@ -1,4 +1,4 @@
-/* NSObject as declared in Apple's <objc/NSObject.h> (mactowin's Swift SDK). */
+/* NSObject as declared in Apple's <objc/NSObject.h> (maclayer's Swift SDK). */
 #pragma once
 #include <objc/objc.h>
 

@@ -1,4 +1,4 @@
-// mactowin's Swift Foundation overlay: DataProtocol, ContiguousBytes and their conformances.
+// maclayer's Swift Foundation overlay: DataProtocol, ContiguousBytes and their conformances.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2018 Apple Inc. and the Swift project authors

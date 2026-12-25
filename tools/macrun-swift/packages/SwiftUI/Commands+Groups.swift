@@ -1,6 +1,6 @@
 //
 //  Commands+Groups.swift: what commands { } can hold: groups at places of the standard menus, menus of their own, and the sets that
-//  come with SwiftUI. (mactowin)
+//  come with SwiftUI. (maclayer)
 //
 //  replaces: CommandGroup.swift CommandOperation.swift MainMenuItem.swift
 //

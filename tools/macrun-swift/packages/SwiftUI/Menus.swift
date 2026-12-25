@@ -1,5 +1,5 @@
 //
-//  Menus.swift: menus out of views: Menu, contextMenu, and what buttons, toggles and pickers are in them. (mactowin)
+//  Menus.swift: menus out of views: Menu, contextMenu, and what buttons, toggles and pickers are in them. (maclayer)
 //
 
 import AppKit

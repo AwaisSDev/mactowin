@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: Swift API on NSArray, NSDictionary, NSSet and NSEnumerator.
+// maclayer's Swift Foundation overlay: Swift API on NSArray, NSDictionary, NSSet and NSEnumerator.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// The bridging conformances are in Bridging.swift. Changes for mactowin are marked "mactowin:".
+// The bridging conformances are in Bridging.swift. Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation
 
@@ -289,7 +289,7 @@ extension NSDictionary {
     // FIXME(performance)(compiler limitation): we actually want to do just
     // `self = otherDictionary.copy()`, but Swift does not have factory
     // initializers right now.
-    // mactowin: Apple's overlay copies through a private shim (__NSDictionaryGetObjects).
+    // maclayer: Apple's overlay copies through a private shim (__NSDictionaryGetObjects).
     let keys = otherDictionary.allKeys.map { duckCastToNSCopying($0) }
     let values = otherDictionary.allValues.map { $0 as AnyObject }
     self.init(objects: values, forKeys: keys, count: keys.count)
@@ -354,7 +354,7 @@ extension NSSet {
     // FIXME(performance)(compiler limitation): we actually want to do just
     // `self = anSet.copy()`, but Swift does not have factory
     // initializers right now.
-    // mactowin: Apple's overlay copies through CFSetGetValues.
+    // maclayer: Apple's overlay copies through CFSetGetValues.
     self.init(array: anSet.allObjects)
   }
 }
@@ -409,4 +409,4 @@ extension DecodingError {
     }
 }
 
-// mactowin: the TopLevelEncoder/TopLevelDecoder conformances (Combine) are left out.
+// maclayer: the TopLevelEncoder/TopLevelDecoder conformances (Combine) are left out.

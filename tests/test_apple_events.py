@@ -2,7 +2,7 @@
 
 import struct
 
-from mactowin.macrun.apple_events import (BOOL, DOUBLE, LIST, SINT32, TEXT, UNICODE, UTF8, Desc, code, text_desc)
+from maclayer.macrun.apple_events import (BOOL, DOUBLE, LIST, SINT32, TEXT, UNICODE, UTF8, Desc, code, text_desc)
 
 
 def test_values_and_coercions():
@@ -27,7 +27,7 @@ def test_lists():
 
 
 def test_http_messages():
-    from mactowin.macrun.cf_streams import Message
+    from maclayer.macrun.cf_streams import Message
 
     m = Message(True)
     assert m.append(b"POST /a?b=1 HTTP/1.1\r\nHost: x\r\nX-Long: one\r\n  two\r\n") and m.waiting is not None
@@ -48,7 +48,7 @@ def test_http_messages():
 def test_transforms():
     import math
 
-    from mactowin.macrun.launch_services import inverted, kind_string, moving, multiply, scaling, turning
+    from maclayer.macrun.launch_services import inverted, kind_string, moving, multiply, scaling, turning
 
     m = multiply(multiply(scaling(2, 3, 4), turning(math.pi / 2, 0, 0, 1)), moving(5, 6, 7))
     assert [round(v, 9) for v in m] == [0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 4, 0, 5, 6, 7, 1]

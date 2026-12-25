@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of UniformTypeIdentifiers: UTType as a value, over the Objective-C class.
+// maclayer's Swift overlay of UniformTypeIdentifiers: UTType as a value, over the Objective-C class.
 @_exported import UniformTypeIdentifiers
 import Foundation
 

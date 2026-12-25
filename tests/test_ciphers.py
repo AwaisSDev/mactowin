@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from mactowin.macrun import ciphers as c
+from maclayer.macrun import ciphers as c
 
 h = bytes.fromhex
 

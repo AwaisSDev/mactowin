@@ -1,8 +1,8 @@
 # macrun libc
 
-`mactowin/macrun/libc.dylib` is [musl](https://musl.libc.org) 1.2.6 (MIT license, see
-`mactowin/macrun/LICENSE.musl`) compiled for arm64 macOS with Apple's calling convention.
-`mactowin run` loads it into every emulated program, where it answers most of libSystem:
+`maclayer/macrun/libc.dylib` is [musl](https://musl.libc.org) 1.2.6 (MIT license, see
+`maclayer/macrun/LICENSE.musl`) compiled for arm64 macOS with Apple's calling convention.
+`maclayer run` loads it into every emulated program, where it answers most of libSystem:
 strings, wide characters and multibyte conversion, number parsing and printf/scanf
 formatting, regex, sorting and search trees, time conversion, iconv and libm.
 Calls that need the operating system are answered by the Python layer.

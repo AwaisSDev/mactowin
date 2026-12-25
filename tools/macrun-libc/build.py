@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build mactowin/macrun/libc.dylib: musl's portable C library code as an arm64 (or Intel) macOS library.
+"""Build maclayer/macrun/libc.dylib: musl's portable C library code as an arm64 (or Intel) macOS library.
 
-mactowin runs arm64 macOS programs under emulation and answers their calls into libSystem.
+maclayer runs arm64 macOS programs under emulation and answers their calls into libSystem.
 Calls that need the operating system (files, memory, threads, time) are answered in Python;
 everything else (strings, wide characters, number parsing and formatting, regex, sorting,
 search trees, time conversion, iconv, libm...) comes from this library, which is musl compiled
@@ -28,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-OUT = ROOT / "mactowin" / "macrun" / "libc.dylib"
+OUT = ROOT / "maclayer" / "macrun" / "libc.dylib"
 
 MUSL_VERSION = "1.2.6"
 MUSL_URL = f"https://deb.debian.org/debian/pool/main/m/musl/musl_{MUSL_VERSION}.orig.tar.gz"
@@ -242,9 +242,9 @@ DARWIN_ERRNO = """\
 """
 
 PTHREAD_ARCH = """\
-/* mactowin: musl's thread pointer is a fixed descriptor (see compat.c), not TPIDR_EL0 */
-extern hidden uintptr_t __mactowin_tp;
-static inline uintptr_t __get_tp() { return __mactowin_tp; }
+/* maclayer: musl's thread pointer is a fixed descriptor (see compat.c), not TPIDR_EL0 */
+extern hidden uintptr_t __maclayer_tp;
+static inline uintptr_t __get_tp() { return __maclayer_tp; }
 
 #define TLS_ABOVE_TP
 #define GAP_ABOVE_TP 16
@@ -253,22 +253,22 @@ static inline uintptr_t __get_tp() { return __mactowin_tp; }
 """
 
 SYSCALL_ARCH = """\
-/* mactowin: system calls go to the Python layer (Linux numbering), never to an SVC instruction */
+/* maclayer: system calls go to the Python layer (Linux numbering), never to an SVC instruction */
 #define __SYSCALL_LL_E(x) (x)
 #define __SYSCALL_LL_O(x) (x)
 
-long __mactowin_syscall(long, long, long, long, long, long, long);
+long __maclayer_syscall(long, long, long, long, long, long, long);
 
-static inline long __syscall0(long n) { return __mactowin_syscall(n, 0, 0, 0, 0, 0, 0); }
-static inline long __syscall1(long n, long a) { return __mactowin_syscall(n, a, 0, 0, 0, 0, 0); }
-static inline long __syscall2(long n, long a, long b) { return __mactowin_syscall(n, a, b, 0, 0, 0, 0); }
-static inline long __syscall3(long n, long a, long b, long c) { return __mactowin_syscall(n, a, b, c, 0, 0, 0); }
+static inline long __syscall0(long n) { return __maclayer_syscall(n, 0, 0, 0, 0, 0, 0); }
+static inline long __syscall1(long n, long a) { return __maclayer_syscall(n, a, 0, 0, 0, 0, 0); }
+static inline long __syscall2(long n, long a, long b) { return __maclayer_syscall(n, a, b, 0, 0, 0, 0); }
+static inline long __syscall3(long n, long a, long b, long c) { return __maclayer_syscall(n, a, b, c, 0, 0, 0); }
 static inline long __syscall4(long n, long a, long b, long c, long d)
-{ return __mactowin_syscall(n, a, b, c, d, 0, 0); }
+{ return __maclayer_syscall(n, a, b, c, d, 0, 0); }
 static inline long __syscall5(long n, long a, long b, long c, long d, long e)
-{ return __mactowin_syscall(n, a, b, c, d, e, 0); }
+{ return __maclayer_syscall(n, a, b, c, d, e, 0); }
 static inline long __syscall6(long n, long a, long b, long c, long d, long e, long f)
-{ return __mactowin_syscall(n, a, b, c, d, e, f); }
+{ return __maclayer_syscall(n, a, b, c, d, e, f); }
 
 #define VDSO_USEFUL
 #define VDSO_CGT_SYM "__kernel_clock_gettime"
@@ -393,7 +393,7 @@ def main() -> None:
     exp_file.write_text("\n".join(exports) + "\n")
 
     link = [a.ld, "-dylib", "-arch", a.arch, "-platform_version", "macos", "11.0", "11.0",
-            "-install_name", "/usr/lib/system/libmactowin_c.dylib", "-o", a.out, *map(str, obj_files),
+            "-install_name", "/usr/lib/system/libmaclayer_c.dylib", "-o", a.out, *map(str, obj_files),
             "-undefined", "dynamic_lookup", "-exported_symbols_list", str(exp_file), "-dead_strip", "-x"]
     for new, old in sorted(aliases.items()):
         link += ["-alias", old, new]
@@ -402,7 +402,7 @@ def main() -> None:
 
     # Everything the library imports must be answered by the Python layer.
     sys.path.insert(0, str(ROOT))
-    from mactowin.macrun.libsystem import _FUNCS  # noqa: E402
+    from maclayer.macrun.libsystem import _FUNCS  # noqa: E402
 
     data_syms = {"___stack_chk_guard", "__DefaultRuneLocale", "___stdinp", "___stdoutp", "___stderrp"}
     undefined = {line.split()[-1] for line in run([a.nm, "-u", a.out]).splitlines() if line.strip()}

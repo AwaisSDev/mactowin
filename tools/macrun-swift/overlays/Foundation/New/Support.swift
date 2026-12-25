@@ -1,5 +1,5 @@
-// Between mactowin's Foundation overlay (the Objective-C classes as Swift values) and the newer files of Swift's own
-// Foundation, which expect their own Locale, Calendar and String underneath. mactowin's own, MIT.
+// Between maclayer's Foundation overlay (the Objective-C classes as Swift values) and the newer files of Swift's own
+// Foundation, which expect their own Locale, Calendar and String underneath. maclayer's own, MIT.
 internal import _FoundationICU
 internal import os
 

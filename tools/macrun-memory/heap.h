@@ -22,18 +22,18 @@ struct heap {
     void *free[SMALL / 16 + 1];
 };
 
-extern struct heap *mactowin_heap;
+extern struct heap *maclayer_heap;
 
-extern void *mactowin_malloc(u64 size);
-extern void mactowin_free(void *block);
-extern u64 mactowin_malloc_size(const void *block);
+extern void *maclayer_malloc(u64 size);
+extern void maclayer_free(void *block);
+extern u64 maclayer_malloc_size(const void *block);
 
 #define SIZE(p) (((u64 *)(p))[-2])
 #define MARK(p) (((u64 *)(p))[-1])
 
 static inline int is_block(const void *p) { return MARK(p) == (MAGIC ^ (u64)p); }
 static inline int in_heap(const void *p) {
-    struct heap *h = mactowin_heap;
+    struct heap *h = maclayer_heap;
     return !((u64)p & 15) && (u64)p > h->start && (u64)p < h->next;
 }
 

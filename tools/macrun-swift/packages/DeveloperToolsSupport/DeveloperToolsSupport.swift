@@ -1,4 +1,4 @@
-// mactowin's DeveloperToolsSupport: names of colours and pictures in an app's asset catalogue, and what Xcode's previews are
+// maclayer's DeveloperToolsSupport: names of colours and pictures in an app's asset catalogue, and what Xcode's previews are
 // declared with (nothing shows them here). After Apple's public documentation. MIT.
 import CoreGraphics
 import Foundation

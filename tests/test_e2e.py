@@ -2,7 +2,7 @@
 
 These download real runtimes (Electron, NW.js, Godot templates, LÖVE, JREs, Python, Ren'Py)
 and execute the converted programs natively on Windows or under Wine on Linux.
-Enable with `pytest --e2e` (or MACTOWIN_E2E=1).
+Enable with `pytest --e2e` (or MACLAYER_E2E=1).
 """
 
 import os
@@ -17,9 +17,9 @@ import pytest
 
 import fixtures as fx
 from conftest import run_windows
-from mactowin.bundle import MacBundle
-from mactowin.core import convert_bundle
-from mactowin.download import download
+from maclayer.bundle import MacBundle
+from maclayer.core import convert_bundle
+from maclayer.download import download
 
 pytestmark = pytest.mark.network
 DATA = Path(__file__).parent / "data"
@@ -155,7 +155,7 @@ try:
     mp = "%s/%s" % (msgpack.version, msgpack.Packer.__module__)
 except Exception as e:
     mp = "ERR %r" % e
-with open(os.path.join(os.environ["MACTOWIN_APP_DIR"], "result.txt"), "w") as f:
+with open(os.path.join(os.environ["MACLAYER_APP_DIR"], "result.txt"), "w") as f:
     f.write("%s %s %s %s" % (platform.system(), helpermod.greet(), mp, getattr(sys, "frozen", False)))
 """
 

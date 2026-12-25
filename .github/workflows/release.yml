@@ -35,12 +35,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install . pyinstaller
-      - run: pyinstaller --onefile --name mactowin --collect-data mactowin packaging/mactowin_main.py
-      - run: dist\mactowin.exe --version
+      - run: pyinstaller --onefile --name maclayer --collect-data maclayer packaging/maclayer_main.py
+      - run: dist\maclayer.exe --version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: windows-exe
-          path: dist/mactowin.exe
+          path: dist/maclayer.exe
 
   publish:
     needs: [python-package, windows-exe]

@@ -1,5 +1,5 @@
 /* What OpenCombine has in C++ (Sources/COpenCombineHelpers), on macOS's own locks: numbers for identifiers, a plain and a
- * recursive lock, and a stop for the debugger. mactowin's own, MIT. */
+ * recursive lock, and a stop for the debugger. maclayer's own, MIT. */
 #include "COpenCombineHelpers.h"
 #include <os/lock.h>
 #include <pthread.h>

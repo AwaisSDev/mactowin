@@ -1,13 +1,13 @@
 /* SQLite's file system layer for emulated macOS programs (SQLITE_OS_OTHER).
  *
- * Files go through libSystem's calls, which mactowin answers. Locks are taken by the host, on the bytes and in
+ * Files go through libSystem's calls, which maclayer answers. Locks are taken by the host, on the bytes and in
  * the order SQLite uses on Windows and Unix, so other programs of the host's can share the database safely.
  * Write-ahead logging works between the connections of one program: its index is plain memory, and a lock on
  * the -shm file keeps other programs out meanwhile. */
 #include "sqlite3.h"
 #include <string.h>
 
-/* Darwin's libSystem, as mactowin implements it */
+/* Darwin's libSystem, as maclayer implements it */
 int open(const char *, int, ...);
 int close(int);
 long pread(int, void *, unsigned long, long);
@@ -24,8 +24,8 @@ void arc4random_buf(void *, unsigned long);
 struct darwin_timeval { long sec; int usec; };
 int gettimeofday(struct darwin_timeval *, void *);
 int *__error(void);
-/* mactowin's own: lock (1 shared, 2 exclusive) or unlock (0) bytes of an open file, without waiting; 0 if done */
-int mactowin_lock_bytes(int fd, long offset, long size, int kind);
+/* maclayer's own: lock (1 shared, 2 exclusive) or unlock (0) bytes of an open file, without waiting; 0 if done */
+int maclayer_lock_bytes(int fd, long offset, long size, int kind);
 
 enum { RDONLY = 0, RDWR = 2, CREAT = 0x200, EXCL = 0x800, NOT_THERE = 2 };
 enum { PENDING = 0x40000000, RESERVED = PENDING + 1, SHARED = PENDING + 2, SHARED_SIZE = 510 };
@@ -95,7 +95,7 @@ static int file_size(sqlite3_file *f, sqlite3_int64 *size) {
 
 /* ------------------------------------------------------------------ locks */
 
-static int lock(File *f, long at, long size, int kind) { return mactowin_lock_bytes(f->fd, at, size, kind) == 0; }
+static int lock(File *f, long at, long size, int kind) { return maclayer_lock_bytes(f->fd, at, size, kind) == 0; }
 
 static int file_lock(sqlite3_file *file, int level) {
     File *f = (File *)file;
@@ -173,7 +173,7 @@ static int index_open(File *f) {
         x->fd = open(name, RDWR | CREAT, 0644);
         sqlite3_free(name);
         if (x->fd < 0) r = SQLITE_CANTOPEN;
-        else if (mactowin_lock_bytes(x->fd, 0, 256, 2)) r = SQLITE_BUSY;        /* another program has it */
+        else if (maclayer_lock_bytes(x->fd, 0, 256, 2)) r = SQLITE_BUSY;        /* another program has it */
         if (r != SQLITE_OK) {
             if (x->fd >= 0) close(x->fd);
             sqlite3_free(x->path);

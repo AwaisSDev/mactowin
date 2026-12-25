@@ -1,15 +1,15 @@
 /* The parts of libSystem that programs call most of all, compiled: the allocator, thread-specific values, locks nobody else holds, and
  * dispatch_once when it is done. Everything unusual (large blocks, a heap that is full, a lock that is taken) goes to the Python layer
- * (mactowin/macrun/libsystem.py, threads.py), which works on the same memory.
+ * (maclayer/macrun/libsystem.py, threads.py), which works on the same memory.
  *
  * No thread is switched while one is in here (Machine.undivided), so nothing needs atomic instructions.
  */
 #include "heap.h"
 
-EXPORT struct heap *mactowin_heap;                     /* (Python makes it before the program starts) */
+EXPORT struct heap *maclayer_heap;                     /* (Python makes it before the program starts) */
 
 static inline void *take(u64 n, int *fresh) {
-    struct heap *h = mactowin_heap;
+    struct heap *h = maclayer_heap;
     u64 size = n ? (n + 15) & ~15UL : 16;
     void **list = &h->free[size >> 4], *p = *list;
     if (LIKELY(p != 0)) {
@@ -32,11 +32,11 @@ EXPORT void *malloc(u64 n) {
         void *p = take(n, &fresh);
         if (LIKELY(p != 0)) return p;
     }
-    return mactowin_malloc(n);
+    return maclayer_malloc(n);
 }
 
 EXPORT void free(void *p) {
-    struct heap *h = mactowin_heap;
+    struct heap *h = maclayer_heap;
     if (!p || h->forked) return;
     if (LIKELY(in_heap(p))) {
         if (MARK(p) == (ALIGNED ^ (u64)p)) {
@@ -52,7 +52,7 @@ EXPORT void free(void *p) {
             return;
         }
     }
-    mactowin_free(p);
+    maclayer_free(p);
 }
 
 static void clear(void *p, u64 n) {
@@ -72,7 +72,7 @@ EXPORT void *calloc(u64 n, u64 size) {
         }
     }
     {
-        void *p = mactowin_malloc(all);
+        void *p = maclayer_malloc(all);
         if (p) clear(p, (all + 15) & ~15UL);
         return p;
     }
@@ -84,7 +84,7 @@ EXPORT u64 malloc_size(const void *p) {
         if (is_block(p)) return SIZE(p);
         if (MARK(p) == (ALIGNED ^ (u64)p)) return SIZE(p) + SIZE((void *)SIZE(p)) - (u64)p;
     }
-    return mactowin_malloc_size(p);
+    return maclayer_malloc_size(p);
 }
 EXPORT u64 malloc_usable_size(const void *p) { return malloc_size(p); }
 EXPORT u64 malloc_good_size(u64 n) { return n ? (n + 15) & ~15UL : 16; }
@@ -182,9 +182,9 @@ EXPORT void *pthread_self(void) { return (void *)VALUE(SELF); }
 
 /* A lock is a number: whose it is, 0 for nobody's. The highest bit says that Python has to look when it is let go: somebody waits, or
  * its owner took it more than once. */
-extern void mactowin_lock(u32 *word);
-extern void mactowin_unlock(u32 *word);
-extern int mactowin_trylock(u32 *word);
+extern void maclayer_lock(u32 *word);
+extern void maclayer_unlock(u32 *word);
+extern int maclayer_trylock(u32 *word);
 
 static inline int lock(u32 *word) {
     if (LIKELY(*word == 0)) {
@@ -202,27 +202,27 @@ static inline int unlock(u32 *word) {
 }
 
 EXPORT void os_unfair_lock_lock(u32 *word) {
-    if (!lock(word)) __attribute__((musttail)) return mactowin_lock(word);
+    if (!lock(word)) __attribute__((musttail)) return maclayer_lock(word);
 }
 EXPORT void os_unfair_lock_lock_with_options(u32 *word) {
-    if (!lock(word)) __attribute__((musttail)) return mactowin_lock(word);
+    if (!lock(word)) __attribute__((musttail)) return maclayer_lock(word);
 }
 EXPORT void os_unfair_recursive_lock_lock_with_options(u32 *word) {
-    if (!lock(word)) __attribute__((musttail)) return mactowin_lock(word);
+    if (!lock(word)) __attribute__((musttail)) return maclayer_lock(word);
 }
-EXPORT _Bool os_unfair_lock_trylock(u32 *word) { return lock(word) || mactowin_trylock(word); }
-EXPORT _Bool os_unfair_recursive_lock_trylock(u32 *word) { return lock(word) || mactowin_trylock(word); }
+EXPORT _Bool os_unfair_lock_trylock(u32 *word) { return lock(word) || maclayer_trylock(word); }
+EXPORT _Bool os_unfair_recursive_lock_trylock(u32 *word) { return lock(word) || maclayer_trylock(word); }
 EXPORT void os_unfair_lock_unlock(u32 *word) {
-    if (!unlock(word)) __attribute__((musttail)) return mactowin_unlock(word);
+    if (!unlock(word)) __attribute__((musttail)) return maclayer_unlock(word);
 }
 EXPORT void os_unfair_recursive_lock_unlock(u32 *word) {
-    if (!unlock(word)) __attribute__((musttail)) return mactowin_unlock(word);
+    if (!unlock(word)) __attribute__((musttail)) return maclayer_unlock(word);
 }
 
 /* pthread_mutex_t: 8 bytes that say what it is, then the lock */
 struct mutex { u64 kind; u32 word; u32 rest[13]; };
-extern int mactowin_mutex_lock(struct mutex *m);
-extern int mactowin_mutex_unlock(struct mutex *m);
+extern int maclayer_mutex_lock(struct mutex *m);
+extern int maclayer_mutex_unlock(struct mutex *m);
 
 EXPORT int pthread_mutex_init(struct mutex *m, const void *attributes) {
     int i;
@@ -237,25 +237,25 @@ EXPORT int pthread_mutex_destroy(struct mutex *m) {
 }
 EXPORT int pthread_mutex_lock(struct mutex *m) {
     if (LIKELY(lock(&m->word))) return 0;
-    __attribute__((musttail)) return mactowin_mutex_lock(m);
+    __attribute__((musttail)) return maclayer_mutex_lock(m);
 }
-EXPORT int pthread_mutex_trylock(struct mutex *m) { return lock(&m->word) || mactowin_trylock(&m->word) ? 0 : 16; }
+EXPORT int pthread_mutex_trylock(struct mutex *m) { return lock(&m->word) || maclayer_trylock(&m->word) ? 0 : 16; }
 EXPORT int pthread_mutex_unlock(struct mutex *m) {
     if (LIKELY(unlock(&m->word))) return 0;
-    __attribute__((musttail)) return mactowin_mutex_unlock(m);
+    __attribute__((musttail)) return maclayer_mutex_unlock(m);
 }
 
 /* ------------------------------------------------------------------------------------------------ dispatch_once */
-extern void mactowin_dispatch_once(long *done, void *block);
-extern void mactowin_dispatch_once_f(long *done, void *context, void (*f)(void *));
+extern void maclayer_dispatch_once(long *done, void *block);
+extern void maclayer_dispatch_once_f(long *done, void *context, void (*f)(void *));
 
 EXPORT void dispatch_once(long *done, void *block) {
     if (LIKELY(*done == ~0L)) return;
-    __attribute__((musttail)) return mactowin_dispatch_once(done, block);
+    __attribute__((musttail)) return maclayer_dispatch_once(done, block);
 }
 EXPORT void dispatch_once_f(long *done, void *context, void (*f)(void *)) {
     if (LIKELY(*done == ~0L)) return;
-    __attribute__((musttail)) return mactowin_dispatch_once_f(done, context, f);
+    __attribute__((musttail)) return maclayer_dispatch_once_f(done, context, f);
 }
 
 /* Called where a function takes a lot of stack, to touch it (all registers as they were). It is all there. */

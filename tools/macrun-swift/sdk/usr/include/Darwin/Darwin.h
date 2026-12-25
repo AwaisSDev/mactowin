@@ -1,4 +1,4 @@
-/* The part of the C library (Apple's libSystem) mactowin's Swift SDK exposes as module Darwin. */
+/* The part of the C library (Apple's libSystem) maclayer's Swift SDK exposes as module Darwin. */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -164,10 +164,10 @@ typedef long long off_t;
 typedef int pid_t;
 int *__error(void);
 char ***_NSGetEnviron(void);
-int mactowin_open(const char *path, int oflag, mode_t mode);
-int mactowin_openat(int fd, const char *path, int oflag, mode_t mode);
-int mactowin_fcntl(int fd, int cmd, long value);
-int mactowin_ioctl(int fd, unsigned long request, long value);
+int maclayer_open(const char *path, int oflag, mode_t mode);
+int maclayer_openat(int fd, const char *path, int oflag, mode_t mode);
+int maclayer_fcntl(int fd, int cmd, long value);
+int maclayer_ioctl(int fd, unsigned long request, long value);
 int close(int);
 long read(int, void *, size_t);
 long write(int, const void *, size_t);

@@ -1,5 +1,5 @@
 //
-//  Containers.swift: tabs, boxes with a title, what stands where nothing is, and the columns of a form. (mactowin)
+//  Containers.swift: tabs, boxes with a title, what stands where nothing is, and the columns of a form. (maclayer)
 //
 
 public import AppKit

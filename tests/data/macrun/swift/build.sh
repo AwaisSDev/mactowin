@@ -4,8 +4,8 @@
 set -e
 cd "$(dirname "$0")"
 B="python3 ../../../../tools/macrun-swift/build.py --toolchain ${SWIFT_TOOLCHAIN:?set SWIFT_TOOLCHAIN}"
-L=$PWD/../../../../mactowin/macrun
-build() {   # build <source name> <output> [frameworks written in Swift, of mactowin's own]
+L=$PWD/../../../../maclayer/macrun
+build() {   # build <source name> <output> [frameworks written in Swift, of maclayer's own]
     mkdir -p "tmp-$1" && cp "$1.swift" "tmp-$1/main.swift"
     arm= intel=
     for f in $3; do arm="$arm --lib $L/swift/$f.dylib"; intel="$intel --lib $L/x86_64/swift/$f.dylib"; done

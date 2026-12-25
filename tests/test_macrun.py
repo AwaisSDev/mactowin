@@ -1,4 +1,4 @@
-"""mactowin run: arm64 macOS programs executed under emulation (tests/data/macrun, built by build.sh)."""
+"""maclayer run: arm64 macOS programs executed under emulation (tests/data/macrun, built by build.sh)."""
 
 import importlib.util
 import os
@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from mactowin.macrun.libsystem import guest_path_str
-from mactowin.macrun.loader import load_macho
+from maclayer.macrun.libsystem import guest_path_str
+from maclayer.macrun.loader import load_macho
 
 DATA = Path(__file__).parent / "data" / "macrun"
 ROOT = Path(__file__).parent.parent
@@ -22,9 +22,9 @@ needs_unicorn = pytest.mark.skipif(not HAVE_UNICORN, reason="needs the unicorn p
 
 def run_mac(*args, env=None, stdin=None, timeout=600, cwd=None):
     e = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", **(env or {}))
-    r = subprocess.run([sys.executable, "-m", "mactowin.macrun", *map(str, args)], capture_output=True,
+    r = subprocess.run([sys.executable, "-m", "maclayer.macrun", *map(str, args)], capture_output=True,
                        input=stdin, env=e, timeout=timeout, cwd=cwd)
-    r.stderr = r.stderr.replace(b"\r\n", b"\n")               # (Windows' line ends, in what mactowin itself says)
+    r.stderr = r.stderr.replace(b"\r\n", b"\n")               # (Windows' line ends, in what maclayer itself says)
     return r
 
 
@@ -48,7 +48,7 @@ def test_loader_chained_fixups():
 
 
 def test_homebrew_placeholders(tmp_path):
-    from mactowin.macrun.homebrew import Homebrew, keg_path_map
+    from maclayer.macrun.homebrew import Homebrew, keg_path_map
 
     keg = tmp_path / "oniguruma" / "6.9.10"
     (keg / "lib").mkdir(parents=True)
@@ -61,7 +61,7 @@ def test_homebrew_placeholders(tmp_path):
 
 
 def test_fnmatch_fallback():
-    from mactowin.macrun.posix import fnmatch_bytes
+    from maclayer.macrun.posix import fnmatch_bytes
 
     assert fnmatch_bytes(b"*.c", b"a/b.c", 0)
     assert not fnmatch_bytes(b"*.c", b"a/b.c", 2)  # FNM_PATHNAME
@@ -71,7 +71,7 @@ def test_fnmatch_fallback():
 def test_errno_translation():
     import errno
 
-    from mactowin.macrun.errnos import from_host, strerror
+    from maclayer.macrun.errnos import from_host, strerror
 
     assert from_host(errno.ENOENT) == 2
     assert from_host(errno.ENOTEMPTY) == 66   # 39 on Linux, 41 on Windows
@@ -81,7 +81,7 @@ def test_errno_translation():
 
 
 def test_libc_dylib_is_shipped():
-    lib = ROOT / "mactowin" / "macrun" / "libc.dylib"
+    lib = ROOT / "maclayer" / "macrun" / "libc.dylib"
     img = load_macho(str(lib))
     assert {"_regcomp", "_vsnprintf", "_strptime", "_iconv", "_qsort_r"} <= set(img.symbols)
 
@@ -156,12 +156,12 @@ def test_cxx_exceptions_and_standard_library():
 
 @needs_unicorn
 def test_missing_function_is_reported(tmp_path):
-    from mactowin.macrun.runtime import Machine
-    from mactowin.util import MacToWinError
+    from maclayer.macrun.runtime import Machine
+    from maclayer.util import MacLayerError
 
     m = Machine(DATA / "hello", ["hello"])
     m.load()
-    with pytest.raises(MacToWinError, match="does not implement"):
+    with pytest.raises(MacLayerError, match="does not implement"):
         m._missing_stub("_definitely_not_a_function")
         m.stubs[-1]()
 
@@ -187,7 +187,7 @@ def test_homebrew_jq_with_dependency():
 @needs_unicorn
 @pytest.mark.network
 def test_homebrew_rust_multithreaded():
-    r = run_mac("brew:tokei", str(ROOT / "mactowin" / "macrun"))
+    r = run_mac("brew:tokei", str(ROOT / "maclayer" / "macrun"))
     assert r.returncode == 0, r.stderr
     assert b"Python" in r.stdout and b"Total" in r.stdout
 
@@ -248,8 +248,8 @@ def _orange_dots(png) -> int:
 
 
 def test_objc_class_metadata():
-    from mactowin.macrun.cli import resolve_program
-    from mactowin.macrun.runtime import Machine
+    from maclayer.macrun.cli import resolve_program
+    from maclayer.macrun.runtime import Machine
 
     exe, _ = resolve_program(COUNTER)
     assert exe.name == "Counter" and exe.parent.name == "MacOS"
@@ -272,7 +272,7 @@ def test_objc_class_metadata():
 def test_appkit_app_runs_and_draws(tmp_path, clicks):
     shot = tmp_path / "counter.png"
     script = ";".join(["click:Click me"] * clicks + [f"shot:{shot}", "close"])
-    r = run_mac(COUNTER, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    r = run_mac(COUNTER, env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": script})
     assert r.returncode == 0, r.stderr.decode()
     assert b"Counter launched with 4 subviews" in r.stderr      # NSLog with %@ and %ld
     assert shot.exists()
@@ -281,7 +281,7 @@ def test_appkit_app_runs_and_draws(tmp_path, clicks):
 
 def test_nibarchive_round_trip(tmp_path):
     """The NIBArchive encoder writes what the parser reads (and what Tally's storyboard uses)."""
-    from mactowin.macrun.nibarchive import NibBuilder, load_nib_file, parse_nibarchive, write_nibarchive
+    from maclayer.macrun.nibarchive import NibBuilder, load_nib_file, parse_nibarchive, write_nibarchive
 
     b = NibBuilder()
     owner = b.add("NSCustomObject", NSClassName="NSObject")
@@ -316,7 +316,7 @@ def test_storyboard_app_with_auto_layout(tmp_path):
     shot = tmp_path / "tally.png"
     script = ";".join(["click:Add item", "select:Newest first", "click:Add item", "menu:Add Item", f"shot:{shot}",
                        "dump", "menu:Quit Tally"])
-    r = run_mac(TALLY, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    r = run_mac(TALLY, env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": script})
     err = r.stderr.decode()
     assert r.returncode == 0, err
     assert "view loaded: heading=No items yet" in err             # outlet connected before viewDidLoad
@@ -380,7 +380,7 @@ def test_homebrew_cxx_programs(tmp_path):
     (tmp_path / "build.ninja").write_text("rule cp\n  command = cp $in $out\nbuild out.txt: cp in.txt\n")
     (tmp_path / "in.txt").write_text("data")
     e = dict(os.environ, PYTHONPATH=str(ROOT))
-    r = subprocess.run([sys.executable, "-m", "mactowin.macrun", "brew:ninja"], cwd=tmp_path, capture_output=True,
+    r = subprocess.run([sys.executable, "-m", "maclayer.macrun", "brew:ninja"], cwd=tmp_path, capture_output=True,
                        env=e, timeout=600)
     if os.name != "nt":   # the rule runs /bin/sh, which Windows does not have
         assert r.returncode == 0, r.stderr
@@ -406,7 +406,7 @@ def test_swift_runtime_basics():
 
 @needs_unicorn
 def test_swift_foundation_bridging():
-    """String/Array/Dictionary/NSNumber/NSError bridging through mactowin's Swift Foundation overlay."""
+    """String/Array/Dictionary/NSNumber/NSError bridging through maclayer's Swift Foundation overlay."""
     r = run_mac(SWIFT / "Bridging")
     assert r.returncode == 0, r.stderr.decode()
     out = r.stdout.decode().splitlines()
@@ -485,10 +485,10 @@ def test_swift_dispatch_queues():
 
 def test_swift_runtime_archive_matches_pins(tmp_path, monkeypatch):
     """The bundled Swift runtime unpacks and every library matches its pinned checksum."""
-    from mactowin.macrun import swift
+    from maclayer.macrun import swift
 
-    monkeypatch.delenv("MACTOWIN_SWIFT_RUNTIME", raising=False)
-    monkeypatch.setattr("mactowin.download.cache_dir", lambda: tmp_path)
+    monkeypatch.delenv("MACLAYER_SWIFT_RUNTIME", raising=False)
+    monkeypatch.setattr("maclayer.download.cache_dir", lambda: tmp_path)
     d = swift.runtime_dir()
     assert d is not None and (d / "libswiftCore.dylib").is_file() and (d / "LICENSE.txt").is_file()
     assert swift.runtime_library("/usr/lib/swift/libswiftCompatibilitySpan.dylib").name == "libswiftCore.dylib"
@@ -503,7 +503,7 @@ def test_coregraphics_and_coretext_drawing(tmp_path):
     from check_quartz import check
 
     shot = tmp_path / "quartz.png"
-    r = run_mac(DATA / "appkit" / "Quartz.app", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"shot:{shot};close"})
+    r = run_mac(DATA / "appkit" / "Quartz.app", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": f"shot:{shot};close"})
     assert r.returncode == 0, r.stderr.decode()
     assert b"title width" in r.stderr and b"ascent 20" in r.stderr    # CTLineGetTypographicBounds, 22 pt
     results = check(shot)
@@ -520,7 +520,7 @@ def test_swift_appkit_app(tmp_path):
 
     shot, log = tmp_path / "sketch.png", tmp_path / "sketch.log"
     script = ";".join(["click:Add mark"] * 3 + [f"shot:{shot}", "dump", "close"])
-    r = run_mac(SWIFT / "Sketch.app", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    r = run_mac(SWIFT / "Sketch.app", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": script})
     log.write_bytes(r.stderr)
     assert r.returncode == 0, r.stderr.decode()
     results = check(log, shot)
@@ -528,7 +528,7 @@ def test_swift_appkit_app(tmp_path):
 
 
 @needs_unicorn
-@pytest.mark.skipif(sys.platform == "win32", reason="the Windows Metal library is opt-in (MACTOWIN_METAL=1) while it is validated")
+@pytest.mark.skipif(sys.platform == "win32", reason="the Windows Metal library is opt-in (MACLAYER_METAL=1) while it is validated")
 def test_metal_compute_through_metal2vulkan():
     """A program's Metal compute work (default device, default.metallib, pipeline, buffers, dispatch,
     completed handler) runs on Vulkan through metal2vulkan; skipped where no Vulkan device exists."""
@@ -545,7 +545,7 @@ def test_metal_compute_through_metal2vulkan():
 def test_metal_draws(tmp_path):
     """Render passes into textures (depth, blending, textures, indices, a scissor rectangle), copies, and an MTKView."""
     shot = tmp_path / "metal.png"
-    env = {"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:300;shot:{shot};quit"}
+    env = {"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": f"wait:300;shot:{shot};quit"}
     r = run_mac(DATA / "metal" / "MetalDraw", str(DATA / "metal" / "draw.metallib"), env=env)
     if r.returncode == 2 and b"no Metal device" in r.stdout:
         pytest.skip("no Vulkan device here")
@@ -836,7 +836,7 @@ def gui_test(name: str, script: str, shot=None, cwd=None) -> list:
     """Run one of guitest's windows with a GUI script; the lines the program printed."""
     if shot is not None:
         script += f";shot:{shot}"
-    r = run_mac(DATA / "gui" / "guitest", name, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script + ";quit"}, cwd=cwd)
+    r = run_mac(DATA / "gui" / "guitest", name, env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": script + ";quit"}, cwd=cwd)
     assert r.returncode == 0, r.stderr.decode()
     return r.stdout.decode().splitlines()
 
@@ -994,8 +994,8 @@ def test_gui_printing(tmp_path):
     """A text over several pages, a view with pages of its own, a cancelled job, CGPDFContext, a part of a view."""
     pypdf = pytest.importorskip("pypdf")
     r = run_mac(DATA / "gui" / "guitest", "printing", str(tmp_path), env={
-        "MACTOWIN_GUI": "image",
-        "MACTOWIN_GUI_SCRIPT": f"answer:{tmp_path}/text.pdf;answer:{tmp_path}/pages.pdf;wait:3000;quit"})
+        "MACLAYER_GUI": "image",
+        "MACLAYER_GUI_SCRIPT": f"answer:{tmp_path}/text.pdf;answer:{tmp_path}/pages.pdf;wait:3000;quit"})
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == ["text 1", "turned 842 595", "pages 1", "cancelled 0"]
 
@@ -1240,7 +1240,7 @@ def test_gui_web_site(tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         r = run_mac(DATA / "gui" / "guitest", "site", f"http://127.0.0.1:{server.server_port}/", str(tmp_path),
-                    env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": "wait:3000;quit"})
+                    env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": "wait:3000;quit"})
     finally:
         server.shutdown()
     assert r.returncode == 0, r.stderr.decode()
@@ -1295,7 +1295,7 @@ def test_javascriptcore():
 @pytest.mark.parametrize("compiled", [True, False])
 def test_shared_collections(compiled):
     """Random changes to collections by compiled code and by Python in turn, against a model; and the same with Python alone."""
-    r = run_mac(DATA / "foundation" / "sharedtest", *([] if compiled else ["short"]), env={} if compiled else {"MACTOWIN_NO_FAST_SEND": "1"})
+    r = run_mac(DATA / "foundation" / "sharedtest", *([] if compiled else ["short"]), env={} if compiled else {"MACLAYER_NO_FAST_SEND": "1"})
     assert r.returncode == 0, r.stderr.decode()
     first = ["array: 1342, 30 50 40 90 30 0 50 40", "tables: 153 67 139"] if compiled else ["array: 1225, 30 30 50 30 50 0 50 40", "tables: 122 10 74"]
     assert r.stdout.decode().splitlines() == first + ["keys are copied: 1 0", "containers as elements: 2 1 0", "0 wrong"]
@@ -1312,7 +1312,7 @@ def test_core_image():
 
 def test_qr_code():
     """Version 1, level M, as another encoder gives it (compared for 32 codes of all levels and sizes when this was written)."""
-    from mactowin.macrun.qrcode import encode
+    from maclayer.macrun.qrcode import encode
 
     rows = ["".join("#" if d else "." for d in row) for row in encode(b"HELLO", "M")]
     assert len(rows) == 21 and rows[0][:7] == rows[6][:7] == rows[0][-7:] == "#######" and rows[3][:7] == "#.###.#"
@@ -1433,8 +1433,8 @@ def test_swift_formats():
 @needs_unicorn
 def test_swiftui_program():
     """A compiled SwiftUI program: its views are laid out and drawn, and a button changes its state."""
-    r = run_mac(DATA / "swift" / "Hello", env={"MACTOWIN_GUI": "image",
-                "MACTOWIN_GUI_SCRIPT": "texts;clicktext:More;clicktext:More;clicktext:Less;clicktext:More;wait:100;texts;quit"})
+    r = run_mac(DATA / "swift" / "Hello", env={"MACLAYER_GUI": "image",
+                "MACLAYER_GUI_SCRIPT": "texts;clicktext:More;clicktext:More;clicktext:Less;clicktext:More;wait:100;texts;quit"})
     assert r.returncode == 0, r.stderr.decode()
     before, after = [re.findall(r"^  .* '(.*)'$", part, re.M) for part in r.stderr.decode().split("[gui] texts")[1:]]
     assert before == ["Hello from SwiftUI", "Pressed 0 times", "More", "Less"]
@@ -1446,7 +1446,7 @@ def test_swiftui_scenes():
     """Windows, menus, shortcuts and the settings of a SwiftUI program."""
     script = ("wait:300;clicktext:Actions;menu:First;clicktext:Actions;menu:Second;clicktext:Actions;menu:Deep;rightclickat:150,100;menu:Context;"
               "key:cmd+k;key:cmd+shift+k;key:return;menu:Open Something…;key:cmd+n;key:cmd+,;texts;key:cmd+w;key:cmd+w;key:cmd+w;quit")
-    r = run_mac(DATA / "swift" / "Scenes", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": script})
+    r = run_mac(DATA / "swift" / "Scenes", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": script})
     assert r.returncode == 0, r.stderr.decode()
     said = [line for line in (r.stdout + r.stderr).decode().splitlines() if re.fullmatch("[a-z]+", line)]
     assert said == ["first", "second", "deep", "context", "shout", "whisper", "enter", "open"]
@@ -1456,7 +1456,7 @@ def test_swiftui_scenes():
 def gallery(page, script, tmp_path):
     """The texts a page of the gallery of SwiftUI's controls shows at each "texts", and its picture."""
     picture = tmp_path / "page.png"
-    r = run_mac(DATA / "swift" / "Gallery", page, env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:300;{script};shot:{picture};quit"})
+    r = run_mac(DATA / "swift" / "Gallery", page, env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": f"wait:300;{script};shot:{picture};quit"})
     assert r.returncode == 0, r.stderr.decode()
     shown = [re.findall(r"^ .*? '(.*)'$", part, re.M) for part in r.stderr.decode().split("[gui] texts")[1:]]
     return shown, picture
@@ -1563,7 +1563,7 @@ def test_shapes_put_together():
     import math
     import random
 
-    from mactowin.macrun.pathops import KEEP, combined, components, of_line
+    from maclayer.macrun.pathops import KEEP, combined, components, of_line
 
     def turns(loops, x, y):
         return sum((1 if by > ay else -1) for pts in loops for (ax, ay), (bx, by) in zip(pts, pts[1:] + pts[:1])
@@ -1603,7 +1603,7 @@ def test_a_plain_field_in_swiftui(tmp_path):
 
 def test_seasons_of_systems():
     """What a program asks when it wants to know whether it was built for macOS 14 "or the like"."""
-    from mactowin.macrun.darwin import season
+    from maclayer.macrun.darwin import season
 
     assert season(0x0A0E00) == 0 and season(0x0D0500) < 0x07E70901 <= season(0x0E0000) < 0x07E80000 == season(0x0F0000)
     assert season(0x1A0500) == 0x07E90500 and season(0x1B0200) == 0x07EA0200
@@ -1619,7 +1619,7 @@ def test_paint_mixes_with_what_is_there(tmp_path):
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == (DATA / "swift" / "Mixing.txt").read_text().splitlines()
     picture = tmp_path / "window.png"
-    r = run_mac(program, "window", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:200;shot:{picture};quit"})
+    r = run_mac(program, "window", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": f"wait:200;shot:{picture};quit"})
     assert r.returncode == 0, r.stderr.decode()
     img = Image.open(picture).convert("RGB")
     top, yellow = img.height - 100, (255, 255, 0)
@@ -1629,7 +1629,7 @@ def test_paint_mixes_with_what_is_there(tmp_path):
 @needs_unicorn
 def test_the_keychain_is_remembered(tmp_path):
     """Items added, found, changed and deleted; the older functions; and what the next run finds. On Windows, under its protection."""
-    env = {"APPDATA": str(tmp_path)} if os.name == "nt" else {"MACTOWIN_KEYCHAIN": str(tmp_path / "keychain")}
+    env = {"APPDATA": str(tmp_path)} if os.name == "nt" else {"MACLAYER_KEYCHAIN": str(tmp_path / "keychain")}
     program = DATA / "foundation" / "keychaintest"
     r = run_mac(program, "write", env=env)
     assert r.returncode == 0, r.stderr.decode()
@@ -1640,14 +1640,14 @@ def test_the_keychain_is_remembered(tmp_path):
     r = run_mac(program, "read", env=env)
     assert r.stdout.decode().splitlines() == ["again: second b\u00f6b"], r.stderr.decode()
     if os.name == "nt":
-        (kept,) = (tmp_path / "mactowin" / "keychains").iterdir()
+        (kept,) = (tmp_path / "maclayer" / "keychains").iterdir()
         assert b"second" not in kept.read_bytes() and b"genp" not in kept.read_bytes()
 
 
 @needs_unicorn
 def test_objects_nobody_has_any_more():
     """540,000 objects are made, some are kept in various ways: these stay whole, and the others go."""
-    r = run_mac(DATA / "swift" / "Garbage", env={"MACTOWIN_GC": "log"})
+    r = run_mac(DATA / "swift" / "Garbage", env={"MACLAYER_GC": "log"})
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == (DATA / "swift" / "Garbage.txt").read_text().splitlines()
     rounds = [[int(n) for n in re.findall(r"\d+", line)] for line in r.stderr.decode().splitlines() if line.startswith("[garbage]")]
@@ -1658,7 +1658,7 @@ def test_objects_nobody_has_any_more():
 def test_clocks_and_centers():
     r = run_mac(DATA / "swift" / "Sleeps")
     assert r.returncode == 0, r.stderr.decode()
-    base = "1 1" if os.environ.get("MACTOWIN_ARCH") == "x86_64" else "125 3"
+    base = "1 1" if os.environ.get("MACLAYER_ARCH") == "x86_64" else "125 3"
     assert r.stdout.decode().splitlines() == ["sleep right", "sleep ns right", "clock right", "after right", "semaphore true right",
                                               f"ticks {base} true", 'mine ["a", "b", "a"] main ["a", "b"]']
 
@@ -1670,8 +1670,8 @@ def test_beside_the_content(tmp_path):
 
     font = tmp_path / "aileron.ttf"
     font.write_bytes(ImageFont.load_default(12).font_bytes)
-    r = run_mac(DATA / "swift" / "Beside", str(font), env={"MACTOWIN_GUI": "image", "MACTOWIN_LOG": "beside",
-                                                          "MACTOWIN_GUI_SCRIPT": "wait:100;clickat:300,100;clickat:50,100;quit"})
+    r = run_mac(DATA / "swift" / "Beside", str(font), env={"MACLAYER_GUI": "image", "MACLAYER_LOG": "beside",
+                                                          "MACLAYER_GUI_SCRIPT": "wait:100;clickat:300,100;clickat:50,100;quit"})
     assert r.returncode == 0, r.stderr.decode()
     assert [line for line in r.stdout.decode().splitlines() if not line.startswith("[gui]")] == [
         "order true true true", "places 200,0 200x300 0,0 400x300", "larger 200,0 300x350 0,0 500x350", "exchanged true true 0,0 500x350 2",
@@ -1682,15 +1682,15 @@ def test_beside_the_content(tmp_path):
 
 def test_login_starts_the_command():
     """Terminals start shells by /usr/bin/login, which asks nobody anything."""
-    from mactowin.macrun.process import login, user_shell
+    from maclayer.macrun.process import login, user_shell
 
     assert login(["-flp", "me", "/bin/bash", "-c", "exec -l /bin/sh"]) == ["/bin/bash", "-c", "exec -l /bin/sh"]
     assert login(["-fp", "me"]) == [user_shell(), "-l"] and login(["-p", "-h", "host", "me", "ls"]) == ["ls"]
 
 
 def test_ciphers_and_cookies():
-    from mactowin.macrun.commoncrypto import Cryptor
-    from mactowin.macrun.cookies import parse
+    from maclayer.macrun.commoncrypto import Cryptor
+    from maclayer.macrun.cookies import parse
 
     key, text = bytes(range(16)), b"a secret of some length, not whole blocks"
     for options in (1, 3):                                 # CBC and ECB, filled up
@@ -1707,7 +1707,7 @@ def test_ciphers_and_cookies():
 
 def test_certificates():
     """What a certificate says (a small one made for this)."""
-    from mactowin.macrun.certificates import Certificate
+    from maclayer.macrun.certificates import Certificate
 
     def der(tag, *parts):
         body = b"".join(parts)
@@ -1716,16 +1716,16 @@ def test_certificates():
     def name(cn):
         return der(0x30, der(0x31, der(0x30, der(6, bytes.fromhex("550403")), der(12, cn.encode()))))
     dates = der(0x30, der(23, b"250101000000Z"), der(23, b"350101000000Z"))
-    body = der(0x30, der(0xA0, der(2, b"\x02")), der(2, b"\x12\x34"), der(0x30, der(6, b"\x2a")), name("Issuer"), dates, name("mactowin test"), der(0x30, b"\x05\0"))
+    body = der(0x30, der(0xA0, der(2, b"\x02")), der(2, b"\x12\x34"), der(0x30, der(6, b"\x2a")), name("Issuer"), dates, name("maclayer test"), der(0x30, b"\x05\0"))
     c = Certificate(der(0x30, body, der(0x30, der(6, b"\x2a")), der(3, b"\0\1")))
-    assert (c.summary, c.issuer["common name"], c.serial.hex(), c.dates[0]) == ("mactowin test", "Issuer", "1234", "250101000000Z")
+    assert (c.summary, c.issuer["common name"], c.serial.hex(), c.dates[0]) == ("maclayer test", "Issuer", "1234", "250101000000Z")
 
 
 def test_view_filters():
     """What colour filters on a view do to its pixels."""
     from PIL import Image
 
-    from mactowin.macrun import view_effects as V
+    from maclayer.macrun import view_effects as V
 
     def after(kind=None, matrix=None):
         img = Image.new("RGBA", (2, 2), (200, 100, 50, 255))
@@ -1738,7 +1738,7 @@ def test_view_filters():
 
 def test_plural_texts():
     """Texts of .stringsdict files, whose form depends on the numbers in them."""
-    from mactowin.macrun.foundation import Plural, plural
+    from maclayer.macrun.foundation import Plural, plural
 
     entry = {"NSStringLocalizedFormatKey": "%#@files@ in %#@folders@ of %@",
              "files": {"NSStringFormatSpecTypeKey": "NSStringPluralRuleType", "NSStringFormatValueTypeKey": "lld",
@@ -1757,7 +1757,7 @@ def test_plural_texts():
 
 
 def test_markdown_in_a_line():
-    from mactowin.macrun.markdown import inline
+    from maclayer.macrun.markdown import inline
 
     assert inline("**Bold**, *not* `co*de`") == [("Bold", 2, None), (", ", 0, None), ("not", 1, None), (" ", 0, None), ("co*de", 4, None)]
     assert inline("a [li*n*k](https://x.org/a_(b)).") == [
@@ -1867,7 +1867,7 @@ def test_unix_sockets_need_their_file(tmp_path):
     import struct
     import threading
 
-    from mactowin.macrun.unix_sockets import MARK, UnixSocket
+    from maclayer.macrun.unix_sockets import MARK, UnixSocket
 
     path = str(tmp_path / "service")
     server = UnixSocket()
@@ -1943,7 +1943,7 @@ bash -c 'echo "$0 $1"' me arg
 @needs_unicorn
 @pytest.mark.network
 def test_scripts_without_a_unix(tmp_path):
-    """Nothing of the host's: the shell is a Mac's, the tools are mactowin's (as it is on Windows)."""
+    """Nothing of the host's: the shell is a Mac's, the tools are maclayer's (as it is on Windows)."""
     script = tmp_path / "job.sh"
     script.write_text("""#!/bin/sh
 set -e
@@ -1954,7 +1954,7 @@ tar -czf x.tgz list.txt; mkdir out; tar -xzf x.tgz -C out
 find out -type f | while read -r f; do basename "$f"; done
 command -v defaults >/dev/null && [ -x /usr/bin/open ] && echo "a Mac's"
 """, newline="\n")
-    r = run_mac("brew:bash", str(script), timeout=300, cwd=str(tmp_path), env={"MACTOWIN_UNIX": "own"})
+    r = run_mac("brew:bash", str(script), timeout=300, cwd=str(tmp_path), env={"MACLAYER_UNIX": "own"})
     assert r.stdout.decode().splitlines() == ["on Darwin 15.0", "PEAR:3", "APPLE:10", "list.txt", "a Mac's"], r.stderr.decode()
 
 

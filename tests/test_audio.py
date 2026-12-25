@@ -6,7 +6,7 @@ import wave
 
 import pytest
 
-from mactowin.macrun import audio
+from maclayer.macrun import audio
 
 RATE80 = struct.pack(">HQ", 16383 + 14, 22050 << (63 - 14))          # 22050 as an 80 bit number
 

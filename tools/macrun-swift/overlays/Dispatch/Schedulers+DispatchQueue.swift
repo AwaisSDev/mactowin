@@ -15,7 +15,7 @@
 
 import Combine
 
-// (mactowin: Darling has these two in a file of its own)
+// (maclayer: Darling has these two in a file of its own)
 @available(macOS 10.15, iOS 13.0, tvOS 13.0, watchOS 6.0, *)
 extension DispatchTime {
     public func distance(to other: DispatchTime) -> DispatchTimeInterval {

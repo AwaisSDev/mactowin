@@ -1,35 +1,37 @@
-# mactowin
+# MacLayer
 
 **Run macOS apps on Windows, without their source code.**
 
-> **In development.** mactowin is not finished: expect missing pieces and rough edges. The current work is towards version 1.0
-> (see the [roadmap](#roadmap)). Programs for the terminal and four small test apps have been checked on real Windows. **What came with
-> v0.4 and later (real third-party apps, Intel programs, Metal, audio, SwiftUI) has not been tested on real Windows yet**, only on
-> Linux with an off-screen display, and in part under Wine. Reports are welcome.
+> **In development.** MacLayer is not finished: expect missing pieces and rough edges. The current work is towards version 1.0
+> (see the [roadmap](#roadmap)). Every change is tested on real Windows: programs for the terminal, test programs for Apple silicon and Intel
+> made with AppKit, Swift and SwiftUI, and four small apps in windows of their own. **Large third-party apps, Metal and audio have not
+> been tried on real Windows yet**, only on Linux with an off-screen display, and in part under Wine. Reports are welcome.
+>
+> MacLayer was called *mactowin* until December 2026.
 
-mactowin does three things:
+MacLayer does three things:
 
-1. **Runs compiled Mac programs as they are** (`mactowin run`, `mactowin wrap`): command-line tools, and apps made with AppKit or SwiftUI,
+1. **Runs compiled Mac programs as they are** (`maclayer run`, `maclayer wrap`): command-line tools, and apps made with AppKit or SwiftUI,
    for Apple silicon or Intel. It emulates the processor and answers the program's calls into macOS with its own implementation.
    No virtual machine, no WSL, no macOS files. The idea is that of [Wine](https://www.winehq.org), in the other direction.
-2. **Converts apps built on cross-platform runtimes** (`mactowin convert`): Electron, NW.js, Godot, LÖVE, Ren'Py, Java, Python. The app's
+2. **Converts apps built on cross-platform runtimes** (`maclayer convert`): Electron, NW.js, Godot, LÖVE, Ren'Py, Java, Python. The app's
    own code and assets are kept, and the macOS runtime is exchanged for the official Windows build of the same version. The result is a
    normal Windows app at full speed.
-3. **Ports SwiftUI source code** (`mactowin port`): builds a native Windows app from the source of a Mac app.
+3. **Ports SwiftUI source code** (`maclayer port`): builds a native Windows app from the source of a Mac app.
 
 ```bash
-pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
+pip install "maclayer[run] @ git+https://github.com/AwaisSDev/MacLayer"
 
-mactowin run brew:figlet -f slant Hello      # a Mac program from Homebrew
-mactowin run SomeApp.app                     # an app: opens its windows
-mactowin wrap SomeApp.app -o out             # out/SomeApp-win-x64/SomeApp.exe, to copy to any PC
-mactowin analyze SomeApp.dmg                 # what kind of app is it, and what can be done with it?
-mactowin convert "Some Game.dmg"             # an Electron, Godot, Java... app as a native Windows app
+maclayer run brew:figlet -f slant Hello      # a Mac program from Homebrew
+maclayer run SomeApp.app                     # an app: opens its windows
+maclayer wrap SomeApp.app -o out             # out/SomeApp-win-x64/SomeApp.exe, to copy to any PC
+maclayer analyze SomeApp.dmg                 # what kind of app is it, and what can be done with it?
+maclayer convert "Some Game.dmg"             # an Electron, Godot, Java... app as a native Windows app
 ```
 
 ## What can be converted
 
-| Framework | What mactowin does | Status |
+| Framework | What MacLayer does | Status |
 |---|---|---|
 | **Electron** (VS Code-style apps, most "desktop web apps") | Reuses `app.asar`/`app/` with the official `electron-vX-win32` runtime. **Native Node addons** (`.node`) are swapped for Windows builds from npm prebuilds, napi‑rs platform packages, prebuild‑install or node‑pre‑gyp releases | ✅ tested end-to-end |
 | **NW.js** | Reuses `app.nw` with the matching `nwjs-vX-win` runtime (the version is resolved from the bundled Chromium version) | ✅ tested end-to-end |
@@ -38,17 +40,17 @@ mactowin convert "Some Game.dmg"             # an Electron, Godot, Java... app a
 | **Ren'Py** | Reuses `game/` and `renpy/` with the Windows runtime pulled from the matching SDK (about 16 MB, fetched with range requests) | ✅ tested end-to-end |
 | **Java** (jpackage, appbundler, Apple's JavaApplicationStub, libGDX packr, plain jars) | Copies the jars and bundles a Windows JRE (Eclipse Temurin, or Azul Zulu FX for JavaFX apps) plus a native launcher `.exe`. Drops macOS-only JVM flags. Swaps LWJGL/JavaFX `natives-macos` jars for their Windows versions from Maven Central | ✅ tested end-to-end |
 | **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
-| Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS. They can be tried with `mactowin run`, but none has been tested | ℹ️ analysis only |
-| Native Swift / Objective‑C / C++ apps (AppKit, SwiftUI) | **`mactowin run` / `mactowin wrap` run the compiled app** under emulation (see below). With the source of a SwiftUI app, `mactowin port` builds a native one | 🧪 in development |
-| Compiled macOS **command-line** programs (Apple silicon and Intel), e.g. Homebrew bottles | **`mactowin run` / `mactowin wrap` run the original binary**, no source needed: a CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
+| Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS. They can be tried with `maclayer run`, but none has been tested | ℹ️ analysis only |
+| Native Swift / Objective‑C / C++ apps (AppKit, SwiftUI) | **`maclayer run` / `maclayer wrap` run the compiled app** under emulation (see below). With the source of a SwiftUI app, `maclayer port` builds a native one | 🧪 in development |
+| Compiled macOS **command-line** programs (Apple silicon and Intel), e.g. Homebrew bottles | **`maclayer run` / `maclayer wrap` run the original binary**, no source needed: a CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
 
 "Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
 resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
 Electron app with a real macOS `better-sqlite3` binary comes out running SQLite on Windows.
 
-## Compiled macOS programs: `mactowin run` and `mactowin wrap`
+## Compiled macOS programs: `maclayer run` and `maclayer wrap`
 
-mactowin runs the **original macOS binary**, for Apple silicon or Intel, on Windows (or Linux). It loads the Mach-O file itself, executes its code with the
+MacLayer runs the **original macOS binary**, for Apple silicon or Intel, on Windows (or Linux). It loads the Mach-O file itself, executes its code with the
 [Unicorn](https://www.unicorn-engine.org) CPU emulator, and answers its calls into macOS:
 
 - a **C library compiled from [musl](https://musl.libc.org)** for macOS (both processors) runs inside the
@@ -64,17 +66,17 @@ mactowin runs the **original macOS binary**, for Apple silicon or Intel, on Wind
   replaced by the matching Homebrew build.
 
 ```bash
-pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
+pip install "maclayer[run] @ git+https://github.com/AwaisSDev/MacLayer"
 
-mactowin run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
-mactowin run --mac-arch x86_64 brew:jq .    # the Intel build instead (also for universal programs)
-mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
-mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
+maclayer run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
+maclayer run --mac-arch x86_64 brew:jq .    # the Intel build instead (also for universal programs)
+maclayer run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
+maclayer wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
 ```
 
 ### Compiled AppKit apps
 
-Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
+Compiled Objective-C AppKit apps run too, on native Windows windows. MacLayer includes an
 Objective-C runtime for Apple's arm64 and x86-64 ABIs and a growing part of Foundation and AppKit (windows,
 views, controls, tables and outlines, scroll and text views, menus, documents, printing, sound, drag and drop).
 Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
@@ -92,13 +94,13 @@ app's own code and paints with GDI.
 - **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's ABIs (see
   `tools/macrun-libcxx`), so C++ programs compiled by Apple's toolchain run, exceptions included.
 - **Swift**: programs run on the real Swift runtime and standard library (swift.org's own build for
-  macOS, shipped with mactowin). The pieces macOS adds around it (the ObjectiveC overlay, the Swift
+  macOS, shipped with MacLayer). The pieces macOS adds around it (the ObjectiveC overlay, the Swift
   layer of Foundation with String/Array/Dictionary/Set/number/NSError bridging, the CoreGraphics overlay
-  with `CGFloat`) are mactowin's own, compiled from Swift source with Apple's symbol names (see
+  with `CGFloat`) are MacLayer's own, compiled from Swift source with Apple's symbol names (see
   `tools/macrun-swift`). Swift AppKit apps work: `NSView` subclasses, `NSApplicationDelegate`,
   `#selector` actions, Auto Layout anchors.
   CryptoKit (built from Apple's open swift-crypto, Apache 2.0) and Network's basic types are there too.
-- **SwiftUI**: programs built with it run on mactowin's own build of [OpenSwiftUI](https://github.com/OpenSwiftUIProject/OpenSwiftUI) (MIT)
+- **SwiftUI**: programs built with it run on MacLayer's own build of [OpenSwiftUI](https://github.com/OpenSwiftUIProject/OpenSwiftUI) (MIT)
   with many additions: controls, lists, tables, split views, sheets, menus, toolbars, animation, drawing. Combine is there too.
 - **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
   save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
@@ -110,7 +112,7 @@ app's own code and paints with GDI.
   `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.
   Buffers, textures, compute, render passes (depth, stencil, blending, multisampling), copies, `CAMetalLayer`,
   `MTKView` and display links work; compiling Metal source at run time, ray tracing and mesh shaders do not. The Metal library (`tools/macrun-metal`) is
-  LGPL-3.0, from metal2vulkan's licence; mactowin loads it separately and runs without it.
+  LGPL-3.0, from metal2vulkan's licence; MacLayer loads it separately and runs without it.
 
 ![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
 
@@ -133,8 +135,8 @@ constraint solver put it.*
 | *`Sketch.app`, written in Swift, as `Sketch.exe` on Windows: its `NSView` subclass draws with `CGContext` and CoreText on the real Swift runtime.* | *`Quartz.app`: paths, arcs, a rotated CTM, `CTLine` and a wrapped `CTFramesetter` paragraph, painted with GDI.* |
 
 ```bash
-mactowin run MyApp.app            # opens its windows
-mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
+maclayer run MyApp.app            # opens its windows
+maclayer wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
 ```
 
 #### Real apps
@@ -163,7 +165,7 @@ opened (on Linux, off-screen: see the note below):
 Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
 says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
 
-They were tested with mactowin's own off-screen display on Linux, and part of the Windows side (dialogs, hot keys, the
+They were tested with MacLayer's own off-screen display on Linux, and part of the Windows side (dialogs, hot keys, the
 tray, fonts, printing) under Wine. **None of these apps has been tried on a real Windows PC yet**, only the small test apps above
 have. Please report what you find.
 
@@ -175,10 +177,10 @@ have. Please report what you find.
 - SwiftUI: documents (`DocumentGroup`), some effects of symbols, and other rarely used parts.
 - iCloud, Apple's app store and purchases, sign-in with Apple, system extensions, kernel extensions. 32-bit (i386) programs.
 
-A program that needs something mactowin lacks stops with a message that names it (`MACTOWIN_LENIENT=1` tries to go on).
-`MACTOWIN_LOG=1` shows what the program writes to the system log.
+A program that needs something MacLayer lacks stops with a message that names it (`MACLAYER_LENIENT=1` tries to go on).
+`MACLAYER_LOG=1` shows what the program writes to the system log.
 
-`mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
+`maclayer wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
 
 Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `arm64_sequoia` bottles; last on 19 December 2026, before v0.4):
@@ -202,16 +204,16 @@ Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `
 Limits: Programs can start others with `posix_spawn` and with `fork` followed by `exec` (each macOS child gets its
 own emulator); a forked child that goes on running beside its parent is not supported. Emulation is slower
 than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is under the GPL version 2;
-`mactowin wrap` bundles it, and its licence applies to the folders it makes (see [License](#license)).
+`maclayer wrap` bundles it, and its licence applies to the folders it makes (see [License](#license)).
 
-## Native Swift apps: port the source with `mactowin port`
+## Native Swift apps: port the source with `maclayer port`
 
 Emulation costs speed. **Swift itself compiles for Windows**; what Windows lacks is Apple's frameworks. If you have the app's **source code**
-(your own app, or an open-source one), `mactowin port` builds it as a native Windows app:
+(your own app, or an open-source one), `maclayer port` builds it as a native Windows app:
 
 ```bash
-mactowin port ./MyMacApp --build                     # Xcode project folder
-mactowin port https://github.com/someone/app --build  # or a git URL
+maclayer port ./MyMacApp --build                     # Xcode project folder
+maclayer port https://github.com/someone/app --build  # or a git URL
 ```
 
 How it works:
@@ -219,7 +221,7 @@ How it works:
 1. It finds the app target (the `@main … : App` type), skips tests, extensions and Xcode
    previews, and picks up Swift Package dependencies from the `.xcodeproj`.
 2. It rewrites only the Apple framework imports (`SwiftUI`, `AppKit`, `Combine`, `os`,
-   `UniformTypeIdentifiers`) to point at mactowin's **compatibility runtime**. The app's own
+   `UniformTypeIdentifiers`) to point at MacLayer's **compatibility runtime**. The app's own
    code is otherwise untouched.
 3. The runtime implements those APIs on top of
    [SwiftCrossUI](https://github.com/moreSwift/swift-cross-ui) (MIT). It renders with
@@ -249,7 +251,7 @@ files and APIs need hand-porting and what to replace them with:
 ```
 
 **Proof on Windows.** These screenshots come from a Windows machine in CI (the `Swift port (Windows)`
-workflow). Each app was built from macOS SwiftUI source with `mactowin port --build`, and each is a
+workflow). Each app was built from macOS SwiftUI source with `maclayer port --build`, and each is a
 native WinUI 3 window with the app's own icon. Both open by double-click or from a terminal. On first
 start the bundled installer adds Microsoft's Windows App Runtime if it's missing.
 
@@ -258,7 +260,7 @@ start the bundled installer adds Microsoft's Windows App Runtime if it's missing
 | ![MacNotes on Windows](docs/images/macnotes-on-windows.png) | ![CapyTimer on Windows](docs/images/capytimer-on-windows.png) |
 
 Download the Windows builds from the
-[swift-port-preview release](https://github.com/AwaisSDev/mactowin/releases/tag/swift-port-preview),
+[swift-port-preview release](https://github.com/AwaisSDev/MacLayer/releases/tag/swift-port-preview),
 unzip, and run the `.exe`.
 
 Tested on real apps:
@@ -281,18 +283,18 @@ every change.
 | v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ | ✅ |
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ | ✅ |
 | v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven | not tested yet |
-| v0.5 | Intel (x86-64) binaries: command-line programs, Swift, GUI apps | ✅ | not tested yet |
-| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | not tested yet |
+| v0.5 | Intel (x86-64) binaries: command-line programs, Swift, GUI apps | ✅ | ✅ test programs |
+| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | SwiftUI and services: ✅ test programs; Metal, audio: not tested yet |
 
 The version number is still 0.1.0: there has been no release.
 
 ## Install
 
-mactowin needs Python 3.9+ and has **no required dependencies**.
+MacLayer needs Python 3.9+ and has **no required dependencies**.
 
 ```bash
-pip install git+https://github.com/AwaisSDev/mactowin                     # convert, port, analyze
-pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"   # and run, wrap (installs Unicorn, GPL-2.0)
+pip install git+https://github.com/AwaisSDev/MacLayer                     # convert, port, analyze
+pip install "maclayer[run] @ git+https://github.com/AwaisSDev/MacLayer"   # and run, wrap (installs Unicorn, GPL-2.0)
 ```
 
 On Windows, install Python from [python.org](https://www.python.org/downloads/windows/) (64-bit) first.
@@ -300,33 +302,33 @@ On Windows, install Python from [python.org](https://www.python.org/downloads/wi
 Optional extras:
 - **7‑Zip** is needed for `.dmg` input. It handles HFS+ and APFS images. Get it from [7-zip.org](https://www.7-zip.org/), or install `p7zip`/`7zip` on Linux.
 - **Inno Setup** lets `--installer` compile a `setup.exe` ([jrsoftware.org](https://jrsoftware.org/isinfo.php)).
-- **Pillow** (`pip install mactowin[icons]`) decodes JPEG‑2000 icons and resizes icons faster.
-- **Unicorn** (`pip install mactowin[run]`) is needed for `mactowin run`, which executes compiled macOS programs.
+- **Pillow** (`pip install maclayer[icons]`) decodes JPEG‑2000 icons and resizes icons faster.
+- **Unicorn** (`pip install maclayer[run]`) is needed for `maclayer run`, which executes compiled macOS programs.
   The same extra brings Pillow (images), kiwisolver (Auto Layout) and pypdfium2 (PDF pages and icons).
 
-Run `mactowin doctor` to see what's available. mactowin itself runs on Windows, macOS and
+Run `maclayer doctor` to see what's available. MacLayer itself runs on Windows, macOS and
 Linux. The converted apps are Windows programs.
 
 ## Usage
 
 ```bash
 # Will it convert? Which framework, which version, which problems?
-mactowin analyze MyApp.dmg
-mactowin analyze /Applications/MyApp.app --json
+maclayer analyze MyApp.dmg
+maclayer analyze /Applications/MyApp.app --json
 
-# Convert (default output folder: ./mactowin-out)
-mactowin convert MyApp.dmg
-mactowin convert MyApp.app -o dist --arch arm64        # Windows on ARM
-mactowin convert MyApp.zip --installer                 # also build setup.exe (Inno Setup)
-mactowin convert MyApp.app --verify                    # launch the result briefly as a smoke test
+# Convert (default output folder: ./maclayer-out)
+maclayer convert MyApp.dmg
+maclayer convert MyApp.app -o dist --arch arm64        # Windows on ARM
+maclayer convert MyApp.zip --installer                 # also build setup.exe (Inno Setup)
+maclayer convert MyApp.app --verify                    # launch the result briefly as a smoke test
 
 # Port a SwiftUI app's source code to a native Windows app (needs the Swift toolchain)
-mactowin port ./MySwiftUIApp --build
+maclayer port ./MySwiftUIApp --build
 
 # Other commands
-mactowin frameworks       # supported frameworks and methods
-mactowin cache            # where downloaded runtimes are cached (mactowin cache clear)
-mactowin-gui              # simple graphical front-end
+maclayer frameworks       # supported frameworks and methods
+maclayer cache            # where downloaded runtimes are cached (maclayer cache clear)
+maclayer-gui              # simple graphical front-end
 ```
 
 Useful `convert` options:
@@ -344,15 +346,15 @@ Useful `convert` options:
 ### Output
 
 ```text
-mactowin-out/
+maclayer-out/
 ├── MyApp-win-x64/                 # the Windows app: copy anywhere and run MyApp.exe
 │   ├── MyApp.exe                  # branded: icon from the .icns, version info from Info.plist
 │   ├── ...runtime files...
-│   └── MACTOWIN.txt               # what was done, warnings, notes
+│   └── MACLAYER.txt               # what was done, warnings, notes
 ├── MyApp-win-x64.zip              # portable zip
 ├── MyApp-win-x64.iss              # Inno Setup script (Start menu entry, desktop icon, uninstaller)
 ├── MyApp.ico
-└── MyApp-mactowin-report.json     # full analysis + conversion log
+└── MyApp-maclayer-report.json     # full analysis + conversion log
 ```
 
 ## How it works
@@ -377,36 +379,36 @@ mactowin-out/
 
 A few implementation details:
 
-- **No Wine, rcedit or Resource Hacker needed.** mactowin has a pure-Python PE resource editor
-  (`mactowin/pe.py`). It rewrites the icon group, `VS_VERSIONINFO` and custom data of Windows
+- **No Wine, rcedit or Resource Hacker needed.** MacLayer has a pure-Python PE resource editor
+  (`maclayer/pe.py`). It rewrites the icon group, `VS_VERSIONINFO` and custom data of Windows
   executables on any OS, removes the now-invalid Authenticode signature and recomputes the PE
   checksum. The test suite cross-checks its output with `pefile`.
 - **Launcher.** Java and Python apps get a 21 KB native launcher
-  (`mactowin/launcher/launcher.c`, MIT). It reads its command line from an embedded resource, so
+  (`maclayer/launcher/launcher.c`, MIT). It reads its command line from an embedded resource, so
   the app starts from a real `.exe` with the app's icon instead of a `.bat` file.
 - **Range downloads.** For Godot templates (1 GB archive) and the Ren'Py SDK (150 MB),
-  mactowin reads the remote zip's central directory and downloads only the files it needs.
+  MacLayer reads the remote zip's central directory and downloads only the files it needs.
 - **Verified downloads.** It uses SHA‑256 lists for Electron and NW.js, the Adoptium/Azul API
   checksums for JREs, npm `integrity` for npm packages and PyPI digests for wheels.
 - **Input formats.** `.app` folders, `.zip`, `.tar.*`, `.dmg` and flat `.pkg` installers
-  (built-in xar + cpio + pbzx reader). For DMGs, mactowin decodes the UDIF container itself
+  (built-in xar + cpio + pbzx reader). For DMGs, MacLayer decodes the UDIF container itself
   (zlib, bzip2, LZMA, ADC blocks) and uses 7‑Zip only to read the APFS/HFS+ volume inside, so
   modern LZMA-compressed APFS images work even with older 7‑Zip builds. If a DMG contains a
-  `.pkg`, mactowin unpacks that too.
+  `.pkg`, MacLayer unpacks that too.
 
 ## Limitations
 
 - **Compiled macOS code can't be converted, only emulated.** That covers native Cocoa/Swift apps, Unity IL2CPP,
-  Flutter, Qt, Tauri and so on: see `mactowin run`. `mactowin analyze` tells you which kind of app you have. On
+  Flutter, Qt, Tauri and so on: see `maclayer run`. `maclayer analyze` tells you which kind of app you have. On
   Windows it also searches `winget` for an official Windows version.
 - **macOS-only features stop working.** If the app's own code calls macOS-only things
   (AppleScript, the `osascript` CLI, PyObjC, Mac paths like `~/Library`, mac-only Node
-  modules), those calls fail on Windows. mactowin lists the mac-only binaries it finds.
-- **Some native addons need manual rebuilding.** If mactowin finds no prebuilt Windows binary
+  modules), those calls fail on Windows. MacLayer lists the mac-only binaries it finds.
+- **Some native addons need manual rebuilding.** If MacLayer finds no prebuilt Windows binary
   for an Electron or Node addon, it tells you which one to rebuild (`npx @electron/rebuild`).
 - **Godot.** C# (.NET) exports and encrypted packs are detected and refused. Packs whose
   textures were imported only for Apple Silicon (ETC2/ASTC) are flagged.
-- **Python.** The embeddable Python doesn't include tkinter. On Windows, mactowin adds Tcl/Tk
+- **Python.** The embeddable Python doesn't include tkinter. On Windows, MacLayer adds Tcl/Tk
   from python.org automatically. On other hosts it warns instead.
 - **Auto-updaters** (Sparkle, Squirrel, electron-updater) in the original app won't update the
   converted copy.
@@ -414,7 +416,7 @@ A few implementation details:
 
 ## Legal
 
-mactowin only repackages what's already in the app and downloads official runtimes from their
+MacLayer only repackages what's already in the app and downloads official runtimes from their
 publishers. Converting an app doesn't change its license. Only convert and redistribute
 software you're allowed to (your own apps, open-source apps under their license terms, or with
 the publisher's permission). The bundled runtimes keep their own licenses (Electron/Chromium,
@@ -423,11 +425,11 @@ Godot (MIT), LÖVE (zlib), Ren'Py (MIT), OpenJDK (GPLv2+CE), Python (PSF)).
 ## Development
 
 ```bash
-git clone https://github.com/AwaisSDev/mactowin && cd mactowin
+git clone https://github.com/AwaisSDev/MacLayer && cd maclayer
 pip install -e ".[dev]" pefile
 pytest                      # fast unit tests (~1 s)
 pytest --e2e                # real conversions; runs the .exe natively on Windows or under Wine on Linux
-make -C mactowin/launcher   # rebuild the launcher stubs (needs mingw-w64)
+make -C maclayer/launcher   # rebuild the launcher stubs (needs mingw-w64)
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a framework, and
@@ -435,15 +437,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a framework, and
 
 ## License
 
-[MIT](LICENSE) © mactowin contributors
+[MIT](LICENSE) © MacLayer contributors
 
-mactowin contains and builds on other people's open-source work, each under its own licence: see
-[mactowin/macrun/NOTICES.md](mactowin/macrun/NOTICES.md). Two to know about:
+MacLayer contains and builds on other people's open-source work, each under its own licence: see
+[maclayer/macrun/NOTICES.md](maclayer/macrun/NOTICES.md). Two to know about:
 
-- **[Unicorn](https://www.unicorn-engine.org), the CPU emulator behind `mactowin run`, is under the GNU GPL version 2.** It is not part of
-  this repository or package; `pip install "mactowin[run]"` installs it separately. Folders made by `mactowin wrap` contain it, so
+- **[Unicorn](https://www.unicorn-engine.org), the CPU emulator behind `maclayer run`, is under the GNU GPL version 2.** It is not part of
+  this repository or package; `pip install "maclayer[run]"` installs it separately. Folders made by `maclayer wrap` contain it, so
   passing those on is subject to the GPL 2.
 - The Metal library is under the LGPL 3.0, from [metal2vulkan](https://github.com/steelbrain/metal2vulkan). It is a separate file that
   is only loaded when a program uses Metal; everything else works without it.
 
-mactowin is not connected with Apple. macOS, AppKit, SwiftUI and Metal are Apple's trademarks.
+MacLayer is not connected with Apple. macOS, AppKit, SwiftUI and Metal are Apple's trademarks.

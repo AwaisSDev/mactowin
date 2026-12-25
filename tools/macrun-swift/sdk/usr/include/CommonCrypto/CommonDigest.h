@@ -1,4 +1,4 @@
-/* CommonCrypto's digests (mactowin's Swift SDK). */
+/* CommonCrypto's digests (maclayer's Swift SDK). */
 #pragma once
 #include <stdint.h>
 #include <sys/types.h>

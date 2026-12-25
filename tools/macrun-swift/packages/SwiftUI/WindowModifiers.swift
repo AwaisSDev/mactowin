@@ -1,5 +1,5 @@
 //
-//  WindowModifiers.swift: what a scene says about its windows, and the actions that open and close them. (mactowin)
+//  WindowModifiers.swift: what a scene says about its windows, and the actions that open and close them. (maclayer)
 //
 
 public import Foundation
@@ -122,7 +122,7 @@ extension Scene {
 
 // MARK: - Styles
 
-/// How a window looks; mactowin knows the ones that come with SwiftUI.
+/// How a window looks; maclayer knows the ones that come with SwiftUI.
 @available(OpenSwiftUI_v2_0, *)
 @MainActor
 @preconcurrency

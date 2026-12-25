@@ -1,5 +1,5 @@
-/* NSArray, NSSet, NSDictionary and their mutable kinds as code that runs with the program: what mactowin's Python side does for
- * these classes too, without leaving the emulated processor (mactowin/macrun/collections.py is the other half, and says how the
+/* NSArray, NSSet, NSDictionary and their mutable kinds as code that runs with the program: what maclayer's Python side does for
+ * these classes too, without leaving the emulated processor (maclayer/macrun/collections.py is the other half, and says how the
  * two share an object). Each method here is called like the Objective-C method it answers; what it cannot do it passes on, with
  * the same arguments, to the one written in Python.
  *
@@ -34,11 +34,11 @@ __attribute__((visibility("default"))) struct {
     u64 string_class, constant_class;
     SEL hash, is_equal, copy, copy_with_zone;
     u64 classes[6];
-} mactowin_ways;
+} maclayer_ways;
 
 /* How objects of a class are compared, by class: asked for once. Python clears it when methods change. */
 enum { STRING = 1, ITSELF = 2, OWN = 3, OTHER = 4, COUNTED = 8, CHANGES = 16 };
-__attribute__((visibility("default"))) struct { u64 isa, kind; } mactowin_kinds[256];
+__attribute__((visibility("default"))) struct { u64 isa, kind; } maclayer_kinds[256];
 
 extern id objc_msgSend(id, SEL, ...);
 extern id objc_retain(id);
@@ -47,26 +47,26 @@ extern void objc_release(id);
 extern void *malloc(u64);
 extern void free(void *);
 /* answered by Python */
-extern int mactowin_lay(void *collection);              /* puts the elements here, if that is worth it */
-extern u64 mactowin_kind(u64 isa);
-extern u64 mactowin_hash(id object);                    /* of an object that is neither STRING nor ITSELF nor OWN */
-extern int mactowin_equal(id a, id b);
-extern void mactowin_hold(id object);                   /* one more reference to an object that is counted */
+extern int maclayer_lay(void *collection);              /* puts the elements here, if that is worth it */
+extern u64 maclayer_kind(u64 isa);
+extern u64 maclayer_hash(id object);                    /* of an object that is neither STRING nor ITSELF nor OWN */
+extern int maclayer_equal(id a, id b);
+extern void maclayer_hold(id object);                   /* one more reference to an object that is counted */
 
-#define SLOW(way, type, ...) return ((type)mactowin_ways.slow[way])(o, cmd, ##__VA_ARGS__)
+#define SLOW(way, type, ...) return ((type)maclayer_ways.slow[way])(o, cmd, ##__VA_ARGS__)
 #define API __attribute__((visibility("default")))
 
 static inline u64 isa(id x) { return *(u64 *)x & 0x7ffffffffff8UL; }
 
 static u64 kind(id x) {
     u64 c = isa(x), i = (c >> 4 ^ c >> 12) & 255;
-    if (mactowin_kinds[i].isa != c) {
-        u64 k = mactowin_kind(c);
-        mactowin_kinds[i].kind = k;
-        mactowin_kinds[i].isa = c;
+    if (maclayer_kinds[i].isa != c) {
+        u64 k = maclayer_kind(c);
+        maclayer_kinds[i].kind = k;
+        maclayer_kinds[i].isa = c;
         return k;
     }
-    return mactowin_kinds[i].kind;
+    return maclayer_kinds[i].kind;
 }
 
 /* ------------------------------------------------------------------ memory
@@ -78,7 +78,7 @@ static u64 kind(id x) {
 enum { FREE = 0x80 };
 static u64 *lists[12];                                                         /* of blocks of 4, 8, 16... words */
 static u64 *arena, *arena_end;
-__attribute__((visibility("default"))) u64 *mactowin_arenas;
+__attribute__((visibility("default"))) u64 *maclayer_arenas;
 
 static void *take(u64 words) {
     u64 n = 0, size = 4;
@@ -95,8 +95,8 @@ static void *take(u64 words) {
             arena = malloc(1 << 18);
             arena_end = arena + (1 << 15);
             for (u64 *w = arena; w < arena_end; w++) *w = 0;                   /* (0: nothing was made from here on) */
-            arena[0] = (u64)mactowin_arenas;
-            mactowin_arenas = arena;
+            arena[0] = (u64)maclayer_arenas;
+            maclayer_arenas = arena;
             arena += 4;
         }
         b = arena;
@@ -106,13 +106,13 @@ static void *take(u64 words) {
     return b + 1;
 }
 
-API void mactowin_give(void *p) {
+API void maclayer_give(void *p) {
     u64 *b = (u64 *)p - 1, n = b[0];
     if (!n) return free(b);
     b[0] = n | FREE | (u64)lists[n - 1] << 8;
     lists[n - 1] = b;
 }
-#define give mactowin_give
+#define give maclayer_give
 
 /* ------------------------------------------------------------------ hashes: the same as collections.py computes */
 
@@ -142,13 +142,13 @@ static u64 hash_of(id x, u64 k) {
     switch (k & 7) {
     case STRING: {
         String *s = (String *)x;
-        if (!readable(s)) return mactowin_hash(x);      /* (which lays it out for the next time) */
+        if (!readable(s)) return maclayer_hash(x);      /* (which lays it out for the next time) */
         return text_hash(s);
     }
     case ITSELF: return mixed(x >> 4);
-    case OWN: return mixed(objc_msgSend(x, mactowin_ways.hash));
+    case OWN: return mixed(objc_msgSend(x, maclayer_ways.hash));
     }
-    return mactowin_hash(x);
+    return maclayer_hash(x);
 }
 
 static int equal(id a, u64 k, id b) {
@@ -164,23 +164,23 @@ static int equal(id a, u64 k, id b) {
             while (n--) if (p[n] != q[n]) return 0;
             return 1;
         }
-        return mactowin_equal(a, b);
+        return maclayer_equal(a, b);
     case ITSELF: return 0;
-    case OWN: return objc_msgSend(a, mactowin_ways.is_equal, b) & 0xff;
+    case OWN: return objc_msgSend(a, maclayer_ways.is_equal, b) & 0xff;
     }
-    return mactowin_equal(a, b);
+    return maclayer_equal(a, b);
 }
 
 /* ------------------------------------------------------------------ arrays */
 
-static inline int laid(Object *o) { return o->flags & LAID || mactowin_lay(o); }
+static inline int laid(Object *o) { return o->flags & LAID || maclayer_lay(o); }
 
 static inline void changed(Object *o) {
     o->flags |= CHANGED;
     o->changes++;
 }
 
-static inline void hold(id x) { if (kind(x) & COUNTED) mactowin_hold(x); }
+static inline void hold(id x) { if (kind(x) & COUNTED) maclayer_hold(x); }
 
 static void widen(Object *o) {                          /* room for one more */
     if (o->count < o->room) return;
@@ -192,27 +192,27 @@ static void widen(Object *o) {                          /* room for one more */
     o->room = room;
 }
 
-API u64 mactowin_array_count(Object *o, SEL cmd) {
+API u64 maclayer_array_count(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(COUNT, u64 (*)(Object *, SEL));
     return o->count;
 }
 
-API id mactowin_array_at(Object *o, SEL cmd, u64 i) {
+API id maclayer_array_at(Object *o, SEL cmd, u64 i) {
     if (!laid(o) || i >= o->count) SLOW(AT, id (*)(Object *, SEL, u64), i);
     return o->items[i];
 }
 
-API id mactowin_array_first(Object *o, SEL cmd) {
+API id maclayer_array_first(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(FIRST, id (*)(Object *, SEL));
     return o->count ? o->items[0] : 0;
 }
 
-API id mactowin_array_last(Object *o, SEL cmd) {
+API id maclayer_array_last(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(LAST, id (*)(Object *, SEL));
     return o->count ? o->items[o->count - 1] : 0;
 }
 
-API void mactowin_array_add(Object *o, SEL cmd, id x) {
+API void maclayer_array_add(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(ADD, void (*)(Object *, SEL, id), x);
     hold(x);
     widen(o);
@@ -220,7 +220,7 @@ API void mactowin_array_add(Object *o, SEL cmd, id x) {
     changed(o);
 }
 
-API void mactowin_array_insert(Object *o, SEL cmd, id x, u64 at) {
+API void maclayer_array_insert(Object *o, SEL cmd, id x, u64 at) {
     if (!x || !laid(o) || at > o->count) SLOW(INSERT, void (*)(Object *, SEL, id, u64), x, at);
     hold(x);
     widen(o);
@@ -230,33 +230,33 @@ API void mactowin_array_insert(Object *o, SEL cmd, id x, u64 at) {
     changed(o);
 }
 
-API void mactowin_array_remove_at(Object *o, SEL cmd, u64 at) {
+API void maclayer_array_remove_at(Object *o, SEL cmd, u64 at) {
     if (!laid(o) || at >= o->count) SLOW(REMOVE_AT, void (*)(Object *, SEL, u64), at);
     o->count--;
     for (u64 i = at; i < o->count; i++) o->items[i] = o->items[i + 1];
     changed(o);
 }
 
-API void mactowin_array_remove_last(Object *o, SEL cmd) {
+API void maclayer_array_remove_last(Object *o, SEL cmd) {
     if (!laid(o) || !o->count) SLOW(REMOVE_LAST, void (*)(Object *, SEL));
     o->count--;
     changed(o);
 }
 
-API void mactowin_array_clear(Object *o, SEL cmd) {
+API void maclayer_array_clear(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(CLEAR, void (*)(Object *, SEL));
     o->count = 0;
     changed(o);
 }
 
-API void mactowin_array_replace(Object *o, SEL cmd, u64 at, id x) {
+API void maclayer_array_replace(Object *o, SEL cmd, u64 at, id x) {
     if (!x || !laid(o) || at >= o->count) SLOW(REPLACE, void (*)(Object *, SEL, u64, id), at, x);
     hold(x);
     o->items[at] = x;
     changed(o);
 }
 
-API void mactowin_array_set_at(Object *o, SEL cmd, id x, u64 at) {
+API void maclayer_array_set_at(Object *o, SEL cmd, id x, u64 at) {
     if (!x || !laid(o) || at >= o->count) SLOW(SET_AT, void (*)(Object *, SEL, id, u64), x, at);
     hold(x);
     o->items[at] = x;
@@ -279,17 +279,17 @@ static u64 first_place(Object *o, id x) {
 }
 
 /* Comparing with sets, arrays, numbers... is Python's: it does a whole array at once. */
-API u8 mactowin_array_contains(Object *o, SEL cmd, id x) {
+API u8 maclayer_array_contains(Object *o, SEL cmd, id x) {
     if (!x || !laid(o) || (kind(x) & 7) == OTHER) SLOW(CONTAINS, u8 (*)(Object *, SEL, id), x);
     return place(o, x) != ~0UL >> 1;
 }
 
-API u64 mactowin_array_index_of(Object *o, SEL cmd, id x) {
+API u64 maclayer_array_index_of(Object *o, SEL cmd, id x) {
     if (!x || !laid(o) || (kind(x) & 7) == OTHER) SLOW(INDEX_OF, u64 (*)(Object *, SEL, id), x);
     return first_place(o, x);
 }
 
-API u64 mactowin_array_same_as(Object *o, SEL cmd, id x) {
+API u64 maclayer_array_same_as(Object *o, SEL cmd, id x) {
     if (!laid(o)) SLOW(SAME_AS, u64 (*)(Object *, SEL, id), x);
     for (u64 i = 0; i < o->count; i++) if (o->items[i] == x) return i;
     return ~0UL >> 1;
@@ -305,14 +305,14 @@ static u64 next(Object *o, Loop *l) {                   /* for ... in: everythin
     return o->count;
 }
 
-API u64 mactowin_array_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
+API u64 maclayer_array_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
     if (!(l->state ? o->flags & LAID && l->changes == &o->changes : laid(o))) SLOW(NEXT, u64 (*)(Object *, SEL, Loop *, id *, u64), l, buffer, n);
     return next(o, l);
 }
 
 typedef struct { u64 head[2]; void *call; } Block;
 
-API void mactowin_array_each(Object *o, SEL cmd, Block *b) {
+API void maclayer_array_each(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(EACH, void (*)(Object *, SEL, Block *), b);
     u8 stop = 0;
     for (u64 i = 0; i < o->count && !stop; i++) ((void (*)(Block *, id, u64, u8 *))b->call)(b, o->items[i], i, &stop);
@@ -398,24 +398,24 @@ static void empty(Object *o) {
     changed(o);
 }
 
-API u64 mactowin_set_count(Object *o, SEL cmd) {
+API u64 maclayer_set_count(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(SET_COUNT, u64 (*)(Object *, SEL));
     return o->count;
 }
 
-API u8 mactowin_set_contains(Object *o, SEL cmd, id x) {
+API u8 maclayer_set_contains(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(SET_CONTAINS, u8 (*)(Object *, SEL, id), x);
     u64 k = kind(x);
     return o->count && find(o, x, k, hash_of(x, k)) != ~0UL;
 }
 
-API id mactowin_set_member(Object *o, SEL cmd, id x) {
+API id maclayer_set_member(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(MEMBER, id (*)(Object *, SEL, id), x);
     u64 k = kind(x), at = find(o, x, k, hash_of(x, k));
     return at == ~0UL ? 0 : o->items[at];
 }
 
-API void mactowin_set_add(Object *o, SEL cmd, id x) {
+API void maclayer_set_add(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(SET_ADD, void (*)(Object *, SEL, id), x);
     u64 k = kind(x), h = hash_of(x, k);
     if (find(o, x, k, h) != ~0UL) return;
@@ -423,29 +423,29 @@ API void mactowin_set_add(Object *o, SEL cmd, id x) {
     insert(o, x, h, 0, 0);
 }
 
-API void mactowin_set_remove(Object *o, SEL cmd, id x) {
+API void maclayer_set_remove(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(SET_REMOVE, void (*)(Object *, SEL, id), x);
     u64 k = kind(x), at = find(o, x, k, hash_of(x, k));
     if (at != ~0UL) drop(o, at, 0);
 }
 
-API void mactowin_set_clear(Object *o, SEL cmd) {
+API void maclayer_set_clear(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(SET_CLEAR, void (*)(Object *, SEL));
     empty(o);
 }
 
-API u64 mactowin_set_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
+API u64 maclayer_set_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
     if (!(l->state ? o->flags & LAID && l->changes == &o->changes : laid(o))) SLOW(SET_NEXT, u64 (*)(Object *, SEL, Loop *, id *, u64), l, buffer, n);
     return next(o, l);
 }
 
-API void mactowin_set_each(Object *o, SEL cmd, Block *b) {
+API void maclayer_set_each(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(SET_EACH, void (*)(Object *, SEL, Block *), b);
     u8 stop = 0;
     for (u64 i = 0; i < o->count && !stop; i++) ((void (*)(Block *, id, u8 *))b->call)(b, o->items[i], &stop);
 }
 
-API u8 mactowin_set_equal(Object *o, SEL cmd, Object *p) {
+API u8 maclayer_set_equal(Object *o, SEL cmd, Object *p) {
     if (o == p) return 1;
     if (!p || isa((id)p) != isa((id)o) || !laid(o) || !laid(p)) SLOW(SET_EQUAL, u8 (*)(Object *, SEL, Object *), p);
     if (o->count != p->count) return 0;
@@ -453,19 +453,19 @@ API u8 mactowin_set_equal(Object *o, SEL cmd, Object *p) {
     return 1;
 }
 
-API u64 mactowin_dict_count(Object *o, SEL cmd) {
+API u64 maclayer_dict_count(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(DICT_COUNT, u64 (*)(Object *, SEL));
     return o->count;
 }
 
-API id mactowin_dict_get(Object *o, SEL cmd, id x) {
+API id maclayer_dict_get(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(GET, id (*)(Object *, SEL, id), x);
     if (!o->count) return 0;
     u64 k = kind(x), at = find(o, x, k, hash_of(x, k));
     return at == ~0UL ? 0 : values(o)[at];
 }
 
-API void mactowin_dict_put(Object *o, SEL cmd, id value, id key) {
+API void maclayer_dict_put(Object *o, SEL cmd, id value, id key) {
     if (!value || !key || !laid(o)) SLOW(PUT, void (*)(Object *, SEL, id, id), value, key);
     u64 k = kind(key), h = hash_of(key, k), at = find(o, key, k, h);
     hold(value);
@@ -474,28 +474,28 @@ API void mactowin_dict_put(Object *o, SEL cmd, id value, id key) {
         changed(o);
         return;
     }
-    if (k & CHANGES) key = objc_msgSend(key, mactowin_ways.copy);             /* (a string that can change, say) */
+    if (k & CHANGES) key = objc_msgSend(key, maclayer_ways.copy);             /* (a string that can change, say) */
     hold(key);
     insert(o, key, h, value, 1);
 }
 
-API void mactowin_dict_drop(Object *o, SEL cmd, id x) {
+API void maclayer_dict_drop(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(DROP, void (*)(Object *, SEL, id), x);
     u64 k = kind(x), at = find(o, x, k, hash_of(x, k));
     if (at != ~0UL) drop(o, at, 1);
 }
 
-API void mactowin_dict_clear(Object *o, SEL cmd) {
+API void maclayer_dict_clear(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(DICT_CLEAR, void (*)(Object *, SEL));
     empty(o);
 }
 
-API u64 mactowin_dict_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
+API u64 maclayer_dict_next(Object *o, SEL cmd, Loop *l, id *buffer, u64 n) {
     if (!(l->state ? o->flags & LAID && l->changes == &o->changes : laid(o))) SLOW(DICT_NEXT, u64 (*)(Object *, SEL, Loop *, id *, u64), l, buffer, n);
     return next(o, l);
 }
 
-API void mactowin_dict_each(Object *o, SEL cmd, Block *b) {
+API void maclayer_dict_each(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(DICT_EACH, void (*)(Object *, SEL, Block *), b);
     u8 stop = 0;
     for (u64 i = 0; i < o->count && !stop; i++) ((void (*)(Block *, id, id, u8 *))b->call)(b, o->items[i], values(o)[i], &stop);
@@ -503,24 +503,24 @@ API void mactowin_dict_each(Object *o, SEL cmd, Block *b) {
 
 /* ------------------------------------------------------------------ strings and associated objects */
 
-API u64 mactowin_string_hash(Object *o, SEL cmd) {
+API u64 maclayer_string_hash(Object *o, SEL cmd) {
     if (!readable((String *)o)) SLOW(STRING_HASH, u64 (*)(Object *, SEL));
     return text_hash((String *)o);
 }
 
 /* where the characters are, if they are ASCII */
-API const u8 *mactowin_string_bytes(Object *o, SEL cmd, u64 flag) {
+API const u8 *maclayer_string_bytes(Object *o, SEL cmd, u64 flag) {
     const String *s = (const String *)o;
     if (!readable(s)) SLOW(STRING_BYTES, const u8 *(*)(Object *, SEL, u64), flag);
     return s->flags & 8 ? s->text : 0;
 }
 
-API u64 mactowin_string_length(Object *o, SEL cmd) {
+API u64 maclayer_string_length(Object *o, SEL cmd) {
     if (!readable((String *)o)) SLOW(STRING_LENGTH, u64 (*)(Object *, SEL));
     return ((String *)o)->length;
 }
 
-API int mactowin_string_equal(Object *o, SEL cmd, id other) {
+API int maclayer_string_equal(Object *o, SEL cmd, id other) {
     if ((id)o == other) return 1;
     if (!other || !readable((String *)o) || other >> 63 || other & 7 || (kind(other) & 7) != STRING || !readable((String *)other))
         SLOW(STRING_EQUAL, int (*)(Object *, SEL, id), other);
@@ -528,7 +528,7 @@ API int mactowin_string_equal(Object *o, SEL cmd, id other) {
 }
 
 /* -[NSCharacterSet longCharacterIsMember:]: Python makes the bits for 256 characters at a time, when one of them is asked for */
-API int mactowin_character_member(Object *o, SEL cmd, u32 c) {
+API int maclayer_character_member(Object *o, SEL cmd, u32 c) {
     const u8 **pages = (const u8 **)o->flags, *page;
     if (!pages || c > 0xffff || !(page = pages[c >> 8])) SLOW(CHARACTER_MEMBER, int (*)(Object *, SEL, u32), c);
     return page[c >> 3 & 31] >> (c & 7) & 1;
@@ -557,7 +557,7 @@ API id objc_getAssociatedObject(id object, u64 key) {
 API void objc_setAssociatedObject(id object, u64 key, id value, u64 policy) {
     if (!object) return;
     policy &= 3;                                        /* 0 assign, 1 retain, 3 copy (with or without "nonatomic") */
-    if (value && policy == 3) value = objc_msgSend(value, mactowin_ways.copy);
+    if (value && policy == 3) value = objc_msgSend(value, maclayer_ways.copy);
     else if (value && policy == 1) objc_retain(value);
     if (2 * (linked.used + 1) > linked.room) {
         Link *old = linked.links;
@@ -598,9 +598,9 @@ static Object *made(u64 class) {
     return o;
 }
 
-static inline int is_array(id x) { return x && (isa(x) == mactowin_ways.classes[ARRAY] || isa(x) == mactowin_ways.classes[MUTABLE_ARRAY]); }
-static inline int is_set(id x) { return x && (isa(x) == mactowin_ways.classes[SET] || isa(x) == mactowin_ways.classes[MUTABLE_SET]); }
-static inline int is_dictionary(id x) { return x && (isa(x) == mactowin_ways.classes[DICTIONARY] || isa(x) == mactowin_ways.classes[MUTABLE_DICTIONARY]); }
+static inline int is_array(id x) { return x && (isa(x) == maclayer_ways.classes[ARRAY] || isa(x) == maclayer_ways.classes[MUTABLE_ARRAY]); }
+static inline int is_set(id x) { return x && (isa(x) == maclayer_ways.classes[SET] || isa(x) == maclayer_ways.classes[MUTABLE_SET]); }
+static inline int is_dictionary(id x) { return x && (isa(x) == maclayer_ways.classes[DICTIONARY] || isa(x) == maclayer_ways.classes[MUTABLE_DICTIONARY]); }
 
 static Object *array_of(u64 class, const id *items, u64 n, u64 spare) {
     Object *o = made(class);
@@ -619,49 +619,49 @@ static int whole(const id *items, u64 n) {              /* no nil among them, an
     return 1;
 }
 
-API Object *mactowin_array_new(u64 class, SEL cmd) { return made(class); }
+API Object *maclayer_array_new(u64 class, SEL cmd) { return made(class); }
 
-API Object *mactowin_array_init(Object *o, SEL cmd) {
+API Object *maclayer_array_init(Object *o, SEL cmd) {
     if (o->flags & LAID || o->items) SLOW(ARRAY_INIT, Object *(*)(Object *, SEL));
     o->flags = LAID | CHANGED;
     return o;
 }
 
-API Object *mactowin_array_make(u64 o, SEL cmd, const id *items, u64 n) {
+API Object *maclayer_array_make(u64 o, SEL cmd, const id *items, u64 n) {
     if (!whole(items, n)) SLOW(ARRAY_MAKE, Object *(*)(u64, SEL, const id *, u64), items, n);
     return array_of(o, items, n, 0);
 }
 
-API Object *mactowin_array_with(u64 o, SEL cmd, id x) {
+API Object *maclayer_array_with(u64 o, SEL cmd, id x) {
     if (!whole(&x, 1)) SLOW(ARRAY_WITH, Object *(*)(u64, SEL, id), x);
     return array_of(o, &x, 1, 0);
 }
 
-API Object *mactowin_array_copy(Object *o, SEL cmd) {
-    if (isa((id)o) == mactowin_ways.classes[ARRAY]) return o;                  /* one that cannot change is its own copy */
+API Object *maclayer_array_copy(Object *o, SEL cmd) {
+    if (isa((id)o) == maclayer_ways.classes[ARRAY]) return o;                  /* one that cannot change is its own copy */
     if (!laid(o)) SLOW(ARRAY_COPY, Object *(*)(Object *, SEL));
-    return array_of(mactowin_ways.classes[ARRAY], o->items, o->count, 0);
+    return array_of(maclayer_ways.classes[ARRAY], o->items, o->count, 0);
 }
 
-API Object *mactowin_array_mutable(Object *o, SEL cmd) {
+API Object *maclayer_array_mutable(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(ARRAY_MUTABLE, Object *(*)(Object *, SEL));
-    return array_of(mactowin_ways.classes[MUTABLE_ARRAY], o->items, o->count, 4);
+    return array_of(maclayer_ways.classes[MUTABLE_ARRAY], o->items, o->count, 4);
 }
 
-API Object *mactowin_array_plus(Object *o, SEL cmd, id x) {
+API Object *maclayer_array_plus(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(ARRAY_PLUS, Object *(*)(Object *, SEL, id), x);
     hold(x);
-    Object *p = array_of(mactowin_ways.classes[ARRAY], o->items, o->count, 1);
+    Object *p = array_of(maclayer_ways.classes[ARRAY], o->items, o->count, 1);
     p->items[p->count++] = x;
     return p;
 }
 
-API Object *mactowin_array_part(Object *o, SEL cmd, u64 from, u64 n) {
+API Object *maclayer_array_part(Object *o, SEL cmd, u64 from, u64 n) {
     if (!laid(o) || from > o->count || n > o->count - from) SLOW(ARRAY_PART, Object *(*)(Object *, SEL, u64, u64), from, n);
-    return array_of(mactowin_ways.classes[ARRAY], o->items + from, n, 0);
+    return array_of(maclayer_ways.classes[ARRAY], o->items + from, n, 0);
 }
 
-API void mactowin_array_extend(Object *o, SEL cmd, Object *p) {
+API void maclayer_array_extend(Object *o, SEL cmd, Object *p) {
     if (!is_array((id)p) || !laid(o) || !laid(p)) SLOW(ARRAY_EXTEND, void (*)(Object *, SEL, Object *), p);
     for (u64 i = 0, n = p->count; i < n; i++) {
         widen(o);
@@ -670,7 +670,7 @@ API void mactowin_array_extend(Object *o, SEL cmd, Object *p) {
     changed(o);
 }
 
-API u8 mactowin_array_equal(Object *o, SEL cmd, Object *p) {
+API u8 maclayer_array_equal(Object *o, SEL cmd, Object *p) {
     if (o == p) return 1;
     if (!is_array((id)p) || !laid(o) || !laid(p)) SLOW(ARRAY_EQUAL, u8 (*)(Object *, SEL, Object *), p);
     if (o->count != p->count) return 0;
@@ -697,7 +697,7 @@ static void sort(id *items, id *spare, u64 n, const Order *by) {
 }
 
 static Object *sorted(Object *o, Block *b, SEL sel) {
-    Object *p = array_of(mactowin_ways.classes[ARRAY], o->items, o->count, 0);
+    Object *p = array_of(maclayer_ways.classes[ARRAY], o->items, o->count, 0);
     if (p->count > 1) {
         id *spare = take(p->count);
         sort(p->items, spare, p->count, &(Order){ b, sel });
@@ -712,22 +712,22 @@ static void sort_in_place(Object *o, Block *b, SEL sel) {                      /
     changed(o);
 }
 
-API Object *mactowin_array_sorted(Object *o, SEL cmd, Block *b) {
+API Object *maclayer_array_sorted(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(SORTED, Object *(*)(Object *, SEL, Block *), b);
     return sorted(o, b, 0);
 }
 
-API void mactowin_array_sort(Object *o, SEL cmd, Block *b) {
+API void maclayer_array_sort(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(SORT, void (*)(Object *, SEL, Block *), b);
     sort_in_place(o, b, 0);
 }
 
-API Object *mactowin_array_sorted_by(Object *o, SEL cmd, SEL by) {
+API Object *maclayer_array_sorted_by(Object *o, SEL cmd, SEL by) {
     if (!by || !laid(o)) SLOW(SORTED_BY, Object *(*)(Object *, SEL, SEL), by);
     return sorted(o, 0, by);
 }
 
-API void mactowin_array_sort_by(Object *o, SEL cmd, SEL by) {
+API void maclayer_array_sort_by(Object *o, SEL cmd, SEL by) {
     if (!by || !laid(o)) SLOW(SORT_BY, void (*)(Object *, SEL, SEL), by);
     sort_in_place(o, 0, by);
 }
@@ -755,45 +755,45 @@ static Object *set_of(u64 class, const id *items, u64 n) {
     return o;
 }
 
-API Object *mactowin_set_new(u64 class, SEL cmd) { return made(class); }
+API Object *maclayer_set_new(u64 class, SEL cmd) { return made(class); }
 
-API Object *mactowin_set_init(Object *o, SEL cmd) {
+API Object *maclayer_set_init(Object *o, SEL cmd) {
     if (o->flags & LAID || o->items) SLOW(SET_INIT, Object *(*)(Object *, SEL));
     o->flags = LAID | CHANGED;
     return o;
 }
 
-API Object *mactowin_set_make(u64 o, SEL cmd, const id *items, u64 n) {
+API Object *maclayer_set_make(u64 o, SEL cmd, const id *items, u64 n) {
     if (!whole(items, n)) SLOW(SET_MAKE, Object *(*)(u64, SEL, const id *, u64), items, n);
     return set_of(o, items, n);
 }
 
-API Object *mactowin_set_with(u64 o, SEL cmd, id x) {
+API Object *maclayer_set_with(u64 o, SEL cmd, id x) {
     if (!whole(&x, 1)) SLOW(SET_WITH, Object *(*)(u64, SEL, id), x);
     return set_of(o, &x, 1);
 }
 
-API Object *mactowin_set_copy(Object *o, SEL cmd) {
-    if (isa((id)o) == mactowin_ways.classes[SET]) return o;
+API Object *maclayer_set_copy(Object *o, SEL cmd) {
+    if (isa((id)o) == maclayer_ways.classes[SET]) return o;
     if (!laid(o)) SLOW(SET_COPY, Object *(*)(Object *, SEL));
-    return table_like(mactowin_ways.classes[SET], o, 0);
+    return table_like(maclayer_ways.classes[SET], o, 0);
 }
 
-API Object *mactowin_set_mutable(Object *o, SEL cmd) {
+API Object *maclayer_set_mutable(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(SET_MUTABLE, Object *(*)(Object *, SEL));
-    return table_like(mactowin_ways.classes[MUTABLE_SET], o, 0);
+    return table_like(maclayer_ways.classes[MUTABLE_SET], o, 0);
 }
 
-API Object *mactowin_set_plus(Object *o, SEL cmd, id x) {
+API Object *maclayer_set_plus(Object *o, SEL cmd, id x) {
     if (!x || !laid(o)) SLOW(SET_PLUS, Object *(*)(Object *, SEL, id), x);
     hold(x);
-    Object *p = table_like(mactowin_ways.classes[SET], o, 0);
+    Object *p = table_like(maclayer_ways.classes[SET], o, 0);
     u64 k = kind(x);
     put_in(p, x, k, hash_of(x, k));
     return p;
 }
 
-API void mactowin_set_union(Object *o, SEL cmd, Object *p) {                   /* with a set, or with an array's elements */
+API void maclayer_set_union(Object *o, SEL cmd, Object *p) {                   /* with a set, or with an array's elements */
     if (!(is_set((id)p) || is_array((id)p)) || !laid(o) || !laid(p)) SLOW(UNION, void (*)(Object *, SEL, Object *), p);
     int set = is_set((id)p);
     for (u64 i = 0; i < p->count; i++) {
@@ -802,7 +802,7 @@ API void mactowin_set_union(Object *o, SEL cmd, Object *p) {                   /
     }
 }
 
-API void mactowin_set_minus(Object *o, SEL cmd, Object *p) {
+API void maclayer_set_minus(Object *o, SEL cmd, Object *p) {
     if (!is_set((id)p) || !laid(o) || !laid(p)) SLOW(MINUS, void (*)(Object *, SEL, Object *), p);
     if (o == p) return empty(o);
     for (u64 i = 0; i < p->count; i++) {
@@ -811,20 +811,20 @@ API void mactowin_set_minus(Object *o, SEL cmd, Object *p) {
     }
 }
 
-API void mactowin_set_intersect(Object *o, SEL cmd, Object *p) {
+API void maclayer_set_intersect(Object *o, SEL cmd, Object *p) {
     if (!is_set((id)p) || !laid(o) || !laid(p)) SLOW(INTERSECT, void (*)(Object *, SEL, Object *), p);
     if (o == p) return;
     for (u64 i = o->count; i--;) if (find(p, o->items[i], kind(o->items[i]), hashes(o)[i]) == ~0UL) drop(o, i, 0);
 }
 
-API Object *mactowin_set_all(Object *o, SEL cmd) {
+API Object *maclayer_set_all(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(ALL, Object *(*)(Object *, SEL));
-    return array_of(mactowin_ways.classes[ARRAY], o->items, o->count, 0);
+    return array_of(maclayer_ways.classes[ARRAY], o->items, o->count, 0);
 }
 
-API Object *mactowin_set_passing(Object *o, SEL cmd, Block *b) {
+API Object *maclayer_set_passing(Object *o, SEL cmd, Block *b) {
     if (!b || !laid(o)) SLOW(PASSING, Object *(*)(Object *, SEL, Block *), b);
-    Object *p = made(mactowin_ways.classes[SET]);
+    Object *p = made(maclayer_ways.classes[SET]);
     u8 stop = 0;
     for (u64 i = 0; i < o->count && !stop; i++) {
         id x = o->items[i];
@@ -834,43 +834,43 @@ API Object *mactowin_set_passing(Object *o, SEL cmd, Block *b) {
     return p;
 }
 
-API Object *mactowin_dict_new(u64 class, SEL cmd) { return made(class); }
+API Object *maclayer_dict_new(u64 class, SEL cmd) { return made(class); }
 
-API Object *mactowin_dict_init(Object *o, SEL cmd) {
+API Object *maclayer_dict_init(Object *o, SEL cmd) {
     if (o->flags & LAID || o->items) SLOW(DICT_INIT, Object *(*)(Object *, SEL));
     o->flags = LAID | CHANGED;
     return o;
 }
 
-API Object *mactowin_dict_make(u64 o, SEL cmd, const id *objects, const id *keys, u64 n) {
+API Object *maclayer_dict_make(u64 o, SEL cmd, const id *objects, const id *keys, u64 n) {
     if (!whole(objects, n) || !whole(keys, n)) SLOW(DICT_MAKE, Object *(*)(u64, SEL, const id *, const id *, u64), objects, keys, n);
     Object *p = made(o);
-    for (u64 i = 0; i < n; i++) mactowin_dict_put(p, 0, objects[i], keys[i]);
+    for (u64 i = 0; i < n; i++) maclayer_dict_put(p, 0, objects[i], keys[i]);
     return p;
 }
 
-API Object *mactowin_dict_copy(Object *o, SEL cmd) {
-    if (isa((id)o) == mactowin_ways.classes[DICTIONARY]) return o;
+API Object *maclayer_dict_copy(Object *o, SEL cmd) {
+    if (isa((id)o) == maclayer_ways.classes[DICTIONARY]) return o;
     if (!laid(o)) SLOW(DICT_COPY, Object *(*)(Object *, SEL));
-    return table_like(mactowin_ways.classes[DICTIONARY], o, 1);
+    return table_like(maclayer_ways.classes[DICTIONARY], o, 1);
 }
 
-API Object *mactowin_dict_mutable(Object *o, SEL cmd) {
+API Object *maclayer_dict_mutable(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(DICT_MUTABLE, Object *(*)(Object *, SEL));
-    return table_like(mactowin_ways.classes[MUTABLE_DICTIONARY], o, 1);
+    return table_like(maclayer_ways.classes[MUTABLE_DICTIONARY], o, 1);
 }
 
-API Object *mactowin_dict_keys(Object *o, SEL cmd) {
+API Object *maclayer_dict_keys(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(KEYS, Object *(*)(Object *, SEL));
-    return array_of(mactowin_ways.classes[ARRAY], o->items, o->count, 0);
+    return array_of(maclayer_ways.classes[ARRAY], o->items, o->count, 0);
 }
 
-API Object *mactowin_dict_values(Object *o, SEL cmd) {
+API Object *maclayer_dict_values(Object *o, SEL cmd) {
     if (!laid(o)) SLOW(VALUES, Object *(*)(Object *, SEL));
-    return array_of(mactowin_ways.classes[ARRAY], values(o), o->count, 0);
+    return array_of(maclayer_ways.classes[ARRAY], values(o), o->count, 0);
 }
 
-API void mactowin_dict_extend(Object *o, SEL cmd, Object *p) {
+API void maclayer_dict_extend(Object *o, SEL cmd, Object *p) {
     if (!is_dictionary((id)p) || !laid(o) || !laid(p)) SLOW(DICT_EXTEND, void (*)(Object *, SEL, Object *), p);
     if (o == p) return;
     for (u64 i = 0; i < p->count; i++) {
@@ -886,12 +886,12 @@ API void mactowin_dict_extend(Object *o, SEL cmd, Object *p) {
 
 /* ------------------------------------------------------------------ objects */
 
-API id mactowin_object_copy(id o, SEL cmd) { return objc_msgSend(o, mactowin_ways.copy_with_zone, 0); }
+API id maclayer_object_copy(id o, SEL cmd) { return objc_msgSend(o, maclayer_ways.copy_with_zone, 0); }
 
 API void objc_setProperty_atomic_copy(id o, SEL cmd, id value, long offset) {
     id *at = (id *)(o + offset), old = *at;
     if (value == old) return;
-    *at = value ? objc_msgSend(value, mactowin_ways.copy) : 0;
+    *at = value ? objc_msgSend(value, maclayer_ways.copy) : 0;
     objc_release(old);
 }
 

@@ -1,5 +1,5 @@
 //
-//  MainMenu.swift: the menu bar of a SwiftUI application: the standard menus, with what its commands make of them. (mactowin)
+//  MainMenu.swift: the menu bar of a SwiftUI application: the standard menus, with what its commands make of them. (maclayer)
 //
 
 import AppKit

@@ -1,4 +1,4 @@
-/* Finding the objects nobody has any more: the half that reads the program's memory (mactowin/macrun/garbage.py is the other one, and
+/* Finding the objects nobody has any more: the half that reads the program's memory (maclayer/macrun/garbage.py is the other one, and
  * says how it works). Python names the objects that may go; whatever looks like the address of one, or of a place inside one, in a
  * block, a register or on a stack keeps it. */
 #include "heap.h"
@@ -11,8 +11,8 @@ EXPORT struct {
     u64 *arenas;                                       /* the blocks that hold the blocks of collections (collections.c) */
     void (*give)(void *);
     struct { u64 isa, kind; } kind[256];               /* classes, each at its place (see kind) or behind it */
-} mactowin_gc;
-#define gc mactowin_gc
+} maclayer_gc;
+#define gc maclayer_gc
 
 enum { STRING = 1, ARRAY = 2, TABLE = 3, LAID = 1, FREED = 0x80 };
 #define BIT(map, i) (gc.map[(i) >> 3] >> ((i) & 7) & 1)
@@ -33,7 +33,7 @@ static inline void see(u64 word) {                     /* (Swift keeps notes in 
     need(g);
 }
 
-EXPORT void mactowin_gc_scan(const u64 *p, const u64 *end) {
+EXPORT void maclayer_gc_scan(const u64 *p, const u64 *end) {
     for (; p + 4 <= end; p += 4) {
         u64 a = p[0], b = p[1], c = p[2], d = p[3];
         if (!(a | b | c | d)) continue;
@@ -43,8 +43,8 @@ EXPORT void mactowin_gc_scan(const u64 *p, const u64 *end) {
 }
 
 /* Pairs of addresses: from, to. */
-EXPORT void mactowin_gc_ranges(const u64 **pairs, u64 n) {
-    for (; n--; pairs += 2) mactowin_gc_scan(pairs[0], pairs[1]);
+EXPORT void maclayer_gc_ranges(const u64 **pairs, u64 n) {
+    for (; n--; pairs += 2) maclayer_gc_scan(pairs[0], pairs[1]);
 }
 
 static void covers(const void *p, u64 size) {
@@ -78,7 +78,7 @@ static u64 *own(const u64 *object, u64 k, int *piece) {
 }
 
 /* Of the addresses given only those that are blocks stay; returns how many. */
-EXPORT u64 mactowin_gc_begin(u64 **objects, u64 n) {
+EXPORT u64 maclayer_gc_begin(u64 **objects, u64 n) {
     u64 i, kept = 0, *a;
     gc.found = gc.done = 0;
     for (i = 0; i < n; i++)
@@ -104,8 +104,8 @@ EXPORT u64 mactowin_gc_begin(u64 **objects, u64 n) {
 }
 
 /* Everything in the heap but those objects: what it names is needed. */
-EXPORT void mactowin_gc_roots(void) {
-    struct heap *h = mactowin_heap;
+EXPORT void maclayer_gc_roots(void) {
+    struct heap *h = maclayer_heap;
     u64 at, size;
     for (at = h->start; at < h->next; at += 16 + size) {
         u64 *p = (u64 *)(at + 16), g = PLACE(p), *end;
@@ -113,16 +113,16 @@ EXPORT void mactowin_gc_roots(void) {
         if (!is_block(p) || BIT(start, g)) continue;
         end = p + size / 8;
         if (LIKELY(!BIT(piece, g))) {
-            mactowin_gc_scan(p, end);
+            maclayer_gc_scan(p, end);
             continue;
         }
         for (p += 4; p < end && *p; p += 4UL << (*p & 0x7f) - 1)                   /* collections' blocks nobody of ours owns */
-            if (!(*p & FREED) && !BIT(piece, PLACE(p))) mactowin_gc_scan(p + 1, p + (4UL << (*p & 0x7f) - 1));
+            if (!(*p & FREED) && !BIT(piece, PLACE(p))) maclayer_gc_scan(p + 1, p + (4UL << (*p & 0x7f) - 1));
     }
 }
 
 /* What the needed ones name is needed too. */
-EXPORT void mactowin_gc_follow(void) {
+EXPORT void maclayer_gc_follow(void) {
     while (gc.done < gc.found) {
         u64 *p = (u64 *)gc.out[gc.done++], g = PLACE(p), k;
         if (BIT(piece, g)) {
@@ -133,18 +133,18 @@ EXPORT void mactowin_gc_follow(void) {
             need((SIZE(p) >> 32) - 1);
             continue;
         }
-        mactowin_gc_scan(p, p + ROOM(p) / 8);
+        maclayer_gc_scan(p, p + ROOM(p) / 8);
         k = kind(p);
         if (k >= ARRAY && p[1] & LAID && p[2]) {
             u64 *items = (u64 *)p[2], n = p[3];
             if (k == TABLE) n = (u8)items[-1] ? (4UL << (items[-1] & 0x7f) - 1) - 1 : ROOM(items - 1) / 8 - 1;
-            mactowin_gc_scan(items, items + n);
+            maclayer_gc_scan(items, items + n);
         }
     }
 }
 
 /* Takes the notes away again; those of the objects that are not needed come first now: returns how many. */
-EXPORT u64 mactowin_gc_end(u64 **objects, u64 n) {
+EXPORT u64 maclayer_gc_end(u64 **objects, u64 n) {
     u64 i, gone = 0;
     for (i = 0; i < n; i++) {
         int piece;
@@ -162,7 +162,7 @@ EXPORT u64 mactowin_gc_end(u64 **objects, u64 n) {
 }
 
 /* Gives their memory back. (spoil: for tests, it is filled and kept instead, so that whoever still uses it is found out) */
-EXPORT void mactowin_gc_free(u64 **objects, u64 n, int spoil) {
+EXPORT void maclayer_gc_free(u64 **objects, u64 n, int spoil) {
     u64 i, j;
     for (i = 0; i < n; i++) {
         int piece;
@@ -179,11 +179,11 @@ EXPORT void mactowin_gc_free(u64 **objects, u64 n, int spoil) {
 }
 
 /* The memory of objects that others count: it is looked at like any other block. */
-EXPORT void mactowin_gc_blocks(u64 **objects, u64 n) {
-    for (u64 i = 0; i < n; i++) mactowin_gc_scan(objects[i], objects[i] + ROOM(objects[i]) / 8);
+EXPORT void maclayer_gc_blocks(u64 **objects, u64 n) {
+    for (u64 i = 0; i < n; i++) maclayer_gc_scan(objects[i], objects[i] + ROOM(objects[i]) / 8);
 }
 
 /* One reference less to each. */
-EXPORT void mactowin_gc_release(u64 **objects, u64 n, void (*release)(void *), u64 block_class, void (*release_block)(void *)) {
+EXPORT void maclayer_gc_release(u64 **objects, u64 n, void (*release)(void *), u64 block_class, void (*release_block)(void *)) {
     for (u64 i = 0; i < n; i++) (objects[i][0] == block_class ? release_block : release)(objects[i]);
 }

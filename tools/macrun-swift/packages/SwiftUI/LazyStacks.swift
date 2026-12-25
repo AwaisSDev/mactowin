@@ -1,5 +1,5 @@
 //
-//  LazyStacks.swift: stacks that make only the rows near the seen part of the scroll view around them. (mactowin)
+//  LazyStacks.swift: stacks that make only the rows near the seen part of the scroll view around them. (maclayer)
 //
 //  LazyList holds what is known of the rows: the lengths of those that were made once, and a guess for the others.
 //

@@ -1,5 +1,5 @@
 //
-//  GraphicsContext.swift: drawing in a canvas. (mactowin; the blend modes and options as OpenSwiftUI has them)
+//  GraphicsContext.swift: drawing in a canvas. (maclayer; the blend modes and options as OpenSwiftUI has them)
 //
 //  The struct is frozen in SwiftUI and holds one reference: everything else is in the storage, which is copied before it is changed.
 //

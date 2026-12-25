@@ -1,4 +1,4 @@
-// The value types and APIs of mactowin's Swift Foundation, Dispatch and Darwin overlays, checked against
+// The value types and APIs of maclayer's Swift Foundation, Dispatch and Darwin overlays, checked against
 // the answers macOS gives.
 import Foundation
 import Dispatch
@@ -34,7 +34,7 @@ section("data") {
     return "\(d.count) \(d.base64EncodedString()) \(String(data: copy, encoding: .utf8)!) \(slice.startIndex) \(slice.reduce(0) { $0 + Int($1) }) \(Data(base64Encoded: "aGk=")! == Data("hi".utf8)) \(String(data: Data([0xFF, 0xFE, 0xFF]), encoding: .utf8) == nil)"
 }
 section("file") {
-    let u = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mactowin-values.bin")
+    let u = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("maclayer-values.bin")
     try Data([1, 2, 3, 4]).write(to: u, options: .atomic)
     let back = try Data(contentsOf: u)
     let fd = open(u.path, O_RDONLY)

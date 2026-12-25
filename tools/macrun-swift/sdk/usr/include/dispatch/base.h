@@ -306,7 +306,7 @@
 #endif
 
 #if DISPATCH_SWIFT3_OVERLAY
-/* mactowin: the overlay calls the C functions (Dispatch.apinotes makes them __dispatch_*) */
+/* maclayer: the overlay calls the C functions (Dispatch.apinotes makes them __dispatch_*) */
 #define DISPATCH_SWIFT3_UNAVAILABLE(_msg)
 #else
 #define DISPATCH_SWIFT3_UNAVAILABLE(_msg)
@@ -319,7 +319,7 @@
 #endif
 
 #if __has_attribute(swift_name)
-#define DISPATCH_SWIFT_NAME(_name)   /* mactowin: see DISPATCH_SWIFT3_UNAVAILABLE */
+#define DISPATCH_SWIFT_NAME(_name)   /* maclayer: see DISPATCH_SWIFT3_UNAVAILABLE */
 #else
 #define DISPATCH_SWIFT_NAME(_name)
 #endif

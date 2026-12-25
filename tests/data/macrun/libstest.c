@@ -1,4 +1,4 @@
-/* The libraries of /usr/lib that mactowin bundles: SQLite, zlib, bzip2. Files are left for the test to read back. */
+/* The libraries of /usr/lib that maclayer bundles: SQLite, zlib, bzip2. Files are left for the test to read back. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

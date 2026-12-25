@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: Date.
+// maclayer's Swift Foundation overlay: Date.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 
@@ -22,17 +22,17 @@ public struct Date : ReferenceConvertible, Comparable, Equatable {
   
     /// The interval between 00:00:00 UTC on 1 January 2001 and the current date and time. 
     public static var timeIntervalSinceReferenceDate : TimeInterval {
-        return NSDate.timeIntervalSinceReferenceDate /* mactowin: CFAbsoluteTimeGetCurrent */
+        return NSDate.timeIntervalSinceReferenceDate /* maclayer: CFAbsoluteTimeGetCurrent */
     }
 
     /// Returns a `Date` initialized to the current date and time.
     public init() {
-        _time = NSDate.timeIntervalSinceReferenceDate /* mactowin: CFAbsoluteTimeGetCurrent */
+        _time = NSDate.timeIntervalSinceReferenceDate /* maclayer: CFAbsoluteTimeGetCurrent */
     }
     
     /// Returns a `Date` initialized relative to the current date and time by a given number of seconds.
     public init(timeIntervalSinceNow: TimeInterval) {
-        self.init(timeIntervalSinceReferenceDate: timeIntervalSinceNow + NSDate.timeIntervalSinceReferenceDate /* mactowin: CFAbsoluteTimeGetCurrent */)
+        self.init(timeIntervalSinceReferenceDate: timeIntervalSinceNow + NSDate.timeIntervalSinceReferenceDate /* maclayer: CFAbsoluteTimeGetCurrent */)
     }
     
     /// Returns a `Date` initialized relative to 00:00:00 UTC on 1 January 1970 by a given number of seconds.
@@ -89,7 +89,7 @@ public struct Date : ReferenceConvertible, Comparable, Equatable {
     - SeeAlso: `timeIntervalSinceReferenceDate`
     */
     public var timeIntervalSinceNow: TimeInterval {
-        return self.timeIntervalSinceReferenceDate - NSDate.timeIntervalSinceReferenceDate /* mactowin: CFAbsoluteTimeGetCurrent */
+        return self.timeIntervalSinceReferenceDate - NSDate.timeIntervalSinceReferenceDate /* maclayer: CFAbsoluteTimeGetCurrent */
     }
     
     /**

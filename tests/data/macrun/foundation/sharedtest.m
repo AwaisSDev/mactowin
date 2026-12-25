@@ -1,4 +1,4 @@
-/* Collections that compiled code and Python change in turn (see mactowin/macrun/containers.py): random operations, checked against
+/* Collections that compiled code and Python change in turn (see maclayer/macrun/containers.py): random operations, checked against
  * plain C arrays; every so often one that only Python answers looks at the result. */
 #import "FoundationMini.h"
 extern int printf(const char *, ...);

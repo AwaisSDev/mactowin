@@ -1,6 +1,6 @@
 /* The C library's, with what only a Mac has. */
 #pragma once
-#define pthread_setname_np mactowin_other_setname
+#define pthread_setname_np maclayer_other_setname
 #include_next <pthread.h>
 #undef pthread_setname_np
 #include <stdint.h>

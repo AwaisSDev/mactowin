@@ -1,4 +1,4 @@
-/* image.c: which library code or data lies in, for Compute; in place of its own file, which reads the libraries' headers. (mactowin) */
+/* image.c: which library code or data lies in, for Compute; in place of its own file, which reads the libraries' headers. (maclayer) */
 #include <dlfcn.h>
 #include <string.h>
 #include <platform/image.h>

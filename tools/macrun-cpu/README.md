@@ -1,7 +1,7 @@
 # Fast stores in the emulated processor
 
 Unicorn sends every store through a slow way (about 45 ns) as long as the page could hold code, and it takes every page for one that
-could. Its "virtual" TLB asks a callback what a page may be used for; `tlb_*.s` are that callback for the processors mactowin runs on:
+could. Its "virtual" TLB asks a callback what a page may be used for; `tlb_*.s` are that callback for the processors MacLayer runs on:
 
 ```c
 struct table { uint64_t ranges, misses_left; int64_t *blocks_left; uint64_t unused; struct { uint64_t from, to; } range[]; };
@@ -20,7 +20,7 @@ bool fill(uc_engine *uc, uint64_t address, int type, uc_tlb_entry *result, struc
 The processor's table of pages begins with 256 places, which is 1 MB; an address elsewhere takes 80 ns instead of 10. It grows (to twice its
 size) only when it is emptied, which nobody does; so the callback counts, and `FastStores.grow` empties it when it was called often.
 
-`mactowin/macrun/fastcpu.py` holds the machine code. To make it again:
+`maclayer/macrun/fastcpu.py` holds the machine code. To make it again:
 
 ```
 llvm-mc -arch=x86-64 -filetype=obj tlb_sysv.s -o t.o && llvm-objcopy -O binary --only-section=.text t.o t.bin   # tlb_windows.s

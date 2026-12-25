@@ -1,4 +1,4 @@
-//! A C interface over metal2vulkan's Metal runtime, for mactowin's macrun (Python, through ctypes).
+//! A C interface over metal2vulkan's Metal runtime, for maclayer's macrun (Python, through ctypes).
 //!
 //! Every Metal object lives in a table and is named by a handle (a nonzero u64). Calls return 0
 //! (or a null handle) on failure; `m2v_last_error` then has the message. The emulated program's
@@ -145,7 +145,7 @@ pub extern "C" fn m2v_last_error(buf: *mut c_char, len: usize) -> usize {
 /// accepts. Its name into `name` (NUL-terminated, cut to `name_len`).
 #[no_mangle]
 pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
-    let debug = std::env::var_os("MACTOWIN_METAL_DEBUG").is_some();
+    let debug = std::env::var_os("MACLAYER_METAL_DEBUG").is_some();
     let step = |what: &str| {
         if debug {
             eprintln!("[metal] {what}");
@@ -160,7 +160,7 @@ pub extern "C" fn m2v_create_device(name: *mut c_char, name_len: usize) -> u64 {
         }
         let instance = t.instance.as_ref().unwrap();
         step("enumerating physical devices");
-        let allow_dozen = std::env::var_os("MACTOWIN_METAL_ALLOW_DOZEN").is_some();
+        let allow_dozen = std::env::var_os("MACLAYER_METAL_ALLOW_DOZEN").is_some();
         let mut last = String::from("no Vulkan device");
         for (i, physical) in instance.physical_devices().map_err(|e| format!("{e}"))?.into_iter().enumerate() {
             let (device_name, driver) = describe(instance, &physical);

@@ -1,4 +1,4 @@
-// mactowin: the two locks the publishers use (their API is that of the Swift project's Publishers+Locking.swift).
+// maclayer: the two locks the publishers use (their API is that of the Swift project's Publishers+Locking.swift).
 import Darwin
 internal import os
 

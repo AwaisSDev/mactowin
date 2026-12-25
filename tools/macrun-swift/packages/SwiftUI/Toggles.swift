@@ -1,5 +1,5 @@
 //
-//  Toggles.swift: checkboxes, switches and buttons that stay down; in menus, items with a check mark. (mactowin)
+//  Toggles.swift: checkboxes, switches and buttons that stay down; in menus, items with a check mark. (maclayer)
 //
 //  replaces: Toggle.swift ToggleStyle.swift CheckboxToggleStyle.swift
 //

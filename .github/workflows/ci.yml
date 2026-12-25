@@ -54,7 +54,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
-      - run: make -C mactowin/launcher clean all
+      - run: make -C maclayer/launcher clean all
       - run: pip install -e ".[dev]" pefile
       - run: pytest -q tests/test_formats.py
 

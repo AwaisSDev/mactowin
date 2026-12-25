@@ -1,4 +1,4 @@
-// mactowin's Swift Foundation overlay: Data.
+// maclayer's Swift Foundation overlay: Data.
 //
 // Ported from the Swift project's Foundation overlay (Swift 5.3), Data.swift:
 // Copyright (c) 2014 - 2017 Apple Inc. and the Swift project authors

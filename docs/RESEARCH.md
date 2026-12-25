@@ -1,10 +1,10 @@
 # Research: how can a Mac app become a Windows app?
 
-> This is the survey from before mactowin was written. It has not been kept up to date: mactowin has since become able to run compiled
+> This is the survey from before MacLayer was written. It has not been kept up to date: MacLayer has since become able to run compiled
 > AppKit and SwiftUI apps under emulation, which the survey sets aside. The [README](../README.md) says what works now.
 
-This is the survey behind mactowin's design: what exists today, what people do, and why
-mactowin uses *runtime transplanting*.
+This is the survey behind MacLayer's design: what exists today, what people do, and why
+MacLayer uses *runtime transplanting*.
 
 ## 1. The problem
 
@@ -82,7 +82,7 @@ Cocotron and Apportable, all needed the **source code** and still covered only p
   same Unity editor version with the Windows build module, which isn't available as a
   standalone download. ([Unity manual](https://docs.unity3d.com/Manual/macos-building.html))
 
-## 3. Brainstorm: options considered for mactowin
+## 3. Brainstorm: options considered for MacLayer
 
 | Option | Coverage | Result quality for Windows users | Feasibility | Decision |
 |---|---|---|---|---|
@@ -102,7 +102,7 @@ Runtime transplanting needs, per framework:
    version through `nwjs.io/versions.json`.
 3. **The official Windows runtime** for that version, verified and cached.
 4. **Replacement of macOS-only pieces** inside the payload:
-   - Node addons (`.node`). In order, mactowin tries: prebuilds already in the package, napi-rs
+   - Node addons (`.node`). In order, MacLayer tries: prebuilds already in the package, napi-rs
      style `pkg-darwin-arm64` → `pkg-win32-x64-msvc` platform packages, `prebuilds/win32-x64`
      inside the npm tarball, node-pre-gyp `binary` templates, and prebuild-install GitHub assets
      (`<name>-v<ver>-electron-v<ABI>-win32-x64.tar.gz`, with the ABI from the `node-abi`
@@ -129,7 +129,7 @@ Runtime transplanting needs, per framework:
 - **Electron's ASAR format** keeps file offsets relative to the data block, so the header can
   be rewritten to register new unpacked native binaries without repacking the data.
 - **Godot packs exported only for Apple Silicon** may contain ETC2/ASTC textures that Windows
-  GPUs can't use. mactowin reads the pack's file table and warns about this.
+  GPUs can't use. MacLayer reads the pack's file table and warns about this.
 
 ## 5. Validation
 
@@ -154,7 +154,7 @@ Windows CI runner, and under Wine on Linux during development. The checks:
 Runtime transplanting can't help apps that are compiled Swift/Objective-C. We tested that
 against a real case, **cmux** (`cmux-macos-arm64.dmg`):
 
-- **It's native.** mactowin's own analysis shows a SwiftUI/AppKit app built only for
+- **It's native.** MacLayer's own analysis shows a SwiftUI/AppKit app built only for
   arm64. It links Metal, AppKit, SwiftUI and about 30 other Apple frameworks.
 - **Binary routes are closed.** Darling (the macOS compatibility layer) has only
   experimental AppKit support, and its work on running arm64 apps on x86-64 machines is
@@ -175,7 +175,7 @@ those frameworks does. Options we looked at:
 | SwiftCrossUI (SwiftUI-like, MIT) | v0.11, native **WinUI 3** backend, plus GTK, AppKit, UIKit, Android |
 | swift-winrt / WinUI 3 directly | works (The Browser Company), but means a full UI rewrite |
 
-`mactowin port` builds on SwiftCrossUI and adds a compatibility runtime. Its modules play
+`maclayer port` builds on SwiftCrossUI and adds a compatibility runtime. Its modules play
 the roles of SwiftUI, AppKit, Combine and os, so unchanged sources compile. Things we learned:
 
 - **Shim modules must not reuse Apple's names.** A module literally named `SwiftUI` or `os`
@@ -202,7 +202,7 @@ the roles of SwiftUI, AppKit, Combine and os, so unchanged sources compile. Thin
   The rest were `NSTextView` subclasses, `NSViewRepresentable` bridges and `CFPreferences`
   code, which the porter now lists file by file with replacement advice.
 
-### Windows validation of `mactowin port`
+### Windows validation of `maclayer port`
 
 The `Swift port (Windows)` workflow builds both apps with Swift 6.4.3 on `windows-latest`. Each run
 installs the Windows App Runtime the way an end user's first launch would, and passes only if the
@@ -213,7 +213,7 @@ app opens a window. Problems found and fixed on the way:
 | SwiftPM's new build engine compiled SwiftCrossUI's GTK helpers despite `.when(platforms: [.linux])` | The manifest names only the host's backend, and the build sets `SCUI_DEFAULT_BACKEND` |
 | WinUI 3 needs Microsoft's Windows App Runtime; without it the app waited on an install prompt | The matching `WindowsAppRuntimeInstaller.exe` is bundled. SwiftCrossUI's bootstrap runs it on first launch |
 | Launching from a terminal crashed with `0xC0000409` | The `Logger` stand-in used `FileHandle.write(_:)`, which traps when a GUI app has no valid stderr. It now uses `write(contentsOf:)` with `try?` |
-| `swift-java` (SwiftCrossUI's Android backend) uses symlinks that Git on Windows doesn't create | mactowin builds against a pinned SwiftCrossUI checkout with the Android backend disabled |
+| `swift-java` (SwiftCrossUI's Android backend) uses symlinks that Git on Windows doesn't create | MacLayer builds against a pinned SwiftCrossUI checkout with the Android backend disabled |
 | WinUI's default sidebar was so narrow that labels wrapped letter by letter | `navigationSplitViewColumnWidth` now sets the column's minimum width |
 
 A fast `Windows startup debug` workflow reuses the released build to test launches in about 2 minutes
@@ -226,7 +226,7 @@ The question "can a compiled Mac binary run on Windows?" splits by what the bina
 app needs AppKit, Metal, CoreText and the Objective‑C runtime. Rebuilding those is what Darling
 has worked on for over a decade. A **command-line program** needs much less: a CPU that runs its
 arm64 code, a loader for its Mach-O file and libraries, and the C-level system interface
-(libSystem). That much is buildable, so `mactowin run` does it.
+(libSystem). That much is buildable, so `maclayer run` does it.
 
 ### Design
 
@@ -259,7 +259,7 @@ arm64 code, a loader for its Mach-O file and libraries, and the C-level system i
 ### Validated programs
 
 Real Homebrew `arm64_sequoia` bottles, run on `windows-latest` by the `macOS programs on
-Windows` workflow (directly, and as `.exe` folders made by `mactowin wrap`):
+Windows` workflow (directly, and as `.exe` folders made by `MacLayer wrap`):
 
 - **C:** GNU hello, figlet, tree, bc, GNU grep/sed, gawk, jq (+ oniguruma), sqlite (+ readline,
   zlib), Lua (+ libedit, ncurses), xz, lz4, zstd.
@@ -293,7 +293,7 @@ exception unwinding (a Rust panic aborts instead of unwinding).
 
 Running an arbitrary Mac GUI app means rebuilding macOS's userspace on Windows:
 
-| Layer | Needed for | Status in mactowin |
+| Layer | Needed for | Status in MacLayer |
 |---|---|---|
 | CPU and loader | any binary | ✅ arm64 and x86-64 Mach-O, dyld fixups, `dlopen` |
 | libSystem | any binary | ✅ musl plus the Python layer: files, threads, processes, kqueue, terminals, sockets |
@@ -307,8 +307,8 @@ Running an arbitrary Mac GUI app means rebuilding macOS's userspace on Windows:
 
 Reusing existing work is limited by licences. Darling (the macOS compatibility layer for Linux) is
 GPL-3.0, Apple's open-source components are APSL, and GNUstep is LGPL, so none of them can go into
-MIT-licensed mactowin. Cocotron is MIT, but it is an Objective-C codebase for a different runtime ABI.
-mactowin's runtime and frameworks are written from the public API and ABI documentation.
+MIT-licensed MacLayer. Cocotron is MIT, but it is an Objective-C codebase for a different runtime ABI.
+MacLayer's runtime and frameworks are written from the public API and ABI documentation.
 
 How it works:
 
@@ -329,4 +329,4 @@ How it works:
 Test app: `tests/data/macrun/appkit/Counter.app`, an ordinary programmatic AppKit app built for
 arm64 macOS with clang and ld64.lld. On `windows-latest` CI it is run, clicked through its real
 Win32 buttons (`BM_CLICK`), screenshotted, and checked: the dots its `drawRect:` paints must match
-the clicks. The same check runs again through the `.exe` made by `mactowin wrap`.
+the clicks. The same check runs again through the `.exe` made by `maclayer wrap`.

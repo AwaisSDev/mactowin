@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of AVFoundation: what is to be known of a recording, loaded when asked for.
+// maclayer's Swift overlay of AVFoundation: what is to be known of a recording, loaded when asked for.
 @_exported import AVFoundation
 import CoreMedia
 import Foundation

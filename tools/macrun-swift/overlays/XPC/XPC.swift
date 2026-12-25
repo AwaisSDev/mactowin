@@ -1,7 +1,7 @@
-// The kinds of XPC values (mactowin/macrun/xpc.py).
+// The kinds of XPC values (maclayer/macrun/xpc.py).
 import Darwin
 
-@_silgen_name("mactowin_xpc_type")
+@_silgen_name("maclayer_xpc_type")
 private func type(_ name: UnsafePointer<CChar>) -> OpaquePointer
 
 public var XPC_TYPE_ARRAY: OpaquePointer { return type("array") }

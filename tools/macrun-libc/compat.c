@@ -1,9 +1,9 @@
-/* Darwin entry points on top of musl, for mactowin's emulated libSystem.
+/* Darwin entry points on top of musl, for maclayer's emulated libSystem.
  *
  * musl supplies portable C library code; this file adapts it to what macOS programs expect:
  * Darwin-only functions (_chk variants, xlocale _l variants, __sincos_stret...), Darwin struct
  * layouts (regex_t) and flag values (regcomp, fnmatch), and the BSD argument order of qsort_r.
- * Operating-system services (files, memory, errno) come from mactowin's Python layer, which this
+ * Operating-system services (files, memory, errno) come from maclayer's Python layer, which this
  * library imports like any macOS program imports libSystem.
  */
 #include <stddef.h>
@@ -51,8 +51,8 @@ HIDDEN void __libc_free(void *p) { free(p); }
 /* musl's thread pointer: one static thread descriptor (locale, errno slot unused). */
 #include "pthread_impl.h"
 #include "locale_impl.h"
-static struct pthread mactowin_self = { .self = &mactowin_self, .locale = (locale_t)&__c_dot_utf8_locale };
-HIDDEN uintptr_t __mactowin_tp = (uintptr_t)&mactowin_self + sizeof(struct pthread);
+static struct pthread maclayer_self = { .self = &maclayer_self, .locale = (locale_t)&__c_dot_utf8_locale };
+HIDDEN uintptr_t __maclayer_tp = (uintptr_t)&maclayer_self + sizeof(struct pthread);
 
 /* time zone files, read through the Python layer instead of Linux system calls */
 HIDDEN const unsigned char *__map_file(const char *path, size_t *size)

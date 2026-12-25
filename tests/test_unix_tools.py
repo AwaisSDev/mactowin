@@ -1,4 +1,4 @@
-"""mactowin's own macOS command-line tools."""
+"""maclayer's own macOS command-line tools."""
 
 import io
 import os
@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from mactowin.macrun.tools import Context, run
+from maclayer.macrun.tools import Context, run
 
 
 def do(command, *args, stdin=b"", env=None):
@@ -248,7 +248,7 @@ def test_plutil(here):
 
 
 def test_open_says_what_it_would_do(here, monkeypatch):
-    monkeypatch.setenv("MACTOWIN_NO_OPEN", "1")
+    monkeypatch.setenv("MACLAYER_NO_OPEN", "1")
     (here / "f.txt").write_text("x")
     assert do("open", "f.txt") == (0, "", "[open] f.txt\n")
     assert do("open", "-R", "f.txt")[2] == "[open] show f.txt\n"
@@ -265,11 +265,11 @@ def test_xargs_and_env():
 
 
 def test_every_package_is_installed():
-    """A folder of the source that pyproject.toml does not name would be missing from an installed mactowin."""
+    """A folder of the source that pyproject.toml does not name would be missing from an installed maclayer."""
     import re
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
     named = set(re.findall(r'"([\w.]+)"', re.search(r"^packages = \[(.*?)\]", (root / "pyproject.toml").read_text("utf-8"), re.M | re.S).group(1)))
-    found = {".".join(f.parent.relative_to(root).parts) for f in (root / "mactowin").rglob("__init__.py")}
+    found = {".".join(f.parent.relative_to(root).parts) for f in (root / "maclayer").rglob("__init__.py")}
     assert found == named

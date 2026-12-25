@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Make mactowin/macrun/signatures.py: the types of Apple's functions and methods that an Intel program calls in a
-way that cannot be understood without them (see mactowin/macrun/x86_64.py).
+"""Make maclayer/macrun/signatures.py: the types of Apple's functions and methods that an Intel program calls in a
+way that cannot be understood without them (see maclayer/macrun/x86_64.py).
 
 The types come from the bindings the objc2 project generates from Apple's headers (https://github.com/madsmtm/objc2,
 "Zlib OR Apache-2.0 OR MIT"): unpack its crates (objc2-foundation, objc2-app-kit, ...) into one folder.
@@ -36,7 +36,7 @@ STRUCTS = {"NSEdgeInsets": "dddd", "NSDirectionalEdgeInsets": "dddd", "NSDecimal
            "MTLClearColor": "dddd", "MTLSamplePosition": "ff", "ProcessSerialNumber": "II", "AudioComponentDescription": "IIIII"}
 
 # What the bindings do not have: deprecated or private methods that programs still call, functions that are macros or
-# inline there, and mactowin's own spelling of some. R is a rectangle, P a point or size, N a range, T a transform.
+# inline there, and maclayer's own spelling of some. R is a rectangle, P a point or size, N a range, T a transform.
 EXTRA_METHODS = {
     "initWithFrame:device:": "@@:R@",
     "drawInRect:fromRect:operation:fraction:respectFlipped:hints:": "v@:RRQdB@", "drawAtPoint:fromRect:operation:fraction:": "v@:PRQd",
@@ -60,7 +60,7 @@ EXTRA_FUNCTIONS = {
     "NSFrameRect": "vR", "NSFrameRectWithWidth": "vRd", "NSRectClip": "vR", "NSHighlightRect": "vR", "NSDrawGrayBezel": "vRR",
     "NSRectFillUsingOperation": "vRQ", "NSFrameRectWithWidthUsingOperation": "vRdQ", "NSDrawWindowBackground": "vR",
     "CGRectGetCenter": "PR", "NSDivideRect": "vR^^dQ", "NSReadPixel": "@P", "NSIntegralRectWithOptions": "RRQ",
-    "objc_msgSend_mactowin": "@@:", "CGContextDrawTiledImage": "v^R^", "CGAffineTransformIsIdentity": "BT",
+    "objc_msgSend_maclayer": "@@:", "CGContextDrawTiledImage": "v^R^", "CGAffineTransformIsIdentity": "BT",
     "CGAffineTransformInvert": "TT", "NSShowAnimationEffect": "vQPP@:^", "NSCopyBits": "vqRP", "CTRunGetTextMatrix": "T^",
     "NSDecimalCompare": "q^^", "CGPointApplyAffineTransform": "PPT", "CGSizeApplyAffineTransform": "PPT",
     "__CGPointApplyAffineTransform": "PPT", "__CGSizeApplyAffineTransform": "PPT", "__CGAffineTransformMake": "Tdddddd",
@@ -147,11 +147,11 @@ def spelled(short: str) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
-    ap.add_argument("--missing", action="store_true", help="list what mactowin has and the bindings do not")
+    ap.add_argument("--missing", action="store_true", help="list what maclayer has and the bindings do not")
     a = ap.parse_args()
-    import mactowin.macrun.libsystem as lib  # noqa: F401  (registers everything)
-    from mactowin.macrun.objc import _HOST_METHODS
-    from mactowin.macrun.x86_64 import plan
+    import maclayer.macrun.libsystem as lib  # noqa: F401  (registers everything)
+    from maclayer.macrun.objc import _HOST_METHODS
+    from maclayer.macrun.x86_64 import plan
 
     b = Bindings(Path(a.folder))
     ours = {s for table in _HOST_METHODS.values() for s in table}
@@ -202,7 +202,7 @@ def main() -> None:
             out += [f"     {ln if i < len(lines) - 1 else ln.rstrip()!r}" if False else
                     f"     {(ln if i < len(lines) - 1 else ln.rstrip())!r}{'' if i < len(lines) - 1 else '),'}" for i, ln in enumerate(lines)]
         out += [")", ""]
-    target = ROOT / "mactowin" / "macrun" / "signatures.py"
+    target = ROOT / "maclayer" / "macrun" / "signatures.py"
     target.write_text("\n".join(out).rstrip("\n") + "\n")
     print(f"{len(functions)} functions, {len(methods)} methods -> {target} ({target.stat().st_size // 1024} KB); known: "
           f"{len(known_functions)} functions, {len(known)} methods")

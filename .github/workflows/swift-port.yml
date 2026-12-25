@@ -1,6 +1,6 @@
 name: Swift port (Windows)
 
-# Builds macOS SwiftUI apps from source into native Windows apps with `mactowin port --build`:
+# Builds macOS SwiftUI apps from source into native Windows apps with `maclayer port --build`:
 # the bundled MacNotes sample and the real open-source CapyTimer app. Each app must open a
 # window on Windows; the results are published as assets of the swift-port-preview release.
 
@@ -8,7 +8,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "mactowin/swiftport/**"
+      - "maclayer/swiftport/**"
       - "tests/swift_fixtures/**"
       - ".github/workflows/swift-port.yml"
       - ".github/scripts/**"
@@ -52,12 +52,12 @@ jobs:
           path: |
             out/MacNotes-swiftport/.build
             out/CapyTimer-swiftport/.build
-          key: swiftport-win2-${{ hashFiles('mactowin/swiftport/__init__.py') }}-${{ github.sha }}
+          key: swiftport-win2-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
           restore-keys: |
             swiftport-win2-
 
       - name: Port and build MacNotes (sample macOS SwiftUI app)
-        run: python -m mactowin port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
+        run: python -m maclayer port tests/swift_fixtures/MacNotes -o out --build --max-errors 80
 
       - name: Show MacNotes build log on failure
         if: failure()
@@ -70,7 +70,7 @@ jobs:
           path: |
             out/MacNotes-swiftport/.build
             out/CapyTimer-swiftport/.build
-          key: swiftport-win2-${{ hashFiles('mactowin/swiftport/__init__.py') }}-${{ github.sha }}
+          key: swiftport-win2-${{ hashFiles('maclayer/swiftport/__init__.py') }}-${{ github.sha }}
 
       - name: Install the Windows App Runtime (what end users get on first launch)
         run: |
@@ -88,7 +88,7 @@ jobs:
         run: |
           git clone https://github.com/andev0x/CapyTimer capysrc
           git -C capysrc checkout --quiet 96078520a9c80e8114f30fec127068437bd56eac
-          python -m mactowin port capysrc -o out --build --max-errors 80
+          python -m maclayer port capysrc -o out --build --max-errors 80
           ./.github/scripts/smoke-window.ps1 -Exe out\CapyTimer-win-x64\CapyTimer.exe -Screenshot out\CapyTimer.png
 
       - name: Pack what is to be published
@@ -135,5 +135,5 @@ jobs:
           [ ${#files[@]} -gt 0 ] || exit 0
           gh release view swift-port-preview >/dev/null 2>&1 || gh release create swift-port-preview --prerelease \
             --title "Swift port preview: macOS SwiftUI apps on Windows" \
-            --notes "macOS SwiftUI apps compiled for Windows from their source by mactowin port (CI build of $SHA). Unzip and run the .exe; the first start may install Microsoft's Windows App Runtime."
+            --notes "macOS SwiftUI apps compiled for Windows from their source by maclayer port (CI build of $SHA). Unzip and run the .exe; the first start may install Microsoft's Windows App Runtime."
           gh release upload swift-port-preview "${files[@]}" --clobber

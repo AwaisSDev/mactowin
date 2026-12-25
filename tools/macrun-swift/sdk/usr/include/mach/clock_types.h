@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: <mach/clock_types.h> and <mach/mach_time.h> (what the dispatch headers and the packages need). */
+/* maclayer's Swift SDK: <mach/clock_types.h> and <mach/mach_time.h> (what the dispatch headers and the packages need). */
 #pragma once
 #include <stdint.h>
 #ifdef __cplusplus

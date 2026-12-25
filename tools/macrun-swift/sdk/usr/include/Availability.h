@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: availability macros (no restrictions: mactowin presents macOS 15). */
+/* maclayer's Swift SDK: availability macros (no restrictions: maclayer presents macOS 15). */
 #pragma once
 #include <os/availability.h>
 #define __OSX_AVAILABLE_STARTING(a, b)

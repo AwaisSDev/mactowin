@@ -1,9 +1,9 @@
-"""Objective-C headers of macOS frameworks for mactowin's Swift SDK, made from the descriptions the objc2 project publishes
+"""Objective-C headers of macOS frameworks for maclayer's Swift SDK, made from the descriptions the objc2 project publishes
 (https://github.com/madsmtm/objc2, "Zlib OR Apache-2.0 OR MIT").
 
     python tools/macrun-swift/headers.py <folder of unpacked objc2-*-0.3.2 crates>
 
-A framework's own header in sdk/ says what mactowin's overlays were written against, with the names Swift is to see; the generated
+A framework's own header in sdk/ says what maclayer's overlays were written against, with the names Swift is to see; the generated
 <Framework>Generated.h, which it includes last, has everything else: classes, methods, protocols, enumerations, constants, functions."""
 
 from __future__ import annotations

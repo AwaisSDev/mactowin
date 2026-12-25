@@ -1,5 +1,5 @@
 //
-//  Sections.swift: sections, which can be folded, and what rows say about themselves. (mactowin)
+//  Sections.swift: sections, which can be folded, and what rows say about themselves. (maclayer)
 //
 //  replaces: Section.swift ListRowConfiguration.swift
 //

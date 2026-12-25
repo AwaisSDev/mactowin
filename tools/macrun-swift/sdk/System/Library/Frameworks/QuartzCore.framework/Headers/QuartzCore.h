@@ -1,4 +1,4 @@
-/* Core Animation (mactowin's Swift SDK): what is not made by tools/macrun-swift/headers.py. */
+/* Core Animation (maclayer's Swift SDK): what is not made by tools/macrun-swift/headers.py. */
 #pragma once
 #include <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>

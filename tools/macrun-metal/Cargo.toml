@@ -1,15 +1,15 @@
 [package]
-name = "mactowin-metal"
+name = "maclayer-metal"
 version = "0.1.0"
 edition = "2021"
-description = "Metal for mactowin's macrun: a C interface over metal2vulkan's Metal-on-Vulkan runtime"
-# The shim is mactowin's (MIT); linked with metal2vulkan, the library is distributed under
+description = "Metal for maclayer's macrun: a C interface over metal2vulkan's Metal-on-Vulkan runtime"
+# The shim is maclayer's (MIT); linked with metal2vulkan, the library is distributed under
 # metal2vulkan's terms (GPL-2.0-or-later OR LGPL-3.0-or-later): see README.md.
 license = "MIT"
 publish = false
 
 [lib]
-name = "mactowin_metal"
+name = "maclayer_metal"
 crate-type = ["cdylib"]
 
 [dependencies]

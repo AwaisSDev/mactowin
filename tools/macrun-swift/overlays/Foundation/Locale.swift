@@ -1,9 +1,9 @@
-// mactowin's Swift Foundation overlay: Locale.
+// maclayer's Swift Foundation overlay: Locale.
 //
 // From the Swift project's Foundation overlay (Swift 5.3):
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation // Clang module
 
@@ -26,12 +26,12 @@ public struct Locale : Hashable, Equatable, ReferenceConvertible {
     ///
     /// - note: The autoupdating Locale will only compare equal to another autoupdating Locale.
     public static var autoupdatingCurrent : Locale {
-        return Locale(adoptingReference: NSLocale.autoupdatingCurrent as NSLocale /* mactowin: no private shim */, autoupdating: true)
+        return Locale(adoptingReference: NSLocale.autoupdatingCurrent as NSLocale /* maclayer: no private shim */, autoupdating: true)
     }
     
     /// Returns the user's current locale.
     public static var current : Locale {
-        return Locale(adoptingReference: NSLocale.current as NSLocale /* mactowin: no private shim */, autoupdating: false)
+        return Locale(adoptingReference: NSLocale.current as NSLocale /* maclayer: no private shim */, autoupdating: false)
     }
     
     @available(*, unavailable, message: "Consider using the user's locale or nil instead, depending on use case")
@@ -48,7 +48,7 @@ public struct Locale : Hashable, Equatable, ReferenceConvertible {
     
     fileprivate init(reference: __shared NSLocale) {
         _wrapped = reference.copy() as! NSLocale
-        if reference === (NSLocale.autoupdatingCurrent as NSLocale) {  // mactowin: no private shim
+        if reference === (NSLocale.autoupdatingCurrent as NSLocale) {  // maclayer: no private shim
             _autoupdating = true
         } else {
             _autoupdating = false
@@ -102,7 +102,7 @@ public struct Locale : Hashable, Equatable, ReferenceConvertible {
     ///
     /// For example, in the "en" locale, the result for `.buddhist` is `"Buddhist Calendar"`.
     public func localizedString(for calendarIdentifier: Calendar.Identifier) -> String? {
-        // mactowin: NSLocale answers this (CFLocaleCopyDisplayNameForPropertyValue upstream).
+        // maclayer: NSLocale answers this (CFLocaleCopyDisplayNameForPropertyValue upstream).
         return _wrapped.displayName(forKey: .calendar, value: Calendar._toNSCalendarIdentifier(calendarIdentifier).rawValue)
     }
 

@@ -1,5 +1,5 @@
 //
-//  WatchedObjects.swift: how the system's Observation module learns who reads the properties of observable objects. (mactowin)
+//  WatchedObjects.swift: how the system's Observation module learns who reads the properties of observable objects. (maclayer)
 //
 //  The module keeps the place where it notes them in a thread-specific slot that macOS has set aside for it.
 //

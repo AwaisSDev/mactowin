@@ -1,5 +1,5 @@
 //
-//  Lists.swift: lists as macOS shows them. Their rows are made as they come into sight. (mactowin)
+//  Lists.swift: lists as macOS shows them. Their rows are made as they come into sight. (maclayer)
 //
 //  replaces: AppKitList.swift
 //

@@ -1,8 +1,8 @@
-// mactowin's Swift Foundation overlay: bridging between Swift and Objective-C values.
+// maclayer's Swift Foundation overlay: bridging between Swift and Objective-C values.
 //
 // macOS's Foundation framework includes a Swift layer that programs call by mangled name
 // (String._bridgeToObjectiveC(), Dictionary._unconditionallyBridgeFromObjectiveC(_:), ...). This
-// module, compiled as "Foundation" for arm64 macOS, provides that layer on top of mactowin's
+// module, compiled as "Foundation" for arm64 macOS, provides that layer on top of maclayer's
 // Objective-C Foundation. The public declarations follow Apple's, so the symbols are the same.
 //
 // The approach follows the Swift project's open-source Foundation overlay (Swift 5.3).

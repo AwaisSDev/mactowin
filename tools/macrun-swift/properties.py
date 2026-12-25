@@ -1,11 +1,11 @@
-"""The properties of the system's classes, from the Swift SDK's headers: mactowin/macrun/properties.txt.
+"""The properties of the system's classes, from the Swift SDK's headers: maclayer/macrun/properties.txt.
 
     python tools/macrun-swift/properties.py --toolchain <Swift toolchain>
 
 One line for every class: its name, then name:type for each property. The type is an Objective-C type encoding, after it
 "!" when the value is never nil; before the name "+" for a property of the class itself and "-" for one that can only be
 read, and name=getter when the getter is named differently. The macOS layer keeps the values of properties it does nothing
-with (mactowin/macrun/properties.py).
+with (maclayer/macrun/properties.py).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SDK = HERE / "sdk"
-OUT = HERE.parent.parent / "mactowin/macrun/properties.txt"
+OUT = HERE.parent.parent / "maclayer/macrun/properties.txt"
 FRAMEWORKS = ("Foundation", "AppKit", "QuartzCore", "Metal")
 
 _BLOCK = re.compile(r"@(interface|protocol)\s+(\w+)(?:<[^>]*>)?\s*(?:\(\s*\w*\s*\))?\s*(?::\s*\w+(?:<[^<>]*(?:<[^<>]*>[^<>]*)*>)?)?\s*(?:<([^>]*)>)?(.*?)@end", re.S)

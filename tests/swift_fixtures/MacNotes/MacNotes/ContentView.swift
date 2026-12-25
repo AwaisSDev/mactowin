@@ -64,7 +64,7 @@ struct ContentView: View {
         .alert("About MacNotes", isPresented: $showingAbout) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("A sample macOS app ported with mactowin.")
+            Text("A sample macOS app ported with maclayer.")
         }
         .onAppear { logger.debug("ContentView appeared") }
     }

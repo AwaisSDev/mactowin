@@ -1,5 +1,5 @@
 //
-//  Pickers.swift: pop-up buttons, segments and radio buttons to choose one of several things. (mactowin)
+//  Pickers.swift: pop-up buttons, segments and radio buttons to choose one of several things. (maclayer)
 //
 //  replaces: Picker.swift PickerStyle.swift
 //

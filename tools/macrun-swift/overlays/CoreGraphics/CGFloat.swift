@@ -777,8 +777,8 @@ public func isnan(_ value: CGFloat) -> Bool { return value.isNaN }
 public func signbit(_ value: CGFloat) -> Int { return value.sign.rawValue }
 
 @available(swift, deprecated: 4.2, renamed: "scalbn")
-// (mactowin: ldexp, ilogb, lgamma, remquo, nan and the Bessel functions are left out: they wrap
-// the Darwin Swift overlay's tuple-returning versions, which mactowin's SDK does not have.)
+// (maclayer: ldexp, ilogb, lgamma, remquo, nan and the Bessel functions are left out: they wrap
+// the Darwin Swift overlay's tuple-returning versions, which maclayer's SDK does not have.)
 
 extension CGFloat : _CVarArgPassedAsDouble, _CVarArgAligned {
   /// Transform `self` into a series of machine words that can be

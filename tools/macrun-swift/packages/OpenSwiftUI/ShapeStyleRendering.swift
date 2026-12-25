@@ -1,4 +1,4 @@
-//  This file is OpenSwiftUI's (MIT, see LICENSE.OpenSwiftUI.txt), in Darling's version, with parts of a newer version of OpenSwiftUI and of mactowin.
+//  This file is OpenSwiftUI's (MIT, see LICENSE.OpenSwiftUI.txt), in Darling's version, with parts of a newer version of OpenSwiftUI and of maclayer.
 //
 //  ShapeStyleRendering.swift
 //  OpenSwiftUICore
@@ -210,7 +210,7 @@ package struct _ShapeStyle_RenderedShape {
         case let .backgroundMaterial(material) where material.id == .systemBars:
             render(barMaterial: material)
         case let .backgroundMaterial(material):
-            // mactowin: nothing blurs what is behind a view, so more of the material's own color is needed to read what is on it
+            // maclayer: nothing blurs what is behind a view, so more of the material's own color is needed to read what is on it
             var color = material.barBackground
             color.opacity = [.ultraThin: 0.72, .thin: 0.8, .regular: 0.87, .thick: 0.93, .ultraThick: 0.97][material.id] ?? 0.9
             render(color: color)

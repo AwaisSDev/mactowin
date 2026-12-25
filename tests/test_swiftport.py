@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from mactowin.swiftport import (RUNTIME_DIR, SHIM_MODULES, find_project, generate_package, port, rewrite_imports,
+from maclayer.swiftport import (RUNTIME_DIR, SHIM_MODULES, find_project, generate_package, port, rewrite_imports,
                                 strip_previews)
-from mactowin.util import MacToWinError
+from maclayer.util import MacLayerError
 
 FIXTURE = Path(__file__).parent / "swift_fixtures" / "MacNotes"
 
@@ -31,10 +31,10 @@ def test_rewrite_imports():
     src = ("import SwiftUI\nimport os.log\n@preconcurrency import Combine\n#if canImport(AppKit)\nimport AppKit\n#endif\n"
            "import Foundation\nlet c: SwiftUI.Color = .red\nlet x = mySwiftUI.y\n")
     out = rewrite_imports(src)
-    assert "import MacToWinSwiftUI\n" in out and "import MacToWinOS\n" in out
-    assert "@preconcurrency import MacToWinCombine" in out
-    assert "canImport(MacToWinAppKit)" in out and "import Foundation" in out
-    assert "MacToWinSwiftUI.Color" in out and "mySwiftUI.y" in out
+    assert "import MacLayerSwiftUI\n" in out and "import MacLayerOS\n" in out
+    assert "@preconcurrency import MacLayerCombine" in out
+    assert "canImport(MacLayerAppKit)" in out and "import Foundation" in out
+    assert "MacLayerSwiftUI.Color" in out and "mySwiftUI.y" in out
 
 
 def test_find_project_fixture():
@@ -63,7 +63,7 @@ def test_find_project_skips_tests_and_reports_unsupported(tmp_path):
 
 def test_no_swiftui_app(tmp_path):
     (tmp_path / "main.swift").write_text("import AppKit\nNSApplicationMain(CommandLine.argc, CommandLine.unsafeArgv)\n")
-    with pytest.raises(MacToWinError, match="SwiftUI"):
+    with pytest.raises(MacLayerError, match="SwiftUI"):
         find_project(tmp_path)
 
 
@@ -71,15 +71,15 @@ def test_generate_package(tmp_path):
     pkg = generate_package(find_project(FIXTURE), tmp_path / "pkg")
     manifest = (pkg / "Package.swift").read_text()
     assert 'name: "MacNotes"' in manifest and "swift-cross-ui" in manifest
-    for shim in set(SHIM_MODULES.values()) | {"MacToWinSupport"}:
+    for shim in set(SHIM_MODULES.values()) | {"MacLayerSupport"}:
         assert f'name: "{shim}"' in manifest
         assert (pkg / "Runtime" / shim).is_dir()
     content = (pkg / "Sources" / "MacNotes" / "ContentView.swift").read_text()
-    assert "import MacToWinSwiftUI" in content and "#Preview" not in content
+    assert "import MacLayerSwiftUI" in content and "#Preview" not in content
     # the app's own logic is untouched
     original = (FIXTURE / "MacNotes" / "Models.swift").read_text()
     ported = (pkg / "Sources" / "MacNotes" / "Models.swift").read_text()
-    assert ported == original.replace("import Combine", "import MacToWinCombine")
+    assert ported == original.replace("import Combine", "import MacLayerCombine")
 
 
 def test_regenerate_keeps_build_cache(tmp_path):
@@ -152,7 +152,7 @@ PBXPROJ = """// !$*UTF8*$!
 
 
 def test_xcode_package_dependencies(tmp_path):
-    from mactowin.swiftport import package_swift, xcode_package_dependencies
+    from maclayer.swiftport import package_swift, xcode_package_dependencies
 
     proj = tmp_path / "App.xcodeproj"
     proj.mkdir()
@@ -160,13 +160,13 @@ def test_xcode_package_dependencies(tmp_path):
     deps = {d.identity: d for d in xcode_package_dependencies(tmp_path)}
     assert deps["Differ"].requirement == 'from: "1.4.6"' and deps["Differ"].products == ["Differ"]
     assert deps["swift-collections"].requirement == 'exact: "1.1.0"'
-    manifest = package_swift("App", ["MacToWinSwiftUI"], list(deps.values()))
+    manifest = package_swift("App", ["MacLayerSwiftUI"], list(deps.values()))
     assert '.package(url: "https://github.com/tonyarnold/Differ", from: "1.4.6")' in manifest
     assert '.product(name: "OrderedCollections", package: "swift-collections")' in manifest
 
 
 def test_classify_errors_and_foundation_fixes():
-    from mactowin.swiftport import classify_errors, transform_source
+    from maclayer.swiftport import classify_errors, transform_source
 
     errs = ["App/Editor.swift:3: cannot find type 'NSTextView' in scope",
             "App/Prefs.swift:9: cannot find 'CFPreferencesCopyAppValue' in scope",
@@ -179,11 +179,11 @@ def test_classify_errors_and_foundation_fixes():
     assert "App/Model.swift" not in m
     out = transform_source("import Foundation\nfinal class U: ObservableObject {\n"
                            "  func f() { URLSession.shared.dataTask(with: URL(string: \"x\")!) }\n}\n")
-    assert "import MacToWinCombine" in out and "import FoundationNetworking" in out
+    assert "import MacLayerCombine" in out and "import FoundationNetworking" in out
 
 
 def test_textfield_callback_rewrite():
-    from mactowin.swiftport import rewrite_textfield_callbacks
+    from maclayer.swiftport import rewrite_textfield_callbacks
 
     src = ('TextField("New", text: $t, onCommit: add)\n'
            'TextField("A", text: $b, onEditingChanged: { _ in }, onCommit: { x("y, z)") })\n'
@@ -195,25 +195,25 @@ def test_textfield_callback_rewrite():
 
 
 def test_mac_only_packages_are_substituted(tmp_path):
-    from mactowin.swiftport import transform_source, xcode_package_dependencies
+    from maclayer.swiftport import transform_source, xcode_package_dependencies
 
     proj = tmp_path / "A.xcodeproj"
     proj.mkdir()
     (proj / "project.pbxproj").write_text(PBXPROJ.replace("tonyarnold/Differ", "sparkle-project/Sparkle")
                                           .replace("productName = Differ", "productName = Sparkle"))
     assert [d.identity for d in xcode_package_dependencies(tmp_path)] == ["swift-collections"]
-    assert "import MacToWinSparkle" in transform_source("import Sparkle\n")
+    assert "import MacLayerSparkle" in transform_source("import Sparkle\n")
 
 
 def test_host_backend_in_manifest():
-    from mactowin.swiftport import package_swift
+    from maclayer.swiftport import package_swift
 
-    m = package_swift("App", ["MacToWinSwiftUI"], backend="WinUIBackend")
+    m = package_swift("App", ["MacLayerSwiftUI"], backend="WinUIBackend")
     assert 'name: "WinUIBackend"' in m and "GtkBackend" not in m
 
 
 def test_untitled_windows_get_the_app_name():
-    from mactowin.swiftport import title_untitled_windows
+    from maclayer.swiftport import title_untitled_windows
 
     out = title_untitled_windows('WindowGroup {\n}\nWindowGroup("Keep") { }\nWindowGroup(id: "x") { }\n', 'My "App"')
     assert out.startswith('WindowGroup("My \\"App\\"") {')
@@ -225,7 +225,7 @@ def test_links_in_packages_become_copies(tmp_path):
     import shutil
     import subprocess
 
-    from mactowin.swiftport import replace_links
+    from maclayer.swiftport import replace_links
 
     if not shutil.which("git"):
         pytest.skip("needs git")

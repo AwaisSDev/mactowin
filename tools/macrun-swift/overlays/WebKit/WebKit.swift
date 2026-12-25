@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of WebKit: scripts whose results arrive as Swift results, or are waited for.
+// maclayer's Swift overlay of WebKit: scripts whose results arrive as Swift results, or are waited for.
 @_exported import WebKit
 import Foundation
 import Network

@@ -48,7 +48,7 @@ int main(void) {
     CFRange r = CFStringFind(CFSTR("hello world"), CFSTR("world"), 0);
     CFArrayRef parts = CFStringCreateArrayBySeparatingStrings(NULL, CFSTR("a,b,c"), CFSTR(","));
     printf("find %ld+%ld, prefix %d, parts %ld\n", (long)r.location, (long)r.length,
-           CFStringHasPrefix(CFSTR("mactowin"), CFSTR("mac")), (long)CFArrayGetCount(parts));
+           CFStringHasPrefix(CFSTR("maclayer"), CFSTR("mac")), (long)CFArrayGetCount(parts));
     show("substring: ", CFStringCreateWithSubstring(NULL, CFSTR("hello world"), (CFRange){6, 5}));
 
     /* arrays: of objects, and of raw values (NULL callbacks) */

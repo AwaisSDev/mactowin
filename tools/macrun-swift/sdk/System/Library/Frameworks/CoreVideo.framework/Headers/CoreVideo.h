@@ -1,4 +1,4 @@
-/* CoreVideo (mactowin's Swift SDK): the times and buffers other headers mention. */
+/* CoreVideo (maclayer's Swift SDK): the times and buffers other headers mention. */
 #pragma once
 #include <CoreGraphics/CoreGraphics.h>
 typedef struct CF_BRIDGED_TYPE(id) __CVBuffer *CVBufferRef;

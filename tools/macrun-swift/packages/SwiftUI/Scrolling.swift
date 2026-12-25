@@ -1,5 +1,5 @@
 //
-//  Scrolling.swift: scroll views, what is seen in them, and scrolling to a view. (mactowin)
+//  Scrolling.swift: scroll views, what is seen in them, and scrolling to a view. (maclayer)
 //
 //  A scroll view is an NSScrollView with a hosting view in it. The content learns from a ScrollTracker which part of it is seen,
 //  so that lazy stacks can make only those rows; ScrollTargets knows where the views with an id are.

@@ -49,7 +49,7 @@ public class DispatchWorkItem {
 			qos.qosClass.rawValue, Int32(qos.relativePriority), block)
 	}
 
-	// mactowin: the initializer without a QoS that newer SDKs declare (programs built against them call it)
+	// maclayer: the initializer without a QoS that newer SDKs declare (programs built against them call it)
 	public init(flags: DispatchWorkItemFlags = [], block: @escaping @convention(block) () -> Void) {
 		_block = _swift_dispatch_block_create_with_qos_class(
 			__dispatch_block_flags_t(rawValue: flags.rawValue), QOS_CLASS_UNSPECIFIED, 0, block)

@@ -1,4 +1,4 @@
-/* The C helpers mactowin's Swift Foundation overlay calls: Objective-C methods whose results must stay
+/* The C helpers maclayer's Swift Foundation overlay calls: Objective-C methods whose results must stay
  * Objective-C objects (returned as id, so Swift does not turn them into value types).
  * The names follow the Swift project's FoundationOverlayShims.h. */
 #pragma once
@@ -9,7 +9,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* mactowin's current objects that follow the system settings are single shared objects. */
+/* maclayer's current objects that follow the system settings are single shared objects. */
 MTW_SHIM id __NSCalendarCurrent(void) { return [NSCalendar currentCalendar]; }
 MTW_SHIM id __NSCalendarAutoupdating(void) { return [NSCalendar autoupdatingCurrentCalendar]; }
 MTW_SHIM BOOL __NSCalendarIsAutoupdating(MTW_NON_BRIDGED(NSCalendar *) calendar) {

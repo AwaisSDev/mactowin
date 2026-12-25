@@ -1,5 +1,5 @@
 // Bytes, lines and notifications that come one after another (`for await`), and the newer spellings of paths in URLs.
-// mactowin's own, from Apple's documentation of the API.
+// maclayer's own, from Apple's documentation of the API.
 import Darwin
 import Dispatch
 

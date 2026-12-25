@@ -277,14 +277,14 @@ public class NWProtocolTLS {
         public override init() { super.init() }
 
         /// The name the certificate is to have, when it is not the host's.
-        internal var serverName: String? { return mactowin_tls_options(securityProtocolOptions, 0).map { String(cString: $0) } }
+        internal var serverName: String? { return maclayer_tls_options(securityProtocolOptions, 0).map { String(cString: $0) } }
         /// Whether the program looks at the certificate itself.
-        internal var anyCertificate: Bool { return mactowin_tls_options(securityProtocolOptions, 1) != nil }
+        internal var anyCertificate: Bool { return maclayer_tls_options(securityProtocolOptions, 1) != nil }
     }
 }
 
-@_silgen_name("mactowin_tls_options")
-private func mactowin_tls_options(_ options: sec_protocol_options_t, _ what: Int) -> UnsafePointer<CChar>?
+@_silgen_name("maclayer_tls_options")
+private func maclayer_tls_options(_ options: sec_protocol_options_t, _ what: Int) -> UnsafePointer<CChar>?
 
 public class NWProtocolTCP {
     public static let definition = NWProtocolDefinition(name: "tcp")

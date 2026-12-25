@@ -1,4 +1,4 @@
-/* The part of Apple's <objc/objc.h> and <objc/runtime.h> that Swift needs, written for mactowin's
+/* The part of Apple's <objc/objc.h> and <objc/runtime.h> that Swift needs, written for maclayer's
  * Swift SDK (declarations match Apple's ABI). */
 #pragma once
 #include <stddef.h>

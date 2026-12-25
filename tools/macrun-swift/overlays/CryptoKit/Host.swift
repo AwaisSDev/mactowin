@@ -1,11 +1,11 @@
-// What swift-crypto does with BoringSSL, done by mactowin's host (mactowin/macrun/cryptokit.py). The names of the types
-// are the ones swift-crypto's own files use for its implementation. This file is mactowin's.
+// What swift-crypto does with BoringSSL, done by maclayer's host (maclayer/macrun/cryptokit.py). The names of the types
+// are the ones swift-crypto's own files use for its implementation. This file is maclayer's.
 import Darwin
 import Foundation
 
 /// The host's answer to an operation on some byte strings: how many bytes it wrote to `out`, or a negative number.
-@_silgen_name("mactowin_crypto")
-private func mactowin_crypto(_ operation: UnsafePointer<CChar>, _ parts: UnsafePointer<Int>, _ count: Int,
+@_silgen_name("maclayer_crypto")
+private func maclayer_crypto(_ operation: UnsafePointer<CChar>, _ parts: UnsafePointer<Int>, _ count: Int,
                              _ out: UnsafeMutableRawPointer?, _ capacity: Int) -> Int
 
 @_silgen_name("arc4random_buf")
@@ -33,7 +33,7 @@ func host(_ operation: String, _ parts: [[UInt8]] = [], capacity: Int = 256) -> 
         words.append(0)
         return operation.withCString { name in
             words.withUnsafeBufferPointer { w in
-                out.withUnsafeMutableBytes { mactowin_crypto(name, w.baseAddress!, parts.count, $0.baseAddress, capacity) }
+                out.withUnsafeMutableBytes { maclayer_crypto(name, w.baseAddress!, parts.count, $0.baseAddress, capacity) }
             }
         }
     }
@@ -67,7 +67,7 @@ private final class HostHash {
         guard let base = data.baseAddress, data.count > 0 else { return }
         number.withUnsafeBytes { n in
             let parts = [Int(bitPattern: n.baseAddress!), n.count, Int(bitPattern: base), data.count]
-            _ = "hash.update".withCString { mactowin_crypto($0, parts, 2, nil, 0) }
+            _ = "hash.update".withCString { maclayer_crypto($0, parts, 2, nil, 0) }
         }
     }
     func finalize() -> [UInt8] { return host("hash.final", [number])! }

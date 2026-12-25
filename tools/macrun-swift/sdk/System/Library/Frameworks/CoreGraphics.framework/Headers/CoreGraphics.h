@@ -1,4 +1,4 @@
-/* The part of Apple's CoreGraphics headers that mactowin implements (mactowin's Swift SDK). Types,
+/* The part of Apple's CoreGraphics headers that maclayer implements (maclayer's Swift SDK). Types,
  * names and ABI match Apple's; Swift names follow Apple's API notes. */
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>

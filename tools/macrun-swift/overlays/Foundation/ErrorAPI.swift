@@ -1,11 +1,11 @@
-// mactowin's Swift Foundation overlay: the error protocols (LocalizedError, RecoverableError,
+// maclayer's Swift Foundation overlay: the error protocols (LocalizedError, RecoverableError,
 // CustomNSError), Error.localizedDescription and the user info the Swift runtime asks for when it
 // turns a Swift error into an NSError.
 //
 // From the Swift project's Foundation overlay (Swift 5.3), NSError.swift:
 // Copyright (c) 2014 - 2020 Apple Inc. and the Swift project authors
 // Licensed under Apache License v2.0 with Runtime Library Exception (https://swift.org/LICENSE.txt).
-// Changes for mactowin are marked "mactowin:".
+// Changes for maclayer are marked "maclayer:".
 
 @_exported import Foundation
 
@@ -108,7 +108,7 @@ public extension Error {
   }
 }
 
-// mactowin: macOS fills these in lazily through NSError's user-info value providers; mactowin
+// maclayer: macOS fills these in lazily through NSError's user-info value providers; maclayer
 // computes them when the error is bridged (Apple's fallback for systems without providers).
 public func _getErrorDefaultUserInfo<T: Error>(_ error: T)
   -> AnyObject? {

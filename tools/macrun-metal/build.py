@@ -1,4 +1,4 @@
-"""Build mactowin_metal for Linux and Windows (x86-64) and package it into mactowin/macrun/metal/.
+"""Build maclayer_metal for Linux and Windows (x86-64) and package it into maclayer/macrun/metal/.
 
     python tools/macrun-metal/build.py [--metal2vulkan /path/to/checkout]
 
@@ -17,10 +17,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE.parent.parent / "mactowin" / "macrun" / "metal-lib"
+OUT = HERE.parent.parent / "maclayer" / "macrun" / "metal-lib"
 TARGETS = [
-    ("x86_64-unknown-linux-gnu", "libmactowin_metal.so", "linux-x86_64"),
-    ("x86_64-pc-windows-gnu", "mactowin_metal.dll", "windows-x86_64"),
+    ("x86_64-unknown-linux-gnu", "libmaclayer_metal.so", "linux-x86_64"),
+    ("x86_64-pc-windows-gnu", "maclayer_metal.dll", "windows-x86_64"),
 ]
 
 

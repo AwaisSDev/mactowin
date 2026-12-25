@@ -1,4 +1,4 @@
-/* NSInvocation and message forwarding (NSProxy, undo), swizzling mactowin's own methods, NSTask with
+/* NSInvocation and message forwarding (NSProxy, undo), swizzling maclayer's own methods, NSTask with
  * pipes, file handles and streams, NSUUID, NSURLComponents, NSIndexPath, NSProgress, NSMutableString
  * editing, and value objects as dictionary keys. */
 #import "FoundationMini.h"
@@ -185,7 +185,7 @@ int main(int argc, char **argv) {
         NSTask *bad = [NSTask new]; bad.launchPath = @"/no/such/tool"; NSError *e = nil;
         printf("missing tool: %d %s\n", [bad launchAndReturnError:&e], e ? "error" : "no error");
 
-        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"mactowin-objecttest.txt"];
+        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"maclayer-objecttest.txt"];
         [@"0123456789" writeToFile:path atomically:YES encoding:4 error:NULL];
         NSFileHandle *h = [NSFileHandle fileHandleForUpdatingAtPath:path];
         unsigned long long end = [h seekToEndOfFile]; [h writeData:[@"ab" dataUsingEncoding:4]]; [h seekToFileOffset:8];

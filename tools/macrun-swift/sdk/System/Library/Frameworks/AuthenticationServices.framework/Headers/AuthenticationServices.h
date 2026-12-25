@@ -1,4 +1,4 @@
-/* The part of Apple's AuthenticationServices that mactowin's Swift overlay adds to. */
+/* The part of Apple's AuthenticationServices that maclayer's Swift overlay adds to. */
 #pragma once
 #import <AppKit/AppKit.h>
 

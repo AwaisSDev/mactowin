@@ -1,4 +1,4 @@
-/* mactowin's Swift SDK: os/base.h, from swift-corelibs-libdispatch's generic headers (Apache-2.0). */
+/* maclayer's Swift SDK: os/base.h, from swift-corelibs-libdispatch's generic headers (Apache-2.0). */
 #ifndef __OS_GENERIC_BASE__
 #define __OS_GENERIC_BASE__
 

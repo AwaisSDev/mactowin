@@ -1,4 +1,4 @@
-// mactowin's Swift overlay of AppKit: what Apple's adds in Swift to the Objective-C classes.
+// maclayer's Swift overlay of AppKit: what Apple's adds in Swift to the Objective-C classes.
 @_exported import AppKit
 import Dispatch
 import Foundation

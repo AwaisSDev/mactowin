@@ -1,4 +1,4 @@
-/* <objc/runtime.h> for mactowin's Swift SDK: what is not in objc.h. */
+/* <objc/runtime.h> for maclayer's Swift SDK: what is not in objc.h. */
 #pragma once
 #include <objc/objc.h>
 #ifdef __OBJC__

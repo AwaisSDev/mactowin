@@ -1,4 +1,4 @@
-// C++ standard library and exceptions through mactowin's libc++ / libc++abi / libunwind.
+// C++ standard library and exceptions through maclayer's libc++ / libc++abi / libunwind.
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>

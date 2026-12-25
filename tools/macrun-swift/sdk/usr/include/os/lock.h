@@ -1,4 +1,4 @@
-/* The part of Apple's os/lock.h that mactowin's os overlay needs (mactowin's Swift SDK). */
+/* The part of Apple's os/lock.h that maclayer's os overlay needs (maclayer's Swift SDK). */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
