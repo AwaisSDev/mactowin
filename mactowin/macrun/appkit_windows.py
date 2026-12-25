@@ -459,7 +459,9 @@ def _win_zoom(R, obj, sel):
     saved = R.state.pop(("unzoomed", obj), None)
     if saved is None:
         R.state[("unzoomed", obj)] = w.frame
-        saved = appkit.SCREEN
+        from .screens import of_rect
+
+        saved = of_rect(w.frame).free if sel != "toggleFullScreen:" else of_rect(w.frame).frame
     R.send(obj, "setFrame:display:", 1, fargs=saved)
 
 
@@ -477,7 +479,9 @@ def resized(R: Runtime, win: int) -> None:
 
 def _frame_text(R: Runtime, win: int) -> str:
     x, y, w, h = window(R, win).frame
-    s = appkit.SCREEN
+    from .screens import of_rect
+
+    s = of_rect((x, y, w, h)).free
     return f"{x:g} {y:g} {w:g} {h:g} {s[0]:g} {s[1]:g} {s[2]:g} {s[3]:g} "
 
 

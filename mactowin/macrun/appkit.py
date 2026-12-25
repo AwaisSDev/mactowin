@@ -123,9 +123,6 @@ class AppState:
         return self.drawing.view
 
 
-SCREEN = (0.0, 0.0, 1440.0, 900.0)
-
-
 def app_state(R: Runtime) -> AppState:
     st = R.data_cells.get("appkit")
     if st is None:
@@ -612,7 +609,11 @@ def close_window(R: Runtime, obj: int) -> None:
 def _window_center(R, obj, sel):
     w = window(R, obj)
     x, y, ww, hh = w.frame
-    w.frame = ((SCREEN[2] - ww) / 2, (SCREEN[3] - hh) / 2 + 60, ww, hh)
+    from .screens import of_rect
+
+    sx, sy, sw, sh = of_rect(w.frame).free
+    above = min(60.0, max(0.0, (sh - hh) / 2))            # (a little higher than the middle)
+    w.frame = (sx + (sw - ww) / 2, sy + (sh - hh) / 2 + above, ww, hh)
     if w.native is not None:
         gui(R).update_window(w)
 
@@ -1466,21 +1467,6 @@ def _alert_run(R, obj, sel):
     a = R.state.get(obj, {"message": "", "info": "", "buttons": []})
     index = gui(R).message_box(a["message"], a["info"], a["buttons"] or ["OK"])
     R.ret(1000 + index)   # NSAlertFirstButtonReturn + n
-
-
-@classmethod_("NSScreen", "mainScreen")
-def _screen_main(R, cls, sel):
-    R.ret(R.data_cells.get("screen") or R.data_cells.setdefault("screen", R.alloc(R.by_addr[cls])))
-
-
-@classmethod_("NSScreen", "screens")
-def _screens(R, cls, sel):
-    R.ret(new_array(R, [R.send(cls, "mainScreen")]))
-
-
-@method("NSScreen", "frame", "visibleFrame")
-def _screen_frame(R, obj, sel):
-    R.ret_d(*SCREEN)
 
 
 @method("NSScreen", "backingScaleFactor")

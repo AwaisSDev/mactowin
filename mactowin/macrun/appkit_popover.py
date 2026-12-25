@@ -77,7 +77,9 @@ def place(R: Runtime, obj: int) -> None:
     if view(R, anchor).flipped and edge in (MIN_Y, MAX_Y):
         edge = MIN_Y if edge == MAX_Y else MAX_Y          # (in a flipped view the edges are upside down)
     pw, ph = _content_size(R, p)
-    sx, sy, sw, sh = appkit.SCREEN
+    from .screens import of_rect
+
+    sx, sy, sw, sh = of_rect((left, low, right - left, high - low)).free
     if edge == MAX_Y and high + ph > sy + sh:
         edge = MIN_Y
     elif edge == MIN_Y and low - ph < sy:

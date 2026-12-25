@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import struct
 
-from . import appkit
+from . import appkit, screens
 from .foundation import new_array, new_number, new_string
 from .foundation_collections import new_dictionary
 from .libsystem import libc
@@ -19,32 +19,60 @@ def _R(L) -> Runtime:
     return L.m.objc
 
 
-@libc("CGMainDisplayID", "CGDisplayPrimaryDisplay", "CGDisplayUnitNumber")
+def _screen(L, i: int = 0) -> screens.Screen:
+    number = L.arg(i) & 0xFFFFFFFF
+    return next((s for s in screens.screens() if s.number == number), screens.first())
+
+
+def downwards(s: screens.Screen):
+    """A screen's frame as CoreGraphics tells it: from the top left corner of the first one, downwards."""
+    x, y, w, h = s.frame
+    return x, screens.first().frame[3] - y - h, w, h
+
+
+@libc("CGMainDisplayID", "CGDisplayPrimaryDisplay")
 def _main(L):
     L.ret(MAIN)
 
 
+@libc("CGDisplayUnitNumber")
+def _unit(L):
+    L.ret(_screen(L).number)
+
+
+def _give(L, found, most_at: int) -> None:
+    most, ids, count = L.arg(most_at) & 0xFFFFFFFF, L.arg(most_at + 1), L.arg(most_at + 2)
+    if ids:
+        found = found[:most]
+        L.m.write(ids, struct.pack(f"<{len(found)}I", *(s.number for s in found)))
+    if count:
+        L.m.write(count, struct.pack("<I", len(found)))
+    L.ret(0)
+
+
 @libc("CGGetActiveDisplayList", "CGGetOnlineDisplayList")
 def _list(L):
-    most, ids, count = L.arg(0) & 0xFFFFFFFF, L.arg(1), L.arg(2)
-    if ids and most:
-        L.m.write(ids, struct.pack("<I", MAIN))
-    if count:
-        L.m.write(count, struct.pack("<I", 1))
-    L.ret(0)
+    _give(L, screens.screens(), 0)
 
 
 @libc("CGGetDisplaysWithPoint", "CGGetDisplaysWithRect")
 def _with_point(L):
-    most, ids, count = L.arg(0) & 0xFFFFFFFF, L.arg(1), L.arg(2)
-    if ids and most:
-        L.m.write(ids, struct.pack("<I", MAIN))
-    if count:
-        L.m.write(count, struct.pack("<I", 1))
-    L.ret(0)
+    x, y = L.m.d(0), L.m.d(1)
+    w, h = (L.m.d(2), L.m.d(3)) if L.stub_kind.endswith("Rect") else (0.0, 0.0)
+    found = []
+    for s in screens.screens():
+        sx, sy, sw, sh = downwards(s)
+        if x < sx + sw and x + w >= sx and y < sy + sh and y + h >= sy:
+            found.append(s)
+    _give(L, found, 0)
 
 
-@libc("CGDisplayIsMain", "CGDisplayIsActive", "CGDisplayIsOnline", "CGDisplayIsBuiltin", "CGDisplayUsesOpenGLAcceleration")
+@libc("CGDisplayIsMain")
+def _is_main(L):
+    L.ret(int(L.arg(0) & 0xFFFFFFFF == MAIN))
+
+
+@libc("CGDisplayIsActive", "CGDisplayIsOnline", "CGDisplayIsBuiltin", "CGDisplayUsesOpenGLAcceleration")
 def _yes(L):
     L.ret(1)
 
@@ -62,17 +90,18 @@ def _rotation(L):
 
 @libc("CGDisplayBounds")
 def _bounds(L):
-    _R(L).ret_d(0.0, 0.0, *appkit.SCREEN[2:])
+    _R(L).ret_d(*downwards(_screen(L)))
 
 
 @libc("CGDisplayPixelsWide", "CGDisplayPixelsHigh")
 def _pixels(L):
-    L.ret(int(appkit.SCREEN[2 if L.stub_kind.endswith("Wide") else 3]))
+    L.ret(int(_screen(L).frame[2 if L.stub_kind.endswith("Wide") else 3]))
 
 
 @libc("CGDisplayScreenSize")
 def _millimetres(L):
-    _R(L).ret_d(appkit.SCREEN[2] / 72.0 * 25.4, appkit.SCREEN[3] / 72.0 * 25.4)     # as points are measured: 72 an inch
+    _x, _y, w, h = _screen(L).frame
+    _R(L).ret_d(w / 72.0 * 25.4, h / 72.0 * 25.4)         # as points are measured: 72 an inch
 
 
 @libc("CGCaptureAllDisplays", "CGReleaseAllDisplays", "CGDisplayCapture", "CGDisplayRelease", "CGDisplayHideCursor",
@@ -119,7 +148,7 @@ def _window_info(L):
         if not ws.visible or ws.closed:
             continue
         x, y, width, height = ws.frame
-        bounds = {"X": x, "Y": appkit.SCREEN[3] - y - height, "Width": width, "Height": height}
+        bounds = {"X": x, "Y": screens.first().frame[3] - y - height, "Width": width, "Height": height}
         facts = {"kCGWindowNumber": new_number(R, R.send(w, "windowNumber") & 0xFFFFFFFF),
                  "kCGWindowOwnerPID": new_number(R, os.getpid()), "kCGWindowLayer": new_number(R, 0),
                  "kCGWindowAlpha": new_number(R, 1.0, "d"), "kCGWindowIsOnscreen": new_number(R, True),

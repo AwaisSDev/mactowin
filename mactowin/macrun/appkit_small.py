@@ -207,17 +207,6 @@ def _window_loaded(R, obj, sel):
     R.ret(int(bool(st.get("window"))))
 
 
-@method("NSScreen", "deviceDescription")
-def _device(R, obj, sel):
-    from .foundation import new_number
-    from .foundation_collections import new_dictionary
-
-    size = R.send(R.host("NSValue").addr, "valueWithSize:", fargs=appkit.SCREEN[2:])
-    R.ret(new_dictionary(R, [(new_string(R, "NSScreenNumber"), new_number(R, 1)),
-                             (new_string(R, "NSDeviceSize"), size),
-                             (new_string(R, "NSDeviceIsScreen"), new_string(R, "YES"))]))
-
-
 @classmethod_("NSScreen", "screensHaveSeparateSpaces")
 def _spaces(R, cls, sel):
     R.ret(0)

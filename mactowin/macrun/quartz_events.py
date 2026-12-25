@@ -29,9 +29,9 @@ INTEGER_FIELDS = {0: "number", 1: "clicks", 3: "button", 8: "repeat", 9: "keycod
 
 
 def _screen_height(R: Runtime) -> float:
-    from . import appkit
+    from .screens import first
 
-    return appkit.SCREEN[3]
+    return first().frame[3]
 
 
 def _event(L, i: int = 0) -> dict:

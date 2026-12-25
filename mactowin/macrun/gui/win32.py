@@ -157,6 +157,7 @@ _sig(user32.SetFocus, W.HWND, W.HWND)
 _sig(user32.GetFocus, W.HWND)
 _sig(user32.GetKeyState, ctypes.c_short, ctypes.c_int)
 _sig(user32.ScreenToClient, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
+_sig(user32.IsIconic, W.BOOL, W.HWND)
 _sig(user32.ClientToScreen, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
 _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
 _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
@@ -499,7 +500,6 @@ class Win32Backend(Backend):
         self.setting = False                        # filling a field in ourselves, not the user
         self.surrogate = ""                         # the first half of a character outside the BMP
         self.last_key = None
-        self.screen_h = user32.GetSystemMetrics(1) or 900
         from .win32_tray import Tray
 
         self.tray = Tray(self)
@@ -523,8 +523,32 @@ class Win32Backend(Backend):
         rc = W.RECT(0, 0, int(cw), int(ch))
         user32.AdjustWindowRectEx(ctypes.byref(rc), self._style(w), bool(has_menu), 0)
         ow, oh = rc.right - rc.left, rc.bottom - rc.top
-        top = max(0, int(self.screen_h - (y + ch)) + rc.top)
+        from ..screens import first, of_rect
+
+        high = first().frame[3]
+        top = int(high - (y + ch)) + rc.top
+        if w.style & 1:                                  # its title bar stays within reach
+            _fx, fy, _fw, fh = of_rect((x, y, cw, ch)).free
+            top = max(int(high - fy - fh), top)
         return int(x) + rc.left, top, ow, oh
+
+    def _moved(self, hwnd, w) -> None:
+        """The user (or Windows) moved the window or changed its size: where its content is now."""
+        from ..screens import first
+
+        if user32.IsIconic(hwnd):
+            return
+        at, rc = W.POINT(0, 0), W.RECT()
+        user32.ClientToScreen(hwnd, ctypes.byref(at))
+        user32.GetClientRect(hwnd, ctypes.byref(rc))
+        x, y = float(at.x), first().frame[3] - at.y - rc.bottom
+        if abs(x - w.frame[0]) < 1 and abs(y - w.frame[1]) < 1:
+            return                                       # (what the program asked for itself)
+        w.frame = (x, y, w.frame[2], w.frame[3])
+        if w.visible and not w.closed:
+            from ..appkit_windows import notify
+
+            notify(self.R, w.obj, "NSWindowDidMoveNotification", "windowDidMove:")
 
     def _create(self, w) -> None:
         from .. import appkit
@@ -1064,6 +1088,14 @@ class Win32Backend(Backend):
             if appkit.window_should_close(R, w.obj):
                 appkit.close_window(R, w.obj)
             return 0
+        if msg == WM_MOVE and hwnd in self.windows_by_hwnd:
+            self._moved(hwnd, self.windows_by_hwnd[hwnd])
+            return 0
+        if msg == 0x7E or msg == 0x1A and wparam == 0x2F:                # WM_DISPLAYCHANGE; the taskbar moved
+            from ..screens import changed
+
+            self.after(0.1, lambda: changed(R))
+            return 0
         if msg == WM_SIZE and hwnd in self.windows_by_hwnd:
             w = self.windows_by_hwnd[hwnd]
             cw, ch = lparam & 0xFFFF, (lparam >> 16) & 0xFFFF
@@ -1072,6 +1104,7 @@ class Win32Backend(Backend):
                 from ..autolayout import layout_window
 
                 w.frame = (w.frame[0], w.frame[1], float(cw), float(ch))
+                self._moved(hwnd, w)                     # (its lower edge, which a Mac counts from, may have moved)
                 if (w.frame[2], w.frame[3]) != tuple(appkit.view(R, w.content).frame[2:]):
                     R.send(w.content, "setFrameSize:", fargs=(float(cw), float(ch)))
                 layout_window(R, w)
