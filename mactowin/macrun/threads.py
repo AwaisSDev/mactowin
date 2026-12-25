@@ -337,7 +337,7 @@ class Scheduler:
 
     def _run_slice(self, pc: int) -> None:
         """Run the current thread (and any it switches to) for one time slice."""
-        from .runtime import GuestExit
+        from .runtime import NOWHERE, GuestExit
 
         m, turns, outer_left = self.m, self.m.turns, self.m.turns.left
         m.slice_armed = True
@@ -350,7 +350,7 @@ class Scheduler:
                 m.resume_pc = None
                 self.nothing_runnable = False
                 self.slice_over = None
-                m.uc.emu_start(pc, m.return_trap)
+                m.uc.emu_start(pc, NOWHERE)
                 if m.exit_code is not None:
                     raise GuestExit(m.exit_code)
                 if self.nothing_runnable:
@@ -360,6 +360,10 @@ class Scheduler:
                     return
                 if m.resume_pc is not None:
                     pc = m.resume_pc                 # it switched threads, or a stub ran guest code: go on
+                    continue
+                if m.stores.crowded:
+                    m.stores.grow()
+                    pc = m.pc
                     continue
                 if self.whole(m.pc) and m.pc != m.return_trap:
                     pc, turns.left = m.pc, turns.FEW             # (not here: a little further)

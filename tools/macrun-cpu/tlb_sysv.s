@@ -1,6 +1,10 @@
 .intel_syntax noprefix
  mov [rcx], rsi
- mov eax, 5
+ dec qword ptr [r8+8]
+ jne 0f
+ mov rax, [r8+16]
+ mov qword ptr [rax], 1
+0: mov eax, 5
  cmp edx, 18
  je 3f
  mov eax, 3
@@ -9,9 +13,9 @@
  je 3f
  add r8, 16
  dec rdx
- cmp rsi, [r8]
+ cmp rsi, [r8+16]
  jb 1b
- cmp rsi, [r8+8]
+ cmp rsi, [r8+24]
  jae 1b
  mov eax, 7
 3: mov [rcx+8], eax

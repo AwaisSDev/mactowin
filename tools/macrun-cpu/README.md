@@ -4,15 +4,21 @@ Unicorn sends every store through a slow way (about 45 ns) as long as the page c
 could. Its "virtual" TLB asks a callback what a page may be used for; `tlb_*.s` are that callback for the processors mactowin runs on:
 
 ```c
-bool fill(uc_engine *uc, uint64_t address, int type, uc_tlb_entry *result, const uint64_t *table)
+struct table { uint64_t ranges, misses_left; int64_t *blocks_left; uint64_t unused; struct { uint64_t from, to; } range[]; };
+
+bool fill(uc_engine *uc, uint64_t address, int type, uc_tlb_entry *result, struct table *table)
 {
     result->paddr = address;
+    if (--table->misses_left == 0) *table->blocks_left = 1;      // stop at the next block, see below: the table of pages is too small
     result->perms = type == UC_MEM_FETCH ? READ|EXEC : READ|WRITE;
-    // table: how many ranges, 0, then {from, to} each: memory a program both writes and runs (its own compiler's)
+    // memory a program both writes and runs (its own compiler's)
     for (each range) if (from <= address && address < to && type != UC_MEM_FETCH) result->perms = READ|WRITE|EXEC;
     return true;
 }
 ```
+
+The processor's table of pages begins with 256 places, which is 1 MB; an address elsewhere takes 80 ns instead of 10. It grows (to twice its
+size) only when it is emptied, which nobody does; so the callback counts, and `FastStores.grow` empties it when it was called often.
 
 `mactowin/macrun/fastcpu.py` holds the machine code. To make it again:
 

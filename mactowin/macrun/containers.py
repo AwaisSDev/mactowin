@@ -214,6 +214,7 @@ Table.setdefault = _setdefault
 # ======================================================================= the program's half
 
 # in the order of the C code's list of ways: its name there, the classes, the messages it answers
+STRINGS = ("NSString", "__NSCFConstantString")
 WAYS = (
     ("array_count", ARRAYS, "count"), ("array_at", ARRAYS, "objectAtIndex: objectAtIndexedSubscript:"), ("array_first", ARRAYS, "firstObject"),
     ("array_last", ARRAYS, "lastObject"), ("array_add", ARRAYS[1:], "addObject:"), ("array_insert", ARRAYS[1:], "insertObject:atIndex:"),
@@ -229,7 +230,7 @@ WAYS = (
     ("dict_count", DICTIONARIES, "count"), ("dict_get", DICTIONARIES, "objectForKey: objectForKeyedSubscript:"),
     ("dict_put", DICTIONARIES[1:], "setObject:forKey: setObject:forKeyedSubscript:"), ("dict_drop", DICTIONARIES[1:], "removeObjectForKey:"),
     ("dict_clear", DICTIONARIES[1:], "removeAllObjects"), ("dict_next", DICTIONARIES, "countByEnumeratingWithState:objects:count:"),
-    ("dict_each", DICTIONARIES, "enumerateKeysAndObjectsUsingBlock:"), ("string_hash", ("NSString", "__NSCFConstantString"), "hash"),
+    ("dict_each", DICTIONARIES, "enumerateKeysAndObjectsUsingBlock:"), ("string_hash", STRINGS, "hash"),
     ("array_new", ARRAYS, "+array"), ("array_make", ARRAYS, "+arrayWithObjects:count:"), ("array_with", ARRAYS, "+arrayWithObject:"),
     ("array_copy", ARRAYS, "copy copyWithZone:"), ("array_mutable", ARRAYS, "mutableCopy mutableCopyWithZone:"),
     ("array_plus", ARRAYS, "arrayByAddingObject:"), ("array_part", ARRAYS, "subarrayWithRange:"), ("array_extend", ARRAYS[1:], "addObjectsFromArray:"),
@@ -243,7 +244,9 @@ WAYS = (
     ("dict_new", DICTIONARIES, "+dictionary"), ("dict_make", DICTIONARIES, "+dictionaryWithObjects:forKeys:count:"),
     ("dict_copy", DICTIONARIES, "copy copyWithZone:"), ("dict_mutable", DICTIONARIES, "mutableCopy mutableCopyWithZone:"),
     ("dict_keys", DICTIONARIES, "allKeys"), ("dict_values", DICTIONARIES, "allValues"),
-    ("dict_extend", DICTIONARIES[1:], "addEntriesFromDictionary:"), ("dict_init", DICTIONARIES, "init"))
+    ("dict_extend", DICTIONARIES[1:], "addEntriesFromDictionary:"), ("dict_init", DICTIONARIES, "init"),
+    ("string_bytes", STRINGS, "_fastCStringContents: _fastUTF8StringContents:"), ("string_length", STRINGS, "length"),
+    ("string_equal", STRINGS, "isEqualToString: isEqual:"), ("character_member", ("NSCharacterSet", "NSMutableCharacterSet"), "longCharacterIsMember:"))
 
 
 def link(sending) -> None:

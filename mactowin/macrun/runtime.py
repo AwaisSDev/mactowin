@@ -32,6 +32,8 @@ STUB_LOW = 0xFFFF_FFFF              # (nothing is mapped below: where programs t
 UNMAPPED = (6, 7, 8, 12, 13, 14)     # Unicorn's errors for memory that is not there, or not to be used so
 STUB_BASE = 0xF0_0000_0000
 STUB_SIZE = 0x10_0000
+RETURN_TRAP = STUB_BASE + STUB_SIZE - 0x2000              # where calls from here into the program return to
+NOWHERE = RETURN_TRAP + 0x100                             # nothing comes here
 DATA_BASE = 0xF1_0000_0000
 DATA_SIZE = 0x100_0000
 HEAP_BASE = 0x2_0000_0000
@@ -169,8 +171,12 @@ class Machine:
         self.memory.map(TLS_BASE, TLS_SIZE, plain=True)
         self.set_tls(TLS_BASE)
         # (Not UC_HOOK_CODE: while there is one, a stop in a block hook (Turns) leaves the program counter where it was long ago.)
-        self.uc.hook_add(UC_HOOK_BLOCK, self._on_stub, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
-        self.stores, self.turns = FastStores(self.uc), Turns(self.uc, STUB_BASE)
+        self.uc.hook_add(UC_HOOK_BLOCK, self._on_stub, begin=STUB_BASE, end=RETURN_TRAP - 1)
+        self.turns = Turns(self.uc, STUB_BASE)
+        # (Not as emu_start's `until`: Unicorn translates that place again each time.)
+        self.write(RETURN_TRAP, self.RETURN)
+        self.turns.stop_at(RETURN_TRAP)
+        self.stores = FastStores(self.uc, self.turns)
         # (a hook for the faults of all memory would send all stores the slow way; those elsewhere: _explain)
         self.uc.hook_add(UC_HOOK_MEM_INVALID, self._on_bad_mem, **({"begin": 0, "end": STUB_LOW} if self.stores.works else {}))
         self.fault_told = False
@@ -187,7 +193,7 @@ class Machine:
         self.objc = ObjCRuntime(self)
         self.redirect_pc: Optional[int] = None
         self.second_result = 0                   # x1 after the last call() (results of two registers)
-        self.return_trap = self._make_stub("<return>", self._return_trap)
+        self.return_trap = RETURN_TRAP
 
     # ------------------------------------------------------------------ the processor
     def _make_cpu(self) -> None:
@@ -491,6 +497,8 @@ class Machine:
             self.exit_code = e.code
             uc.emu_stop()
             return
+        except UcError as e:                 # (not to be taken for a fault of the program's own code: _run_until_return)
+            raise MacToWinError(f"CPU error {e} in {self.describe(address)}, called from {self.describe(self.return_address())}") from e
         except Thrown as t:                  # throw it in the program, at the call of this host function
             from . import exceptions
 
@@ -533,16 +541,13 @@ class Machine:
                 self.sched.slice_check(self.return_address()):
             self._pop_return()
             uc.emu_stop()                    # a thread run from a callback had its turn (threads.run_others)
-        elif self.slice_armed and address != self.return_trap:
+        elif self.slice_armed:
             # Return right here instead of through the stub's RET: if the time slice ends now,
             # the thread is then parked *after* the call, never with the call half done.
             self.pc = self._pop_return()
 
     def _call_host(self, fn: Callable, name: str) -> None:
         fn()
-
-    def _return_trap(self):
-        self.uc.emu_stop()
 
     def _explain(self) -> None:
         """What the program stopped on, if that was not in the memory watched for it: once more, with all of it watched."""
@@ -631,7 +636,7 @@ class Machine:
                 where = f"{best[0]}+{pc - best[1]:#x}" if best else f"+{pc - img.base - slide:#x}"
                 return f"{Path(img.path).name}`{where}"
         if STUB_BASE <= pc < STUB_BASE + STUB_SIZE:
-            return f"stub {self.stub_names[(pc - STUB_BASE) // 4]}"
+            return "stub <return>" if pc >= RETURN_TRAP else f"stub {self.stub_names[(pc - STUB_BASE) // 4]}"
         return "?"
 
     # ------------------------------------------------------------------ loading
@@ -645,6 +650,8 @@ class Machine:
             self._map_range(start, end)
             if seg.filesize:
                 self.write(seg.vmaddr + slide, img.data[seg.fileoff: seg.fileoff + seg.filesize])
+            if seg.name.startswith("__TEXT"):
+                self.stores.never_to(start, end)
         self.images.append(img)
         self.slides[id(img)] = slide
         for name, addr in img.symbols.items():
@@ -908,7 +915,7 @@ class Machine:
                 if sliced and turns.left <= 0:
                     turns.left = turns.BLOCKS
                 try:
-                    self.uc.emu_start(pc, self.return_trap)
+                    self.uc.emu_start(pc, NOWHERE)
                 except UcError as e:
                     if not self.fault_told and e.errno in UNMAPPED:
                         self._explain()
@@ -926,6 +933,8 @@ class Machine:
                 cur = self.pc
                 if cur == self.return_trap:
                     return
+                if self.stores.crowded:
+                    self.stores.grow()
                 # Stopped elsewhere: our time slice ended, or (inside a nested call) the time
                 # slice of the outer run did. Switch threads if we may; otherwise carry on.
                 if sliced and self.sched.whole(cur):

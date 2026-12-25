@@ -290,3 +290,10 @@ EXPORT void dispatch_once_f(long *done, void *context, void (*f)(void *)) {
     if (LIKELY(*done == ~0L)) return;
     __attribute__((musttail)) return mactowin_dispatch_once_f(done, context, f);
 }
+
+/* Called where a function takes a lot of stack, to touch it (all registers as they were). It is all there. */
+#if defined(__aarch64__)
+__asm__(".globl ___chkstk_darwin\n.p2align 2\n___chkstk_darwin: ret\n");
+#else
+__asm__(".globl ___chkstk_darwin\n___chkstk_darwin: ret\n");
+#endif

@@ -1355,6 +1355,10 @@ class Runtime:
             self._initialize_in_stub(k)
         found = self.find(c, sel)
         if found is None:
+            if cls is None and sel != "forwardingTargetForSelector:" and self.lookup(c, "forwardingTargetForSelector:"):
+                other = self.send(obj, "forwardingTargetForSelector:", self.sel(sel))
+                if other and other != obj:
+                    return self.send(other, sel, *args, fargs=fargs, float_result=float_result, full=full)
             for fallback in _FALLBACKS:
                 m = self.m
                 saved = [m.x(i) for i in range(8)], [m.d(i) for i in range(8)]

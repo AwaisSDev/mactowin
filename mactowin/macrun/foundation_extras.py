@@ -25,7 +25,7 @@ from .libsystem import guest_path_str, libc
 from .objc import Runtime, call_block, classmethod_, host_class, method
 from ..util import MacToWinError
 
-for _n in ("NSURL", "NSCharacterSet", "NSMapTable", "NSHashTable",
+for _n in ("NSURL", "NSMapTable", "NSHashTable",
            "NSAssertionHandler", "NSFileManager", "NSDirectoryEnumerator"):
     if _n not in ("NSURL", "NSFileManager"):
         host_class(_n, "NSObject")
@@ -1541,10 +1541,30 @@ def _cs_init(R, obj, sel):
 @method("NSCharacterSet", "characterIsMember:", "longCharacterIsMember:")
 def _cs_member(R, obj, sel):
     v = R.x(2) & (0xFFFF if sel == "characterIsMember:" else 0x1FFFFF)
-    try:
-        R.ret(1 if charset(R, obj)(chr(v)) else 0)
-    except ValueError:
-        R.ret(0)
+    p = charset(R, obj)
+    R.ret(1 if v < 0x110000 and p(chr(v)) else 0)
+    if v < 0x10000 and R.sending is not None and not R.class_of(obj).guest:
+        # the answers for these 256, where the program finds them itself (tools/macrun-collections: mactowin_character_member)
+        m, first = R.m, v & 0xFF00
+        pages = m.u64(obj + 8)
+        if not pages:
+            pages = m.libc.malloc_(256 * 8)
+            m.write(pages, bytes(256 * 8))
+            m.put_u64(obj + 8, pages)
+        page = m.libc.malloc_(32)
+        m.write(page, sum(1 << i for i in range(256) if p(chr(first + i))).to_bytes(32, "little"))
+        m.put_u64(pages + (v >> 8) * 8, page)
+
+
+def _changed(R: Runtime, obj: int, pred: Pred) -> None:
+    R.state[obj] = pred
+    pages = 0 if R.class_of(obj).guest else R.m.u64(obj + 8)
+    if pages:
+        R.m.put_u64(obj + 8, 0)
+        for page in struct.unpack("<256Q", R.m.read(pages, 256 * 8)):
+            if page:
+                R.m.libc.free_(page)
+        R.m.libc.free_(pages)
 
 
 @method("NSCharacterSet", "invertedSet")
@@ -1555,6 +1575,8 @@ def _cs_inverted(R, obj, sel):
 
 @method("NSCharacterSet", "copy", "copyWithZone:")
 def _cs_copy(R, obj, sel):
+    if R.class_of(obj).name == "NSCharacterSet":
+        return R.ret(obj)                                 # one that cannot change is its own copy
     R.ret(new_charset(R, charset(R, obj)))
 
 
@@ -1566,26 +1588,26 @@ def _cs_mutable_copy(R, obj, sel):
 @method("NSMutableCharacterSet", "addCharactersInString:", "removeCharactersInString:")
 def _mcs_chars(R, obj, sel):
     p, chars = charset(R, obj), frozenset(py_str(R, R.x(2)))
-    R.state[obj] = (lambda c: p(c) or c in chars) if sel.startswith("add") else (lambda c: p(c) and c not in chars)
+    _changed(R, obj, (lambda c: p(c) or c in chars) if sel.startswith("add") else (lambda c: p(c) and c not in chars))
 
 
 @method("NSMutableCharacterSet", "addCharactersInRange:", "removeCharactersInRange:")
 def _mcs_range(R, obj, sel):
     p, lo, n = charset(R, obj), R.x(2), R.x(3)
     inside = lambda c: lo <= ord(c) < lo + n  # noqa: E731
-    R.state[obj] = (lambda c: p(c) or inside(c)) if sel.startswith("add") else (lambda c: p(c) and not inside(c))
+    _changed(R, obj, (lambda c: p(c) or inside(c)) if sel.startswith("add") else (lambda c: p(c) and not inside(c)))
 
 
 @method("NSMutableCharacterSet", "formUnionWithCharacterSet:", "formIntersectionWithCharacterSet:")
 def _mcs_combine(R, obj, sel):
     p, q = charset(R, obj), charset(R, R.x(2))
-    R.state[obj] = (lambda c: p(c) or q(c)) if "Union" in sel else (lambda c: p(c) and q(c))
+    _changed(R, obj, (lambda c: p(c) or q(c)) if "Union" in sel else (lambda c: p(c) and q(c)))
 
 
 @method("NSMutableCharacterSet", "invert")
 def _mcs_invert(R, obj, sel):
     p = charset(R, obj)
-    R.state[obj] = lambda c: not p(c)
+    _changed(R, obj, lambda c: not p(c))
 
 
 def _bmp_bits(p) -> bytes:

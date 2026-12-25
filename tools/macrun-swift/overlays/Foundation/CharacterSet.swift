@@ -2,13 +2,15 @@
 //
 // The public declarations follow Apple's Foundation overlay (Swift 5.3, Apache-2.0 with the runtime
 // library exception) so the mangled names match. Apple's implementation sits on private
-// CoreFoundation calls; this one keeps an NSMutableCharacterSet and copies it on write.
+// CoreFoundation calls; this one keeps an NSCharacterSet, and a mutable copy of it from the first change on.
 
 @_exported import Foundation
 
 private final class __CharacterSetBox {
-    var set: NSMutableCharacterSet
-    init(_ set: NSMutableCharacterSet) { self.set = set }
+    let set: NSCharacterSet
+    let own: NSMutableCharacterSet?                     // the same, if it is ours to change
+    init(_ set: NSCharacterSet) { self.set = set; own = nil }
+    init(own set: NSMutableCharacterSet) { self.set = set; own = set }
 }
 
 private func _mutable(_ set: NSCharacterSet) -> NSMutableCharacterSet {
@@ -25,20 +27,23 @@ public struct CharacterSet : ReferenceConvertible, Equatable, Hashable, SetAlgeb
     private var _box: __CharacterSetBox
 
     private init(_reference reference: NSCharacterSet) {
-        _box = __CharacterSetBox(_mutable(reference))
+        _box = __CharacterSetBox(reference.copy() as! NSCharacterSet)
     }
 
-    private var _set: NSMutableCharacterSet { return _box.set }
+    /// One nobody else can change.
+    private init(_constant set: NSCharacterSet) { _box = __CharacterSetBox(set) }
+
+    private var _set: NSCharacterSet { return _box.set }
 
     private mutating func _unique() -> NSMutableCharacterSet {
-        if !isKnownUniquelyReferenced(&_box) {
-            _box = __CharacterSetBox(_mutable(_box.set))
-        }
-        return _box.set
+        if isKnownUniquelyReferenced(&_box), let own = _box.own { return own }
+        let own = _mutable(_box.set)
+        _box = __CharacterSetBox(own: own)
+        return own
     }
 
     public init() {
-        _box = __CharacterSetBox(NSMutableCharacterSet())
+        _box = __CharacterSetBox(own: NSMutableCharacterSet())
     }
 
     public init(charactersIn range: Range<Unicode.Scalar>) {
@@ -62,29 +67,29 @@ public struct CharacterSet : ReferenceConvertible, Equatable, Hashable, SetAlgeb
         self.init(bitmapRepresentation: data)
     }
 
-    public static var controlCharacters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.controlCharacters as NSCharacterSet) }
-    public static var whitespaces : CharacterSet { return CharacterSet(_reference: NSCharacterSet.whitespaces as NSCharacterSet) }
-    public static var whitespacesAndNewlines : CharacterSet { return CharacterSet(_reference: NSCharacterSet.whitespacesAndNewlines as NSCharacterSet) }
-    public static var decimalDigits : CharacterSet { return CharacterSet(_reference: NSCharacterSet.decimalDigits as NSCharacterSet) }
-    public static var letters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.letters as NSCharacterSet) }
-    public static var lowercaseLetters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.lowercaseLetters as NSCharacterSet) }
-    public static var uppercaseLetters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.uppercaseLetters as NSCharacterSet) }
-    public static var nonBaseCharacters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.nonBaseCharacters as NSCharacterSet) }
-    public static var alphanumerics : CharacterSet { return CharacterSet(_reference: NSCharacterSet.alphanumerics as NSCharacterSet) }
-    public static var decomposables : CharacterSet { return CharacterSet(_reference: NSCharacterSet.decomposables as NSCharacterSet) }
-    public static var illegalCharacters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.illegalCharacters as NSCharacterSet) }
+    public static var controlCharacters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.controlCharacters as NSCharacterSet) }
+    public static var whitespaces : CharacterSet { return CharacterSet(_constant: NSCharacterSet.whitespaces as NSCharacterSet) }
+    public static var whitespacesAndNewlines : CharacterSet { return CharacterSet(_constant: NSCharacterSet.whitespacesAndNewlines as NSCharacterSet) }
+    public static var decimalDigits : CharacterSet { return CharacterSet(_constant: NSCharacterSet.decimalDigits as NSCharacterSet) }
+    public static var letters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.letters as NSCharacterSet) }
+    public static var lowercaseLetters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.lowercaseLetters as NSCharacterSet) }
+    public static var uppercaseLetters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.uppercaseLetters as NSCharacterSet) }
+    public static var nonBaseCharacters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.nonBaseCharacters as NSCharacterSet) }
+    public static var alphanumerics : CharacterSet { return CharacterSet(_constant: NSCharacterSet.alphanumerics as NSCharacterSet) }
+    public static var decomposables : CharacterSet { return CharacterSet(_constant: NSCharacterSet.decomposables as NSCharacterSet) }
+    public static var illegalCharacters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.illegalCharacters as NSCharacterSet) }
     @available(*, unavailable, renamed: "punctuationCharacters")
     public static var punctuation : CharacterSet { return punctuationCharacters }
-    public static var punctuationCharacters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.punctuationCharacters as NSCharacterSet) }
-    public static var capitalizedLetters : CharacterSet { return CharacterSet(_reference: NSCharacterSet.capitalizedLetters as NSCharacterSet) }
-    public static var symbols : CharacterSet { return CharacterSet(_reference: NSCharacterSet.symbols as NSCharacterSet) }
-    public static var newlines : CharacterSet { return CharacterSet(_reference: NSCharacterSet.newlines as NSCharacterSet) }
-    public static var urlUserAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlUserAllowed as NSCharacterSet) }
-    public static var urlPasswordAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlPasswordAllowed as NSCharacterSet) }
-    public static var urlHostAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlHostAllowed as NSCharacterSet) }
-    public static var urlPathAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlPathAllowed as NSCharacterSet) }
-    public static var urlQueryAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlQueryAllowed as NSCharacterSet) }
-    public static var urlFragmentAllowed : CharacterSet { return CharacterSet(_reference: NSCharacterSet.urlFragmentAllowed as NSCharacterSet) }
+    public static var punctuationCharacters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.punctuationCharacters as NSCharacterSet) }
+    public static var capitalizedLetters : CharacterSet { return CharacterSet(_constant: NSCharacterSet.capitalizedLetters as NSCharacterSet) }
+    public static var symbols : CharacterSet { return CharacterSet(_constant: NSCharacterSet.symbols as NSCharacterSet) }
+    public static var newlines : CharacterSet { return CharacterSet(_constant: NSCharacterSet.newlines as NSCharacterSet) }
+    public static var urlUserAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlUserAllowed as NSCharacterSet) }
+    public static var urlPasswordAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlPasswordAllowed as NSCharacterSet) }
+    public static var urlHostAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlHostAllowed as NSCharacterSet) }
+    public static var urlPathAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlPathAllowed as NSCharacterSet) }
+    public static var urlQueryAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlQueryAllowed as NSCharacterSet) }
+    public static var urlFragmentAllowed : CharacterSet { return CharacterSet(_constant: NSCharacterSet.urlFragmentAllowed as NSCharacterSet) }
 
     public var bitmapRepresentation: Data {
         return _set.bitmapRepresentation

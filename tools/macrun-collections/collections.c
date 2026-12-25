@@ -24,7 +24,8 @@ enum { COUNT, AT, FIRST, LAST, ADD, INSERT, REMOVE_AT, REMOVE_LAST, CLEAR, REPLA
        ARRAY_NEW, ARRAY_MAKE, ARRAY_WITH, ARRAY_COPY, ARRAY_MUTABLE, ARRAY_PLUS, ARRAY_PART, ARRAY_EXTEND, ARRAY_EQUAL, ARRAY_INIT,
        SORTED, SORT, SORTED_BY, SORT_BY,
        SET_NEW, SET_MAKE, SET_WITH, SET_COPY, SET_MUTABLE, SET_PLUS, UNION, MINUS, INTERSECT, ALL, PASSING, SET_INIT,
-       DICT_NEW, DICT_MAKE, DICT_COPY, DICT_MUTABLE, KEYS, VALUES, DICT_EXTEND, DICT_INIT, WAYS };
+       DICT_NEW, DICT_MAKE, DICT_COPY, DICT_MUTABLE, KEYS, VALUES, DICT_EXTEND, DICT_INIT,
+       STRING_BYTES, STRING_LENGTH, STRING_EQUAL, CHARACTER_MEMBER, WAYS };
 enum { ARRAY, MUTABLE_ARRAY, SET, MUTABLE_SET, DICTIONARY, MUTABLE_DICTIONARY };
 
 /* What Python fills in: the methods to pass on to, the classes of strings, selectors. */
@@ -496,6 +497,32 @@ API void mactowin_dict_each(Object *o, SEL cmd, Block *b) {
 API u64 mactowin_string_hash(Object *o, SEL cmd) {
     if (!readable((String *)o)) SLOW(STRING_HASH, u64 (*)(Object *, SEL));
     return text_hash((String *)o);
+}
+
+/* where the characters are, if they are ASCII */
+API const u8 *mactowin_string_bytes(Object *o, SEL cmd, u64 flag) {
+    const String *s = (const String *)o;
+    if (!readable(s)) SLOW(STRING_BYTES, const u8 *(*)(Object *, SEL, u64), flag);
+    return s->flags & 8 ? s->text : 0;
+}
+
+API u64 mactowin_string_length(Object *o, SEL cmd) {
+    if (!readable((String *)o)) SLOW(STRING_LENGTH, u64 (*)(Object *, SEL));
+    return ((String *)o)->length;
+}
+
+API int mactowin_string_equal(Object *o, SEL cmd, id other) {
+    if ((id)o == other) return 1;
+    if (!other || !readable((String *)o) || other >> 63 || other & 7 || (kind(other) & 7) != STRING || !readable((String *)other))
+        SLOW(STRING_EQUAL, int (*)(Object *, SEL, id), other);
+    return equal((id)o, STRING, other);
+}
+
+/* -[NSCharacterSet longCharacterIsMember:]: Python makes the bits for 256 characters at a time, when one of them is asked for */
+API int mactowin_character_member(Object *o, SEL cmd, u32 c) {
+    const u8 **pages = (const u8 **)o->flags, *page;
+    if (!pages || c > 0xffff || !(page = pages[c >> 8])) SLOW(CHARACTER_MEMBER, int (*)(Object *, SEL, u32), c);
+    return page[c >> 3 & 31] >> (c & 7) & 1;
 }
 
 typedef struct { id object; u64 key; id value; u64 policy; } Link;

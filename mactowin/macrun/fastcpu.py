@@ -145,13 +145,14 @@ class Memory:
 # what is read or written is data, but for the ranges in a table, which a program both writes and runs.
 
 _FILL_SYSV = (
-    "488931b80500000083fa127424b803000000498b104885d274174983c01048ffca493b3072ef493b700873e9b807000000894108b801000000c3")
+    "48893149ff4808750b498b401048c70001000000b80500000083fa127425b803000000498b104885d274184983c01048ffca493b701072ee493b7018"
+    "73e8b807000000894108b801000000c3")
 _FILL_WINDOWS = (
-    "498911b8050000004183f8127429b8030000004c8b4424284d8b104d85d274174983c01049ffca493b1072ef493b500873e9b80700000041894108b8"
-    "01000000c3")
+    "4989114c8b5c242849ff4b08750b498b431048c70001000000b8050000004183f8127425b8030000004d8b134d85d274184983c31049ffca493b5310"
+    "72ee493b531873e8b80700000041894108b801000000c3")
 _FILL_ARM64 = (
-    "610000f9a50080525f4800718001005465008052860040f9260100b484400091c60400d1872440a93f0007eb63ffff543f0009eb22ffff54e5008052"
-    "650800b920008052c0035fd6")
+    "610000f9850440f9a50400f1850400f981000054860840f9250080d2c50000f9a50080525f4800718001005465008052860040f9260100b484400091"
+    "c60400d1872441a93f0007eb63ffff543f0009eb22ffff54e5008052650800b920008052c0035fd6")
 _TURN_SYSV, _TURN_WINDOWS = "48ff097401c3ff6108", "49ff097401c341ff6108"
 _TURN_ARM64 = "640040f9840400f1640000f940000054c0035fd6650440f9a0001fd6"
 MAX_RANGES = 250
@@ -187,16 +188,23 @@ def executable(code: bytes) -> tuple:
 
 
 class FastStores:
-    """Lets stores of an emulated processor go the quick way. `works` is False where that cannot be arranged."""
+    """Lets stores of an emulated processor go the quick way. `works` is False where that cannot be arranged.
 
-    def __init__(self, uc):
+    And sees to it that the processor's table of pages grows with the memory a program uses: it has 256 places to begin with, a page that
+    is not there costs eight times as much as one that is, and it only ever grows (to twice its size) when it is emptied."""
+
+    MOST = 1 << 16                                        # places
+
+    def __init__(self, uc, turns):
         import os
 
         self.works, self.count = False, 0
         code = host_code(_FILL_SYSV, _FILL_WINDOWS, _FILL_ARM64)
         if uclib is None or not code or os.environ.get("MACTOWIN_SLOW_STORES"):
             return
-        self.table = (ctypes.c_uint64 * (2 + 2 * MAX_RANGES))()
+        self.table = (ctypes.c_uint64 * (4 + 2 * MAX_RANGES))()
+        self.places, self.turns = 256, turns
+        self.table[1], self.table[2] = self.places * 8, ctypes.addressof(turns.cell)      # misses until a stop; where to ask for it
         try:
             from unicorn import unicorn_const as K
 
@@ -212,6 +220,26 @@ class FastStores:
             self.works = False
         self.uc = uc
 
+    @property
+    def crowded(self) -> bool:
+        """Did the processor stop because its table of pages is too small?"""
+        return self.works and self.table[1] - 1 >= 1 << 62           # (it counted down to 0, or beyond)
+
+    def grow(self) -> None:
+        from unicorn import unicorn_const as K
+
+        self.places = min(self.places * 2, self.MOST)
+        self.uc.ctl(K.UC_CTL_TLB_FLUSH, K.UC_CTL_IO_WRITE)
+        self.table[1] = self.places * 8                   # (filling it again costs an eighth of that at most)
+
+    def never_to(self, lo: int, hi: int) -> None:
+        """Code that never changes. (After every block it translates the processor goes through its whole table of pages, to notice stores to
+        that code; but not where somebody watches the memory, whatever for. A quarter of a large program's start.)"""
+        from unicorn import UC_HOOK_MEM_FETCH_UNMAPPED
+
+        if self.works:
+            self.uc.hook_add(UC_HOOK_MEM_FETCH_UNMAPPED, lambda *a: False, begin=lo, end=hi - 1)
+
     def runs(self, lo: int, hi: int) -> None:
         """Memory the program writes code into: every store there looks for code it changes."""
         from unicorn import unicorn_const as K
@@ -219,17 +247,17 @@ class FastStores:
         if not self.works:
             return
         for i in range(self.count):
-            a, b = self.table[2 + 2 * i], self.table[3 + 2 * i]
+            a, b = self.table[4 + 2 * i], self.table[5 + 2 * i]
             if a <= lo and hi <= b:
                 return
             if lo <= b and a <= hi:                       # they touch: one
-                self.table[2 + 2 * i], self.table[3 + 2 * i] = min(a, lo), max(b, hi)
+                self.table[4 + 2 * i], self.table[5 + 2 * i] = min(a, lo), max(b, hi)
                 break
         else:
             if self.count == MAX_RANGES:
                 lo, hi = 0, (1 << 64) - 1                 # (more than anybody has: everything goes the slow way)
                 self.count = 0
-            self.table[2 + 2 * self.count], self.table[3 + 2 * self.count] = lo, hi
+            self.table[4 + 2 * self.count], self.table[5 + 2 * self.count] = lo, hi
             self.count += 1
             self.table[0] = self.count
         self.uc.ctl(K.UC_CTL_TLB_FLUSH, K.UC_CTL_IO_WRITE)
@@ -253,7 +281,7 @@ class Turns:
         from unicorn import UC_HOOK_BLOCK
 
         self.BLOCKS = int(os.environ.get("MACRUN_SLICE", self.BLOCKS))
-        self.cell = (ctypes.c_int64 * 2)()
+        self.uc, self.cell = uc, (ctypes.c_int64 * 2)()
         code = host_code(_TURN_SYSV, _TURN_WINDOWS, _TURN_ARM64)
         try:
             if uclib is None or not code:
@@ -266,12 +294,24 @@ class Turns:
                                  ctypes.c_void_p(ctypes.addressof(self.cell)), ctypes.c_uint64(0), ctypes.c_uint64(below - 1)):
                 raise OSError
         except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+            self.cell[1] = 0
+
             def count(uc, address, size, user):           # the same, slowly
                 self.cell[0] -= 1
                 if not self.cell[0]:
                     uc.emu_stop()
 
             uc.hook_add(UC_HOOK_BLOCK, count, begin=0, end=below - 1)
+
+    def stop_at(self, address: int) -> None:
+        """Stop whenever the program comes to this address."""
+        from unicorn import UC_HOOK_BLOCK
+
+        hook = ctypes.c_size_t(0)
+        if self.cell[1] and not uclib.uc_hook_add(self.uc._uch, ctypes.byref(hook), UC_HOOK_BLOCK, ctypes.c_void_p(self.cell[1]), None,
+                                                  ctypes.c_uint64(address), ctypes.c_uint64(address)):
+            return
+        self.uc.hook_add(UC_HOOK_BLOCK, lambda uc, *a: uc.emu_stop(), begin=address, end=address)
 
     @property
     def left(self) -> int:

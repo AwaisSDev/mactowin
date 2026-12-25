@@ -26,8 +26,9 @@ host_class("__NSGlobalBlock", "NSObject")
 for _n in ("NSString", "NSNumber", "NSArray", "NSDictionary", "NSSet", "NSProcessInfo", "NSNotification",
            "NSNotificationCenter", "NSTimer", "NSRunLoop", "NSAutoreleasePool", "NSBundle", "NSUserDefaults",
            "NSDate", "NSThread", "NSException", "NSValue", "NSNull", "NSData", "NSFileManager",
-           "NSURL", "NSCharacterSet", "NSUUID", "NSOperationQueue", "NSLocale", "NSDateFormatter"):
+           "NSURL", "NSUUID", "NSOperationQueue", "NSLocale", "NSDateFormatter"):
     host_class(_n, "NSObject")
+host_class("NSCharacterSet", "NSObject", 8)
 host_class("NSMutableString", "NSString")
 host_class("__NSCFConstantString", "NSString")
 host_class("NSMutableArray", "NSArray")
