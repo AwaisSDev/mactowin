@@ -865,8 +865,17 @@ class Runtime:
             k = k.superclass
         return None
 
-    def responds(self, obj: int, sel: str) -> bool:
+    def implements(self, obj: int, sel: str) -> bool:
         return obj != 0 and self.lookup(self.class_of(obj), sel) is not None
+
+    def responds(self, obj: int, sel: str) -> bool:
+        """What the object itself says: a program's class may hide a method, or answer for another object."""
+        if obj == 0:
+            return False
+        own = self.lookup(self.class_of(obj), "respondsToSelector:")
+        if own is not None and own[0] == "guest":
+            return bool(self.send(obj, "respondsToSelector:", self.sel(sel)) & 0xFF)
+        return self.implements(obj, sel)
 
     def alloc(self, c: ObjCClass, extra: int = 0) -> int:
         if self.uninitialized and c.guest:

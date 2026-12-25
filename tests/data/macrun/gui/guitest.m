@@ -1308,6 +1308,60 @@ static void tie(NSView *a, NSInteger x, NSView *b, NSInteger y, CGFloat c) {
 }
 @end
 
+// ---------------------------------------------------------------- printing: a text over pages, a view with its own pages
+@interface PagesView : NSView @end
+@implementation PagesView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)knowsPageRange:(NSRange *)r { r->location = 1, r->length = 3; return YES; }
+- (NSRect)rectForPage:(NSInteger)n { return NSMakeRect(0, (n - 1) * 100, 200, 100); }
+- (void)drawRect:(NSRect)r {
+    NSString *s = [NSString stringWithFormat:@"own %d at %g", (int)[NSPrintOperation currentOperation].currentPage, r.origin.y];
+    [s drawAtPoint:NSMakePoint(10, r.origin.y + 10) withAttributes:nil];
+    [[NSColor redColor] set];
+    NSRectFill(NSMakeRect(0, r.origin.y + 50, 200, 50));
+}
+- (void)drawPageBorderWithSize:(NSSize)s { [@"border" drawAtPoint:NSMakePoint(20, s.height - 40) withAttributes:nil]; }
+@end
+
+@interface Printing : NSObject @end
+@implementation Printing
+- (void)start { [self performSelector:@selector(print) withObject:nil afterDelay:1.5]; }
+- (void)print {
+    NSString *folder = [[NSProcessInfo processInfo] arguments][2];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:root.bounds];
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 380, 300)];
+    scroll.documentView = text;
+    [root addSubview:scroll];
+    NSMutableString *all = [NSMutableString new];
+    for (int i = 1; i <= 100; i++) [all appendFormat:@"line %d.\n", i];
+    text.string = all;
+    NSPrintInfo *info = [NSPrintInfo sharedPrintInfo];
+    info.paperSize = NSMakeSize(595, 842);
+    [[info dictionary] setObject:@YES forKey:NSPrintHeaderAndFooter];
+    info.verticallyCentered = NO;
+    NSPrintOperation *op = [NSPrintOperation printOperationWithView:text printInfo:info];
+    op.jobTitle = @"A text";
+    say(@"text %d", [op runOperation]);
+    info.orientation = 1;
+    say(@"turned %g %g", info.paperSize.width, info.paperSize.height);
+    PagesView *pages = [[PagesView alloc] initWithFrame:NSMakeRect(0, 0, 200, 300)];
+    say(@"pages %d", [[NSPrintOperation printOperationWithView:pages printInfo:info] runOperation]);
+    say(@"cancelled %d", [[NSPrintOperation printOperationWithView:pages printInfo:info] runOperation]);
+    NSMutableData *data = [NSMutableData data];
+    NSRect box = NSMakeRect(0, 0, 300, 200);
+    CGContextRef c = CGPDFContextCreate(CGDataConsumerCreateWithCFData(data), &box, nil);
+    for (int i = 0; i < 2; i++) {
+        CGPDFContextBeginPage(c, nil);
+        CGContextSetRGBFillColor(c, 0, 0, 1, 1);
+        CGContextFillRect(c, NSMakeRect(0, 0, 100 + 100 * i, 50));             // at the bottom left
+        CGPDFContextEndPage(c);
+    }
+    CGPDFContextClose(c);
+    [data writeToFile:[folder stringByAppendingString:@"/cg.pdf"] atomically:NO];
+    [[text dataWithPDFInsideRect:NSMakeRect(0, 0, 200, 60)] writeToFile:[folder stringByAppendingString:@"/part.pdf"] atomically:NO];
+}
+@end
+
 // ----------------------------------------------------------------
 @interface Tests : NSObject @end
 @implementation Tests @end

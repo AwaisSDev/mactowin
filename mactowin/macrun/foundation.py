@@ -364,7 +364,7 @@ def _is_member(R, obj, sel):
 
 @method("NSObject", "respondsToSelector:")
 def _responds(R, obj, sel):
-    R.ret(1 if R.responds(obj, R.sel_name(R.x(2))) else 0)
+    R.ret(1 if R.implements(obj, R.sel_name(R.x(2))) else 0)
 
 
 @method("NSObject", "conformsToProtocol:")

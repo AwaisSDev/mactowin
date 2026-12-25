@@ -1,6 +1,6 @@
 """What AppKit draws into: NSGraphicsContext (a view's, a bitmap's or a CGContext's), images with the focus locked or
 drawn by a block, NSShadow and transforms applied to the context, NSColorSpace, a few more NSColor methods, and
-CGPDFContext/CGDataConsumer (a PDF context draws nowhere yet: its pages come out empty).
+CGDataConsumer (PDF contexts are in appkit_print.py).
 
 app_state(R).drawing is the drawing in progress (appkit.Drawing). Quartz and AppKit share its context's state.
 """
@@ -30,6 +30,12 @@ for _n, _s in (("NSColorSpace", "NSObject"), ("__CGDataConsumer", "NSObject")):
 def drawing_of(R: Runtime, gc: int) -> Optional[Drawing]:
     d = R.state.get(("gc", gc)) if gc else None
     return d if isinstance(d, Drawing) else None
+
+
+def on_paper(d: Drawing) -> bool:
+    from .pdfwriter import PdfPainter
+
+    return isinstance(d.ctx.painter, PdfPainter)
 
 
 def current(R: Runtime) -> Optional[Drawing]:
@@ -145,13 +151,13 @@ def _gc_flipped(R, obj, sel):
 @_new("NSGraphicsContext", "isDrawingToScreen")
 def _gc_to_screen(R, obj, sel):
     d = drawing_of(R, obj)
-    R.ret(1 if d and d.ctx.bitmap is None else 0)
+    R.ret(1 if d and d.ctx.bitmap is None and not on_paper(d) else 0)
 
 
 @_cls_new("NSGraphicsContext", "currentContextDrawingToScreen")
 def _gc_current_to_screen(R, cls, sel):
     d = current(R)
-    R.ret(1 if d and d.ctx.bitmap is None else 0)
+    R.ret(1 if d and d.ctx.bitmap is None and not on_paper(d) else 0)
 
 
 @_new("NSGraphicsContext", "shouldAntialias")
@@ -330,32 +336,17 @@ def _color_level(R, obj, sel):
     R.ret(appkit._color(R, (r + (target - r) * level, g + (target - g) * level, b + (target - b) * level, a)))
 
 
-# ======================================================================= CGDataConsumer, CGPDFContext
+# ======================================================================= CGDataConsumer
 
 @libc("CGDataConsumerCreateWithCFData", "CGDataConsumerCreateWithURL", "CGDataConsumerCreate")
 def _consumer_create(L):
     R = L.m.objc
     obj = R.alloc(R.host("__CGDataConsumer"))
-    R.state[obj] = {"target": L.arg(0), "kind": L.stub_kind}
+    R.state[obj] = {"target": L.arg(0), "kind": L.stub_kind,
+                    "callbacks": L.arg(1) if L.stub_kind == "CGDataConsumerCreate" else 0}
     L.ret(obj)
 
 
 @libc("CGDataConsumerRelease", "CGDataConsumerRetain")
 def _consumer_retain(L):
     L.ret(L.arg(0))
-
-
-@libc("CGPDFContextCreate", "CGPDFContextCreateWithURL")
-def _pdf_context(L):
-    R = L.m.objc
-    obj = R.alloc(R.host("__CGContext"))
-    box = struct.unpack("<4d", L.m.read(L.arg(1), 32)) if L.arg(1) else (0.0, 0.0, 612.0, 792.0)
-    R.state[obj] = ContextData(None, None, box)
-    L.ret(obj)
-
-
-@libc("CGPDFContextBeginPage", "CGPDFContextEndPage", "CGPDFContextClose", "CGContextBeginPage",
-      "CGContextEndPage", "CGPDFContextSetURLForRect", "CGPDFContextAddDestinationAtPoint",
-      "CGPDFContextSetDestinationForRect", "CGPDFContextAddDocumentMetadata")
-def _pdf_noop(L):
-    pass

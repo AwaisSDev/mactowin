@@ -549,7 +549,8 @@ def draw(R: Runtime, v, p) -> None:
     lines = list(lay.lines_between(top + y - oy, top + y - oy + (high or h)))
     selected = R.send(obj, "selectedTextAttributes") if bag_value(R, obj, "selectedTextAttributes") else 0
     ink_of = attribute(R, attributes(R, selected), "NSColor") if selected else 0
-    if e.selectable and (e.start != e.end or e.more):
+    printed = appkit.app_state(R).page is not None        # (without what is selected, and the caret)
+    if e.selectable and (e.start != e.end or e.more) and not printed:
         paint = attribute(R, attributes(R, selected), "NSBackgroundColor") if selected else 0
         active = e.focused and _key(R, v)
         color = INACTIVE if not active else _color_rgba(R, paint) if paint else SELECTED
@@ -570,7 +571,7 @@ def draw(R: Runtime, v, p) -> None:
                 own(p, ox, oy - top, a, b)
             else:
                 m.draw(p, ox, oy - top, a, b, BLACK)
-        if ink_of and e.start != e.end and e.focused:
+        if ink_of and e.start != e.end and e.focused and not printed:
             ink = _color_rgba(R, ink_of)
             if ink != BLACK:
                 for x, yy, ww, hh in lay.rects(max(a, e.start), min(b, e.end)):
@@ -581,7 +582,7 @@ def draw(R: Runtime, v, p) -> None:
     if e.marked:
         for x, yy, ww, hh in lay.rects(*e.marked):
             p.fill_rect((ox + x, oy + yy - top + hh - 2, ww, 1.0), BLACK)
-    if e.focused and e.editable and e.start == e.end and _key(R, v):
+    if e.focused and e.editable and e.start == e.end and _key(R, v) and not printed:
         x, yy, ww, hh = e.caret_rect(e.head)
         color = bag_value(R, obj, "insertionPointColor")
         if _own(R, obj, "drawInsertionPointInRect:color:turnedOn:"):
@@ -592,6 +593,17 @@ def draw(R: Runtime, v, p) -> None:
 
 
 appkit.HOST_DRAW["textview"] = draw
+
+
+def printed_lines(R: Runtime, obj: int) -> List[Tuple[float, float]]:
+    """From where to where each line goes, in the view."""
+    e = text_view(R, obj)
+    if not e.container:
+        return []
+    top, high = e.manager.page(e.container)[0], view(R, obj).frame[3]
+    shift = e.corner[1] - top
+    return [(p.y + ln.y + shift, p.y + ln.y + ln.height + shift)
+            for p, ln in e.manager.layout().lines_between(top, top + high)]
 
 
 def _key(R: Runtime, v) -> bool:

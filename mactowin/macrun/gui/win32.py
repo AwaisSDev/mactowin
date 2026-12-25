@@ -58,6 +58,14 @@ class BROWSEINFOW(ctypes.Structure):
                 ("iImage", ctypes.c_int)]
 
 
+class TEXTMETRICW(ctypes.Structure):
+    _fields_ = [(n, W.LONG) for n in ("tmHeight", "tmAscent", "tmDescent", "tmInternalLeading", "tmExternalLeading",
+                                      "tmAveCharWidth", "tmMaxCharWidth", "tmWeight", "tmOverhang", "tmDigitizedAspectX",
+                                      "tmDigitizedAspectY")] + [
+        (n, W.WCHAR) for n in ("tmFirstChar", "tmLastChar", "tmDefaultChar", "tmBreakChar")] + [
+        (n, W.BYTE) for n in ("tmItalic", "tmUnderlined", "tmStruckOut", "tmPitchAndFamily", "tmCharSet")]
+
+
 class PAINTSTRUCT(ctypes.Structure):
     _fields_ = [("hdc", W.HDC), ("fErase", W.BOOL), ("rcPaint", W.RECT), ("fRestore", W.BOOL),
                 ("fIncUpdate", W.BOOL), ("rgbReserved", ctypes.c_byte * 32)]
@@ -158,6 +166,9 @@ _sig(user32.GetFocus, W.HWND)
 _sig(user32.GetKeyState, ctypes.c_short, ctypes.c_int)
 _sig(user32.ScreenToClient, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
 _sig(user32.IsIconic, W.BOOL, W.HWND)
+_sig(gdi32.GetTextMetricsW, W.BOOL, W.HDC, ctypes.POINTER(TEXTMETRICW))
+_sig(gdi32.GetTextFaceW, ctypes.c_int, W.HDC, ctypes.c_int, W.LPWSTR)
+_sig(gdi32.GetFontData, W.DWORD, W.HDC, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD)
 _sig(user32.ClientToScreen, W.BOOL, W.HWND, ctypes.POINTER(W.POINT))
 _sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
 _sig(gdi32.CreateDIBSection, W.HBITMAP, W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE,
@@ -422,6 +433,9 @@ _FACES = {"Menlo": ("Consolas", 1.095), "Monaco": ("Consolas", 1.095), "SF Mono"
           "Lucida Grande": ("Lucida Sans Unicode", 1.0), "Gill Sans": ("Gill Sans MT", 1.0),
           "Avenir": ("Segoe UI", 1.0), "Avenir Next": ("Segoe UI", 1.0), "Futura": ("Segoe UI", 1.0),
           "Optima": ("Segoe UI", 1.0), "SF Pro": ("Segoe UI", 1.0)}
+
+
+_FONT_FILES: Dict[tuple, bytes] = {}
 
 
 def _font(size: float, bold):
@@ -874,6 +888,21 @@ class Win32Backend(Backend):
         user32.MessageBoxW(owner, text, "", 0)
         return 0
 
+    def printers(self) -> List[str]:
+        from .win32_print import printers
+
+        return printers()
+
+    def print_dialog(self, **wanted):
+        from .win32_print import choose_printer
+
+        return choose_printer(next(iter(self.windows_by_hwnd), None), **wanted)
+
+    def paper_dialog(self, paper, margins):
+        from .win32_print import choose_paper
+
+        return choose_paper(next(iter(self.windows_by_hwnd), None), paper, margins)
+
     def color_dialog(self, rgba):
         class CHOOSECOLORW(ctypes.Structure):
             _fields_ = [("lStructSize", W.DWORD), ("hwndOwner", W.HWND), ("hInstance", W.HWND),
@@ -1290,6 +1319,28 @@ class Win32Backend(Backend):
         finally:
             user32.ReleaseDC(None, hdc)
         return sorted(found)
+
+    def font_file(self, size, face):
+        """GDI gives a font's file whatever it chose for the name; a collection's fonts one at a time."""
+        hdc = user32.GetDC(None)
+        old = gdi32.SelectObject(hdc, _font(size, face))
+        try:
+            tm, name = TEXTMETRICW(), ctypes.create_unicode_buffer(200)
+            gdi32.GetTextMetricsW(hdc, ctypes.byref(tm))
+            gdi32.GetTextFaceW(hdc, 200, name)
+            count = gdi32.GetFontData(hdc, 0, 0, None, 0)
+            if count in (0, 0xFFFFFFFF):
+                raise ValueError(f"no file for the font {name.value}")
+            key = (name.value, tm.tmWeight >= 600, bool(tm.tmItalic))
+            data = _FONT_FILES.get(key)
+            if data is None:
+                buf = ctypes.create_string_buffer(count)
+                gdi32.GetFontData(hdc, 0, 0, buf, count)
+                data = _FONT_FILES[key] = buf.raw
+        finally:
+            gdi32.SelectObject(hdc, old)
+            user32.ReleaseDC(None, hdc)
+        return key, data, float(tm.tmHeight - tm.tmInternalLeading), float(tm.tmAscent)
 
     def measure_text(self, text, font):
         hdc = user32.GetDC(None)

@@ -404,7 +404,7 @@ def _proxy_class(R, cls, sel):
 
 @_cls_new("NSProxy", "respondsToSelector:")
 def _proxy_cls_responds(R, cls, sel):
-    R.ret(1 if R.responds(cls, R.sel_name(R.x(2))) else 0)
+    R.ret(1 if R.implements(cls, R.sel_name(R.x(2))) else 0)
 
 
 @_new("NSProxy", "retain", "autorelease", "self")

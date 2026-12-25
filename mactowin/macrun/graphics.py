@@ -582,7 +582,7 @@ class ContextData:
             if r[2] > 0 and r[3] > 0:
                 p.fill_rect(r, color)
         else:
-            contours = [pts for pts, _c in path.contours(m) if len(pts) > 2]
+            contours = [pts for pts, _c in path.contours(m, getattr(p, "fine", False)) if len(pts) > 2]
             if contours:
                 p.fill_path(contours, color, even_odd)
 
@@ -643,7 +643,7 @@ class ContextData:
             for bar in ((x, y, rw, w), (x, y + rh - w, rw, w), (x, y + w, w, rh - 2 * w), (x + rw - w, y + w, w, rh - 2 * w)):
                 p.fill_rect(bar, color)
         else:
-            contours = path.contours(m)
+            contours = path.contours(m, getattr(p, "fine", False))
             if gs.dash[1]:
                 contours = dashed(contours, [v * scale for v in gs.dash[1]], gs.dash[0] * scale)
             if contours:

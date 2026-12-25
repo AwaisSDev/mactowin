@@ -270,6 +270,21 @@ def test_layout_priorities_rank():
     assert _strength(kiwi, 1000.0) == "required"
 
 
+def _defined(path) -> set:
+    """The names a module's text gives: functions, classes, variables, what it imports."""
+    import ast
+
+    out = set()
+    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(n, (ast.FunctionDef, ast.ClassDef)):
+            out.add(n.name)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+            out.add(n.id)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            out |= {(a.asname or a.name).split(".")[0] for a in n.names}
+    return out
+
+
 def test_every_import_inside_the_package_exists():
     """Imports made inside functions fail only when that function runs: check them all."""
     import ast
@@ -284,7 +299,9 @@ def test_every_import_inside_the_package_exists():
             if not isinstance(n, ast.ImportFrom) or not n.level:
                 continue
             name = ".".join(home[:len(home) - n.level + 1] + ([n.module] if n.module else []))
-            if name.endswith("win32") or name.endswith("win32_tray"):       # (Windows only)
+            if ".win32" in name:                          # only Windows can load it: what its text defines
+                known = _defined(root.joinpath(*name.split(".")[2:]).with_suffix(".py"))
+                stale += [f"{f.name}:{n.lineno} {name}.{a.name}" for a in n.names if a.name not in known]
                 continue
             module = importlib.import_module(name)
             for a in n.names:

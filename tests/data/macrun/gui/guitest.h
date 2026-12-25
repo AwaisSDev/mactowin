@@ -757,3 +757,50 @@ extern NSString *const NSCalibratedRGBColorSpace;
 @end
 extern int setxattr(const char *, const char *, const void *, unsigned long, unsigned int, int);
 extern long getxattr(const char *, const char *, void *, unsigned long, unsigned int, int);
+
+// ---------------------------------------------------------------- printing
+@interface NSColor (Printing)
++ (NSColor *)redColor;
+@end
+@interface NSProcessInfo (Printing)
+- (NSArray *)arguments;
+@end
+@interface NSMutableString : NSString
+- (void)appendFormat:(NSString *)f, ...;
+@end
+@interface NSData (Printing)
+- (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a;
+@end
+@interface NSMutableData : NSData
++ (instancetype)data;
+@end
+@interface NSPrintInfo : NSObject
++ (NSPrintInfo *)sharedPrintInfo;
+- (NSMutableDictionary *)dictionary;
+@property NSSize paperSize;
+@property NSInteger orientation;
+@property CGFloat leftMargin, rightMargin, topMargin, bottomMargin;
+@property (getter=isVerticallyCentered) BOOL verticallyCentered;
+@end
+@interface NSPrintOperation : NSObject
++ (NSPrintOperation *)printOperationWithView:(NSView *)v printInfo:(NSPrintInfo *)i;
++ (NSPrintOperation *)currentOperation;
+@property BOOL showsPrintPanel;
+@property (copy) NSString *jobTitle;
+@property (readonly) NSInteger currentPage;
+- (BOOL)runOperation;
+@end
+extern NSString *const NSPrintHeaderAndFooter;
+@interface NSView (Printing)
+- (NSData *)dataWithPDFInsideRect:(NSRect)r;
+- (BOOL)knowsPageRange:(NSRange *)r;
+- (NSRect)rectForPage:(NSInteger)n;
+- (void)drawPageBorderWithSize:(NSSize)s;
+@end
+typedef struct CGDataConsumer *CGDataConsumerRef;
+CGDataConsumerRef CGDataConsumerCreateWithCFData(id data);
+CGContextRef CGPDFContextCreate(CGDataConsumerRef c, const NSRect *box, id about);
+void CGPDFContextBeginPage(CGContextRef c, id about);
+void CGPDFContextEndPage(CGContextRef c);
+void CGPDFContextClose(CGContextRef c);
+

@@ -642,3 +642,19 @@ def _web_undefined(R, cls, sel):
     if "web-undefined" not in R.data_cells:
         R.data_cells["web-undefined"] = R.send(cls, "new")
     R.ret(R.data_cells["web-undefined"])
+
+
+# ======================================================================= printing
+
+@method("WKWebView", "printOperationWithPrintInfo:")
+@method("WebView", "printOperationWithPrintInfo:")
+@method("WebFrameView", "printOperationWithPrintInfo:")
+def _web_print(R, obj, sel):
+    """The page, laid out as wide as the paper."""
+    text, title = page(R, obj).text, page(R, obj).title
+    made = R.send(R.host("NSPrintOperation").addr, "printOperationWithView:printInfo:", text or obj, R.x(2))
+    if text:
+        R.state[("print-op", made)].wrap = True
+    if title:
+        R.send(made, "setJobTitle:", new_string(R, title))
+    R.ret(made)

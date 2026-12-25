@@ -966,6 +966,28 @@ def test_gui_views_popovers_animations():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_printing(tmp_path):
+    """A text over several pages, a view with pages of its own, a cancelled job, CGPDFContext, a part of a view."""
+    pypdf = pytest.importorskip("pypdf")
+    r = run_mac(DATA / "gui" / "guitest", "printing", str(tmp_path), env={
+        "MACTOWIN_GUI": "image",
+        "MACTOWIN_GUI_SCRIPT": f"answer:{tmp_path}/text.pdf;answer:{tmp_path}/pages.pdf;wait:3000;quit"})
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == ["text 1", "turned 842 595", "pages 1", "cancelled 0"]
+
+    def pages(name):
+        doc = pypdf.PdfReader(tmp_path / name, strict=True)
+        return [(tuple(int(v) for v in p.mediabox[2:]), p.extract_text().split("\n")) for p in doc.pages]
+    text = pages("text.pdf")
+    assert len(text) == 3 and all(size == (595, 842) and lines[0].startswith("A text") and lines[1] == f"Page {n} of 3"
+                                  for n, (size, lines) in enumerate(text, 1))
+    assert [t for _s, lines in text for t in lines[2:] if t.strip()] == [f"line {i}." for i in range(1, 101)]
+    assert pages("pages.pdf") == [((842, 595), ["border", f"own {n} at {100 * n - 100}"]) for n in (1, 2, 3)]
+    assert [size for size, _l in pages("cg.pdf")] == [(300, 200)] * 2
+    assert pages("part.pdf")[0][1][:2] == ["line 1.", "line 2."]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_scroll_view_as_wide_as_its_contents():
     """TextMate's margin of line numbers: the clip view follows its scroll view, a new intrinsic size is laid out."""
     pytest.importorskip("kiwisolver")

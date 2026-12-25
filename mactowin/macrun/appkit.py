@@ -109,6 +109,7 @@ class AppState:
         self.windows: List[int] = []
         self.main_menu = 0
         self.idle = self.drawing = Drawing(ContextData())  # idle: while nothing is being drawn
+        self.page: Optional[Tuple[int, Rect]] = None       # what is being printed: a view, the part on this page
         self.saved_drawings: List[Drawing] = []            # +[NSGraphicsContext saveGraphicsState]
         self.running = False
         self.terminating = False
@@ -232,8 +233,14 @@ def shown_views(R: Runtime, root: int) -> Iterator[Tuple[ViewState, Rect, Rect]]
 def visible_rect(R: Runtime, v: ViewState) -> Rect:
     """The part of a view its clip views (and their windows) let through, in the view's coordinates."""
     rect = window_rect(R, v)
-    seen, cur = rect, v
-    while cur.superview:
+    seen, cur, page = rect, v, app_state(R).page
+    while cur.superview or page is not None:
+        if page is not None and cur.obj == page[0]:       # printed: the page alone says what is needed
+            (px, py, w, h), whole = page[1], window_rect(R, cur)
+            seen = overlap(seen, (whole[0] + px, whole[1] + py, w, h))
+            break
+        if not cur.superview:
+            break
         cur = view(R, cur.superview)
         if cur.clips or not cur.superview:
             seen = overlap(seen, window_rect(R, cur))

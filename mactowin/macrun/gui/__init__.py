@@ -147,6 +147,11 @@ class Backend:
         """(width, height) of text in this backend's font for (size, bold); None: estimate."""
         return None
 
+    def font_file(self, size: float, face):
+        """What a font is drawn with: (a key for the file, a function that reads it, the size in points of the em,
+        how far the baseline is below the top of a line)."""
+        raise NotImplementedError
+
     def text_width(self, text: str, font) -> float:
         """How wide one line of text is (measured once per text and font)."""
         key = (text, font)
@@ -200,6 +205,32 @@ class Backend:
     def notify(self, title: str, text: str) -> None:
         """A notification banner."""
         sys.stderr.write(f"[notification] {title}: {text}\n")
+
+    def printers(self) -> List[str]:
+        """Their names, the default one first."""
+        return []
+
+    def choose_printer(self, **wanted):
+        """The print dialog's answer: something with print(pdf), or None when it was cancelled. A script's
+        answer:<path> prints into a file."""
+        if self.script or not self.has_dialogs:
+            from ..appkit_print import FileJob
+
+            paths = self.answers.pop(0) if self.answers else []
+            sys.stderr.write(f"[print panel] {wanted['title']} -> {'|'.join(paths) or 'cancelled'}\n")
+            return FileJob(paths[0], **wanted) if paths else None
+        return self.print_dialog(**wanted)
+
+    def choose_paper(self, **wanted):
+        """The page setup dialog's answer: ((width, height), the four margins), or None."""
+        if self.script or not self.has_dialogs:
+            chosen = self.answers.pop(0) if self.answers else []
+            sys.stderr.write(f"[page setup] {wanted['paper']} -> {chosen[0] if chosen else 'cancelled'}\n")
+            if not chosen:
+                return None
+            w, _, h = chosen[0].partition("x")
+            return (float(w), float(h)), wanted["margins"]
+        return self.paper_dialog(**wanted)
 
     def choose_files(self, **wanted) -> List[str]:
         """An open or save dialog's answer: host paths, none when it was cancelled. A script gives the

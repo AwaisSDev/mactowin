@@ -606,7 +606,7 @@ def _display_in(R, obj, sel):
     d.ctx.image(rect, w, h, rgba, 1.0, upside_down=d.flipped)
 
 
-@method("NSView", "dataWithPDFInsideRect:", "dataWithEPSInsideRect:")
+@method("NSView", "dataWithEPSInsideRect:")
 def _as_pdf(R, obj, sel):
     from PIL import Image
 

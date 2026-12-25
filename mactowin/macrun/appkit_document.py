@@ -495,7 +495,7 @@ def _doc_close(R, obj, sel):
     R.send(_controller(R), "removeDocument:", obj)
 
 
-@method("NSDocument", "runPageLayout:", "printDocument:", "duplicateDocument:",
+@method("NSDocument", "duplicateDocument:",
         "browseDocumentVersions:", "renameDocument:", "moveDocument:", "lockDocument:", "unlockDocument:")
 def _doc_menu_noop(R, obj, sel):
     pass
@@ -504,11 +504,6 @@ def _doc_menu_noop(R, obj, sel):
 @method("NSDocument", "performClose:")
 def _doc_perform_close(R, obj, sel):
     R.send(obj, "close")
-
-
-@method("NSDocument", "printInfo")
-def _doc_print_info(R, obj, sel):
-    R.ret(R.alloc(R.host("NSPrintInfo")))
 
 
 def _doc_class_bool(value: int):

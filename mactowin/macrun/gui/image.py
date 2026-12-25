@@ -256,6 +256,10 @@ class ImageBackend(Backend):
         self.real_time = bool(os.environ.get("MACTOWIN_GUI_REALTIME"))
         self.started = time.monotonic()
 
+    def font_file(self, size, face):
+        f = _font(size, face)
+        return f.path, lambda: open(f.path, "rb").read(), float(f.size), float(f.getmetrics()[0])
+
     def measure_text(self, text, font):
         f, lines = _font(font[0], font[1]), (text or " ").split("\n")
         return max(float(f.getlength(line)) for line in lines), len(lines) * font[0] * 1.25
