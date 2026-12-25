@@ -42,6 +42,7 @@ objc() {
     rm -f "$out.o"
 }
 objc foundation/foundationtest.m foundation/foundationtest
+objc foundation/sharedtest.m foundation/sharedtest
 objc foundation/oddstest.m foundation/oddstest
 objc foundation/objcxxtest.mm foundation/objcxxtest
 objc foundation/exceptiontest.mm foundation/exceptiontest libc++.tbd

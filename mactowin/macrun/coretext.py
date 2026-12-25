@@ -314,6 +314,14 @@ def _glyph_advances(L):
     _R(L).ret_d(sum(widths))
 
 
+@libc("CGFontGetGlyphAdvances")
+def _cgfont_advances(L):
+    """(CGFont, const CGGlyph *, count, int *advances) -> bool, in the font's units (2048 to its size)"""
+    widths = [2048.0 * w for w in _widths(_R(L), L.arg(0), _units(L, L.arg(1), L.arg(2)))]
+    L.m.write(L.arg(3), struct.pack(f"<{len(widths)}i", *(round(w) for w in widths)))
+    L.ret(1)
+
+
 @libc("CTFontGetBoundingRectsForGlyphs", "CTFontGetOpticalBoundsForGlyphs")
 def _glyph_rects(L):
     # (font, orientation, const CGGlyph *glyphs, CGRect *rects, CFIndex count) -> CGRect

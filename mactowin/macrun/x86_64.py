@@ -41,13 +41,6 @@ if Uc is not None:
     # what else the names of arm64's registers stand for: Swift's self and error, the frame pointer
     OTHERS = {20: X.UC_X86_REG_R13, 21: X.UC_X86_REG_R12, 29: RBP}
 
-ARC_CODE = bytes.fromhex(
-    "000000000000000000000000000000004885ff7e2f40f6c701752948b8f8ffffffff7f0000482307741af64020027414"
-    "f6402802740e488b05c3ffffff4885c07402ffe04889f8c34885ff7e2f40f6c701752948b8f8ffffffff7f0000482307"
-    "741af64020027414f6402802740e488b0593ffffff4885c07402ffe04889f8c3534156504889fb4989f64889f7e87eff"
-    "ffff488b3b4c89334883c408415e5beba7488b3fe967ffffff4889f8c3b801000000c3")
-ARC_ENTRIES = (0x10, 0x48, 0x80, 0xA1, 0xA9, 0xAD)       # retain, release, storeStrong, loadWeak, same, poolPush
-
 # C functions that take "...": how many arguments come before that. (Methods: all that have a name.)
 VARIADIC = {"_NSLog": 1, "_printf": 1, "_fprintf": 2, "_dprintf": 2, "_syslog": 2, "_syslog$DARWIN_EXTSN": 2, "_err": 2, "_errx": 2,
             "_warn": 1, "_warnx": 1, "_verr": 2, "_open": 2, "_openat": 3, "_fcntl": 2, "_ioctl": 2, "_execl": 2, "_execlp": 2,

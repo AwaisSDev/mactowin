@@ -110,6 +110,7 @@ def resume_parent(L, pid: int) -> None:
             L.m.write(at, data)
         except Exception:  # noqa: BLE001 - unmapped meanwhile
             pass
+    L.m.objc.state.reload()
     L.m.restore_registers(p.registers)
     L.ret(pid)
 

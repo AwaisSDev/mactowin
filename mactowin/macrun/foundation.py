@@ -11,13 +11,12 @@ import json
 import os
 import re
 import struct
-import zlib
 import time
 from typing import List, Optional
 
-from . import encodings as _encodings
+from . import containers, encodings as _encodings
 from .libsystem import libc
-from .objc import Items, Runtime, classmethod_, data_provider, host_class, method
+from .objc import Runtime, classmethod_, data_provider, host_class, method
 
 # ======================================================================= helpers used everywhere
 
@@ -110,7 +109,7 @@ def bool_number(R: Runtime, value) -> int:
 
 def new_array(R: Runtime, items: List[int], mutable: bool = False) -> int:
     obj = R.alloc(R.host("NSMutableArray" if mutable else "NSArray"))
-    dict.__setitem__(R.state, obj, Items(items, R.m, obj))
+    R.state[obj] = list(items)
     return obj
 
 
@@ -119,8 +118,8 @@ class GuestKey:
 
     __slots__ = ("R", "obj", "_hash")
 
-    def __init__(self, R: Runtime, obj: int):
-        self.R, self.obj, self._hash = R, obj, R.send(obj, "hash")
+    def __init__(self, R: Runtime, obj: int, known: Optional[int] = None):
+        self.R, self.obj, self._hash = R, obj, R.send(obj, "hash") if known is None else known
 
     def __hash__(self) -> int:
         return self._hash
@@ -155,6 +154,8 @@ def _value_key(R: Runtime, obj: int):
         return ("a", tuple(py_value(R, o) for o in v))
     if name in ("NSSet", "NSMutableSet") and isinstance(v, dict):
         return ("S", frozenset(v))
+    if name in ("NSDictionary", "NSMutableDictionary") and isinstance(v, dict):
+        return ("D", frozenset((k, py_value(R, e[1])) for k, e in v.items()))
     return None
 
 
@@ -286,6 +287,8 @@ def _alloc(R, cls, sel):
         if found is not None and found[0] == "guest":
             return R.ret(R.send(cls, "allocWithZone:", 0))
     R.ret(R.alloc(c))
+    if R.sending is not None:
+        R.sending.remember_size(c)
 
 
 @classmethod_("NSObject", "new")
@@ -645,13 +648,9 @@ def _string_equal(R, obj, sel):
 
 @method("NSString", "hash")
 def _string_hash(R, obj, sel):
-    R.ret(string_hash(py_str(R, obj)))
-
-
-def string_hash(s: str) -> int:
-    """The same in every run, unlike Python's (what a program does should not depend on chance)."""
-    data = s.encode("utf-8", "surrogatepass")
-    return (zlib.crc32(data) << 32 | zlib.adler32(data)) * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF
+    s = py_str(R, obj)
+    lay_out(R, obj, utf16(R, s))
+    R.ret(containers.key_hash(("s", s), obj))              # (the same in every run, unlike Python's)
 
 
 @method("NSString", "compare:", "caseInsensitiveCompare:", "localizedCompare:", "localizedCaseInsensitiveCompare:")
@@ -913,6 +912,8 @@ def _num_compare(R, obj, sel):
 
 @classmethod_("NSArray", "array")
 def _array_empty(R, cls, sel):
+    if R.by_addr[cls].guest:
+        return _new(R, cls, sel)                           # (a class of the program's own)
     R.ret(new_array(R, [], R.by_addr[cls].name == "NSMutableArray"))
 
 
@@ -946,7 +947,7 @@ def _array_with_array(R, cls, sel):
 
 def hold_items(R: Runtime, obj: int, items=()) -> None:
     """Gives an array its elements."""
-    R.state[obj] = Items(items, R.m, obj) if R.class_of(obj).name in ("NSArray", "NSMutableArray") and R.sending else list(items)
+    R.state[obj] = list(items)
 
 
 @method("NSArray", "init")
@@ -965,8 +966,6 @@ def _array_init_cap(R, obj, sel):
 def _array_count(R, obj, sel):
     items = R.state.get(obj, [])
     R.ret(len(items))
-    if type(items) is Items:
-        items.lay_out()
 
 
 @method("NSArray", "objectAtIndex:", "objectAtIndexedSubscript:")
@@ -979,8 +978,6 @@ def _array_at(R, obj, sel):
         throw(R, "NSRangeException", f"*** -[__NSArrayM {sel}]: index {i} beyond bounds "
               + (f"[0 .. {len(items) - 1}]" if items else "for empty array"))
     R.ret(items[i])
-    if type(items) is Items:
-        items.lay_out()
 
 
 @method("NSArray", "firstObject")
@@ -996,7 +993,7 @@ def _array_last(R, obj, sel):
 
 
 def _same_items(R: Runtime, mine: list, other: int) -> bool:
-    theirs = dict.get(R.state, other)
+    theirs = R.state.known(other)
     if theirs is None and other and R.is_kind(other, "NSArray"):
         theirs = R.state.get(other, [])                    # (an array class of the program's own)
     if not isinstance(theirs, list) or len(theirs) != len(mine) or not R.is_kind(other, "NSArray"):
@@ -1006,7 +1003,7 @@ def _same_items(R: Runtime, mine: list, other: int) -> bool:
 
 def _same_entries(R: Runtime, mine: dict, other: int, kind: str) -> bool:
     """Sets and dictionaries, whose entries are kept by their elements' or keys' values."""
-    theirs = dict.get(R.state, other)
+    theirs = R.state.known(other)
     if theirs is None and other and R.is_kind(other, kind):
         theirs = R.state.get(other, {})
     if kind == "NSSet" and isinstance(theirs, dict):
@@ -1026,13 +1023,13 @@ def equals(R: Runtime, target: int):
         text = py_str(R, target)
 
         def same_text(o: int) -> bool:
-            v = dict.get(R.state, o)
+            v = dict.get(R.state, o)                       # (a string is never one of those the program shares)
             return v == text if type(v) is str else o == target or R.is_kind(o, "NSString") and py_str(R, o) == text
         return same_text
     own = R.lookup(R.class_of(target), "isEqual:")
     if own is not None and own[0] == "guest":
         return lambda o: o == target or bool(R.send(target, "isEqual:", o) & 0xFF)
-    mine = dict.get(R.state, target)
+    mine = R.state.known(target)
     if isinstance(mine, list) and R.is_kind(target, "NSArray"):
         return lambda o: o == target or _same_items(R, mine, o)
     if isinstance(mine, dict) and (R.is_kind(target, "NSSet") or R.is_kind(target, "NSDictionary")):
@@ -1048,7 +1045,7 @@ def signature(R: Runtime, obj: int):
     """For a set that cannot change: a number that is the same for equal sets, kept once it is known. None for others."""
     known = R.data_cells.setdefault("set_signatures", {})
     if obj not in known:
-        st = dict.get(R.state, obj)
+        st = R.state.known(obj)
         fixed = isinstance(st, dict) and R.class_of(obj).name == "NSSet"
         if not fixed:
             return None
@@ -1218,6 +1215,8 @@ def _dict(R: Runtime, obj: int) -> dict:
 
 @classmethod_("NSDictionary", "dictionary")
 def _dict_empty(R, cls, sel):
+    if R.by_addr[cls].guest:
+        return _new(R, cls, sel)
     d = R.alloc(R.by_addr[cls])
     R.state[d] = {}
     R.ret(d)
@@ -2141,7 +2140,8 @@ def _dict_obj_enum(R, obj, sel):
 def _set(R: Runtime, obj: int) -> dict:
     s = R.state.get(obj)
     if not isinstance(s, dict):
-        s = R.state[obj] = {}
+        R.state[obj] = {}
+        s = R.state[obj]
     return s   # py_value(key) -> object
 
 
@@ -2309,3 +2309,41 @@ def _string_get_bytes(R, obj, sel):
         m.put_u64(rest_p, loc + consumed)
         m.put_u64(rest_p + 8, length - consumed)
     R.ret(1 if consumed or not length else 0)
+
+
+# ======================================================================= what the compiled half of the collections asks (containers.py)
+
+@libc("mactowin_lay")
+def _lay(L):
+    """(collection) -> whether its elements are in the program's memory now"""
+    R, obj = L.m.objc, L.arg(0)
+    st = R.state.known(obj)
+    if not isinstance(st, (containers.Items, containers.Table)):
+        return L.ret(0)
+    if not st.laid and st.wanted():
+        st.lay_out()
+    L.ret(1 if st.laid else 0)
+
+
+@libc("mactowin_kind")
+def _kind(L):
+    L.ret(L.m.objc.kind_of(L.arg(0)))
+
+
+@libc("mactowin_hash")
+def _shared_hash(L):
+    R, obj = L.m.objc, L.arg(0)
+    value = py_value(R, obj)
+    if value[0] == "s":
+        lay_out(R, obj, utf16(R, value[1]))
+    L.ret(containers.key_hash(value, obj))
+
+
+@libc("mactowin_equal")
+def _shared_equal(L):
+    L.ret(1 if equals(L.m.objc, L.arg(0))(L.arg(1)) else 0)
+
+
+@libc("mactowin_hold")
+def _shared_hold(L):
+    L.m.objc.hold(L.arg(0))

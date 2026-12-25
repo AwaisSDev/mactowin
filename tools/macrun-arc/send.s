@@ -25,8 +25,10 @@ store_strong: .quad 0
 sel_init:   .quad 0
 string_class: .quad 0
 constant_class: .quad 0
+slow_alloc_message: .quad 0
+slow_new: .quad 0
 arena:      .quad 0                             // where the arena's next address and its end are
-msg_send:                                       // at 136
+msg_send:                                       // at 152
     cbz  x0, 2f
     ldr  x16, [x0]
     and  x16, x16, #0x7ffffffffff8
@@ -132,6 +134,7 @@ is_meta:                                        // class_isMetaClass: a flag in 
 send_super2:                                    // x0: { receiver, class }; the method is the superclass's
     ldr  x16, [x0, #8]
     ldr  x16, [x16, #8]
+    orr  x16, x16, #4                           // (entries of their own: a receiver is not just of the class the method is of)
     eor  x17, x1, x16, lsr #4
     and  x17, x17, #0x3fff
     ldr  x15, table
@@ -189,6 +192,51 @@ alloc_init:
     ldr  x1, sel_init
     b    msg_send
 1:  ldr  x17, slow_alloc_init
+    br   x17
+alloc_message:                                  // +alloc, +allocWithZone:
+    mov  x16, #1
+    eor  x17, x16, x0, lsr #4
+    and  x17, x17, #0x3fff
+    ldr  x15, table
+    add  x17, x15, x17, lsl #5
+    ldp  x14, x15, [x17]
+    cmp  x14, x0
+    ccmp x15, x16, #0, eq
+    b.ne 1f
+    ldr  x13, [x17, #24]
+    ldr  x12, arena
+    ldadd x13, x14, [x12]
+    add  x13, x13, x14
+    ldr  x15, [x12, #8]
+    cmp  x13, x15
+    b.hi 1f
+    str  x0, [x14]
+    mov  x0, x14
+    ret
+1:  ldr  x17, slow_alloc_message
+    br   x17
+new:
+    mov  x16, #1
+    eor  x17, x16, x0, lsr #4
+    and  x17, x17, #0x3fff
+    ldr  x15, table
+    add  x17, x15, x17, lsl #5
+    ldp  x14, x15, [x17]
+    cmp  x14, x0
+    ccmp x15, x16, #0, eq
+    b.ne 1f
+    ldr  x13, [x17, #24]
+    ldr  x12, arena
+    ldadd x13, x14, [x12]
+    add  x13, x13, x14
+    ldr  x15, [x12, #8]
+    cmp  x13, x15
+    b.hi 1f
+    str  x0, [x14]
+    mov  x0, x14
+    ldr  x1, sel_init
+    b    msg_send
+1:  ldr  x17, slow_new
     br   x17
 get_property:                                   // (self, _cmd, offset, atomic)
     ldr  x0, [x0, x2]

@@ -7,6 +7,8 @@ extern int getpid(void), getppid(void);
 extern int snprintf(char *, size_t, const char *, ...);
 
 @interface NSObject (Odds)
++ (id)allocWithZone:(void *)z;
+- (void)setObject:(id)o forKey:(id)k;
 - (id)copy;
 - (BOOL)isKindOfClass:(Class)c;
 + (id)setWithObject:(id)o;
@@ -30,6 +32,24 @@ extern int snprintf(char *, size_t, const char *, ...);
 - (id)copyWithZone:(void *)z { Item *c = [Item new]; c->dot = dot; return c; }
 - (NSUInteger)hash { return 7; }                                  /* as weak as can be */
 - (BOOL)isEqual:(id)o { return [(NSObject *)o isKindOfClass:[Item class]] && ((Item *)o)->dot == dot; }
+@end
+/* a dictionary class of the program's with variables of its own, and a class that makes its objects through super */
+@interface NSMutableDictionary (Odds)
+- (id)init;
+@end
+@interface Safe : NSMutableDictionary { id store; int count; }
+@end
+@implementation Safe
+- (id)init { if ((self = [super init])) { store = [NSMutableDictionary new]; count = 0; } return self; }
+- (void)setObject:(id)o forKey:(id)k { count++; [(NSMutableDictionary *)store setObject:o forKey:k]; }
+- (id)objectForKey:(id)k { return [store objectForKey:k]; }
+- (NSUInteger)count { return [store count]; }
+- (int)changes { return count; }
+@end
+static int made;
+@interface Counted : NSObject @end
+@implementation Counted
++ (id)allocWithZone:(void *)z { made++; return [super allocWithZone:z]; }
 @end
 static Item *item(int dot) { Item *i = [Item new]; i->dot = dot; return i; }
 
@@ -72,6 +92,12 @@ int main(void) { @autoreleasepool {
     printf("json: %lu\n", [[json objectForKey:@"a,]"] count]);
     id plist = [@"{ \"~\\UF703\" = ('it\\'s', \"\\101\\n\"); }" propertyList];
     printf("plist: %d %s", [plist objectForKey:@"~\uF703"] != nil, [[(NSArray *)[plist objectForKey:@"~\uF703"] objectAtIndex:1] UTF8String]);
+
+    Safe *safe = [Safe new];
+    [safe setObject:@"one" forKey:@"k"];
+    [safe setObject:@"two" forKey:@"k"];
+    for (int i = 0; i < 3; i++) (void)[Counted new], (void)[[Counted alloc] init];
+    printf("subclasses: %lu %d %s %d\n", [safe count], [safe changes], [(NSString *)[safe objectForKey:@"k"] UTF8String], made);
 
     int err = 9;
     int ok = setupterm("xterm-256color", 1, &err);

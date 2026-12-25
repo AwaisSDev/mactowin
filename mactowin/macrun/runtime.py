@@ -698,6 +698,8 @@ class Machine:
                 self._load_at_next_base(unwind)
         # Non-system dylibs (e.g. Homebrew dependencies) run as emulated code too.
         deps = list(exe.dylibs)
+        if any(d.startswith("/System/Library/Frameworks/") for d in deps) and self.objc.sending is not None:
+            self._load_at_next_base(self.LIBRARIES / "collections.dylib")        # (see containers.py)
         if any(d.startswith("/usr/lib/swift/") for d in deps) and FOUNDATION_FRAMEWORK in deps:
             deps.append("/usr/lib/swift/libswiftFoundation.dylib")   # Foundation's Swift layer
         self._load_dependencies([(d, self.exe_path.parent) for d in deps])

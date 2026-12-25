@@ -24,6 +24,8 @@ import sys
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ..util import MacToWinError
+from . import containers
+from .containers import Items, Table
 from .libsystem import libc
 
 # ---------------------------------------------------------------------------- host class registry
@@ -63,49 +65,7 @@ def classmethod_(cls: str, *selectors: str):
 host_class("NSObject", None, 8)   # just isa
 
 
-class Items(list):
-    """The elements of an array made here. While it does not change, the program may read them itself: they are then laid out in
-    its memory (see Sending), which every change of the list takes back."""
-
-    __slots__ = ("m", "obj", "laid", "buffer", "room", "reads")
-
-    def __init__(self, items=(), m=None, obj: int = 0):
-        super().__init__(items)
-        self.m, self.obj, self.laid, self.buffer, self.room, self.reads = m, obj, False, 0, 0, 0
-
-    def lay_out(self) -> None:
-        self.reads += 1
-        if self.laid or not self.obj or self.reads < 2:
-            return
-        n = len(self)
-        if n > self.room or not self.buffer:
-            if self.buffer:
-                self.m.libc.free_(self.buffer)
-            self.room = n + (n >> 1) + 2
-            self.buffer = self.m.libc.malloc_(8 * self.room)
-        self.m.write(self.buffer, struct.pack(f"<{n}Q", *self))
-        self.m.write(self.obj + 8, struct.pack("<QQQ", 1, self.buffer, n))
-        self.laid = True
-
-    def take_back(self) -> None:
-        self.laid, self.reads = False, 0
-        self.m.put_u64(self.obj + 8, 0)
-
-
-def _changes(name: str):
-    plain = getattr(list, name)
-
-    def change(self, *args, **kw):
-        if self.laid:
-            self.take_back()
-        return plain(self, *args, **kw)
-
-    change.__name__ = name
-    return change
-
-
-for _name in ("append", "extend", "insert", "pop", "remove", "clear", "sort", "reverse", "__setitem__", "__delitem__", "__iadd__", "__imul__"):
-    setattr(Items, _name, _changes(_name))
+_SHARED, _PLAIN, _NOTHING = (Items, Table), (list, dict), object()
 
 
 class ObjectState(dict):
@@ -122,17 +82,43 @@ class ObjectState(dict):
 
     def __setitem__(self, obj, value):
         old = dict.get(self, obj)
-        if type(old) is Items and old.laid:
+        if type(old) in _SHARED and old.laid:
             old.take_back()
+        if type(value) in _PLAIN and type(obj) is int:
+            shared = containers.adopt(self.R, obj, value)
+            value = value if shared is None else shared
         dict.__setitem__(self, obj, value)
 
     def pop(self, obj, *default):
-        old = dict.get(self, obj)
-        if type(old) is Items and old.laid:
+        old = self.known(obj)
+        if type(old) in _SHARED and old.laid:
             old.take_back()
         return dict.pop(self, obj, *default)
 
-    def _foreign(self, obj):
+    def known(self, obj):
+        """What there is about an object, without asking the program for the contents of a collection of its own."""
+        v = dict.get(self, obj)
+        if type(v) in _SHARED and v.laid:
+            v.refresh()
+        elif v is None and type(obj) is int and obj:
+            v = self._foreign(obj, True)
+        return v
+
+    def __getitem__(self, key):
+        v = dict.get(self, key, _NOTHING)
+        if v is _NOTHING:
+            return self.__missing__(key)
+        if type(v) in _SHARED and v.laid:
+            v.refresh()
+        return v
+
+    def reload(self) -> None:
+        """The program's memory was put back as it had been (see forking): read the elements that are there again."""
+        for v in list(self.values()):
+            if type(v) in _SHARED and v.laid:
+                self.R.m.put_u64(v.obj + 8, containers.LAID | containers.CHANGED)
+
+    def _foreign(self, obj, own_only: bool = False):
         if not isinstance(obj, int) or obj < 0x1000 or obj in self.reading:
             return None
         R = self.R
@@ -140,7 +126,11 @@ class ObjectState(dict):
             c = R.class_of(obj)
         except Exception:  # noqa: BLE001 - not an object
             return None
-        if not c.guest:
+        if c.name in containers.SHARED and R.sending is not None and R.sending.kinds:
+            v = containers.found(R, obj, c.name)
+            dict.__setitem__(self, obj, v)
+            return v
+        if own_only or not c.guest:
             return None
         kind = next((k for k in self._KINDS if R.is_kind(obj, k)), None)
         if kind is None:
@@ -167,10 +157,13 @@ class ObjectState(dict):
             self.reading.discard(obj)
 
     def get(self, key, default=None):
-        if dict.__contains__(self, key):
-            return dict.__getitem__(self, key)
-        found = self._foreign(key)
-        return default if found is None else found
+        v = dict.get(self, key, _NOTHING)
+        if v is _NOTHING:
+            found = self._foreign(key)
+            return default if found is None else found
+        if type(v) in _SHARED and v.laid:
+            v.refresh()
+        return v
 
     def __missing__(self, key):
         found = self._foreign(key)
@@ -180,12 +173,12 @@ class ObjectState(dict):
 
     def setdefault(self, key, default=None):
         if dict.__contains__(self, key):
-            return dict.__getitem__(self, key)
+            return self[key]
         found = self._foreign(key)
         if found is not None:
             return found          # a snapshot: the program's collection itself is not changed
-        dict.__setitem__(self, key, default)
-        return default
+        self[key] = default
+        return dict.__getitem__(self, key)
 
 
 # fn(R, obj, cls, sel) -> True when it answered a message no class implements (registers hold the call)
@@ -427,44 +420,37 @@ class ObjCError(MacToWinError):
     pass
 
 
-# ARC's entry points as arm64 code, so that a program's countless calls stay inside the emulator (source:
-# tools/macrun-arc/arc.s). Objective-C objects are never freed here, so they are not counted; objects of
-# classes that use Swift's own reference counts (a flag in the class) go to swift_retain/swift_release,
-# whose addresses the first two words hold once libswiftCore is loaded.
-_ARC_CODE = bytes.fromhex(
-    "000000000000000000000000000000008001f8b7600100b4100040f910ae7d92100100b4111240f9d1000836112a40b9"
-    "9100083671feff58510000b420021fd6c0035fd68001f8b7600100b4100040f910ae7d92100100b4111240f9d1000836"
-    "112a40b99100083611fdff58510000b420021fd6c0035fd6fd7bbea9f35301a9f30300aaf40301aae00301aae1ffff97"
-    "600240f9740200f9f35341a9fd7bc2a8e9ffff17000040f9daffff17c0035fd6200080d2c0035fd6")
+# ARC's entry points, by the name of their machine code in tools/macrun-arc/arc.s
 _ARC_ENTRIES = {
-    0x10: ("objc_retain", "objc_retainAutorelease", "objc_retainAutoreleasedReturnValue",
-           "objc_retainAutoreleaseReturnValue", "objc_claimAutoreleasedReturnValue", "objc_retain_autorelease"),
-    0x44: ("objc_release",), 0x78: ("objc_storeStrong",), 0xa4: ("objc_loadWeakRetained",),
-    0xac: ("objc_autorelease", "objc_autoreleaseReturnValue", "objc_unsafeClaimAutoreleasedReturnValue",
-           "objc_autoreleasePoolPop", "objc_opt_self", "_objc_rootAutorelease"),
-    0xb0: ("objc_autoreleasePoolPush",)}
+    "retain": ("objc_retain", "objc_retainAutorelease", "objc_retainAutoreleasedReturnValue",
+               "objc_retainAutoreleaseReturnValue", "objc_claimAutoreleasedReturnValue", "objc_retain_autorelease"),
+    "release": ("objc_release", "_Block_release"), "block_copy": ("_Block_copy", "objc_retainBlock"),
+    "store_strong": ("objc_storeStrong",), "load_weak": ("objc_loadWeakRetained",),
+    "unchanged": ("objc_autorelease", "objc_autoreleaseReturnValue", "objc_unsafeClaimAutoreleasedReturnValue",
+                  "objc_autoreleasePoolPop", "objc_opt_self", "_objc_rootAutorelease"),
+    "pool_push": ("objc_autoreleasePoolPush",)}
+# messages after which an object that is no block's own method has it
+_KEEPERS = ("addObject", "insertObject", "setObject", "replaceObject", "arrayWithObject", "arrayByAddingObject", "initWithObject", "setWithObject",
+            "setValue:", "dictionaryWithObject", "setRepresentedObject", "addPointer", "setByAddingObject", "orderedSetWithObject")
+_KEEPS: Dict[str, bool] = {}
 _COPIES = {"copy", "copyWithZone:", "mutableCopy", "mutableCopyWithZone:"}
 USES_SWIFT_REFCOUNT = 2                              # in a Swift class's flags
 
 
 def _arc_code(m) -> Dict[str, int]:
     """Puts the code into the program's memory; returns symbol -> address."""
-    code, entries = _ARC_CODE, _ARC_ENTRIES
-    if m.ARCH == "x86_64":
-        from .x86_64 import ARC_CODE as code, ARC_ENTRIES as places
+    from .send_code import ARC
 
-        entries = dict(zip(places, _ARC_ENTRIES.values()))
+    code, places = ARC[m.ARCH]
     base = m.alloc_data(len(code), 16)
     m.write(base, code)
-    out = {"_" + name: base + at for at, names in entries.items() for name in names}
-    if m.ARCH == "x86_64":
-        out[""] = base
-        return out
-    for at, name in ((0x10, "_objc_retain_x"), (0x44, "_objc_release_x")):
-        for n in range(29):                          # (the argument is in register n: mov x0, xn; b ...)
-            here = m.alloc_data(8, 8)
-            m.write(here, struct.pack("<II", 0xAA0003E0 | n << 16, 0x14000000 | ((base + at - here - 4) >> 2) & 0x3FFFFFF))
-            out[name + str(n)] = here
+    out = {"_" + name: base + places[at] for at, names in _ARC_ENTRIES.items() for name in names}
+    if m.ARCH != "x86_64":
+        for at, name in ((places["retain"], "_objc_retain_x"), (places["release"], "_objc_release_x")):
+            for n in range(29):                      # (the argument is in register n: mov x0, xn; b ...)
+                here = m.alloc_data(8, 8)
+                m.write(here, struct.pack("<II", 0xAA0003E0 | n << 16, 0x14000000 | ((base + at - here - 4) >> 2) & 0x3FFFFFF))
+                out[name + str(n)] = here
     out[""] = base
     return out
 
@@ -482,7 +468,7 @@ class MethodCache(dict):
             self.R.sending.forget()
 
 
-_LAID_OUT = {"NSString", "NSArray", "NSMutableArray"}
+_ROOM = {"NSString": 24, **{name: containers.EXTRA for name in containers.SHARED}}        # for what is laid out in an object
 
 
 class Sending:
@@ -519,6 +505,7 @@ class Sending:
         R, m = self.R, self.m
         strings, arrays = ("NSString", "__NSCFConstantString"), ("NSArray", "NSMutableArray")
         slow = [m._make_stub("_objc_msgSend", m.libc.lookup("_objc_msgSend"))]
+        self.kinds = 0                                     # (the compiled half's notes about classes)
         for names, sel, place in ((strings, "length", "length"), (strings, "characterAtIndex:", "char_at"),
                                   (strings, "_fastCStringContents:", "fast_cstring"), (arrays, "count", "count"),
                                   (arrays, "objectAtIndex:", "object_at")):
@@ -540,14 +527,23 @@ class Sending:
         ways = ("_class_isMetaClass", "_objc_msgSendSuper2", "_objc_alloc", "_objc_alloc_init")
         slow += [m._make_stub(name, m.libc.lookup(name)) for name in ways]
         slow += [self.entry(equal[1], "isEqualToString:"), R.arc["_objc_storeStrong"], R.sel("init"), R.host("NSString").addr,
-                 R.host("__NSCFConstantString").addr, self.arena]
+                 R.host("__NSCFConstantString").addr, self.entry_for(R.lookup(R.host("NSObject").meta, "alloc")[1]),
+                 self.entry_for(R.lookup(R.host("NSObject").meta, "new")[1]), self.arena]
+        m.write(R.arc[""] + 16, struct.pack("<4Q", R.host("__NSMallocBlock").addr, R.host("__NSStackBlock").addr,
+                                            m._make_stub("__Block_release", m.libc.lookup("__Block_release")),
+                                            m._make_stub("__Block_copy", m.libc.lookup("__Block_copy"))))
+        del m.stub_index["__Block_release"], m.stub_index["__Block_copy"]
+        R.block_class = R.host("__NSMallocBlock").addr
         root = R.host("NSObject")
         self.everywhere = {(R.lookup(root, "class")[1], "class"): "get_class", (R.lookup(root.meta, "class")[1], "class"): "same",
                            (R.lookup(root, "isKindOfClass:")[1], "isKindOfClass:"): "is_kind",
-                           (R.lookup(root, "init")[1], "init"): "same"}
+                           (R.lookup(root, "init")[1], "init"): "same", (R.lookup(root.meta, "alloc")[1], "alloc"): "alloc_message",
+                           (R.lookup(root.meta, "allocWithZone:")[1], "allocWithZone:"): "alloc_message",
+                           (R.lookup(root.meta, "new")[1], "new"): "new"}
         for name in ("_objc_msgSend", *ways):
             del m.stub_index[name]                         # (the program is given the machine code)
         m.write(self.base, struct.pack(f"<{len(slow) + 1}Q", self.table, *slow))
+        containers.link(self)
 
     def entry(self, target, sel: str) -> int:
         """A stub that runs one method written in Python."""
@@ -557,17 +553,23 @@ class Sending:
             self.imps[key] = self.m._make_stub(f"-[{sel}] in {getattr(target, '__name__', '?')}", lambda: R.run_method(target, sel))
         return self.imps[key]
 
+    def entry_for(self, target) -> int:
+        """The same for whatever message it was sent."""
+        R = self.R
+        return self.m._make_stub(f"-[{getattr(target, '__name__', '?')}]", lambda: R.run_method(target, R.sel_name(R.m.x(1))))
+
     ARENA = 1 << 18
 
     def remember_size(self, c: "ObjCClass") -> None:
         """Objects of this class can be made without the host, if there is nothing to it but clear memory. (These are never
         freed, like all that do not have Swift's reference counts; those that have need the host to know them.)"""
         R, m = self.R, self.m
-        if not self.linked or not c.guest or c.is_meta or c.addr not in R.initialized or R._is_swift_class(c.addr) \
+        ours = c.name in containers.SHARED and not c.guest
+        if not self.linked or not (c.guest or ours) or c.is_meta or not ours and c.addr not in R.initialized or R._is_swift_class(c.addr) \
                 or c.meta is not None and c.meta.addr in R.uninitialized or R._cxx_constructors(c) or c.meta is None \
                 or any((R.lookup(c.meta, s) or ("host",))[0] == "guest" for s in ("alloc", "allocWithZone:")):
             return
-        size = (max(c.instance_size, 8) + 15) & ~15
+        size = (max(c.instance_size, 8) + (containers.EXTRA if ours else 0) + 15) & ~15
         if size > 4096:
             return
         slot = self.table + ((c.addr >> 4 ^ 1) & self.ENTRIES - 1) * 32
@@ -579,18 +581,19 @@ class Sending:
             m.write(here, bytes(self.ARENA))
             m.write(self.arena, struct.pack("<QQ", here, here + self.ARENA))
 
-    def remember(self, obj: int, c: "ObjCClass", sel: str, found, isa: int = 0) -> None:
-        """The next message of this kind goes straight to its method."""
+    def remember(self, obj: int, c: "ObjCClass", sel: str, found, above: int = 0) -> None:
+        """The next message of this kind goes straight to its method. above: one to a superclass's method, as it is looked up."""
         m = self.m
         if not self.linked or getattr(getattr(m, "v", None), "shift", 0):
             return                                         # (a structure comes back in memory: on Intel another function)
-        isa, at = isa or m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
+        isa, at = above or m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
         kind, target = found
         if kind == "guest":
             imp = target
         else:
             place = self.everywhere.get((target, sel))
-            imp = self.base + self.places[place] if place else (not c.is_meta and self.native.get((c.name, sel))) or self.entry(target, sel)
+            imp = (place if type(place) is int else self.base + self.places[place]) if place else \
+                not above and self.native.get(("+" + c.name if c.is_meta else c.name, sel)) or self.entry(target, sel)
         slot = self.table + ((isa >> 4 ^ at) & self.ENTRIES - 1) * 32
         m.write(slot, struct.pack("<3Q", isa, at, imp))
         self.used = True
@@ -599,12 +602,15 @@ class Sending:
         if self.used:
             self.used = False
             self.m.write(self.table, bytes(32 * self.ENTRIES))
+            if self.kinds:
+                self.m.write(self.kinds, bytes(16 * 256))
 
 
 class Runtime:
     CLASS_SIZE = 40      # class_t: isa, superclass, cache, vtable, data
     RO_SIZE = 72         # class_ro_t
     sending: Optional[Sending] = None
+    block_class = 0                                  # __NSMallocBlock's
 
     def __init__(self, m):
         self.m = m
@@ -639,8 +645,15 @@ class Runtime:
     def hold(self, obj: int) -> None:
         """Keep a Swift object that mactowin's own code now refers to (in a container, as a target...):
         those references are not counted, so the object gets one that is never given back."""
-        if obj not in self.held and self.count_up(obj):
+        if obj not in self.held and (self.count_block(obj) or self.swift_retain and self.count_up(obj)):
             self.held.add(obj)
+
+    def count_block(self, obj: int) -> bool:
+        """One more reference to a copied block; False if it is none."""
+        if obj not in self.m.libc.alloc_sizes or self.m.u64(obj) != self.block_class:
+            return False
+        self.m.write(obj + 8, struct.pack("<I", self.m.u32(obj + 8) + BLOCK_ONE))
+        return True
 
     def count_up(self, obj: int) -> bool:
         """One more reference to a Swift object, which the program gives back; False if it is none."""
@@ -659,6 +672,30 @@ class Runtime:
             self.m.call(self.swift_retain, obj)
         return counted
 
+    def kind_of(self, isa: int) -> int:
+        """How objects of a class are told from others as keys and elements (see containers): by their text, by address, by
+        -hash and -isEqual: of the program's own, or by a value that Python knows. And whether they are counted, or can change."""
+        key = ("kind", isa)
+        if key not in self.cache:
+            c = self.by_addr.get(isa) or self.realize(isa)
+            own = [(self.lookup(c, sel) or ("",))[0] == "guest" for sel in ("hash", "isEqual:")]
+            names, k = [], c
+            while k is not None:
+                names.append(k.name)
+                k = k.superclass
+            if c.name in ("NSString", "__NSCFConstantString"):
+                kind = containers.STRING
+            elif all(own) and "NSString" not in names and "NSNumber" not in names:
+                kind = containers.OWN | containers.CHANGES
+            elif c.is_meta or not containers.VALUES.intersection(names):
+                kind = containers.ITSELF
+            else:
+                kind = containers.OTHER | (containers.CHANGES if c.guest or any(n.startswith("NSMutable") for n in names) else 0)
+            if c.name == "__NSMallocBlock" or self.swift_retain and not c.is_meta and self._is_swift_class(isa):
+                kind |= containers.COUNTED
+            self.cache[key] = kind
+        return self.cache[key]
+
     def is_swift_object(self, obj: int) -> bool:
         return self._is_swift_class(self.m.u64(obj) & 0x00007FFFFFFFFFF8)
 
@@ -667,8 +704,11 @@ class Runtime:
 
     def _hold_arguments(self, sel: str) -> None:
         """Before a method implemented here: it may keep any object it is given."""
+        keeps = sel.startswith(_KEEPERS)
         for i in range(min(sel.count(":"), 6)):
-            self.hold(self.m.x(2 + i))
+            v = self.m.x(2 + i)
+            if keeps or v not in self.m.libc.alloc_sizes or self.m.u64(v) != self.block_class:
+                self.hold(v)                 # (methods that keep a block copy it; Swift checks that others let go of it)
         if sel.endswith(("bjects:count:", "bjects:forKeys:count:")):
             count = self.m.x(2 + sel.count(":") - 1)
             for i in range(sel.count(":") - 1):
@@ -1130,7 +1170,7 @@ class Runtime:
     def alloc(self, c: ObjCClass, extra: int = 0) -> int:
         if self.uninitialized and c.guest:
             self.initialize_swift(c.meta)
-        size = max(c.instance_size, 8) + (extra or (24 if c.name in _LAID_OUT else 0))     # (see Sending)
+        size = max(c.instance_size, 8) + (extra or _ROOM.get(c.name, 0))     # (see Sending)
         p = self.m.libc.malloc_(size)
         self.m.write(p, bytes(size))
         self.m.put_u64(p, c.addr)
@@ -1215,7 +1255,7 @@ class Runtime:
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
         if self.sending is not None:
-            self.sending.remember(obj, c, sel, found, start.addr if start is not None else 0)
+            self.sending.remember(obj, c, sel, found, start.addr | 4 if start is not None else 0)
         kind, target = found
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
@@ -1226,7 +1266,10 @@ class Runtime:
         """A method written in Python, the registers holding the message."""
         if obj is None:
             obj = self.m.x(0)                # (before holding the arguments, which runs code of the program's)
-        if self.swift_retain and ":" in sel:
+        keeps = _KEEPS.get(sel)
+        if keeps is None:
+            keeps = _KEEPS[sel] = ":" in sel and sel.startswith(_KEEPERS)
+        if keeps or self.swift_retain and ":" in sel:
             self._hold_arguments(sel)
         try:
             self.m.host_method(target, sel, obj)
@@ -1568,9 +1611,13 @@ def _objc_enumerationMutation(L):
 
 @libc("objc_setAssociatedObject")
 def _objc_setAssociatedObject(L):
-    if _R(L).swift_retain:
-        _R(L).hold(L.arg(2))
-    _R(L).assoc[(L.arg(0), L.arg(1))] = L.arg(2)
+    """(In programs with frameworks the compiled one in tools/macrun-collections answers.)"""
+    value = L.arg(2)
+    if value and L.arg(3) & 3 == 3:
+        value = _R(L).send(value, "copy")
+    else:
+        _R(L).hold(value)
+    _R(L).assoc[(L.arg(0), L.arg(1))] = value
 
 
 @libc("objc_getAssociatedObject")
@@ -1590,28 +1637,32 @@ def _objc_removeAssociatedObjects(L):
 BLOCK_HAS_COPY_DISPOSE = 1 << 25
 
 
+# A copied block's count of references is in its flags, two to each, as machine code changes it too (tools/macrun-arc/arc.s).
+BLOCK_COUNT, BLOCK_ONE, BLOCK_NEEDS_FREE = 0xFFFE, 2, 1 << 24
+
+
 @libc("_Block_copy", "objc_retainBlock")
 def _block_copy(L):
+    """Of one on the stack: the machine code sees to the others, except in programs without it."""
     R = _R(L)
     b = L.arg(0)
     if not b:
         return L.ret(0)
-    refs = R.data_cells.setdefault("block-refs", {})
     if R.m.u64(b) != R.host("__NSStackBlock").addr:
-        if b in refs:
-            refs[b] += 1
+        if R.m.u64(b) == R.host("__NSMallocBlock").addr:
+            R.m.write(b + 8, struct.pack("<I", R.m.u32(b + 8) + BLOCK_ONE))
         return L.ret(b)   # global blocks live forever
-    flags = struct.unpack("<i", R.m.read(b + 8, 4))[0]
+    flags = R.m.u32(b + 8)
     desc = R.m.u64(b + 24)
     size = R.m.u64(desc + 8)
     heap = L.malloc_(size)
     L.m.write(heap, L.m.read(b, size))
     L.m.put_u64(heap, R.host("__NSMallocBlock").addr)
+    L.m.write(heap + 8, struct.pack("<I", flags & ~0xFFFF | BLOCK_NEEDS_FREE | BLOCK_ONE))
     if flags & BLOCK_HAS_COPY_DISPOSE:
         copy_helper = R.m.u64(desc + 16)
         if copy_helper:
             L.m.call(copy_helper, heap, b)
-    refs[heap] = 1
     L.ret(heap)
 
 
@@ -1624,14 +1675,13 @@ def block_release(R: Runtime, b: int) -> None:
     """The last release of a copied block runs its dispose helper, which releases what it captured (the
     Swift runtime checks that: a closure still referenced after a non-escaping call aborts the program).
     The block's memory is kept, as all objects' is here."""
-    refs = R.data_cells.setdefault("block-refs", {})
-    if b not in refs:
+    if not b or R.m.u64(b) != R.host("__NSMallocBlock").addr:
         return
-    refs[b] -= 1
-    if refs[b]:
-        return
-    del refs[b]
-    if struct.unpack("<i", R.m.read(b + 8, 4))[0] & BLOCK_HAS_COPY_DISPOSE:
+    flags = R.m.u32(b + 8)
+    if not flags & BLOCK_COUNT:
+        return                                             # (gone already)
+    R.m.write(b + 8, struct.pack("<I", flags - BLOCK_ONE))
+    if flags & BLOCK_COUNT == BLOCK_ONE and flags & BLOCK_HAS_COPY_DISPOSE:
         dispose = R.m.u64(R.m.u64(b + 24) + 24)
         if dispose:
             R.m.call(dispose, b)
@@ -1655,7 +1705,7 @@ def _block_object_assign(L):
             value = L.m.call(L.m.stub_for("__Block_copy"), value)
         elif flags & BLOCK_FIELD_IS_BYREF:
             value = _byref_copy(L, value)
-        elif _R(L).swift_retain:
+        else:
             _R(L).hold(value)
     L.m.put_u64(dest, value)
 

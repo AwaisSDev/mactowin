@@ -1,4 +1,4 @@
-"""Assembles send.s and send-x86_64.s into mactowin/macrun/send_code.py (needs llvm-mc, llvm-objcopy, llvm-nm)."""
+"""Assembles arc.s, send.s and their Intel versions into mactowin/macrun/send_code.py (needs llvm-mc, llvm-objcopy, llvm-nm)."""
 
 import re
 import subprocess
@@ -10,10 +10,11 @@ OUT = HERE.parent.parent / "mactowin" / "macrun" / "send_code.py"
 
 
 NAMES = ("msg_send", "length", "char_at", "get_class", "same", "fast_cstring", "count", "object_at", "is_kind", "is_kind_opt", "is_meta",
-         "send_super2", "alloc", "alloc_init", "get_property", "set_property", "string_equal")
+         "send_super2", "alloc", "alloc_init", "alloc_message", "new", "get_property", "set_property", "string_equal")
+ARC_NAMES = ("retain", "release", "block_copy", "store_strong", "load_weak", "unchanged", "pool_push")
 
 
-def assemble(source: str, triple: str):
+def assemble(source: str, triple: str, wanted):
     with tempfile.TemporaryDirectory() as d:
         obj, text = Path(d) / "a.o", Path(d) / "a.bin"
         # as ELF, whose references within a section are resolved by the assembler
@@ -23,14 +24,15 @@ def assemble(source: str, triple: str):
         subprocess.run(["llvm-objcopy-18", "-O", "binary", "--only-section=.text", str(obj), str(text)], check=True)
         names = subprocess.run(["llvm-nm-18", str(obj)], capture_output=True, text=True, check=True).stdout
         places = {m[2]: int(m[1], 16) for m in re.finditer(r"^([0-9a-f]+) [tT] (\w+)$", names, re.M)}
-        return text.read_bytes(), {n: places[n] for n in NAMES}
+        return text.read_bytes(), {n: places[n] for n in wanted}
 
 
-lines = ['"""Machine code for sending messages: made by tools/macrun-arc/build.py from send.s and send-x86_64.s there."""', ""]
-for name, source, triple in (("arm64", "send.s", "aarch64-linux-gnu"), ("x86_64", "send-x86_64.s", "x86_64-linux-gnu")):
-    code, places = assemble(source, triple)
-    hexes = code.hex()
-    body = "\n".join(f'    "{hexes[i:i + 104]}"' for i in range(0, len(hexes), 104))
-    lines += [f"{name.upper()} = (bytes.fromhex(", body + "),", f"    {places!r})".replace("'", '"'), ""]
-lines += ['CODE = {"arm64": ARM64, "x86_64": X86_64}', ""]
+lines = ['"""Machine code for reference counts and for sending messages: made by tools/macrun-arc/build.py from the .s files there."""', ""]
+for what, names in (("arc", ARC_NAMES), ("send", NAMES)):
+    for arch, source, triple in (("ARM64", f"{what}.s", "aarch64-linux-gnu"), ("X86_64", f"{what}-x86_64.s", "x86_64-linux-gnu")):
+        code, places = assemble(source, triple, names)
+        hexes = code.hex()
+        body = "\n".join(f'    "{hexes[i:i + 104]}"' for i in range(0, len(hexes), 104))
+        lines += [f"{what.upper()}_{arch} = (bytes.fromhex(", body + "),", f"    {places!r})".replace("'", '"'), ""]
+lines += ['ARC = {"arm64": ARC_ARM64, "x86_64": ARC_X86_64}', 'CODE = {"arm64": SEND_ARM64, "x86_64": SEND_X86_64}', ""]
 OUT.write_text("\n".join(lines))

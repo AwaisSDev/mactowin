@@ -328,11 +328,6 @@ def _arr_capacity(R, cls, sel):
     R.ret(new_array(R, [], True))
 
 
-@_cls_new("NSArray", "new")
-def _arr_new(R, cls, sel):
-    R.ret(new_array(R, [], _array_cls_mutable(R, cls)))
-
-
 def _init_items(R: Runtime, obj: int, items: List[int]) -> None:
     hold_items(R, obj, items)
     R.ret(obj)
@@ -618,7 +613,8 @@ def _arr_last(R, obj, sel):
 def _mlist(R: Runtime, obj: int) -> list:
     v = R.state.get(obj)
     if not isinstance(v, list):
-        v = R.state[obj] = list(_items(R, obj))
+        R.state[obj] = list(_items(R, obj))
+        v = R.state[obj]
     return v
 
 
@@ -792,11 +788,6 @@ def _dict_objects_keys(R, cls, sel):
     R.ret(new_dictionary(R, list(zip(_items(R, R.x(3)), _items(R, R.x(2)))), _dict_cls_mutable(R, cls)))
 
 
-@_cls_new("NSDictionary", "new")
-def _dict_new(R, cls, sel):
-    R.ret(new_dictionary(R, [], _dict_cls_mutable(R, cls)))
-
-
 @_cls_new("NSMutableDictionary", "dictionaryWithCapacity:")
 def _mdict_capacity(R, cls, sel):
     R.ret(new_dictionary(R, [], True))
@@ -939,7 +930,8 @@ def _dict_file_type(R, obj, sel):
 def _mentries(R: Runtime, obj: int) -> dict:
     v = R.state.get(obj)
     if not isinstance(v, dict):
-        v = R.state[obj] = dict(_entries(R, obj))
+        R.state[obj] = dict(_entries(R, obj))
+        v = R.state[obj]
     return v
 
 
@@ -1047,11 +1039,6 @@ def _set_varargs(R, cls, sel):
 @_cls_new("NSSet", "setWithSet:")
 def _set_with_set(R, cls, sel):
     R.ret(_new_set_of(R, cls, _set_items(R, R.x(2))))
-
-
-@_cls_new("NSSet", "new")
-def _set_new(R, cls, sel):
-    R.ret(_new_set_of(R, cls, []))
 
 
 @_cls_new("NSMutableSet", "setWithCapacity:")
@@ -1299,7 +1286,8 @@ def _cset_init_items(R, obj, sel):
 def _oset(R: Runtime, obj: int) -> list:
     v = R.state.get(obj)
     if not isinstance(v, list):
-        v = R.state[obj] = []
+        R.state[obj] = []
+        v = R.state[obj]
     return v
 
 

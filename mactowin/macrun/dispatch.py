@@ -908,16 +908,15 @@ BLOCK_RUN, BLOCK_RETURN, BLOCK_DISPOSE = ("_mactowin_dispatch_block_run", "_mact
 def _block_create(L):
     R = _R(L)
     m = L.m
-    from .objc import BLOCK_HAS_COPY_DISPOSE
+    from .objc import BLOCK_HAS_COPY_DISPOSE, BLOCK_NEEDS_FREE, BLOCK_ONE
     inner = _copy_block(R, L.arg(1) if L.stub_kind == "dispatch_block_create" else L.arg(3))
     st = _state(R)
     if "block_descriptor" not in st:
         st["block_descriptor"] = d = m.alloc_data(32)
         m.write(d, struct.pack("<QQQQ", 0, 40, 0, m.stub_for(BLOCK_DISPOSE)))
     b = L.malloc_(40)
-    m.write(b, struct.pack("<QiiQQQ", R.host("__NSMallocBlock").addr, BLOCK_HAS_COPY_DISPOSE, 0,
+    m.write(b, struct.pack("<QiiQQQ", R.host("__NSMallocBlock").addr, BLOCK_HAS_COPY_DISPOSE | BLOCK_NEEDS_FREE | BLOCK_ONE, 0,
                            m.stub_for(BLOCK_RUN), st["block_descriptor"], inner))
-    R.data_cells.setdefault("block-refs", {})[b] = 1
     R.state[("dispatch-block", b)] = {"cancelled": False, "done": False, "notify": []}
     L.ret(b)
 

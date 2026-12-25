@@ -170,7 +170,7 @@ def lay_out(R: Runtime, obj: int) -> int:
                          fargs=(0.0, 0.0, WIDTH, 160.0))
         R.send(a.panel, "setReleasedWhenClosed:", 0)
     icon = a.icon or named_image(R, "NSApplicationIcon")
-    pictured = bool(a.icon) or bool(_app_icon(R).path)      # (a program may have none)
+    pictured = bool(a.icon) or any(getattr(_app_icon(R), k) for k in ("path", "data", "rgba"))      # (a program may have none)
     content, left = R.send(a.panel, "contentView"), EDGE + (ICON + GAP if pictured else 0.0)
     for old in list(R.state.get(R.send(content, "subviews"), [])):
         R.send(old, "removeFromSuperview")

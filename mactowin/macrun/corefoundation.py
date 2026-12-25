@@ -765,7 +765,8 @@ def _list(R: Runtime, obj: int) -> list:
     if not isinstance(v, list):
         from .foundation_collections import _items
 
-        v = R.state[obj] = list(_items(R, obj))
+        R.state[obj] = list(_items(R, obj))
+        v = R.state[obj]
     return v
 
 
@@ -897,7 +898,8 @@ def _arr_bsearch(L):
 def _entries(R: Runtime, obj: int) -> dict:
     v = R.state.get(obj)
     if not isinstance(v, dict):
-        v = R.state[obj] = {}
+        R.state[obj] = {}
+        v = R.state[obj]
     return v
 
 
@@ -1020,7 +1022,8 @@ def _dict_apply(L):
 def _set_dict(R: Runtime, obj: int) -> dict:
     v = R.state.get(obj)
     if not isinstance(v, dict):
-        v = R.state[obj] = {}
+        R.state[obj] = {}
+        v = R.state[obj]
     return v
 
 

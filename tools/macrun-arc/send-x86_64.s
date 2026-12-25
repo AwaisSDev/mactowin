@@ -15,8 +15,10 @@ store_strong: .quad 0
 sel_init:   .quad 0
 string_class: .quad 0
 constant_class: .quad 0
+slow_alloc_message: .quad 0
+slow_new: .quad 0
 arena:      .quad 0
-msg_send:                                       # at 136
+msg_send:                                       # at 152
     testq %rdi, %rdi
     je    2f
     movabsq $0x7ffffffffff8, %r11
@@ -123,6 +125,7 @@ is_meta:
 send_super2:
     movq  8(%rdi), %r11
     movq  8(%r11), %r11
+    orq   $4, %r11
     movq  %r11, %r10
     shrq  $4, %r10
     xorq  %rsi, %r10
@@ -182,6 +185,52 @@ alloc_init:
     movq  sel_init(%rip), %rsi
     jmp   msg_send
 1:  jmpq  *slow_alloc_init(%rip)
+alloc_message:
+    movl  $1, %r10d
+    movq  %rdi, %r11
+    shrq  $4, %r11
+    xorq  %r10, %r11
+    andl  $0x3fff, %r11d
+    shlq  $5, %r11
+    addq  table(%rip), %r11
+    cmpq  %rdi, (%r11)
+    jne   1f
+    cmpq  %r10, 8(%r11)
+    jne   1f
+    movq  24(%r11), %r11
+    movq  %r11, %rax
+    movq  arena(%rip), %r10
+    lock xaddq %rax, (%r10)
+    addq  %rax, %r11
+    cmpq  8(%r10), %r11
+    ja    1f
+    movq  %rdi, (%rax)
+    retq
+1:  jmpq  *slow_alloc_message(%rip)
+new:
+    movl  $1, %r10d
+    movq  %rdi, %r11
+    shrq  $4, %r11
+    xorq  %r10, %r11
+    andl  $0x3fff, %r11d
+    shlq  $5, %r11
+    addq  table(%rip), %r11
+    cmpq  %rdi, (%r11)
+    jne   1f
+    cmpq  %r10, 8(%r11)
+    jne   1f
+    movq  24(%r11), %r11
+    movq  %r11, %rax
+    movq  arena(%rip), %r10
+    lock xaddq %rax, (%r10)
+    addq  %rax, %r11
+    cmpq  8(%r10), %r11
+    ja    1f
+    movq  %rdi, (%rax)
+    movq  %rax, %rdi
+    movq  sel_init(%rip), %rsi
+    jmp   msg_send
+1:  jmpq  *slow_new(%rip)
 get_property:
     movq  (%rdi,%rdx), %rax
     retq
