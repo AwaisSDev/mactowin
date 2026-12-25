@@ -44,6 +44,24 @@ HWND_MESSAGE = -3
 SM_CXSMICON = 49
 
 
+def icon_handle(rgba: bytes, size: int) -> int:
+    """An HICON of size x size RGBA pixels."""
+    bgra = bytearray(len(rgba))
+    bgra[0::4], bgra[1::4], bgra[2::4], bgra[3::4] = rgba[2::4], rgba[1::4], rgba[0::4], rgba[3::4]
+    bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), size, -size, 1, 32, 0, 0, 0, 0, 0, 0)
+    bits = ctypes.c_void_p()
+    hdc = user32.GetDC(None)
+    color = gdi32.CreateDIBSection(hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+    user32.ReleaseDC(None, hdc)
+    ctypes.memmove(bits, bytes(bgra), len(bgra))
+    mask = gdi32.CreateBitmap(size, size, 1, 1, None)
+    info = ICONINFO(True, 0, 0, mask, color)
+    icon = user32.CreateIconIndirect(ctypes.byref(info))
+    gdi32.DeleteObject(mask)
+    gdi32.DeleteObject(color)
+    return icon
+
+
 class Tray:
     def __init__(self, backend):
         self.backend = backend
@@ -62,21 +80,7 @@ class Tray:
         from .. import appkit_extras
 
         size = user32.GetSystemMetrics(SM_CXSMICON) or 16
-        rgba = appkit_extras.status_item_icon(self.backend.R, item, size)
-        bgra = bytearray(len(rgba))
-        bgra[0::4], bgra[1::4], bgra[2::4], bgra[3::4] = rgba[2::4], rgba[1::4], rgba[0::4], rgba[3::4]
-        bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), size, -size, 1, 32, 0, 0, 0, 0, 0, 0)
-        bits = ctypes.c_void_p()
-        hdc = user32.GetDC(None)
-        color = gdi32.CreateDIBSection(hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
-        user32.ReleaseDC(None, hdc)
-        ctypes.memmove(bits, bytes(bgra), len(bgra))
-        mask = gdi32.CreateBitmap(size, size, 1, 1, None)
-        info = ICONINFO(True, 0, 0, mask, color)
-        icon = user32.CreateIconIndirect(ctypes.byref(info))
-        gdi32.DeleteObject(mask)
-        gdi32.DeleteObject(color)
-        return icon
+        return icon_handle(appkit_extras.status_item_icon(self.backend.R, item, size), size)
 
     def _data(self, item, icon_id: int, icon: int) -> NOTIFYICONDATAW:
         from .. import appkit_extras

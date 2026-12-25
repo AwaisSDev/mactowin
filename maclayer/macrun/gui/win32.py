@@ -593,11 +593,39 @@ class Win32Backend(Backend):
         hwnd = user32.CreateWindowExW(0, "MacLayerWindow", w.title, self._style(w), x, y, ow, oh, None, menu,
                                       self.hinst, None)
         w.native = hwnd
+        for which, icon in enumerate(self._app_icons()):
+            user32.SendMessageW(hwnd, 0x80, which, icon)              # WM_SETICON: the small one, the large one
         self.windows_by_hwnd[hwnd] = w
         shell32.DragAcceptFiles(hwnd, True)
         for root in appkit.roots(w):
             for v in self.walk(root):
                 self._create_view(w, v)
+
+    def _app_icons(self) -> list:
+        """The program's own icon, for title bars and the taskbar (where it does not count as one of Python's windows)."""
+        if self.app_icons is None:
+            self.app_icons = []
+            try:
+                from PIL import Image
+
+                from .. import appkit_extras
+                from ..foundation import info_plist
+                from .win32_tray import icon_handle
+
+                info = info_plist(self.R)
+                shell32.SetCurrentProcessExplicitAppUserModelID(
+                    W.LPCWSTR("MacLayer." + "".join(c for c in str(info.get("CFBundleIdentifier") or "program") if c.isalnum() or c in ".-")[:100]))
+                found = appkit_extras.image_rgba(self.R, appkit_extras.named_image(self.R, "NSApplicationIcon"))
+                if found is not None and (info.get("CFBundleIconFile") or info.get("CFBundleIconName")):
+                    picture = Image.frombytes("RGBA", (found[0], found[1]), bytes(found[2]))
+                    for metric in (49, 11):                               # SM_CXSMICON, SM_CXICON
+                        size = max(16, user32.GetSystemMetrics(metric))
+                        self.app_icons.append(icon_handle(picture.resize((size, size), Image.LANCZOS).tobytes(), size))
+            except Exception as e:  # noqa: BLE001 - (a program can do without)
+                sys.stderr.write(f"[maclayer] no icon for the windows: {e}\n")
+        return self.app_icons
+
+    app_icons: Optional[list] = None
 
     def is_native(self, v) -> bool:
         """Whether Windows has a control for this view; maclayer draws the others."""
@@ -655,7 +683,8 @@ class Win32Backend(Backend):
         """A view's rectangle in the window's client area, which starts with the toolbar."""
         from .. import appkit
 
-        x, y, vw, vh = appkit.window_rect(self.R, v)
+        # (views may be endless, or for a moment of no size at all: Windows counts in 16 bits)
+        x, y, vw, vh = (min(max(c, -30000.0), 30000.0) if c == c else 0.0 for c in appkit.window_rect(self.R, v))
         return x, y + (appkit.window(self.R, v.window).bar if v.window else 0.0), vw, vh
 
     def _place(self, v):

@@ -643,6 +643,35 @@ def login(c, argv):
     os.execve(cmd[0], ([called] if cmd[0] != sys.executable else cmd[:1]) + cmd[1:], env)
 
 
+# language and countries, as macOS has them (each also without an encoding, and in older ones)
+_LOCALES = """af_ZA am_ET ar_AE ar_EG ar_JO ar_MA ar_QA ar_SA be_BY bg_BG ca_AD ca_ES ca_FR ca_IT cs_CZ da_DK de_AT de_CH de_DE el_GR en_AU
+en_CA en_GB en_HK en_IE en_NZ en_PH en_SG en_US en_ZA es_AR es_CR es_ES es_MX et_EE eu_ES fa_AF fa_IR fi_FI fr_BE fr_CA fr_CH fr_FR ga_IE
+he_IL hi_IN hr_HR hu_HU hy_AM is_IS it_CH it_IT ja_JP kk_KZ ko_KR lt_LT lv_LV mn_MN nb_NO nl_BE nl_NL nn_NO no_NO pl_PL pt_BR pt_PT ro_RO
+ru_RU sk_SK sl_SI sr_RS sr_YU sv_FI sv_SE tr_TR uk_UA zh_CN zh_HK zh_TW""".split()
+
+
+@tool("locale")
+def locale(c, argv):
+    """locale [-a | -m | name...]"""
+    if argv[:1] == ["-a"]:
+        for name in (*_LOCALES, "C"):
+            c.line(name)
+            c.line(name + ".UTF-8")
+        c.line("POSIX")
+        return 0
+    if argv[:1] == ["-m"]:
+        c.line("US-ASCII\nUTF-8\nISO8859-1\nISO8859-15")
+        return 0
+    env, all_ = c.env, c.env.get("LC_ALL", "")
+    lang = env.get("LANG", "")
+    c.line(f'LANG="{lang}"')
+    for name in ("COLLATE", "CTYPE", "MESSAGES", "MONETARY", "NUMERIC", "TIME"):
+        own = env.get("LC_" + name, "")
+        c.line(f'LC_{name}="{all_ or own or lang or "C"}"')
+    c.line(f'LC_ALL="{all_}"' if all_ else "LC_ALL=")
+    return 0
+
+
 @tool("env", "printenv")
 def env(c, argv):
     if c.name == "printenv" and argv:

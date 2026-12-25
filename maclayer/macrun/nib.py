@@ -315,11 +315,21 @@ class NibLoader:
         self.order.append(obj)
         return obj
 
+    @staticmethod
+    def _on_screen(rect):
+        """Where a window goes that was laid out on a larger screen: moved in, as far as it fits."""
+        from .screens import of_rect
+
+        x, y, w, h = rect
+        left, bottom, wide, high = of_rect(rect).free
+        high -= 28.0                                                  # (its title is above it)
+        return max(left, min(x, left + wide - w)), max(bottom + min(0.0, high - h), min(y, bottom + high - h)), w, h
+
     def _window(self, index: int, arch: ArchivedObject) -> int:
         from .appkit import view as view_state
 
         R = self.R
-        rect = parse_rect(self.text(arch.get("NSWindowRect")))
+        rect = self._on_screen(parse_rect(self.text(arch.get("NSWindowRect"))))
         style = int(arch.get("NSWindowStyleMask") or 15)
         cname = self.text(arch.get("NSWindowClass")) or "NSWindow"
         cls = R.by_name.get(cname) or R.host("NSWindow")

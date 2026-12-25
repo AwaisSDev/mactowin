@@ -208,7 +208,10 @@ def _listen(L):
     s = _sock(L, L.iarg(0))
     if s is None:
         return L.ret(-1)
-    s.listen(max(1, L.iarg(1)))
+    try:
+        s.listen(max(1, L.iarg(1)))
+    except OSError as e:
+        return _fail(L, e)
     L.ret(0)
 
 

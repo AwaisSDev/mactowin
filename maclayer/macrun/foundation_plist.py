@@ -31,7 +31,9 @@ def to_plist(R: Runtime, obj: int):
     if R.is_kind(obj, "NSData"):
         return data_bytes(R, obj)
     if R.is_kind(obj, "NSDate"):
-        return dt.datetime.fromtimestamp(date_value(R, obj), dt.timezone.utc).replace(tzinfo=None)
+        from .foundation_time import local_datetime
+
+        return local_datetime(date_value(R, obj), dt.timezone.utc).replace(tzinfo=None)
     if R.is_kind(obj, "NSArray") or R.is_kind(obj, "NSSet"):
         items = R.state.get(obj, [])
         return [to_plist(R, o) for o in (items.values() if isinstance(items, dict) else items)]

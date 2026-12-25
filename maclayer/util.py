@@ -120,6 +120,10 @@ def safe_extract_tar(tf: tarfile.TarFile, dest: Path) -> None:
             raise MacLayerError(f"Refusing to extract unsafe path from archive: {name}")
         if member.islnk() and (member.linkname.startswith("/") or ".." in Path(member.linkname).parts):
             raise MacLayerError(f"Refusing hard link out of the archive: {name}")
+        if os.name == "nt":                                   # (names that Windows does not allow, such as oo::Slot.ntcl)
+            member.name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name)
+            if member.islnk():
+                member.linkname = re.sub(r'[<>:"|?*\x00-\x1f]', "_", member.linkname)
     try:
         tf.extractall(dest, filter="data")  # type: ignore[call-arg]
     except TypeError:  # Python < 3.12

@@ -848,6 +848,14 @@ def _df_noop(R, obj, sel):
     pass
 
 
+EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
+
+def from_unix(unix: float, tz: Optional[dt.tzinfo] = dt.timezone.utc) -> dt.datetime:
+    """datetime.fromtimestamp, which on Windows knows no time before 1970 and none after 3000. tz None: this computer's."""
+    return (EPOCH + dt.timedelta(seconds=unix)).astimezone(tz)
+
+
 MIN_UNIX, MAX_UNIX = -62135596800.0 + 86400, 253402300799.0 - 86400     # years 1 ... 9999
 
 
@@ -856,7 +864,7 @@ def local_datetime(unix: float, tz) -> dt.datetime:
     (distantFuture is year 4001, a garbage interval much further), so clamp to what Python holds."""
     if unix != unix:                              # NaN
         unix = 0.0
-    return dt.datetime.fromtimestamp(min(max(unix, MIN_UNIX), MAX_UNIX), tz)
+    return from_unix(min(max(unix, MIN_UNIX), MAX_UNIX), tz)
 
 
 def format_date(R: Runtime, f: Formatter, unix: float) -> str:
@@ -973,7 +981,7 @@ def _iso_options(R, obj) -> int:
 
 
 def _iso_format(unix: float, opts: int, tz: dt.tzinfo = dt.timezone.utc) -> str:
-    d = dt.datetime.fromtimestamp(unix, tz)
+    d = from_unix(min(max(unix, MIN_UNIX), MAX_UNIX), tz)
     out = ""
     if opts & (ISO_YEAR | ISO_MONTH | ISO_DAY | ISO_WEEK):
         dash = "-" if opts & ISO_DASH else ""

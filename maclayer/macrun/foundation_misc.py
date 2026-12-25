@@ -20,6 +20,7 @@ from .foundation import (_defaults, bool_number, _save_defaults, info_plist, new
 from .foundation_collections import _cls_new, _items, _new, _raise, new_dictionary, signed
 from .foundation_extras import _set_error
 from .foundation_plist import from_plist, to_plist
+from .foundation_time import from_unix
 from .objc import _HOST_CLASSES, Runtime, call_block, classmethod_, host_class, method
 
 for _n, _s in (("NSFormatter", "NSObject"), ("NSByteCountFormatter", "NSFormatter"),
@@ -57,7 +58,7 @@ def _decode(value):
         if set(value) == {"$data"}:
             return base64.b64decode(value["$data"])
         if set(value) == {"$date"}:
-            return dt.datetime.fromtimestamp(value["$date"], dt.timezone.utc).replace(tzinfo=None)
+            return from_unix(value["$date"]).replace(tzinfo=None)
         return {k: _decode(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_decode(v) for v in value]

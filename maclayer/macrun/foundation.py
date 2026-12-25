@@ -7,6 +7,7 @@ compiled code only ever sees pointers to them, as it would with Apple's (opaque)
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -1879,7 +1880,10 @@ def _date_ref(R, obj, sel):
 
 @method("NSDate", "description")
 def _date_description(R, obj, sel):
-    R.ret(new_string(R, time.strftime("%Y-%m-%d %H:%M:%S +0000", time.gmtime(R.state.get(obj, 0.0)))))
+    from .foundation_time import local_datetime
+
+    d = local_datetime(R.state.get(obj, 0.0), None).astimezone(datetime.timezone.utc)
+    R.ret(new_string(R, f"{d.year:04}-{d:%m-%d %H:%M:%S} +0000"))
 
 
 @classmethod_("NSThread", "isMainThread")

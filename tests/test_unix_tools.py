@@ -261,6 +261,7 @@ def test_xargs_and_env():
     assert out("xargs", "-n2", "echo", stdin="a b c") == "a b\nc\n"
     assert out("xargs", "-I", "{}", "echo", "<{}>", stdin="a b\nc\n") == "<a b>\n<c>\n"
     assert out("printenv", "HERE", env={"HERE": "yes"}) == "yes\n"
+    assert {"en_US.UTF-8", "de_DE.UTF-8", "C"} <= set(out("locale", "-a").splitlines())
     assert do("no-such-tool")[0] == 127
 
 

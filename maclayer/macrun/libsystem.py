@@ -1842,30 +1842,30 @@ def _mach_timebase_info(L):
     L.ret(0)
 
 
+def _tm_bytes(unix: int, utc: bool) -> bytes:
+    """struct tm (Darwin): 9 ints, long tm_gmtoff, char *tm_zone"""
+    from .foundation_time import MAX_UNIX, MIN_UNIX, from_unix
 
-
-
-
-
-
-def _tm_bytes(t: time.struct_time) -> bytes:
-    # struct tm (Darwin): 9 ints, long tm_gmtoff, char *tm_zone
-    return struct.pack("<9i4xq8x", t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon - 1, t.tm_year - 1900,
-                       (t.tm_wday + 1) % 7, t.tm_yday - 1, t.tm_isdst, 0)
+    unix -= (1 << 64) if unix >> 63 else 0
+    t = from_unix(min(max(unix, MIN_UNIX), MAX_UNIX)) if utc else from_unix(min(max(unix, MIN_UNIX), MAX_UNIX), None)
+    off = 0 if utc else int(t.utcoffset().total_seconds())
+    summer = 0 if utc else int(time.localtime(unix).tm_isdst > 0) if 0 <= unix < 32503680000 else 0
+    return struct.pack("<9i4xq8x", t.second, t.minute, t.hour, t.day, t.month - 1, t.year - 1900, (t.weekday() + 1) % 7,
+                       t.timetuple().tm_yday - 1, summer, off)
 
 
 @libc("localtime", "gmtime")
 def _localtime(L):
     t = L.m.u64(L.arg(0))
     buf = L.data.setdefault("tm", L.malloc_(56))
-    L.m.write(buf, _tm_bytes(time.localtime(t)))
+    L.m.write(buf, _tm_bytes(t, L.stub_kind == "gmtime"))
     L.ret(buf)
 
 
 @libc("localtime_r", "gmtime_r")
 def _localtime_r(L):
     t = L.m.u64(L.arg(0))
-    L.m.write(L.arg(1), _tm_bytes(time.localtime(t)))
+    L.m.write(L.arg(1), _tm_bytes(t, L.stub_kind == "gmtime_r"))
     L.ret(L.arg(1))
 
 
