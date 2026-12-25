@@ -2,8 +2,7 @@ name: Swift port (Windows)
 
 # Builds macOS SwiftUI apps from source into native Windows apps with `mactowin port --build`:
 # the bundled MacNotes sample and the real open-source CapyTimer app. Each app must open a
-# window on Windows; the results are published as assets of the swift-port-preview release
-# (artifact storage is not used because the account's artifact quota is full).
+# window on Windows; the results are published as assets of the swift-port-preview release.
 
 on:
   push:
@@ -16,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write  # to publish the Windows builds as release assets
+  contents: read
 
 jobs:
   windows:
@@ -27,26 +26,28 @@ jobs:
         shell: pwsh
     steps:
       - name: Setup VS Dev Environment
-        uses: seanmiddleditch/gha-setup-vsdevenv@v5
+        uses: seanmiddleditch/gha-setup-vsdevenv@cf96bf5b227cac6af28c04c4a4e69286ea444163  # v5
 
       - name: Install Swift
-        uses: compnerd/gha-setup-swift@v0.3.0
+        uses: compnerd/gha-setup-swift@581df1ffa3f3e786ddc73ff37364ee231f9644c5  # v0.3.0
         with:
           branch: swift-6.4.3-release
           tag: 6.4.3-RELEASE
 
       - run: swift --version
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
 
       - run: pip install -e .
 
       - name: Restore Swift build cache (dependencies compile for ~30 minutes otherwise)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
             out/MacNotes-swiftport/.build
@@ -64,7 +65,7 @@ jobs:
 
       - name: Save Swift build cache
         if: always()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4
         with:
           path: |
             out/MacNotes-swiftport/.build
@@ -90,23 +91,49 @@ jobs:
           python -m mactowin port capysrc -o out --build --max-errors 80
           ./.github/scripts/smoke-window.ps1 -Exe out\CapyTimer-win-x64\CapyTimer.exe -Screenshot out\CapyTimer.png
 
-      - name: Publish the Windows apps (release "swift-port-preview")
-        if: always() && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Pack what is to be published
+        if: always()
         run: |
-          $assets = @()
+          New-Item -ItemType Directory -Force publish | Out-Null
           foreach ($app in "MacNotes", "CapyTimer") {
             if (Test-Path "out\$app-win-x64\$app.exe") {
-              Compress-Archive -Path "out\$app-win-x64\*" -DestinationPath "out\$app-win-x64.zip" -Force
-              $assets += "out\$app-win-x64.zip"
+              if ($app -eq "CapyTimer") { Copy-Item capysrc\LICENSE* "out\$app-win-x64" }    # (MIT: its notice goes along)
+              Compress-Archive -Path "out\$app-win-x64\*" -DestinationPath "publish\$app-win-x64.zip" -Force
             }
-            if (Test-Path "out\$app.png") { $assets += "out\$app.png" }
+            if (Test-Path "out\$app.png") { Copy-Item "out\$app.png" publish }
           }
-          if ($assets.Count -eq 0) { exit 0 }
-          gh release view swift-port-preview 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create swift-port-preview --prerelease --title "Swift port preview: macOS SwiftUI apps on Windows" `
-              --notes "macOS SwiftUI apps compiled for Windows from their source by mactowin port (CI build of ${{ github.sha }}). Unzip and run the .exe; the first start may install Microsoft's Windows App Runtime."
-          }
-          gh release upload swift-port-preview @assets --clobber
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always()
+        continue-on-error: true    # (nothing to publish then; the tests count)
+        with:
+          name: swift-port-preview
+          path: publish/*
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: publish (release "swift-port-preview")
+    needs: windows
+    if: always() && github.ref == 'refs/heads/main' && needs.windows.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # only this job, which runs no code of anybody's
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        continue-on-error: true
+        with:
+          name: swift-port-preview
+          path: publish
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          shopt -s nullglob
+          files=(publish/*)
+          [ ${#files[@]} -gt 0 ] || exit 0
+          gh release view swift-port-preview >/dev/null 2>&1 || gh release create swift-port-preview --prerelease \
+            --title "Swift port preview: macOS SwiftUI apps on Windows" \
+            --notes "macOS SwiftUI apps compiled for Windows from their source by mactowin port (CI build of $SHA). Unzip and run the .exe; the first start may install Microsoft's Windows App Runtime."
+          gh release upload swift-port-preview "${files[@]}" --clobber

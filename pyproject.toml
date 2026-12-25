@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mactowin"
 version = "0.1.0"
-description = "Convert macOS .app bundles into Windows apps by transplanting their cross-platform payload onto official Windows runtimes."
+description = "Run macOS programs and apps on Windows, convert apps built on cross-platform runtimes, and port SwiftUI source code."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "mactowin/macrun/NOTICES.md"]
 requires-python = ">=3.9"
 authors = [{ name = "mactowin contributors" }]
 keywords = ["macos", "windows", "converter", "electron", "godot", "love2d", "java", "nwjs", "porting"]
@@ -43,9 +43,9 @@ packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.m
 
 [tool.setuptools.package-data]
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
-            "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/memory.dylib", "macrun/x86_64/*.dylib", "macrun/x86_64/swift/*", "macrun/LICENSE.musl", "macrun/terminfo.txt", "macrun/properties.txt", "macrun/libc++.1.dylib", "macrun/libunwind.dylib",
-            "macrun/libsqlite3.dylib", "macrun/libz.1.dylib", "macrun/libbz2.1.0.dylib", "macrun/LICENSE.zlib", "macrun/LICENSE.bzip2",
-            "macrun/LICENSE.llvm", "macrun/LICENSE.quickjs", "macrun/JavaScriptCore.dylib", "macrun/collections.dylib", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.*.txt",
+            "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/memory.dylib", "macrun/x86_64/*.dylib", "macrun/x86_64/swift/*", "macrun/terminfo.txt", "macrun/properties.txt", "macrun/libc++.1.dylib", "macrun/libunwind.dylib",
+            "macrun/libsqlite3.dylib", "macrun/libz.1.dylib", "macrun/libbz2.1.0.dylib",
+            "macrun/LICENSE.*", "macrun/NOTICES.md", "macrun/JavaScriptCore.dylib", "macrun/collections.dylib", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.*.txt", "macrun/swift/NOTICE.*.txt",
             "macrun/metal-lib/*.xz", "macrun/metal-lib/*.json", "macrun/metal-lib/*.txt"]
 
 [tool.pytest.ini_options]

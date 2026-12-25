@@ -7,9 +7,9 @@ on:
   push:
     branches: [main]
     paths: ["mactowin/macrun/**", "mactowin/download.py", "mactowin/launcher/**", "tests/test_macrun.py", "tests/data/macrun/**", "tests/check_dots.py",
-            "tools/macrun-libc/**", ".github/workflows/macrun.yml"]
+            "tools/macrun-*/**", "pyproject.toml", ".github/workflows/macrun.yml"]
   pull_request:
-    paths: ["mactowin/macrun/**", "tools/macrun-libc/**", "tests/test_macrun.py"]
+    paths: ["mactowin/macrun/**", "tools/macrun-*/**", "tests/test_macrun.py", "tests/data/macrun/**"]
   workflow_dispatch:
 
 permissions:
@@ -27,8 +27,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,run]"
@@ -120,8 +122,10 @@ jobs:
     name: rebuild libc.dylib and libc++ from source
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18 llvm-18 mesa-vulkan-drivers libvulkan1
@@ -135,14 +139,14 @@ jobs:
     name: a compiled macOS AppKit app on the Windows desktop
     runs-on: windows-latest
     timeout-minutes: 30
-    permissions:
-      contents: write   # to publish screenshots and the wrapped app (release "macrun-preview")
     defaults:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,run]" pillow
@@ -254,28 +258,48 @@ jobs:
           python tests/check_tally.py "$env:TEMP\mactowin-Tally.log"
           if ($LASTEXITCODE -ne 0) { throw "Tally.exe layout check failed" }
 
-      - name: Publish (release "macrun-preview")
-        if: always() && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Pack what is to be published
+        if: always() && github.event_name != 'pull_request'
         run: |
-          $assets = @(Get-ChildItem shots\*.png -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
-          if (Test-Path wrapped\Counter-win-x64\Counter.exe) {
-            Compress-Archive -Path wrapped\Counter-win-x64\* -DestinationPath wrapped\Counter-win-x64.zip -Force
-            $assets += "wrapped\Counter-win-x64.zip"
+          New-Item -ItemType Directory -Force publish | Out-Null
+          Copy-Item shots\*.png publish -ErrorAction SilentlyContinue
+          foreach ($app in "Counter", "Sketch", "Tally") {
+            if (Test-Path "wrapped\$app-win-x64\$app.exe") {
+              Compress-Archive -Path "wrapped\$app-win-x64\*" -DestinationPath "publish\$app-win-x64.zip" -Force
+            }
           }
-          if (Test-Path wrapped\Sketch-win-x64\Sketch.exe) {
-            Compress-Archive -Path wrapped\Sketch-win-x64\* -DestinationPath wrapped\Sketch-win-x64.zip -Force
-            $assets += "wrapped\Sketch-win-x64.zip"
-          }
-          if (Test-Path wrapped\Tally-win-x64\Tally.exe) {
-            Compress-Archive -Path wrapped\Tally-win-x64\* -DestinationPath wrapped\Tally-win-x64.zip -Force
-            $assets += "wrapped\Tally-win-x64.zip"
-          }
-          if ($assets.Count -eq 0) { exit 0 }
-          gh release view macrun-preview 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create macrun-preview --prerelease --title "macrun preview: compiled macOS apps on Windows" `
-              --notes "A compiled arm64 macOS AppKit app running on Windows through mactowin's emulator, Objective-C runtime and AppKit (CI build of ${{ github.sha }}). Unzip Counter-win-x64.zip and run Counter.exe."
-          }
-          gh release upload macrun-preview @assets --clobber
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: always() && github.event_name != 'pull_request'
+        continue-on-error: true    # (nothing to publish then; the tests count)
+        with:
+          name: macrun-preview
+          path: publish/*
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: publish (release "macrun-preview")
+    needs: appkit-windows
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.appkit-windows.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # only this job, which runs no code of the repository
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        continue-on-error: true
+        with:
+          name: macrun-preview
+          path: publish
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          shopt -s nullglob
+          files=(publish/*)
+          [ ${#files[@]} -gt 0 ] || exit 0
+          gh release view macrun-preview >/dev/null 2>&1 || gh release create macrun-preview --prerelease \
+            --title "macrun preview: compiled macOS apps on Windows" \
+            --notes "Test apps compiled for macOS, running on Windows through mactowin (CI build of $SHA). Unzip and run the .exe. The folders contain the Unicorn CPU emulator, GPL-2.0, source: https://github.com/unicorn-engine/unicorn"
+          gh release upload macrun-preview "${files[@]}" --clobber

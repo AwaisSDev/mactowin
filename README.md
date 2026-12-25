@@ -1,33 +1,31 @@
 # mactowin
 
-**Turn macOS apps into real Windows apps.**
+**Run macOS apps on Windows, without their source code.**
 
-mactowin takes a Mac application (`.app`, `.dmg`, `.zip`, `.pkg`), works out which
-runtime it was built with, and rebuilds it for Windows. The app's own code and assets are
-reused unchanged; only the macOS runtime is swapped for the official Windows build of the same
-runtime and version. You get a normal Windows folder with a branded `.exe`, a portable `.zip` and
-an installer script.
+> **In development.** mactowin is not finished: expect missing pieces and rough edges. The current work is towards version 1.0
+> (see the [roadmap](#roadmap)). Programs for the terminal and four small test apps have been checked on real Windows. **What came with
+> v0.4 and later (real third-party apps, Intel programs, Metal, audio, SwiftUI) has not been tested on real Windows yet**, only on
+> Linux with an off-screen display, and in part under Wine. Reports are welcome.
 
-```text
-$ mactowin convert "Some Game.dmg"
-[mactowin] Converting Some Game (Godot Engine 4.3) -> Windows x64
-[mactowin] Fetching only the Windows template from the Godot 4.3-stable templates archive
+mactowin does three things:
 
-  Converted Some Game  (Godot Engine 4.3 -> Godot 4.3-stable Windows template (x64))
-    app folder : mactowin-out/Some Game-win-x64
-    start with : mactowin-out/Some Game-win-x64/Some Game.exe
-    portable   : mactowin-out/Some Game-win-x64.zip
-    installer  : build with Inno Setup: iscc "mactowin-out/Some Game-win-x64.iss"
+1. **Runs compiled Mac programs as they are** (`mactowin run`, `mactowin wrap`): command-line tools, and apps made with AppKit or SwiftUI,
+   for Apple silicon or Intel. It emulates the processor and answers the program's calls into macOS with its own implementation.
+   No virtual machine, no WSL, no macOS files. The idea is that of [Wine](https://www.winehq.org), in the other direction.
+2. **Converts apps built on cross-platform runtimes** (`mactowin convert`): Electron, NW.js, Godot, LÖVE, Ren'Py, Java, Python. The app's
+   own code and assets are kept, and the macOS runtime is exchanged for the official Windows build of the same version. The result is a
+   normal Windows app at full speed.
+3. **Ports SwiftUI source code** (`mactowin port`): builds a native Windows app from the source of a Mac app.
+
+```bash
+pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
+
+mactowin run brew:figlet -f slant Hello      # a Mac program from Homebrew
+mactowin run SomeApp.app                     # an app: opens its windows
+mactowin wrap SomeApp.app -o out             # out/SomeApp-win-x64/SomeApp.exe, to copy to any PC
+mactowin analyze SomeApp.dmg                 # what kind of app is it, and what can be done with it?
+mactowin convert "Some Game.dmg"             # an Electron, Godot, Java... app as a native Windows app
 ```
-
-> **What this is not.** No tool can turn an arbitrary compiled Mac *GUI* program (Swift,
-> Objective‑C, C++ against AppKit and Metal) into a Windows program. The Wine equivalent for macOS
-> ([Darling](https://www.darlinghq.org/)) runs only on Linux/WSL2, and its support for graphical
-> apps is still experimental. mactowin targets the large share of Mac apps that are built
-> on **cross‑platform runtimes**, ports **SwiftUI source code**, and runs **compiled macOS
-> command-line programs** under emulation. For everything else, it explains why the app can't be
-> converted and what you can do instead. See [docs/RESEARCH.md](docs/RESEARCH.md) for the
-> background.
 
 ## What can be converted
 
@@ -40,19 +38,175 @@ $ mactowin convert "Some Game.dmg"
 | **Ren'Py** | Reuses `game/` and `renpy/` with the Windows runtime pulled from the matching SDK (about 16 MB, fetched with range requests) | ✅ tested end-to-end |
 | **Java** (jpackage, appbundler, Apple's JavaApplicationStub, libGDX packr, plain jars) | Copies the jars and bundles a Windows JRE (Eclipse Temurin, or Azul Zulu FX for JavaFX apps) plus a native launcher `.exe`. Drops macOS-only JVM flags. Swaps LWJGL/JavaFX `natives-macos` jars for their Windows versions from Maven Central | ✅ tested end-to-end |
 | **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
-| Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS, so the app has to be rebuilt from source (the report says how) | ℹ️ analysis only |
-| Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | The binary can't be converted. **With the Swift source, `mactowin port` builds a native Windows app** (see below) | 🛠️ source port |
+| Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS. They can be tried with `mactowin run`, but none has been tested | ℹ️ analysis only |
+| Native Swift / Objective‑C / C++ apps (AppKit, SwiftUI) | **`mactowin run` / `mactowin wrap` run the compiled app** under emulation (see below). With the source of a SwiftUI app, `mactowin port` builds a native one | 🧪 in development |
 | Compiled macOS **command-line** programs (Apple silicon and Intel), e.g. Homebrew bottles | **`mactowin run` / `mactowin wrap` run the original binary**, no source needed: a CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
 
 "Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
 resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
 Electron app with a real macOS `better-sqlite3` binary comes out running SQLite on Windows.
 
+## Compiled macOS programs: `mactowin run` and `mactowin wrap`
+
+mactowin runs the **original macOS binary**, for Apple silicon or Intel, on Windows (or Linux). It loads the Mach-O file itself, executes its code with the
+[Unicorn](https://www.unicorn-engine.org) CPU emulator, and answers its calls into macOS:
+
+- a **C library compiled from [musl](https://musl.libc.org)** for macOS (both processors) runs inside the
+  emulator and handles strings, formatting, regex, wide characters, time conversion, iconv and libm.
+  See `tools/macrun-libc`.
+- a **Python layer** handles everything that needs the operating system: files, directories,
+  pipes, memory mapping, environment, time, `sysctl`, terminals, `kqueue`, starting programs
+  (`posix_spawn`, `waitpid`) and loading libraries at run time (`dlopen`). It also provides **threads**, run as
+  green threads with their own stacks and time slices, with mutexes, condition variables,
+  dispatch semaphores, futexes and thread-local variables.
+- **libraries** the program links against are loaded too. Homebrew dependencies are downloaded
+  on demand. Apple's own non-libSystem libraries (zlib, ncurses, libedit, sqlite...) are
+  replaced by the matching Homebrew build.
+
+```bash
+pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
+
+mactowin run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
+mactowin run --mac-arch x86_64 brew:jq .    # the Intel build instead (also for universal programs)
+mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
+mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
+```
+
+### Compiled AppKit apps
+
+Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
+Objective-C runtime for Apple's arm64 and x86-64 ABIs and a growing part of Foundation and AppKit (windows,
+views, controls, tables and outlines, scroll and text views, menus, documents, printing, sound, drag and drop).
+Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
+app's own code and paints with GDI.
+
+- **Nibs and storyboards**: the compiled `.nib` (NIBArchive and older keyed-archive) and
+  `.storyboardc` files Xcode puts in the app are read directly. `NSApplicationMain` loads the main
+  nib or storyboard: menu bar, app delegate, window and view controllers (including the app's own
+  subclasses), outlets, target/action connections and `awakeFromNib`. `NSStoryboard`,
+  `NSWindowController`, `NSViewController` and `loadNibNamed:owner:topLevelObjects:` work as on a Mac.
+  Tested against the real nibs and storyboards of Hex Fiend and Rectangle.
+- **Auto Layout**: constraints from nibs, layout anchors, `NSLayoutConstraint` (including the visual
+  format language), content hugging and compression resistance, intrinsic sizes and `NSStackView`,
+  solved with the Cassowary algorithm ([kiwisolver](https://github.com/nucleic/kiwi), BSD).
+- **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's ABIs (see
+  `tools/macrun-libcxx`), so C++ programs compiled by Apple's toolchain run, exceptions included.
+- **Swift**: programs run on the real Swift runtime and standard library (swift.org's own build for
+  macOS, shipped with mactowin). The pieces macOS adds around it (the ObjectiveC overlay, the Swift
+  layer of Foundation with String/Array/Dictionary/Set/number/NSError bridging, the CoreGraphics overlay
+  with `CGFloat`) are mactowin's own, compiled from Swift source with Apple's symbol names (see
+  `tools/macrun-swift`). Swift AppKit apps work: `NSView` subclasses, `NSApplicationDelegate`,
+  `#selector` actions, Auto Layout anchors.
+  CryptoKit (built from Apple's open swift-crypto, Apache 2.0) and Network's basic types are there too.
+- **SwiftUI**: programs built with it run on mactowin's own build of [OpenSwiftUI](https://github.com/OpenSwiftUIProject/OpenSwiftUI) (MIT)
+  with many additions: controls, lists, tables, split views, sheets, menus, toolbars, animation, drawing. Combine is there too.
+- **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
+  save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
+- **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
+- **Sound, web views, services**: audio playback, `WKWebView` for simple pages (HTML text without scripts: there is no browser engine),
+  notifications, preferences, the keychain (forgotten when the program ends), undo, services between threads and programs.
+- **Metal**: a program's Metal calls run on Vulkan through
+  [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which compiles the program's own
+  `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.
+  Buffers, textures, compute, render passes (depth, stencil, blending, multisampling), copies, `CAMetalLayer`,
+  `MTKView` and display links work; compiling Metal source at run time, ray tracing and mesh shaders do not. The Metal library (`tools/macrun-metal`) is
+  LGPL-3.0, from metal2vulkan's licence; mactowin loads it separately and runs without it.
+
+![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
+
+*`Counter.app`, an arm64 macOS AppKit binary (window, label, buttons with target/action, a custom
+`NSView`), running on the Windows desktop of a GitHub runner after three clicks. The
+`macOS programs on Windows` workflow clicks it and checks the screenshot on every change. A second
+test app, `Tally.app`, starts from a storyboard and lays out its window with Auto Layout and an
+`NSStackView`; `Quartz.app` draws with CoreGraphics and CoreText; `Sketch.app` is written in Swift.
+Download them: release `macrun-preview`.*
+
+![A storyboard app with Auto Layout on Windows](docs/images/appkit-tally-on-windows.png)
+
+*`Tally.app` wrapped as `Tally.exe` on a GitHub Windows runner: its window, menu bar, view
+controller and constraints come from its compiled storyboard; the list is an `NSStackView`. The pop-up
+button set "Newest first", so new rows go on top. CI checks that every native control sits where the
+constraint solver put it.*
+
+| ![A Swift AppKit app on Windows](docs/images/swift-sketch-on-windows.png) | ![CoreGraphics and CoreText on Windows](docs/images/quartz-on-windows.png) |
+|---|---|
+| *`Sketch.app`, written in Swift, as `Sketch.exe` on Windows: its `NSView` subclass draws with `CGContext` and CoreText on the real Swift runtime.* | *`Quartz.app`: paths, arcs, a rotated CTM, `CTLine` and a wrapped `CTFramesetter` paragraph, painted with GDI.* |
+
+```bash
+mactowin run MyApp.app            # opens its windows
+mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
+```
+
+#### Real apps
+
+These are the unmodified apps as their makers publish them. Each one was used for what it is for, not only
+opened (on Linux, off-screen: see the note below):
+
+| App | What was done with it |
+|---|---|
+| [cmux](https://github.com/manaflow-ai/cmux) (SwiftUI, Metal) | a terminal with a shell, workspaces, tabs, splits, its command palette, settings and browser pane |
+| [iTerm2](https://iterm2.com) (Metal) | a terminal session with a shell |
+| [Rectangle](https://rectangleapp.com) 2 (SwiftUI) | its settings windows |
+| [Sequel Ace](https://sequel-ace.com) | its connection window and settings; no database was connected yet |
+| [Transmission](https://transmissionbt.com) | adds a torrent, downloads it completely (checksum compared) and seeds it |
+| [TextMate](https://macromates.com) | opens source files with its own bundles: colours, line numbers, folding; prints them; changes the font |
+| [Skim](https://skim-app.sourceforge.io) | reads PDFs, thumbnails, notes; prints |
+| [Vienna](https://www.vienna-rss.com) | subscribes to feeds, shows and prints articles |
+| [Quicksilver](https://qsapp.com) | its setup assistant, its global key, searching |
+| [Hammerspoon](https://www.hammerspoon.org) | runs Lua scripts and global hot keys |
+| [Hex Fiend](https://hexfiend.com) | edits and saves files, binary templates |
+| [Itsycal](https://www.mowglii.com/itsycal/) | its calendar and settings |
+| SelfControl, KeepingYouAwake, Mounty | their windows, menus and settings |
+| [MacDown](https://macdown.uranusjr.com) (Intel only) | edits Markdown with colours and a live preview |
+| [Gas Mask](https://github.com/2ndalpha/gasmask) (Intel only) | shows and colours the hosts file |
+
+Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
+says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
+
+They were tested with mactowin's own off-screen display on Linux, and part of the Windows side (dialogs, hot keys, the
+tray, fonts, printing) under Wine. **None of these apps has been tried on a real Windows PC yet**, only the small test apps above
+have. Please report what you find.
+
+#### What does not work yet
+
+- Emulation is slow: a large app like cmux needs about 40 seconds to start, and everything takes longer than on a Mac.
+- Web pages with scripts or elaborate layout, video, microphone and camera, MIDI, AppleScript beyond dialogs and notifications.
+- Metal: compiling shader source at run time, ray tracing, mesh shaders.
+- SwiftUI: documents (`DocumentGroup`), some effects of symbols, and other rarely used parts.
+- iCloud, Apple's app store and purchases, sign-in with Apple, system extensions, kernel extensions. 32-bit (i386) programs.
+
+A program that needs something mactowin lacks stops with a message that names it (`MACTOWIN_LENIENT=1` tries to go on).
+`MACTOWIN_LOG=1` shows what the program writes to the system log.
+
+`mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
+the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
+
+Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `arm64_sequoia` bottles; last on 19 December 2026, before v0.4):
+
+| Program | Kind | Result |
+|---|---|---|
+| GNU hello, figlet, tree, bc, GNU grep, GNU sed, gawk | C | ✅ |
+| jq (+ oniguruma), sqlite (+ readline, zlib), zstd (+ zlib, xz, lz4) | C with Homebrew dependencies | ✅ |
+| Lua 5.5 (+ libedit, ncurses) | interpreter | ✅ |
+| xz, lz4, zstd | compressors | ✅ compress and decompress |
+| fd, tokei, ripgrep (+ pcre2), bat, eza, dust | **Rust**, several multi-threaded | ✅ |
+| fzf, yq, hugo, glow | **Go** | ✅ |
+| sl, cmatrix | full-screen **ncurses** | ✅ draws (keyboard input is wired to the console) |
+| hyperfine, `fd -x` | programs that **start other programs** | ✅ |
+| curl (+ OpenSSL, nghttp2, brotli...) | **networking**: sockets, DNS, TLS | ✅ HTTP and HTTPS |
+| **Python 3.13** (Homebrew's macOS build) | an interpreter with compiled extension modules: sqlite3, hashlib/OpenSSL, decimal, threading | ✅ |
+| cmake, ninja, pzstd | **C++** (Apple's libc++ ABI, exceptions, threads) | ✅ |
+| `Counter.app`, `Tally.app`, `Quartz.app` (test apps) | **AppKit** GUI: Win32 windows; nibs, storyboard, Auto Layout, CoreGraphics, CoreText | ✅ clicked and screenshot-checked |
+| `Sketch.app` (test app) | **Swift** AppKit app on the real Swift runtime | ✅ clicked and screenshot-checked |
+
+Limits: Programs can start others with `posix_spawn` and with `fork` followed by `exec` (each macOS child gets its
+own emulator); a forked child that goes on running beside its parent is not supported. Emulation is slower
+than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is under the GPL version 2;
+`mactowin wrap` bundles it, and its licence applies to the folders it makes (see [License](#license)).
+
 ## Native Swift apps: port the source with `mactowin port`
 
-A compiled Swift/SwiftUI app can't be turned into a Windows program, because the binary
-contains macOS machine code linked against Apple's frameworks. But **Swift itself compiles
-for Windows**. What Windows lacks is Apple's frameworks. If you have the app's **source code**
+Emulation costs speed. **Swift itself compiles for Windows**; what Windows lacks is Apple's frameworks. If you have the app's **source code**
 (your own app, or an open-source one), `mactowin port` builds it as a native Windows app:
 
 ```bash
@@ -119,169 +273,29 @@ Requirements: the [Swift toolchain for Windows](https://www.swift.org/install/wi
 source changes, and the `Swift port (Windows)` workflow builds it into a Windows `.exe` on
 every change.
 
-## Compiled macOS command-line programs: `mactowin run` and `mactowin wrap`
+## Roadmap
 
-No source code? For command-line programs, mactowin can run the **original macOS
-binary**, for Apple silicon or Intel, on Windows (or Linux). It loads the Mach-O file itself, executes its code with the
-[Unicorn](https://www.unicorn-engine.org) CPU emulator, and answers its calls into macOS:
+| Milestone | Scope | Status | On real Windows |
+|---|---|---|---|
+| v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app | ✅ | ✅ |
+| v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ | ✅ |
+| v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ | ✅ |
+| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven | not tested yet |
+| v0.5 | Intel (x86-64) binaries: command-line programs, Swift, GUI apps | ✅ | not tested yet |
+| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | not tested yet |
 
-- a **C library compiled from [musl](https://musl.libc.org)** for macOS (both processors) runs inside the
-  emulator and handles strings, formatting, regex, wide characters, time conversion, iconv and libm.
-  See `tools/macrun-libc`.
-- a **Python layer** handles everything that needs the operating system: files, directories,
-  pipes, memory mapping, environment, time, `sysctl`, terminals, `kqueue`, starting programs
-  (`posix_spawn`, `waitpid`) and loading libraries at run time (`dlopen`). It also provides **threads**, run as
-  green threads with their own stacks and time slices, with mutexes, condition variables,
-  dispatch semaphores, futexes and thread-local variables.
-- **libraries** the program links against are loaded too. Homebrew dependencies are downloaded
-  on demand. Apple's own non-libSystem libraries (zlib, ncurses, libedit, sqlite...) are
-  replaced by the matching Homebrew build.
-
-```bash
-pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
-
-mactowin run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
-mactowin run --mac-arch x86_64 brew:jq .    # the Intel build instead (also for universal programs)
-mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
-mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
-```
-
-### Compiled AppKit apps
-
-Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
-Objective-C runtime for Apple's arm64 and x86-64 ABIs and a growing part of Foundation and AppKit (windows,
-views, controls, tables and outlines, scroll and text views, menus, documents, printing, sound, drag and drop).
-Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
-app's own code and paints with GDI.
-
-- **Nibs and storyboards**: the compiled `.nib` (NIBArchive and older keyed-archive) and
-  `.storyboardc` files Xcode puts in the app are read directly. `NSApplicationMain` loads the main
-  nib or storyboard: menu bar, app delegate, window and view controllers (including the app's own
-  subclasses), outlets, target/action connections and `awakeFromNib`. `NSStoryboard`,
-  `NSWindowController`, `NSViewController` and `loadNibNamed:owner:topLevelObjects:` work as on a Mac.
-  Tested against the real nibs and storyboards of Hex Fiend and Rectangle.
-- **Auto Layout**: constraints from nibs, layout anchors, `NSLayoutConstraint` (including the visual
-  format language), content hugging and compression resistance, intrinsic sizes and `NSStackView`,
-  solved with the Cassowary algorithm ([kiwisolver](https://github.com/nucleic/kiwi), BSD).
-- **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's ABIs (see
-  `tools/macrun-libcxx`), so C++ programs compiled by Apple's toolchain run, exceptions included.
-- **Swift**: programs run on the real Swift runtime and standard library (swift.org's own build for
-  macOS, shipped with mactowin). The pieces macOS adds around it (the ObjectiveC overlay, the Swift
-  layer of Foundation with String/Array/Dictionary/Set/number/NSError bridging, the CoreGraphics overlay
-  with `CGFloat`) are mactowin's own, compiled from Swift source with Apple's symbol names (see
-  `tools/macrun-swift`). Swift AppKit apps work: `NSView` subclasses, `NSApplicationDelegate`,
-  `#selector` actions, Auto Layout anchors.
-  CryptoKit (built from Apple's open swift-crypto, Apache 2.0) and Network's basic types are there too.
-- **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
-  save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
-- **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
-- **Metal**: a program's Metal calls run on Vulkan through
-  [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which compiles the program's own
-  `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.
-  Buffers, textures, compute, render passes (depth, stencil, blending, multisampling), copies, `CAMetalLayer`,
-  `MTKView` and display links work; compiling Metal source at run time, ray tracing and mesh shaders do not. The Metal library (`tools/macrun-metal`) is
-  LGPL-3.0, from metal2vulkan's licence; mactowin loads it separately and runs without it.
-
-![A compiled macOS AppKit app on Windows](docs/images/appkit-counter-on-windows.png)
-
-*`Counter.app`, an arm64 macOS AppKit binary (window, label, buttons with target/action, a custom
-`NSView`), running on the Windows desktop of a GitHub runner after three clicks. The
-`macOS programs on Windows` workflow clicks it and checks the screenshot on every change. A second
-test app, `Tally.app`, starts from a storyboard and lays out its window with Auto Layout and an
-`NSStackView`; `Quartz.app` draws with CoreGraphics and CoreText; `Sketch.app` is written in Swift.
-Download them: release `macrun-preview`.*
-
-![A storyboard app with Auto Layout on Windows](docs/images/appkit-tally-on-windows.png)
-
-*`Tally.app` wrapped as `Tally.exe` on a GitHub Windows runner: its window, menu bar, view
-controller and constraints come from its compiled storyboard; the list is an `NSStackView`. The pop-up
-button set "Newest first", so new rows go on top. CI checks that every native control sits where the
-constraint solver put it.*
-
-| ![A Swift AppKit app on Windows](docs/images/swift-sketch-on-windows.png) | ![CoreGraphics and CoreText on Windows](docs/images/quartz-on-windows.png) |
-|---|---|
-| *`Sketch.app`, written in Swift, as `Sketch.exe` on Windows: its `NSView` subclass draws with `CGContext` and CoreText on the real Swift runtime.* | *`Quartz.app`: paths, arcs, a rotated CTM, `CTLine` and a wrapped `CTFramesetter` paragraph, painted with GDI.* |
-
-```bash
-mactowin run MyApp.app            # opens its windows
-mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Windows app
-```
-
-#### Real apps
-
-These are the unmodified apps as their makers publish them. Each one is used for what it is for, not only
-opened:
-
-| App | What was done with it |
-|---|---|
-| [Transmission](https://transmissionbt.com) | adds a torrent, downloads it completely (checksum compared) and seeds it |
-| [TextMate](https://macromates.com) | opens source files with its own bundles: colours, line numbers, folding; prints them; changes the font |
-| [Skim](https://skim-app.sourceforge.io) | reads PDFs, thumbnails, notes; prints |
-| [Vienna](https://www.vienna-rss.com) | subscribes to feeds, shows and prints articles |
-| [Quicksilver](https://qsapp.com) | its setup assistant, its global key, searching |
-| [Hammerspoon](https://www.hammerspoon.org) | runs Lua scripts and global hot keys |
-| [Hex Fiend](https://hexfiend.com) | edits and saves files, binary templates |
-| [Itsycal](https://www.mowglii.com/itsycal/) | its calendar and settings |
-| SelfControl, KeepingYouAwake, Mounty | their windows, menus and settings |
-| [MacDown](https://macdown.uranusjr.com) (Intel only) | edits Markdown with colours and a live preview |
-| [Gas Mask](https://github.com/2ndalpha/gasmask) (Intel only) | shows and colours the hosts file |
-
-Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
-says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
-
-They were tested with mactowin's own off-screen display on Linux, and the Windows parts (dialogs, hot keys, the
-tray, fonts, printing) under Wine. **They have not been tried on a real Windows PC yet**, only the test apps above
-have. Expect rough edges, and please report them.
-
-What does not work yet: SwiftUI apps, 32-bit (i386) apps, video, microphone and MIDI, AppleScript beyond
-dialogs and notifications, and Core Image. A program that needs something mactowin lacks stops with a message that
-names it.
-
-`mactowin wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
-the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
-
-Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `arm64_sequoia` bottles):
-
-| Program | Kind | Result |
-|---|---|---|
-| GNU hello, figlet, tree, bc, GNU grep, GNU sed, gawk | C | ✅ |
-| jq (+ oniguruma), sqlite (+ readline, zlib), zstd (+ zlib, xz, lz4) | C with Homebrew dependencies | ✅ |
-| Lua 5.5 (+ libedit, ncurses) | interpreter | ✅ |
-| xz, lz4, zstd | compressors | ✅ compress and decompress |
-| fd, tokei, ripgrep (+ pcre2), bat, eza, dust | **Rust**, several multi-threaded | ✅ |
-| fzf, yq, hugo, glow | **Go** | ✅ |
-| sl, cmatrix | full-screen **ncurses** | ✅ draws (keyboard input is wired to the console) |
-| hyperfine, `fd -x` | programs that **start other programs** | ✅ |
-| curl (+ OpenSSL, nghttp2, brotli...) | **networking**: sockets, DNS, TLS | ✅ HTTP and HTTPS |
-| **Python 3.13** (Homebrew's macOS build) | an interpreter with compiled extension modules: sqlite3, hashlib/OpenSSL, decimal, threading | ✅ |
-| cmake, ninja, pzstd | **C++** (Apple's libc++ ABI, exceptions, threads) | ✅ |
-| `Counter.app`, `Tally.app`, `Quartz.app` (test apps) | **AppKit** GUI: Win32 windows; nibs, storyboard, Auto Layout, CoreGraphics, CoreText | ✅ clicked and screenshot-checked |
-| `Sketch.app` (test app) | **Swift** AppKit app on the real Swift runtime | ✅ clicked and screenshot-checked |
-
-Limits: Programs can start others with `posix_spawn` and with `fork` followed by `exec` (each macOS child gets its
-own emulator); a forked child that goes on running beside its parent is not supported. Emulation is slower
-than native code: a Rust tool that is instant on a Mac takes about a second. Unicorn is GPLv2;
-`mactowin wrap` bundles it, and its license applies to the folders it makes. The Swift runtime
-mactowin ships is swift.org's (Apache License 2.0 with Runtime Library Exception).
-
-## Roadmap for running compiled apps
-
-| Milestone | Scope | Status |
-|---|---|---|
-| v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app on Windows | ✅ |
-| v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ |
-| v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ |
-| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven (off-screen and under Wine) |
-| v0.5 | Intel (x86-64) binaries | ✅ command-line programs, Swift, and GUI apps (off-screen and under Wine) |
-| v1.0 | Metal (via metal2vulkan) and audio ✅, SwiftUI, broader system services | in progress |
+The version number is still 0.1.0: there has been no release.
 
 ## Install
 
 mactowin needs Python 3.9+ and has **no required dependencies**.
 
 ```bash
-pip install git+https://github.com/AwaisSDev/mactowin
+pip install git+https://github.com/AwaisSDev/mactowin                     # convert, port, analyze
+pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"   # and run, wrap (installs Unicorn, GPL-2.0)
 ```
+
+On Windows, install Python from [python.org](https://www.python.org/downloads/windows/) (64-bit) first.
 
 Optional extras:
 - **7‑Zip** is needed for `.dmg` input. It handles HFS+ and APFS images. Get it from [7-zip.org](https://www.7-zip.org/), or install `p7zip`/`7zip` on Linux.
@@ -382,8 +396,8 @@ A few implementation details:
 
 ## Limitations
 
-- **Compiled macOS GUI code can't be converted.** That covers native Cocoa/Swift apps, Unity IL2CPP,
-  Flutter, Qt, Tauri and so on. (Compiled *command-line* programs can run under `mactowin run`.) `mactowin analyze` tells you which kind of app you have. On
+- **Compiled macOS code can't be converted, only emulated.** That covers native Cocoa/Swift apps, Unity IL2CPP,
+  Flutter, Qt, Tauri and so on: see `mactowin run`. `mactowin analyze` tells you which kind of app you have. On
   Windows it also searches `winget` for an official Windows version.
 - **macOS-only features stop working.** If the app's own code calls macOS-only things
   (AppleScript, the `osascript` CLI, PyObjC, Mac paths like `~/Library`, mac-only Node
@@ -422,3 +436,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a framework, and
 ## License
 
 [MIT](LICENSE) © mactowin contributors
+
+mactowin contains and builds on other people's open-source work, each under its own licence: see
+[mactowin/macrun/NOTICES.md](mactowin/macrun/NOTICES.md). Two to know about:
+
+- **[Unicorn](https://www.unicorn-engine.org), the CPU emulator behind `mactowin run`, is under the GNU GPL version 2.** It is not part of
+  this repository or package; `pip install "mactowin[run]"` installs it separately. Folders made by `mactowin wrap` contain it, so
+  passing those on is subject to the GPL 2.
+- The Metal library is under the LGPL 3.0, from [metal2vulkan](https://github.com/steelbrain/metal2vulkan). It is a separate file that
+  is only loaded when a program uses Metal; everything else works without it.
+
+mactowin is not connected with Apple. macOS, AppKit, SwiftUI and Metal are Apple's trademarks.

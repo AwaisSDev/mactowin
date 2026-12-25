@@ -1621,6 +1621,16 @@ def test_paint_mixes_with_what_is_there(tmp_path):
 
 
 @needs_unicorn
+def test_objects_nobody_has_any_more():
+    """540,000 objects are made, some are kept in various ways: these stay whole, and the others go."""
+    r = run_mac(DATA / "swift" / "Garbage", env={"MACTOWIN_GC": "log"})
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "swift" / "Garbage.txt").read_text().splitlines()
+    rounds = [[int(n) for n in re.findall(r"\d+", line)] for line in r.stderr.decode().splitlines() if line.startswith("[garbage]")]
+    assert len(rounds) >= 5 and all(gone > 50_000 and of < 120_000 and swift > 30_000 for gone, of, swift, _ms in rounds[1:]), rounds
+
+
+@needs_unicorn
 def test_clocks_and_centers():
     r = run_mac(DATA / "swift" / "Sleeps")
     assert r.returncode == 0, r.stderr.decode()

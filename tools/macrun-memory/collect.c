@@ -10,8 +10,7 @@ EXPORT struct {
     u64 *out, found, done;                             /* the needed ones, in the order they were found */
     u64 *arenas;                                       /* the blocks that hold the blocks of collections (collections.c) */
     void (*give)(void *);
-    u64 kinds;
-    struct { u64 isa, kind; } kind[16];
+    struct { u64 isa, kind; } kind[256];               /* classes, each at its place (see kind) or behind it */
 } mactowin_gc;
 #define gc mactowin_gc
 
@@ -35,7 +34,17 @@ static inline void see(u64 word) {                     /* (Swift keeps notes in 
 }
 
 EXPORT void mactowin_gc_scan(const u64 *p, const u64 *end) {
+    for (; p + 4 <= end; p += 4) {
+        u64 a = p[0], b = p[1], c = p[2], d = p[3];
+        if (!(a | b | c | d)) continue;
+        see(a), see(b), see(c), see(d);
+    }
     for (; p < end; p++) see(*p);
+}
+
+/* Pairs of addresses: from, to. */
+EXPORT void mactowin_gc_ranges(const u64 **pairs, u64 n) {
+    for (; n--; pairs += 2) mactowin_gc_scan(pairs[0], pairs[1]);
 }
 
 static void covers(const void *p, u64 size) {
@@ -45,8 +54,8 @@ static void covers(const void *p, u64 size) {
 }
 
 static u64 kind(const u64 *object) {
-    u64 isa = object[0] & 0x7ffffffffff8UL, i;
-    for (i = 0; i < gc.kinds; i++) if (gc.kind[i].isa == isa) return gc.kind[i].kind;
+    u64 isa = object[0] & 0x7ffffffffff8UL, i = (isa >> 4 ^ isa >> 12) & 255;
+    for (; gc.kind[i].isa; i = i + 1 & 255) if (gc.kind[i].isa == isa) return gc.kind[i].kind;
     return 0;
 }
 
@@ -167,4 +176,14 @@ EXPORT void mactowin_gc_free(u64 **objects, u64 n, int spoil) {
         else if (b) free(b);
         free(p);
     }
+}
+
+/* The memory of objects that others count: it is looked at like any other block. */
+EXPORT void mactowin_gc_blocks(u64 **objects, u64 n) {
+    for (u64 i = 0; i < n; i++) mactowin_gc_scan(objects[i], objects[i] + ROOM(objects[i]) / 8);
+}
+
+/* One reference less to each. */
+EXPORT void mactowin_gc_release(u64 **objects, u64 n, void (*release)(void *), u64 block_class, void (*release_block)(void *)) {
+    for (u64 i = 0; i < n; i++) (objects[i][0] == block_class ? release_block : release)(objects[i]);
 }

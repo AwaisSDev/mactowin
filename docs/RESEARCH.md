@@ -1,5 +1,8 @@
 # Research: how can a Mac app become a Windows app?
 
+> This is the survey from before mactowin was written. It has not been kept up to date: mactowin has since become able to run compiled
+> AppKit and SwiftUI apps under emulation, which the survey sets aside. The [README](../README.md) says what works now.
+
 This is the survey behind mactowin's design: what exists today, what people do, and why
 mactowin uses *runtime transplanting*.
 

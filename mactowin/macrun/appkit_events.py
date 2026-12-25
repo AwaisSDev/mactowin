@@ -156,6 +156,7 @@ def dispatch(R: Runtime, ev: int) -> None:
             ev = call_block(R, block, ev)
             if not ev:
                 return                             # the monitor swallowed it
+    R.garbage.input = time.perf_counter()
     before, st.current = st.current, ev
     try:
         app = app_state(R).app or R.send(R.host("NSApplication").addr, "sharedApplication")

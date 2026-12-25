@@ -9,6 +9,8 @@ looks like its address, or that of a place inside it, is
 - anywhere in Python: in any container there is, but for what Runtime.state says about these objects themselves, which counts only
   for those that stay. An array keeps its elements while something keeps the array.
 
+Swift's objects do count. Those that Python was ever given have one reference more (Runtime.held), which is given back in the same way.
+
 It happens where no method written in Python is under way, so that none has an object in hand which is written down nowhere yet.
 
 MACTOWIN_GC=0 turns it off; =test collects all the time, and fills the memory with nonsense instead of reusing it; =log tells of it.
@@ -21,10 +23,12 @@ import os
 import struct
 import sys
 import time
-from types import FunctionType
+import weakref
+from types import BuiltinFunctionType, FunctionType, ModuleType
 from typing import Dict, List
 
 from . import containers
+from .loader import Import, Segment
 
 VALUES = frozenset((
     "NSString NSMutableString NSNumber NSArray NSMutableArray NSDictionary NSMutableDictionary NSSet NSMutableSet NSURL NSColor NSDate "
@@ -36,13 +40,28 @@ VALUES = frozenset((
 AT_LEAST = 60_000                                          # so many new ones before it is worth looking
 NONE, TEST, LOG = 1, 2, 4
 _PLAIN = frozenset((str, int, float, bool, bytes, type(None)))
+_STILL = frozenset((Import, Segment, FunctionType, BuiltinFunctionType, ModuleType, type, weakref.ref))      # no object's address is in these
 _INNER = frozenset((list, tuple, dict, set, frozenset, containers.Items, containers.Table))
+
+
+def _fresh(value):
+    """A collection that the program changed in its own memory: as it is there."""
+    if type(value) in (containers.Items, containers.Table) and value.laid:
+        value.refresh()
+    return value
 
 
 class Collector:
     def __init__(self, R):
-        self.R, self.values, self.due, self.next = R, [], False, AT_LEAST          # (values: the addresses of all there are)
-        self.how = sum({"0": NONE, "test": TEST, "log": LOG}.get(word, 0) for word in os.environ.get("MACTOWIN_GC", "0").split(","))
+        self.R, self.due, self.next = R, False, AT_LEAST
+        self.values: List[int] = []                        # the addresses of those made since the last time;
+        self.known: List[int] = []                         # of those that were needed then;
+        self.old: List[int] = []                           # and before, too: these are only looked at when they have become many
+        self.old_held: set = set()                         # the same for Swift's
+        self.held_before: set = set()
+        self.enough = 2 * AT_LEAST
+        self.input = 0.0                                   # when somebody last used the mouse or the keyboard
+        self.how = sum({"0": NONE, "test": TEST, "log": LOG}.get(word, 0) for word in os.environ.get("MACTOWIN_GC", "").split(","))
         self.room = (0, 0)                                 # memory for the notes, and how much
         self.own_types = set(_INNER)
         if self.how & TEST:
@@ -64,14 +83,23 @@ class Collector:
             return
         saved = m.uc.context_save()
         begun = time.perf_counter()
-        before = len(self.values)
+        if begun - self.input < 2 and len(self.values) < 3 * AT_LEAST and not self.how & TEST:
+            self.next = len(self.values) + 2000            # (not while somebody types)
+            return
+        whole = len(self.old) + len(self.old_held) > self.enough or bool(self.how & TEST)
+        if whole:
+            self.known += self.old
+            self.old, self.old_held = [], set()
+        before = len(self.values) + len(self.known)
         try:
             gone = self.collect()
         finally:
             m.uc.context_restore(saved)
-        self.next = len(self.values) + (200 if self.how & TEST else max(AT_LEAST, len(self.values) // 2))
+        if whole:
+            self.enough = max(2 * AT_LEAST, 3 * (len(self.known) + len(self.old) + len(self.R.held)) // 2)
+        self.next = max(200, len(self.known) // 4) if self.how & TEST else AT_LEAST
         if self.how & LOG:
-            print(f"[garbage] {gone} of {before} objects, {(time.perf_counter() - begun) * 1000:.0f} ms", file=sys.stderr)
+            print(f"[garbage] {gone} of {before} objects and {self.let_go} references to Swift's, {(time.perf_counter() - begun) * 1000:.0f} ms", file=sys.stderr)
 
     # ------------------------------------------------------------------ what is needed
     def _registers(self) -> List[int]:
@@ -125,6 +153,25 @@ class Collector:
                 out.append((at, hi))
         return out
 
+    def _used(self, ranges) -> List[tuple]:
+        """The parts of them with something in it: much is zeros throughout."""
+        read, out = self.R.m.read, []
+        for lo, hi in ranges:
+            lo, hi, begun = lo + 7 & ~7, hi & ~7, None
+            at = lo
+            while at < hi:
+                to = min((at | 0x3FFF) + 1, hi)
+                if read(at, to - at).count(0) == to - at:
+                    if begun is not None:
+                        out.append((begun, at))
+                        begun = None
+                elif begun is None:
+                    begun = at
+                at = to
+            if begun is not None:
+                out.append((begun, hi))
+        return out
+
     def _inside(self, value, ids: set) -> None:
         """Notes the containers a value consists of."""
         ids.add(id(value))
@@ -132,13 +179,13 @@ class Collector:
             if type(part) in self.own_types and id(part) not in ids:
                 self._inside(part, ids)
 
-    def _python(self, candidates: set, own: tuple, lo: int, hi: int) -> List[int]:
+    def _python(self, candidates: set, held: set, before: set, own: tuple, lo: int, hi: int) -> List[int]:
         """The addresses that Python has; and in self.about what Runtime.state says of these objects, by object."""
         state = self.R.state
         self.about: Dict[int, list] = {}
         self.pairs: List[tuple] = []                       # the state's keys that name such an object among others
         words: List[int] = []
-        ids = {id(state), id(self.values), id(own), id(candidates), id(self.about), id(self.pairs), id(words)}
+        ids = {id(state), id(held), id(self.R.held), id(self.values), id(self.known), id(self.old), id(self.old_held), id(self.held_before), id(before), id(own), id(candidates), id(self.about), id(self.pairs), id(words)}
         mine = set(ids)                                    # (never looked into, whoever names them)
         about, inside = self.about, self._inside
 
@@ -148,13 +195,25 @@ class Collector:
             else:
                 about[obj] = [value]
                 ids.add(id(about[obj]))
+        plain, items, note_id = _PLAIN, containers.Items, ids.add
         for key, value in dict.items(state):
+            kind = type(value)
             if type(key) is int:
+                if kind is str:
+                    if key in held:
+                        words.append(key)
+                    continue
                 if key in candidates:
-                    if type(value) not in _PLAIN:
+                    if kind not in plain:
                         note(key, value)
-                        inside(value, ids)
-                elif type(value) is int:
+                        if kind is items or kind is tuple and len(value) == 2 and type(value[0]) in plain and type(value[1]) in plain:
+                            note_id(id(value))             # (an array, a number, an address: nothing inside)
+                        else:
+                            inside(value, ids)
+                    continue
+                if key in held:                            # (what is known of a Swift object is no secret: it stays)
+                    words.append(key)
+                if type(value) is int:
                     words.append(value)
                 elif type(value) in _INNER and not gc.is_tracked(value):
                     words += self._names([value])
@@ -180,8 +239,12 @@ class Collector:
         for o in (ids, mine):
             ids.add(id(o))
             mine.add(id(o))
-        every = [o for o in gc.get_objects() if id(o) not in ids]
-        every += [f.__defaults__ for f in every if type(f) is FunctionType and f.__defaults__]
+        for img in self.R.m.images:                        # (what the program's files say, tables of a hundred thousand entries)
+            for table in (img, img.imports, img.rebases, img.symbols, img.segments, img.__dict__):
+                ids.add(id(table))
+                mine.add(id(table))
+        every = [o for o in gc.get_objects() if type(o) not in _STILL and id(o) not in ids]
+        every += [f.__defaults__ for f in gc.get_objects() if type(f) is FunctionType and f.__defaults__]
         seen = set()
         while every:
             refs = gc.get_referents(*every)
@@ -210,7 +273,12 @@ class Collector:
         lo, hi = m.libc.heap_start, m.libc.heap_next
         lo &= ~0xF
         count = (hi - lo >> 4) + 1
-        n = len(self.values)
+        # (what Swift does when the last reference goes is for the main thread)
+        old = self.old_held
+        held = [o for o in R.held if lo < o < hi and o not in old] if R.swift_retain and m.sched.current is m.sched.main else []
+        before = set(self.known)
+        every = self.known + self.values + held
+        n = len(every)
         part = (count + 63 >> 6) * 8
         need = 4 * part + 8 * n + 8 * (3 * n + 16) + 32768
         if self.room[1] < need:
@@ -221,19 +289,32 @@ class Collector:
         notes = self.room[0]
         m.write(notes, bytes(4 * part))
         objects, out = notes + 4 * part, notes + 4 * part + 8 * n
-        m.write(objects, struct.pack(f"<{n}Q", *self.values))
+        m.write(objects, struct.pack(f"<{n}Q", *every))
+        del every                                          # (nothing here may name them all when Python's containers are looked at)
         kinds = [(R.host("NSString").addr, 1)] + [(R.host(name).addr, 2 if name in containers.ARRAYS else 3) for name in sorted(containers.SHARED)]
         here = at["_mactowin_gc"]
         m.write(here, struct.pack("<11Q", lo, count, notes, notes + part, notes + 2 * part, notes + 3 * part, out, 0, 0,
                                   m.u64(at["_mactowin_arenas"]) if "_mactowin_arenas" in at else 0, at.get("_mactowin_give", 0)))
-        m.write(here + 88, struct.pack("<Q", len(kinds)) + b"".join(struct.pack("<2Q", *k) for k in kinds))
+        table = [(0, 0)] * 256
+        for isa, kind in kinds:
+            i = (isa >> 4 ^ isa >> 12) & 255
+            while table[i][0]:
+                i = i + 1 & 255
+            table[i] = (isa, kind)
+        m.write(here + 88, b"".join(struct.pack("<2Q", *k) for k in table))
         n = call(at["_mactowin_gc_begin"], objects, n)
         kept = struct.unpack(f"<{n}Q", m.read(objects, 8 * n))
-        candidates = set(kept)
+        held = set(held).intersection(kept)
+        values = n - len(held)
+        candidates = set(kept[:values])
         call(at["_mactowin_gc_roots"])
-        for a, b in self._ranges((notes, notes + self.room[1])):
-            call(at["_mactowin_gc_scan"], a + 7 & ~7, b & ~7)
-        words += self._python(candidates, kept, lo, hi)
+        call(at["_mactowin_gc_blocks"], objects + 8 * values, len(held))
+        ranges = self._used(self._ranges((notes, notes + self.room[1])))
+        for i in range(0, len(ranges), 2048):
+            some = ranges[i:i + 2048]
+            m.write(notes + self.room[1] - 32768, struct.pack(f"<{2 * len(some)}Q", *(x for pair in some for x in pair)))
+            call(at["_mactowin_gc_ranges"], notes + self.room[1] - 32768, len(some))
+        words += self._python(candidates, held, before, kept, lo, hi)
         done = 0
         while True:
             self._see(words, lo, hi)
@@ -244,10 +325,20 @@ class Collector:
             new = struct.unpack(f"<{found - done}Q", m.read(out + 8 * done, 8 * (found - done)))
             done = found
             about = self.about
-            words = self._names([v for obj in new if obj in about for v in about.pop(obj)])
+            words = self._names([v for obj in new if obj in about for v in map(_fresh, about.pop(obj))])
         gone = call(at["_mactowin_gc_end"], objects, n)
         dead = struct.unpack(f"<{gone}Q", m.read(objects, 8 * gone))
-        self.values = list(struct.unpack(f"<{n - gone}Q", m.read(objects + 8 * gone, 8 * (n - gone))))
+        stay = struct.unpack(f"<{n - gone}Q", m.read(objects + 8 * gone, 8 * (n - gone)))
+        self.old += [o for o in stay if o in before]
+        self.known = [o for o in stay if o not in before and o not in held]
+        self.values = []
+        self.old_held &= R.held                            # (others may have let go of some)
+        self.old_held |= {o for o in stay if o in held and o in self.held_before}
+        self.held_before = {o for o in stay if o in held}
+        let_go = [o for o in dead if o in held]
+        dead = [o for o in dead if o not in held]
+        gone = len(dead)
+        m.write(objects, struct.pack(f"<{gone}Q", *dead))
         lost = set(dead)
         forget = dict.pop
         for obj in dead:
@@ -259,6 +350,11 @@ class Collector:
                     break
         self.about, self.pairs = {}, []
         call(at["_mactowin_gc_free"], objects, gone, self.how & TEST)
+        if let_go:
+            R.held.difference_update(let_go)
+            m.write(objects, struct.pack(f"<{len(let_go)}Q", *let_go))
+            call(at["_mactowin_gc_release"], objects, len(let_go), at["_swift_release"], R.block_class, m.stub_for("__Block_release"))
+        self.let_go = len(let_go)
         return gone
 
     def _see(self, words: List[int], lo: int, hi: int) -> None:

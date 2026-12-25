@@ -326,7 +326,8 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
         f"{rel_exe.as_posix()} with mactowin's runtime: the Unicorn CPU emulator executes its code\r\n"
         f"and mactowin answers its macOS system calls. Run {app_name}.exe{'' if gui_app else ' from a terminal'}.\r\n\r\n"
         "Other people's work in this folder, besides the program itself:\r\n"
-        + "".join(f"- {project} {version} ({licence})\r\n" for project, version, _s, _a, licence in wheels), "utf-8")
+        + "".join(f"- {project} {version} ({licence})\r\n" for project, version, _s, _a, licence in wheels)
+        + "- what mactowin's runtime is built from: python\\site-packages\\mactowin\\macrun\\NOTICES.md\r\n", "utf-8")
     Log.info(f"Wrapped {exe.name} -> {out / (app_name + '.exe')}")
     return out / f"{app_name}.exe"
 
