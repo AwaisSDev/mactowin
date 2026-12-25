@@ -559,7 +559,12 @@ def _string_get_cstring(R, obj, sel):
 
 @method("NSString", "length")
 def _string_length(R, obj, sel):
-    R.ret(len(py_str(R, obj).encode("utf-16-le")) // 2)
+    s = py_str(R, obj)
+    if len(s) > 4096:                                      # (nothing is laid out for the sake of its length alone)
+        return R.ret(len(utf16(R, s)) // 2)
+    u = s.encode("utf-16-le", "surrogatepass")
+    R.ret(len(u) // 2)
+    lay_out(R, obj, u)
 
 
 @method("NSString", "lengthOfBytesUsingEncoding:")
@@ -592,9 +597,27 @@ def _string_fastest_encoding(R, obj, sel):
 
 @method("NSString", "characterAtIndex:")
 def _string_char_at(R, obj, sel):
-    u = py_str(R, obj).encode("utf-16-le")
-    i = R.x(2)
-    R.ret(struct.unpack("<H", u[2 * i: 2 * i + 2])[0] if 2 * i < len(u) else 0)
+    i, u = R.x(2), utf16(R, py_str(R, obj))
+    R.ret(u[2 * i] | u[2 * i + 1] << 8 if 2 * i + 1 < len(u) else 0)
+    lay_out(R, obj, u)
+
+
+def utf16(R: Runtime, s: str) -> bytes:
+    """A string's characters as the program counts them; the last one's are kept, for loops over it."""
+    known = R.data_cells.get("utf16")
+    if known is None or known[0] is not s:
+        known = R.data_cells["utf16"] = (s, s.encode("utf-16-le", "surrogatepass"))
+    return known[1]
+
+
+def lay_out(R: Runtime, obj: int, u: bytes) -> None:
+    """Puts the characters of a string that cannot change where the program's machine code finds them (tools/macrun-arc/send.s)."""
+    m = R.m
+    if R.sending is None or len(u) > 1 << 22 or R.class_of(obj).name != "NSString" or m.u32(obj + 8):
+        return
+    at = m.libc.malloc_(max(16, len(u)))
+    m.write(at, u)
+    m.write(obj + 8, struct.pack("<QQQ", 0x7D0, at, len(u) // 2))
 
 
 @method("NSString", "isEqualToString:", "isEqual:")

@@ -412,9 +412,83 @@ def _arc_code(m) -> Dict[str, int]:
     return out
 
 
+class MethodCache(dict):
+    """(class address, selector) -> the method found, or None. When it is emptied, so is the program's own table."""
+
+    def __init__(self, runtime):
+        super().__init__()
+        self.R = runtime
+
+    def clear(self) -> None:
+        super().clear()
+        if self.R.sending is not None:
+            self.R.sending.forget()
+
+
+class Sending:
+    """objc_msgSend as machine code (see tools/macrun-arc/send.s): what the host found once is found there next time."""
+
+    ENTRIES = 16384
+
+    def __init__(self, m, R: "Runtime"):
+        from .send_code import CODE
+
+        self.m, self.R, self.used = m, R, False
+        code, self.places = CODE[m.ARCH]
+        self.base = m.alloc_data(len(code), 16)
+        self.table = m.alloc_data(32 * self.ENTRIES, 32)
+        m.write(self.base, code)
+        R.arc["_objc_msgSend"] = self.base + self.places["msg_send"]
+        R.arc["_object_getClass"] = self.base + self.places["get_class"]
+        self.linked = False
+        self.imps: Dict[Tuple[object, str], int] = {}
+        self.native: Dict[Tuple[str, str], int] = {}       # (class, selector) -> machine code for it
+
+    def link(self) -> None:
+        """The addresses of the slow ways, once there are stubs."""
+        self.linked = True
+        R, m = self.R, self.m
+        string = R.host("NSString")
+        slow = [m._make_stub("_objc_msgSend", m.libc.lookup("_objc_msgSend"))]
+        for sel, place in (("length", "length"), ("characterAtIndex:", "char_at")):
+            found = R.lookup(string, sel)
+            slow.append(self.entry(found[1], sel))
+            for name in ("NSString", "__NSCFConstantString"):
+                if R.lookup(R.host(name), sel) == found:
+                    self.native[(name, sel)] = self.base + self.places[place]
+        del m.stub_index["_objc_msgSend"]                  # (the program is given the machine code)
+        m.write(self.base, struct.pack("<4Q", self.table, *slow))
+
+    def entry(self, target, sel: str) -> int:
+        """A stub that runs one method written in Python."""
+        key = (target, sel)
+        if key not in self.imps:
+            R = self.R
+            self.imps[key] = self.m._make_stub(f"-[{sel}] in {getattr(target, '__name__', '?')}", lambda: R.run_method(target, sel))
+        return self.imps[key]
+
+    def remember(self, obj: int, c: "ObjCClass", sel: str, found) -> None:
+        """The next message of this kind goes straight to its method."""
+        m = self.m
+        if not self.linked or getattr(getattr(m, "v", None), "shift", 0):
+            return                                         # (a structure comes back in memory: on Intel another function)
+        isa, at = m.u64(obj) & 0x00007FFFFFFFFFF8, m.x(1)
+        kind, target = found
+        imp = target if kind == "guest" else self.native.get((c.name, sel)) or self.entry(target, sel)
+        slot = self.table + ((isa >> 4 ^ at) & self.ENTRIES - 1) * 32
+        m.write(slot, struct.pack("<3Q", isa, at, imp))
+        self.used = True
+
+    def forget(self) -> None:
+        if self.used:
+            self.used = False
+            self.m.write(self.table, bytes(32 * self.ENTRIES))
+
+
 class Runtime:
     CLASS_SIZE = 40      # class_t: isa, superclass, cache, vtable, data
     RO_SIZE = 72         # class_ro_t
+    sending: Optional[Sending] = None
 
     def __init__(self, m):
         self.m = m
@@ -431,10 +505,11 @@ class Runtime:
         self.resolved: set = set()        # (class, selector): asked for with +resolveInstanceMethod:
         self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
         self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
-        self.cache: Dict[Tuple[int, str], Optional[Tuple[str, object]]] = {}
+        self.cache = MethodCache(self)
         # metaclass address -> (class address, function): Swift classes whose layout is only known at run time
         self.uninitialized: Dict[int, Tuple[int, int]] = {}
         self.arc = _arc_code(m)
+        self.sending: Optional[Sending] = Sending(m, self) if not (_MSG_TRACE or os.environ.get("MACTOWIN_NO_FAST_SEND")) else None
         self.swift_retain = 0             # set once libswiftCore is loaded
         self.held: set = set()            # Swift objects kept alive because mactowin has a reference
         self.swift_counted: Dict[int, bool] = {}               # class address -> does it use Swift's counts
@@ -636,6 +711,8 @@ class Runtime:
     def load_images(self, images) -> None:
         """Realize the Objective-C classes and categories of newly loaded images."""
         m = self.m
+        if self.sending is not None and not self.sending.linked:
+            self.sending.link()
         loads = []
         for img in images:
             slide = m.slides[id(img)]
@@ -922,7 +999,7 @@ class Runtime:
     def alloc(self, c: ObjCClass, extra: int = 0) -> int:
         if self.uninitialized and c.guest:
             self.initialize_swift(c.meta)
-        size = max(c.instance_size, 8) + extra
+        size = max(c.instance_size, 8) + (extra or (24 if c.name == "NSString" else 0))     # (see Sending)
         p = self.m.libc.malloc_(size)
         self.m.write(p, bytes(size))
         self.m.put_u64(p, c.addr)
@@ -1006,22 +1083,31 @@ class Runtime:
             self.ret_d(0.0, 0.0, 0.0, 0.0)   # nil, a zero NSRange or a zero NSRect
             self.ret_d(0.0, 0.0, 0.0, 0.0)
             return
+        if start is None and self.sending is not None:
+            self.sending.remember(obj, c, sel, found)
         kind, target = found
         if kind == "guest":
             self.m.redirect_pc = target   # tail call: arguments stay in place
         else:
-            if self.swift_retain and ":" in sel:
-                self._hold_arguments(sel)
-            try:
-                self.m.host_method(target, sel, obj)
-                if sel in _COPIES and self.swift_retain and self.m.x(0) == obj:
-                    self.count_up(obj)       # a copy is the caller's to release, even when it is the same object
-            except Exception as e:       # a bad pointer read here, not by the program: say in which method
-                if type(e).__name__ != "UcError":
-                    raise
-                if not self.m.describe(self.m.pc).startswith("stub "):
-                    raise
-                raise ObjCError(f"{'+' if c.is_meta else '-'}[{c.name} {sel}]: {e}") from None
+            self.run_method(target, sel, obj)
+
+    def run_method(self, target, sel: str, obj: Optional[int] = None) -> None:
+        """A method written in Python, the registers holding the message."""
+        if obj is None:
+            obj = self.m.x(0)                # (before holding the arguments, which runs code of the program's)
+        if self.swift_retain and ":" in sel:
+            self._hold_arguments(sel)
+        try:
+            self.m.host_method(target, sel, obj)
+            if sel in _COPIES and self.swift_retain and self.m.x(0) == obj:
+                self.count_up(obj)       # a copy is the caller's to release, even when it is the same object
+        except Exception as e:       # a bad pointer read here, not by the program: say in which method
+            if type(e).__name__ != "UcError":
+                raise
+            if not self.m.describe(self.m.pc).startswith("stub "):
+                raise
+            c = self.class_of(obj)
+            raise ObjCError(f"{'+' if c.is_meta else '-'}[{c.name} {sel}]: {e}") from None
 
     def ensure_initialized(self, c: ObjCClass) -> None:
         """+initialize, as the runtime sends it before a class's first message: superclasses first,

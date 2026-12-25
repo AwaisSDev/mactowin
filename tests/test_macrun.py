@@ -1242,6 +1242,64 @@ def test_javascriptcore():
 
 
 @needs_unicorn
+def test_swift_system_layers():
+    """Swift's layers over os, UniformTypeIdentifiers, CoreMedia, CoreGraphics and Foundation (units, files, jobs, URL loading with
+    async, web sockets) in a compiled Swift program, against a server here."""
+    import base64
+    import hashlib
+    import http.server
+    import struct
+    import threading
+
+    class Server(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def answer(self, body):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            self.answer(b"got " + self.rfile.read(int(self.headers["Content-Length"])))
+
+        def do_GET(self):
+            if self.path != "/socket":
+                return self.answer(b"hello there")
+            key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
+            self.end_headers()
+            self.close_connection = True
+            first = 0
+            while first & 15 != 8:                                  # each message goes back as it came, unmasked
+                head = self.rfile.read(2)
+                if len(head) < 2:
+                    return
+                first, n = head[0], head[1] & 127
+                if n > 125:
+                    n = int.from_bytes(self.rfile.read(2 if n == 126 else 8), "big")
+                mask = self.rfile.read(4)
+                data = bytes(c ^ mask[i % 4] for i, c in enumerate(self.rfile.read(n)))
+                size = bytes([n]) if n < 126 else struct.pack(">BH", 126, n) if n < 65536 else struct.pack(">BQ", 127, n)
+                self.wfile.write(bytes([first]) + size + data)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        r = run_mac(DATA / "swift" / "Systems", f"127.0.0.1:{server.server_port}", timeout=120)
+    finally:
+        server.shutdown()
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "swift" / "Systems.txt").read_text(encoding="utf-8").splitlines()
+
+
+@needs_unicorn
 def test_cryptokit_and_network():
     """CryptoKit (hashes, sealing, signatures, key agreement, PEM) and Network's addresses in a compiled Swift program."""
     r = run_mac(DATA / "swift" / "Crypto", timeout=300)

@@ -83,7 +83,7 @@ CG_EXTERN CGColorRef CGColorCreateGenericGray(CGFloat gray, CGFloat alpha) CF_SW
 CG_EXTERN CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) CF_SWIFT_NAME(CGColor.init(srgbRed:green:blue:alpha:));
 CG_EXTERN CGColorRef _Nullable CGColorCreateCopyWithAlpha(CGColorRef color, CGFloat alpha) CF_SWIFT_NAME(CGColor.copy(self:alpha:));
 CG_EXTERN CGFloat CGColorGetAlpha(CGColorRef color) CF_SWIFT_NAME(getter:CGColor.alpha(self:));
-CG_EXTERN CGColorSpaceRef _Nullable CGColorSpaceCreateDeviceRGB(void) CF_SWIFT_NAME(CGColorSpaceCreateDeviceRGB());
+CG_EXTERN CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void) CF_SWIFT_NAME(CGColorSpaceCreateDeviceRGB()) CF_RETURNS_RETAINED;
 
 /* CGPath */
 typedef const struct CF_BRIDGED_TYPE(id) CGPath *CGPathRef;
@@ -133,5 +133,27 @@ CG_EXTERN void CGContextSetRGBStrokeColor(CGContextRef _Nullable c, CGFloat red,
 CG_EXTERN void CGContextSetGrayFillColor(CGContextRef _Nullable c, CGFloat gray, CGFloat alpha) CF_SWIFT_NAME(CGContext.setFillColor(self:gray:alpha:));
 CG_EXTERN void CGContextSetTextPosition(CGContextRef _Nullable c, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
 CG_EXTERN CGPoint CGContextGetTextPosition(CGContextRef _Nullable c) CF_REFINED_FOR_SWIFT;
+
+/* what the overlay wraps */
+typedef struct CF_BRIDGED_TYPE(id) CGImage *CGImageRef;
+CG_EXTERN void CGContextClip(CGContextRef c) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextEOClip(CGContextRef c) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextEOFillPath(CGContextRef c) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextSetLineDash(CGContextRef c, CGFloat phase, const CGFloat *_Nullable lengths, size_t count) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextDrawImage(CGContextRef c, CGRect rect, CGImageRef image) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextAddArcToPoint(CGContextRef c, CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2, CGFloat radius) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGContextAddQuadCurveToPoint(CGContextRef c, CGFloat cpx, CGFloat cpy, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddPath(CGMutablePathRef path1, const CGAffineTransform *_Nullable m, CGPathRef _Nullable path2) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddArcToPoint(CGMutablePathRef path, const CGAffineTransform *_Nullable m, CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2, CGFloat radius) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddArc(CGMutablePathRef path, const CGAffineTransform *_Nullable m, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat endAngle, bool clockwise) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddCurveToPoint(CGMutablePathRef path, const CGAffineTransform *_Nullable m, CGFloat cp1x, CGFloat cp1y, CGFloat cp2x, CGFloat cp2y, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+CG_EXTERN void CGPathAddQuadCurveToPoint(CGMutablePathRef path, const CGAffineTransform *_Nullable m, CGFloat cpx, CGFloat cpy, CGFloat x, CGFloat y) CF_REFINED_FOR_SWIFT;
+
+typedef CF_ENUM(uint32_t, CGImageAlphaInfo) { kCGImageAlphaNone, kCGImageAlphaPremultipliedLast, kCGImageAlphaPremultipliedFirst, kCGImageAlphaLast,
+  kCGImageAlphaFirst, kCGImageAlphaNoneSkipLast, kCGImageAlphaNoneSkipFirst, kCGImageAlphaOnly };
+CG_EXTERN CGContextRef _Nullable CGBitmapContextCreate(void *_Nullable data, size_t width, size_t height, size_t bitsPerComponent, size_t bytesPerRow,
+  CGColorSpaceRef _Nullable space, uint32_t bitmapInfo) CF_SWIFT_NAME(CGContext.init(data:width:height:bitsPerComponent:bytesPerRow:space:bitmapInfo:)) CF_RETURNS_RETAINED;
+CG_EXTERN void *_Nullable CGBitmapContextGetData(CGContextRef _Nullable context) CF_SWIFT_NAME(getter:CGContext.data(self:));
 
 CF_ASSUME_NONNULL_END

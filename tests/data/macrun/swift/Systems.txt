@@ -1,0 +1,16 @@
+types: public.png true false pdf text/html
+found: public.plain-text public.jpeg true true
+sets: 2 true true
+times: 1050 600 1.75 1.25 true true false true true
+lengths: 5000.0 m true km 10.0 5280.000
+heat: 212.00 °F 120.0 true
+files: first 23 ["second line", "third"] 29
+drawing: (0.0, 0.0, 15.0, 10.0) 255 0 0.0
+boxes: (1.0, 2.0, 3.0, 4.0) 3 2
+jobs: 210 210 ["main"] true
+loaded: hello there 200
+sent: got up
+downloaded: hello there
+refused: true
+socket text: grüße
+socket data: 70000 true

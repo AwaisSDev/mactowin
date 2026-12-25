@@ -512,3 +512,32 @@ def _catalog_color(R, cls, sel):
     name = py_str(R, R.x(3)) if R.x(3) else ""
     known = name.isidentifier() and name.endswith("Color") and R.responds(cls, name)
     R.ret(R.send(cls, name) if known and py_str(R, R.x(2)) == "System" else 0)
+
+
+# ======================================================================= what bigger apps ask for as they start
+
+@method("NSApplication", "shouldRestoreStateOnNextLaunch")
+def _app_no(R, obj, sel):
+    R.ret(0)
+
+
+@classmethod_("NSFontManager", "setFontPanelFactory:", "setFontManagerFactory:")
+def _font_factory(R, cls, sel):
+    pass
+
+
+@classmethod_("NSValue", "valueWithCATransform3D:")
+def _value_transform3d(R, cls, sel):
+    import struct
+
+    values = struct.unpack("<16d", R.m.read(R.x(2), 128))
+    obj = R.alloc(R.by_addr[cls])
+    R.state[obj] = ("CATransform3D", values)
+    R.ret(obj)
+
+
+@method("NSValue", "CATransform3DValue")
+def _value_get_transform3d(R, obj, sel):
+    import struct
+
+    R.m.write(R.x(8), struct.pack("<16d", *R.state[obj][1]))

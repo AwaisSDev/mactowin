@@ -45,7 +45,7 @@ packages = ["mactowin", "mactowin.converters", "mactowin.swiftport", "mactowin.m
 mactowin = ["launcher/*.exe", "launcher/*.c", "launcher/*.rc", "launcher/*.manifest", "launcher/Makefile",
             "swiftport/runtime/*/*.swift", "macrun/libc.dylib", "macrun/x86_64/*.dylib", "macrun/x86_64/swift/*", "macrun/LICENSE.musl", "macrun/libc++.1.dylib", "macrun/libunwind.dylib",
             "macrun/libsqlite3.dylib", "macrun/libz.1.dylib", "macrun/libbz2.1.0.dylib", "macrun/LICENSE.zlib", "macrun/LICENSE.bzip2",
-            "macrun/LICENSE.llvm", "macrun/LICENSE.quickjs", "macrun/JavaScriptCore.dylib", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.swift.txt",
+            "macrun/LICENSE.llvm", "macrun/LICENSE.quickjs", "macrun/JavaScriptCore.dylib", "macrun/swift/*.dylib", "macrun/swift/*.tar.xz", "macrun/swift/LICENSE.*.txt",
             "macrun/metal-lib/*.xz", "macrun/metal-lib/*.json", "macrun/metal-lib/*.txt"]
 
 [tool.pytest.ini_options]

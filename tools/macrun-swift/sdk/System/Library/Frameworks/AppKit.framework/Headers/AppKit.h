@@ -228,4 +228,24 @@ void NSRectFill(NSRect rect) NS_SWIFT_NAME(__NSRectFill(_:));
 + (NSMenuItem *)separatorItem;
 @end
 
+/* ---- drawing, events and sounds the overlay adds to ---- */
+typedef NS_ENUM(NSUInteger, NSCompositingOperation) {
+    NSCompositingOperationClear, NSCompositingOperationCopy, NSCompositingOperationSourceOver, NSCompositingOperationSourceIn,
+    NSCompositingOperationSourceOut, NSCompositingOperationSourceAtop, NSCompositingOperationDestinationOver,
+    NSCompositingOperationDestinationIn, NSCompositingOperationDestinationOut, NSCompositingOperationDestinationAtop,
+    NSCompositingOperationXOR, NSCompositingOperationPlusDarker, NSCompositingOperationPlusLighter = 13
+};
+typedef NS_ENUM(NSUInteger, NSAnimationEffect) { NSAnimationEffectDisappearingItemDefault = 0, NSAnimationEffectPoof = 10 };
+void NSRectClip(NSRect rect) NS_REFINED_FOR_SWIFT;
+void NSRectFillUsingOperation(NSRect rect, NSCompositingOperation op) NS_REFINED_FOR_SWIFT;
+void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat frameWidth, NSCompositingOperation op) NS_REFINED_FOR_SWIFT;
+void NSBeep(void) NS_REFINED_FOR_SWIFT;
+@interface NSSound : NSObject
+@end
+@interface NSCursor : NSObject
+@end
+@interface NSEvent : NSObject
+@property (nullable, readonly, copy) NSString *charactersIgnoringModifiers;
+@end
+
 NS_ASSUME_NONNULL_END

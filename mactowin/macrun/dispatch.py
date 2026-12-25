@@ -18,6 +18,7 @@ from typing import Deque, Dict, List, NamedTuple, Optional, Tuple
 
 from .libsystem import libc
 from .objc import Runtime, data_provider, host_class
+from .threads import dispatch_deadline
 
 for _n in ("OS_dispatch_object", ):
     host_class(_n, "NSObject")
@@ -475,7 +476,7 @@ def _apply_f(L):
 def _delay(when: int) -> float:
     if when == FOREVER:
         return -1.0
-    return max(0.0, when / 1e9 - time.time())
+    return max(0.0, dispatch_deadline(when) - time.time())
 
 
 def later(R: Runtime, seconds: float, fn) -> None:
@@ -640,7 +641,7 @@ def _group_wait(L):
     timeout = L.arg(1)
     if timeout == 0:
         return L.ret(49)                               # KERN_OPERATION_TIMED_OUT
-    deadline = None if timeout == FOREVER else timeout / 1e9
+    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
     if deadline is not None and time.time() >= deadline:
         return L.ret(49)
     if L.m.sched.current is L.m.sched.main and _queue(R, main_queue(R)).items:
@@ -986,7 +987,7 @@ def _block_wait(L):
     if _block_state(L, L.arg(0))["done"]:
         return L.ret(0)
     timeout = L.arg(1)
-    deadline = None if timeout == FOREVER else timeout / 1e9
+    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
     if deadline is not None and time.time() >= deadline:
         return L.ret(49)                               # KERN_OPERATION_TIMED_OUT
     R = _R(L)
@@ -1211,3 +1212,22 @@ def _source_registration(L):
     if handler:
         from .objc import call_block
         _call_later(R, lambda: call_block(R, handler))
+
+
+@libc("dispatch_async_swift_job")
+def _async_swift_job(L):
+    """(queue, job, priority): Swift's concurrency runtime lines up a job of its own."""
+    R = _R(L)
+    q = _queue(R, L.arg(0))
+    main = q is None or q.main
+    enqueue(R, L.arg(0), Item(L.m.stub_for("__mactowin_swift_main_job" if main else "__mactowin_swift_job"), L.arg(1)))
+
+
+@libc("_mactowin_swift_job", "_mactowin_swift_main_job")
+def _run_swift_job(L):
+    """swift_job_run(job, executor): those of the main queue belong to Swift's main executor, others to none."""
+    m, job, executor = L.m, L.arg(0), (0, 0)
+    if L.stub_kind == "_mactowin_swift_main_job":
+        executor = m.call(m.exported["_swift_task_getMainExecutor"]), m.second_result
+    m.set_arguments(job, *executor)
+    m.redirect_pc = m.exported["_swift_job_run"]           # it returns to whoever ran the item

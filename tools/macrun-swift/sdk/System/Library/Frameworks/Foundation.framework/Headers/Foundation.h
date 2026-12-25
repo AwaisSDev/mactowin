@@ -40,7 +40,7 @@ typedef NSUInteger NSStringEncoding;
 enum { NSASCIIStringEncoding = 1, NSUTF8StringEncoding = 4, NSISOLatin1StringEncoding = 5,
        NSUnicodeStringEncoding = 10, NSUTF16StringEncoding = 10 };
 
-@class NSCoder, NSURLRequest, NSCalendar, NSTimeZone, NSLocale, NSIndexSet, NSInputStream, NSOutputStream, NSDateInterval, NSPersonNameComponents, NSSet<ObjectType>, NSMeasurement<UnitType>;
+@class NSCoder, NSURLRequest, NSCalendar, NSTimeZone, NSLocale, NSIndexSet, NSInputStream, NSOutputStream, NSDateInterval, NSPersonNameComponents, NSSet<ObjectType>;
 @class NSString, NSArray<ObjectType>, NSDictionary<KeyType, ObjectType>, NSError, NSData, NSURL, NSDate, NSNumber;
 
 @protocol NSCopying
@@ -1542,6 +1542,321 @@ __attribute__((swift_bridge("Foundation.AffineTransform")))
 - (void)prependTransform:(NSAffineTransform *)transform;
 - (NSPoint)transformPoint:(NSPoint)aPoint;
 - (NSSize)transformSize:(NSSize)aSize;
+@end
+
+/* ---- geometry as objects, files by handle, loading, measurements ---- */
+@interface NSValue (NSValueGeometryExtensions)
++ (NSValue *)valueWithPoint:(CGPoint)point;
++ (NSValue *)valueWithSize:(CGSize)size;
++ (NSValue *)valueWithRect:(CGRect)rect;
+@property (readonly) CGPoint pointValue;
+@property (readonly) CGSize sizeValue;
+@property (readonly) CGRect rectValue;
+@end
+
+NS_SWIFT_NAME(FileHandle)
+@interface NSFileHandle : NSObject
+- (nullable NSData *)readDataToEndOfFileAndReturnError:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (nullable NSData *)readDataUpToLength:(NSUInteger)length error:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (BOOL)writeData:(NSData *)data error:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (BOOL)getOffset:(out unsigned long long *)offsetInFile error:(out NSError **)error NS_REFINED_FOR_SWIFT;
+- (BOOL)seekToOffset:(unsigned long long)offset error:(out NSError **)error NS_SWIFT_NAME(seek(toOffset:));
+- (BOOL)synchronizeAndReturnError:(out NSError **)error NS_SWIFT_NAME(synchronize());
+- (BOOL)closeAndReturnError:(out NSError **)error NS_SWIFT_NAME(close());
+- (BOOL)seekToEndReturningOffset:(out unsigned long long *_Nullable)offsetInFile error:(out NSError **)error NS_REFINED_FOR_SWIFT;
+@end
+@interface NSFileHandle (Opening)
++ (nullable instancetype)fileHandleForReadingFromURL:(NSURL *)url error:(NSError **)error NS_SWIFT_NAME(init(forReadingFrom:));
++ (nullable instancetype)fileHandleForWritingToURL:(NSURL *)url error:(NSError **)error NS_SWIFT_NAME(init(forWritingTo:));
++ (nullable instancetype)fileHandleForUpdatingURL:(NSURL *)url error:(NSError **)error NS_SWIFT_NAME(init(forUpdating:));
+@end
+
+NS_SWIFT_NAME(URLResponse)
+@interface NSURLResponse : NSObject
+@property (nullable, readonly, copy) NSURL *URL;
+@property (nullable, readonly, copy) NSString *MIMEType;
+@property (readonly) long long expectedContentLength;
+@property (nullable, readonly, copy) NSString *textEncodingName;
+@property (nullable, readonly, copy) NSString *suggestedFilename;
+@end
+NS_SWIFT_NAME(HTTPURLResponse)
+@interface NSHTTPURLResponse : NSURLResponse
+@property (readonly) NSInteger statusCode;
+@property (readonly, copy) NSDictionary *allHeaderFields;
+- (nullable NSString *)valueForHTTPHeaderField:(NSString *)field;
+@end
+NS_SWIFT_NAME(URLSessionTaskDelegate)
+@protocol NSURLSessionTaskDelegate <NSObject>
+@end
+NS_SWIFT_NAME(URLSessionTask)
+@interface NSURLSessionTask : NSObject
+- (void)resume;
+- (void)cancel;
+@property (nullable, strong) id<NSURLSessionTaskDelegate> delegate;
+@end
+NS_SWIFT_NAME(URLSessionDataTask)
+@interface NSURLSessionDataTask : NSURLSessionTask
+@end
+NS_SWIFT_NAME(URLSessionUploadTask)
+@interface NSURLSessionUploadTask : NSURLSessionDataTask
+@end
+NS_SWIFT_NAME(URLSessionDownloadTask)
+@interface NSURLSessionDownloadTask : NSURLSessionTask
+@end
+typedef NS_ENUM(NSInteger, NSURLSessionWebSocketMessageType) {
+    NSURLSessionWebSocketMessageTypeData = 0, NSURLSessionWebSocketMessageTypeString = 1
+} NS_REFINED_FOR_SWIFT;
+@interface NSURLSessionWebSocketMessage : NSObject
+- (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithString:(NSString *)string;
+@property (readonly) NSURLSessionWebSocketMessageType type;
+@property (nullable, readonly, copy) NSData *data;
+@property (nullable, readonly, copy) NSString *string;
+@end
+typedef NS_ENUM(NSInteger, NSURLSessionWebSocketCloseCode) {
+  NSURLSessionWebSocketCloseCodeInvalid = 0, NSURLSessionWebSocketCloseCodeNormalClosure = 1000, NSURLSessionWebSocketCloseCodeGoingAway = 1001,
+  NSURLSessionWebSocketCloseCodeProtocolError = 1002, NSURLSessionWebSocketCloseCodeUnsupportedData = 1003,
+  NSURLSessionWebSocketCloseCodeNoStatusReceived = 1005, NSURLSessionWebSocketCloseCodeAbnormalClosure = 1006,
+  NSURLSessionWebSocketCloseCodePolicyViolation = 1008, NSURLSessionWebSocketCloseCodeMessageTooBig = 1009,
+} NS_SWIFT_NAME(URLSessionWebSocketTask.CloseCode);
+NS_SWIFT_NAME(URLSessionWebSocketTask)
+@interface NSURLSessionWebSocketTask : NSURLSessionTask
+- (void)cancelWithCloseCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(nullable NSData *)reason;
+@property (readonly) NSURLSessionWebSocketCloseCode closeCode;
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError * _Nullable error))completionHandler NS_REFINED_FOR_SWIFT;
+- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage * _Nullable message, NSError * _Nullable error))completionHandler NS_REFINED_FOR_SWIFT;
+@end
+NS_SWIFT_NAME(URLSession)
+@interface NSURLSession : NSObject
+@property (class, readonly, strong) NSURLSession *sharedSession NS_SWIFT_NAME(shared);
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:(NSURLRequest *)request;
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)request fromData:(nullable NSData *)bodyData completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
+- (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURL * _Nullable location, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
+@end
+
+NS_SWIFT_NAME(UnitConverter)
+@interface NSUnitConverter : NSObject
+@end
+NS_SWIFT_NAME(Unit)
+@interface NSUnit : NSObject <NSCopying, NSSecureCoding>
+@property (readonly, copy) NSString *symbol;
+- (instancetype)initWithSymbol:(NSString *)symbol;
+@end
+NS_SWIFT_NAME(Dimension)
+@interface NSDimension : NSUnit <NSSecureCoding>
+- (instancetype)initWithSymbol:(NSString *)symbol converter:(NSUnitConverter *)converter;
+@property (readonly, copy) NSUnitConverter *converter;
++ (instancetype)baseUnit;
+@end
+@interface NSUnitConverter (Values)
+- (double)baseUnitValueFromValue:(double)value;
+- (double)valueFromBaseUnitValue:(double)baseUnitValue;
+@end
+@interface NSMeasurement<UnitType: NSUnit *> : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)initWithDoubleValue:(double)doubleValue unit:(UnitType)unit;
+@property (readonly, copy) UnitType unit;
+@property (readonly) double doubleValue;
+@end
+
+/* Apple's dimensions */
+NS_SWIFT_NAME(UnitLength)
+@interface NSUnitLength : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitLength *megameters;
+@property (class, readonly, copy) NSUnitLength *kilometers;
+@property (class, readonly, copy) NSUnitLength *hectometers;
+@property (class, readonly, copy) NSUnitLength *decameters;
+@property (class, readonly, copy) NSUnitLength *meters;
+@property (class, readonly, copy) NSUnitLength *decimeters;
+@property (class, readonly, copy) NSUnitLength *centimeters;
+@property (class, readonly, copy) NSUnitLength *millimeters;
+@property (class, readonly, copy) NSUnitLength *micrometers;
+@property (class, readonly, copy) NSUnitLength *nanometers;
+@property (class, readonly, copy) NSUnitLength *picometers;
+@property (class, readonly, copy) NSUnitLength *inches;
+@property (class, readonly, copy) NSUnitLength *feet;
+@property (class, readonly, copy) NSUnitLength *yards;
+@property (class, readonly, copy) NSUnitLength *miles;
+@property (class, readonly, copy) NSUnitLength *scandinavianMiles;
+@property (class, readonly, copy) NSUnitLength *lightyears;
+@property (class, readonly, copy) NSUnitLength *nauticalMiles;
+@property (class, readonly, copy) NSUnitLength *fathoms;
+@property (class, readonly, copy) NSUnitLength *furlongs;
+@property (class, readonly, copy) NSUnitLength *astronomicalUnits;
+@property (class, readonly, copy) NSUnitLength *parsecs;
+@end
+NS_SWIFT_NAME(UnitMass)
+@interface NSUnitMass : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitMass *kilograms;
+@property (class, readonly, copy) NSUnitMass *grams;
+@property (class, readonly, copy) NSUnitMass *decigrams;
+@property (class, readonly, copy) NSUnitMass *centigrams;
+@property (class, readonly, copy) NSUnitMass *milligrams;
+@property (class, readonly, copy) NSUnitMass *micrograms;
+@property (class, readonly, copy) NSUnitMass *nanograms;
+@property (class, readonly, copy) NSUnitMass *picograms;
+@property (class, readonly, copy) NSUnitMass *ounces;
+@property (class, readonly, copy) NSUnitMass *poundsMass;
+@property (class, readonly, copy) NSUnitMass *stones;
+@property (class, readonly, copy) NSUnitMass *metricTons;
+@property (class, readonly, copy) NSUnitMass *shortTons;
+@property (class, readonly, copy) NSUnitMass *carats;
+@property (class, readonly, copy) NSUnitMass *ouncesTroy;
+@property (class, readonly, copy) NSUnitMass *slugs;
+@end
+NS_SWIFT_NAME(UnitTemperature)
+@interface NSUnitTemperature : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitTemperature *kelvin;
+@property (class, readonly, copy) NSUnitTemperature *celsius;
+@property (class, readonly, copy) NSUnitTemperature *fahrenheit;
+@end
+NS_SWIFT_NAME(UnitDuration)
+@interface NSUnitDuration : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitDuration *hours;
+@property (class, readonly, copy) NSUnitDuration *minutes;
+@property (class, readonly, copy) NSUnitDuration *seconds;
+@property (class, readonly, copy) NSUnitDuration *milliseconds;
+@property (class, readonly, copy) NSUnitDuration *microseconds;
+@property (class, readonly, copy) NSUnitDuration *nanoseconds;
+@property (class, readonly, copy) NSUnitDuration *picoseconds;
+@end
+NS_SWIFT_NAME(UnitSpeed)
+@interface NSUnitSpeed : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitSpeed *metersPerSecond;
+@property (class, readonly, copy) NSUnitSpeed *kilometersPerHour;
+@property (class, readonly, copy) NSUnitSpeed *milesPerHour;
+@property (class, readonly, copy) NSUnitSpeed *knots;
+@end
+NS_SWIFT_NAME(UnitAngle)
+@interface NSUnitAngle : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitAngle *degrees;
+@property (class, readonly, copy) NSUnitAngle *arcMinutes;
+@property (class, readonly, copy) NSUnitAngle *arcSeconds;
+@property (class, readonly, copy) NSUnitAngle *radians;
+@property (class, readonly, copy) NSUnitAngle *gradians;
+@property (class, readonly, copy) NSUnitAngle *revolutions;
+@end
+NS_SWIFT_NAME(UnitArea)
+@interface NSUnitArea : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitArea *squareMegameters;
+@property (class, readonly, copy) NSUnitArea *squareKilometers;
+@property (class, readonly, copy) NSUnitArea *squareMeters;
+@property (class, readonly, copy) NSUnitArea *squareCentimeters;
+@property (class, readonly, copy) NSUnitArea *squareMillimeters;
+@property (class, readonly, copy) NSUnitArea *squareInches;
+@property (class, readonly, copy) NSUnitArea *squareFeet;
+@property (class, readonly, copy) NSUnitArea *squareYards;
+@property (class, readonly, copy) NSUnitArea *squareMiles;
+@property (class, readonly, copy) NSUnitArea *acres;
+@property (class, readonly, copy) NSUnitArea *ares;
+@property (class, readonly, copy) NSUnitArea *hectares;
+@end
+NS_SWIFT_NAME(UnitVolume)
+@interface NSUnitVolume : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitVolume *megaliters;
+@property (class, readonly, copy) NSUnitVolume *kiloliters;
+@property (class, readonly, copy) NSUnitVolume *liters;
+@property (class, readonly, copy) NSUnitVolume *deciliters;
+@property (class, readonly, copy) NSUnitVolume *centiliters;
+@property (class, readonly, copy) NSUnitVolume *milliliters;
+@property (class, readonly, copy) NSUnitVolume *cubicKilometers;
+@property (class, readonly, copy) NSUnitVolume *cubicMeters;
+@property (class, readonly, copy) NSUnitVolume *cubicDecimeters;
+@property (class, readonly, copy) NSUnitVolume *cubicCentimeters;
+@property (class, readonly, copy) NSUnitVolume *cubicMillimeters;
+@property (class, readonly, copy) NSUnitVolume *cubicInches;
+@property (class, readonly, copy) NSUnitVolume *cubicFeet;
+@property (class, readonly, copy) NSUnitVolume *cubicYards;
+@property (class, readonly, copy) NSUnitVolume *cubicMiles;
+@property (class, readonly, copy) NSUnitVolume *acreFeet;
+@property (class, readonly, copy) NSUnitVolume *bushels;
+@property (class, readonly, copy) NSUnitVolume *teaspoons;
+@property (class, readonly, copy) NSUnitVolume *tablespoons;
+@property (class, readonly, copy) NSUnitVolume *fluidOunces;
+@property (class, readonly, copy) NSUnitVolume *cups;
+@property (class, readonly, copy) NSUnitVolume *pints;
+@property (class, readonly, copy) NSUnitVolume *quarts;
+@property (class, readonly, copy) NSUnitVolume *gallons;
+@property (class, readonly, copy) NSUnitVolume *imperialPints;
+@property (class, readonly, copy) NSUnitVolume *imperialQuarts;
+@property (class, readonly, copy) NSUnitVolume *imperialGallons;
+@property (class, readonly, copy) NSUnitVolume *metricCups;
+@end
+NS_SWIFT_NAME(UnitPressure)
+@interface NSUnitPressure : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitPressure *newtonsPerMetersSquared;
+@property (class, readonly, copy) NSUnitPressure *gigapascals;
+@property (class, readonly, copy) NSUnitPressure *megapascals;
+@property (class, readonly, copy) NSUnitPressure *kilopascals;
+@property (class, readonly, copy) NSUnitPressure *hectopascals;
+@property (class, readonly, copy) NSUnitPressure *inchesOfMercury;
+@property (class, readonly, copy) NSUnitPressure *bars;
+@property (class, readonly, copy) NSUnitPressure *millibars;
+@property (class, readonly, copy) NSUnitPressure *millimetersOfMercury;
+@property (class, readonly, copy) NSUnitPressure *poundsForcePerSquareInch;
+@end
+NS_SWIFT_NAME(UnitEnergy)
+@interface NSUnitEnergy : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitEnergy *kilojoules;
+@property (class, readonly, copy) NSUnitEnergy *joules;
+@property (class, readonly, copy) NSUnitEnergy *kilocalories;
+@property (class, readonly, copy) NSUnitEnergy *calories;
+@property (class, readonly, copy) NSUnitEnergy *kilowattHours;
+@end
+NS_SWIFT_NAME(UnitPower)
+@interface NSUnitPower : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitPower *terawatts;
+@property (class, readonly, copy) NSUnitPower *gigawatts;
+@property (class, readonly, copy) NSUnitPower *megawatts;
+@property (class, readonly, copy) NSUnitPower *kilowatts;
+@property (class, readonly, copy) NSUnitPower *watts;
+@property (class, readonly, copy) NSUnitPower *milliwatts;
+@property (class, readonly, copy) NSUnitPower *microwatts;
+@property (class, readonly, copy) NSUnitPower *horsepower;
+@end
+NS_SWIFT_NAME(UnitFrequency)
+@interface NSUnitFrequency : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitFrequency *terahertz;
+@property (class, readonly, copy) NSUnitFrequency *gigahertz;
+@property (class, readonly, copy) NSUnitFrequency *megahertz;
+@property (class, readonly, copy) NSUnitFrequency *kilohertz;
+@property (class, readonly, copy) NSUnitFrequency *hertz;
+@property (class, readonly, copy) NSUnitFrequency *millihertz;
+@property (class, readonly, copy) NSUnitFrequency *framesPerSecond;
+@end
+NS_SWIFT_NAME(UnitElectricCurrent)
+@interface NSUnitElectricCurrent : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitElectricCurrent *kiloamperes;
+@property (class, readonly, copy) NSUnitElectricCurrent *amperes;
+@property (class, readonly, copy) NSUnitElectricCurrent *milliamperes;
+@end
+NS_SWIFT_NAME(UnitElectricPotentialDifference)
+@interface NSUnitElectricPotentialDifference : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitElectricPotentialDifference *kilovolts;
+@property (class, readonly, copy) NSUnitElectricPotentialDifference *volts;
+@property (class, readonly, copy) NSUnitElectricPotentialDifference *millivolts;
+@end
+NS_SWIFT_NAME(UnitInformationStorage)
+@interface NSUnitInformationStorage : NSDimension <NSSecureCoding>
+@property (class, readonly, copy) NSUnitInformationStorage *bytes;
+@property (class, readonly, copy) NSUnitInformationStorage *bits;
+@property (class, readonly, copy) NSUnitInformationStorage *kilobytes;
+@property (class, readonly, copy) NSUnitInformationStorage *megabytes;
+@property (class, readonly, copy) NSUnitInformationStorage *gigabytes;
+@property (class, readonly, copy) NSUnitInformationStorage *terabytes;
+@property (class, readonly, copy) NSUnitInformationStorage *petabytes;
+@property (class, readonly, copy) NSUnitInformationStorage *exabytes;
+@property (class, readonly, copy) NSUnitInformationStorage *kibibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *mebibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *gibibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *tebibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *pebibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *exbibytes;
+@property (class, readonly, copy) NSUnitInformationStorage *kilobits;
+@property (class, readonly, copy) NSUnitInformationStorage *megabits;
+@property (class, readonly, copy) NSUnitInformationStorage *gigabits;
+@property (class, readonly, copy) NSUnitInformationStorage *terabits;
 @end
 
 NS_ASSUME_NONNULL_END

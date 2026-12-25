@@ -858,17 +858,46 @@ def _nanosleep(L):
 
 # ======================================================================= libdispatch (subset)
 
-def _now_ns() -> int:
-    return int(time.time() * 1e9)
+WALL_NOW = FOREVER - 1                       # DISPATCH_WALLTIME_NOW
+MONOTONIC = 1 << 63                          # how a dispatch_time_t says which clock it is on: the time since the start
+WALL = 1 << 62                               # as it is, or with this bit; the time of day: a negative number, both bits set
+
+
+def _dispatch_clock(when: int):
+    """A dispatch_time_t as (its clock's bits, its nanoseconds on that clock)."""
+    if when in (0, MONOTONIC):
+        return when, time.monotonic_ns()
+    if when == WALL_NOW:
+        return MONOTONIC | WALL, time.time_ns()
+    if when & MONOTONIC and when & WALL:
+        return MONOTONIC | WALL, (1 << 64) - when
+    return when & MONOTONIC, when & ~MONOTONIC
+
+
+def dispatch_deadline(when: int) -> float:
+    """The time (as time.time() gives it) of a dispatch_time_t other than DISPATCH_TIME_FOREVER."""
+    clock, ns = _dispatch_clock(when)
+    if clock & WALL:
+        return ns / 1e9
+    return time.time() + (ns - time.monotonic_ns()) / 1e9
 
 
 @libc("dispatch_time", "dispatch_walltime")
 def _dispatch_time(L):
     when, delta = L.arg(0), L.sarg(1)
-    if when == FOREVER:
+    if L.stub_kind == "dispatch_walltime":             # (a timespec, or NULL for now)
+        if when:
+            seconds, ns = struct.unpack("<qq", L.m.read(when, 16))
+            when = (1 << 64) - (seconds * 1_000_000_000 + ns)
+        else:
+            when = WALL_NOW
+    elif when == FOREVER:
         return L.ret(FOREVER)
-    base = _now_ns() if when == 0 or L.stub_kind == "dispatch_walltime" else when
-    L.ret(max(0, base + delta))
+    clock, ns = _dispatch_clock(when)
+    ns = max(1, ns + delta)
+    if ns >= WALL:
+        return L.ret(FOREVER)
+    L.ret((1 << 64) - ns if clock & WALL else clock | ns)
 
 
 @libc("dispatch_semaphore_create")
@@ -899,7 +928,7 @@ def _dispatch_semaphore_wait(L):
     timeout = L.arg(1)
     if timeout == 0:
         return L.ret(KERN_OPERATION_TIMED_OUT)
-    deadline = None if timeout == FOREVER else timeout / 1e9
+    deadline = None if timeout == FOREVER else dispatch_deadline(timeout)
     if deadline is not None and time.time() >= deadline:
         t.wait = None
         return L.ret(KERN_OPERATION_TIMED_OUT)
@@ -998,3 +1027,15 @@ def _tlv_bootstrap(L):
 @libc("_tlv_atexit")
 def _tlv_atexit(L):
     pass
+
+
+@libc("qos_class_self", "qos_class_main")
+def _qos_self(L):
+    """QOS_CLASS_USER_INTERACTIVE on the main thread, QOS_CLASS_DEFAULT on others."""
+    main = L.stub_kind == "qos_class_main" or L.m.sched.current is L.m.sched.main
+    L.ret(0x21 if main else 0x15)
+
+
+@libc("voucher_copy", "voucher_adopt", "voucher_release", "voucher_retain")
+def _voucher(L):
+    L.ret(0)

@@ -32,6 +32,8 @@ ARCH = "arm64"                                           # (--arch x86_64: the o
 TARGET = "arm64-apple-macos13"
 LD = os.environ.get("LD64", shutil.which("ld64.lld-18") or shutil.which("ld64.lld") or "ld64.lld")
 
+COMMON = ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]
+
 # (module, sources, install name, extra swiftc flags)
 OVERLAYS = [
     ("Darwin", ["overlays/Darwin/Darwin.swift"], "/usr/lib/swift/libswiftDarwin.dylib",
@@ -60,9 +62,13 @@ OVERLAYS = [
                     *[f"overlays/Foundation/{f}.swift" for f in (
                         "Boxing", "Errors", "UUID", "IndexSet", "IndexPath", "URLResourceValues", "URLRequest",
                         "URLComponents", "DateComponents", "Calendar", "TimeZone", "PersonNameComponents",
-                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files")]],
+                        "AffineTransform", "PlistEncoder", "Observation", "Coding", "Scanner", "Files", "More")]],
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
+    *[(m, [f"overlays/{m}/{f}.swift"], f"/usr/lib/swift/libswift{m}.dylib", COMMON) for m, f in (
+        ("os", "os"), ("CoreFoundation", "CoreFoundation"), ("CoreMedia", "Time"), ("AppKit", "AppKit"))],
+    ("UniformTypeIdentifiers", ["overlays/UniformTypeIdentifiers/UTType.swift"],
+     "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers", COMMON),
     # frameworks written in Swift alone
     ("Network", ["overlays/Network/Path.swift", "overlays/Network/Endpoint.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
      ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
@@ -71,17 +77,18 @@ OVERLAYS = [
      "/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit",
      ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2",
       "-Xfrontend", "-disable-availability-checking", "-enable-experimental-feature", "Lifetimes"]),
+    ("WebKit", ["overlays/WebKit/WebKit.swift"], "/usr/lib/swift/libswiftWebKit.dylib", COMMON),
 ]
-SWIFT_ONLY = {"Network", "CryptoKit"}
+SWIFT_ONLY = {"Network", "CryptoKit", "CoreFoundation"}
 
 
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
-                                                 "terminal", "events", "swift", "dispatch", "cryptokit"}),
+                                                 "terminal", "events", "swift", "dispatch", "cryptokit", "swift_os:mactowin", "*:OS_os"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
+                   {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
     "AppKit": ("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                {"appkit", "nib", "autolayout", "storyboard"}),
     "CoreGraphics": ("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics", {"*:CG"}),
@@ -200,10 +207,14 @@ def build_overlays(toolchain: Path, res: Path, only=()) -> None:
             *[HERE / s for s in sources], "-o", obj])
         dylib = OUT / (Path(install).name + ("" if install.endswith(".dylib") else ".dylib"))
         deps = [OUT / "libswiftObjectiveC.dylib"] if module not in ("ObjectiveC", "Darwin") else []
+        deps += [OUT / "Network.dylib"] if module == "WebKit" else []
+        deps += ["-U", "_OBJC_CLASS_$_UTType"] if module == "UniformTypeIdentifiers" else []       # (the host's)
         if module == "Foundation":
             deps += ["-framework", "Foundation"]      # the Objective-C classes it bridges to
         if module == "CoreGraphics":
             deps += ["-framework", "CoreGraphics"]
+        if module in ("CoreFoundation", "AppKit"):
+            deps += ["-framework", module]
         run([LD, "-dylib", "-install_name", install, "-o", dylib, obj, *link_flags(res),
              res / "macosx" / "libswiftCore.dylib", *deps])
         print(f"built {dylib} ({dylib.stat().st_size // 1024} KB)")

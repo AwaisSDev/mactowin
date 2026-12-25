@@ -93,6 +93,42 @@ extension CGMutablePath {
     var t = transform
     __CGPathAddEllipseInRect(self, &t, rect)
   }
+
+  public func addPath(_ path: CGPath, transform: CGAffineTransform = .identity) {
+    var t = transform
+    __CGPathAddPath(self, &t, path)
+  }
+
+  public func addLines(between points: [CGPoint], transform: CGAffineTransform = .identity) {
+    for (i, p) in points.enumerated() {
+      if i == 0 { move(to: p, transform: transform) } else { addLine(to: p, transform: transform) }
+    }
+  }
+
+  public func addRects(_ rects: [CGRect], transform: CGAffineTransform = .identity) {
+    for r in rects { addRect(r, transform: transform) }
+  }
+
+  public func addArc(tangent1End: CGPoint, tangent2End: CGPoint, radius: CGFloat, transform: CGAffineTransform = .identity) {
+    var t = transform
+    __CGPathAddArcToPoint(self, &t, tangent1End.x, tangent1End.y, tangent2End.x, tangent2End.y, radius)
+  }
+
+  public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool,
+                     transform: CGAffineTransform = .identity) {
+    var t = transform
+    __CGPathAddArc(self, &t, center.x, center.y, radius, startAngle, endAngle, clockwise)
+  }
+
+  public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint, transform: CGAffineTransform = .identity) {
+    var t = transform
+    __CGPathAddCurveToPoint(self, &t, control1.x, control1.y, control2.x, control2.y, end.x, end.y)
+  }
+
+  public func addQuadCurve(to end: CGPoint, control: CGPoint, transform: CGAffineTransform = .identity) {
+    var t = transform
+    __CGPathAddQuadCurveToPoint(self, &t, control.x, control.y, end.x, end.y)
+  }
 }
 
 // MARK: - Contexts
@@ -115,11 +151,45 @@ extension CGContext {
   }
 
   public func fillPath(using rule: CGPathFillRule = .winding) {
-    __CGContextFillPath(self)
+    if rule == .evenOdd { __CGContextEOFillPath(self) } else { __CGContextFillPath(self) }
+  }
+
+  public func clip(using rule: CGPathFillRule = .winding) {
+    if rule == .evenOdd { __CGContextEOClip(self) } else { __CGContextClip(self) }
+  }
+
+  public func setLineDash(phase: CGFloat, lengths: [CGFloat]) {
+    __CGContextSetLineDash(self, phase, lengths, lengths.count)
+  }
+
+  public func draw(_ image: CGImage, in rect: CGRect, byTiling: Bool = false) {
+    if byTiling { __CGContextDrawTiledImage(self, rect, image) } else { __CGContextDrawImage(self, rect, image) }
+  }
+
+  public func addArc(tangent1End: CGPoint, tangent2End: CGPoint, radius: CGFloat) {
+    __CGContextAddArcToPoint(self, tangent1End.x, tangent1End.y, tangent2End.x, tangent2End.y, radius)
+  }
+
+  public func addQuadCurve(to end: CGPoint, control: CGPoint) {
+    __CGContextAddQuadCurveToPoint(self, control.x, control.y, end.x, end.y)
+  }
+
+  public func addLines(between points: [CGPoint]) {
+    for (i, p) in points.enumerated() {
+      if i == 0 { move(to: p) } else { addLine(to: p) }
+    }
   }
 
   public var textPosition: CGPoint {
     get { return __CGContextGetTextPosition(self) }
     set { __CGContextSetTextPosition(self, newValue.x, newValue.y) }
   }
+}
+
+// MARK: - Colors
+
+extension CGColor {
+  public class var white: CGColor { return CGColor(gray: 1, alpha: 1) }
+  public class var black: CGColor { return CGColor(gray: 0, alpha: 1) }
+  public class var clear: CGColor { return CGColor(gray: 0, alpha: 0) }
 }

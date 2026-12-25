@@ -410,7 +410,7 @@ class Bitmap:
     def flush(self) -> None:
         if not self.dirty or not self.data:
             return
-        raw = from_rgba(self.img.tobytes(), self.fmt)
+        raw = from_rgba(self.painter.settled().tobytes(), self.fmt)
         if raw is not None:
             self.R.m.write(self.data, raw)
         self.dirty = False
@@ -511,7 +511,7 @@ def _bitmap_image(L):
     if b is None:
         return L.ret(0)
     b.flush()
-    L.ret(new_image(R, b.fmt.width, b.fmt.height, b.img.tobytes()))
+    L.ret(new_image(R, b.fmt.width, b.fmt.height, b.painter.settled().tobytes()))
 
 
 # ======================================================================= drawing images

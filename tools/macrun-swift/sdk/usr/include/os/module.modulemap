@@ -1,0 +1,5 @@
+module os [system] [extern_c] {
+  header "log.h"
+  header "lock.h"
+  export *
+}

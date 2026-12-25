@@ -37,3 +37,8 @@ def _new_log(L):
       "$s2os0A4_log_3dso0B0__ySo0a1_B7_type_ta_SVSo03OS_a1_B0Cs12StaticStringVs7CVarArg_pdtF")
 def _os_log(L):
     pass
+
+
+@libc("mactowin_os_log")
+def _named_log(L):
+    L.ret(log_object(_R(L), L.s(0), L.s(1)))

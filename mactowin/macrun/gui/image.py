@@ -105,11 +105,23 @@ class PilPainter(Shapes):
             mask.paste(got[0], got[1][:2])
         self.levels[-1].append((img.copy(), mask))
 
+    def settled(self):
+        """The picture as it is now, with the clips that still hold applied."""
+        img = self.img
+        clips = [c for level in self.levels for c in level]
+        if clips:
+            img = img.copy()
+            self._put_back(img, clips)
+        return img
+
     def restore(self):
+        self._put_back(self.img, self.levels.pop())
+
+    @staticmethod
+    def _put_back(img, clips):
         from PIL import Image
 
-        img = self.img
-        for before, where in reversed(self.levels.pop()):
+        for before, where in reversed(clips):
             if isinstance(where, tuple):
                 inside = img.crop(where) if where[2] > where[0] and where[3] > where[1] else None
                 img.paste(before, (0, 0))

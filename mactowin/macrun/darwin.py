@@ -170,7 +170,7 @@ def _dlsym(L):
     if addr is None:
         addr = L.data_symbol(sym)
     if addr is None:
-        addr = m.stub_for(sym) or 0
+        addr = m.stub_for(sym) if L.lookup(sym) is not None else 0      # (what there is not is for the program to know)
     if not addr:
         L.data["dl:error"] = b"dlsym(" + name.encode() + b"): symbol not found"
     L.ret(addr)

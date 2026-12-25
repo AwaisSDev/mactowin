@@ -20,6 +20,7 @@ build Values Values
 build Types Types
 build Queues Queues
 build Crypto Crypto "CryptoKit Network"
+build Systems Systems "UniformTypeIdentifiers"
 mkdir -p Sketch.app/Contents/MacOS
 build Sketch Sketch.app/Contents/MacOS/Sketch
 cat > Sketch.app/Contents/Info.plist <<PLIST
