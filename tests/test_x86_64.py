@@ -87,3 +87,37 @@ def test_what_the_system_says():
 
     assert _sysctl_value("hw.machine", "x86_64")[0] == b"x86_64\0" and _sysctl_value("hw.machine")[0] == b"arm64\0"
     assert _sysctl_value("hw.pagesize", "x86_64")[0] == 4096 and _sysctl_value("hw.optional.avx1_0", "x86_64")[0] == 0
+
+
+def test_packages_have_every_library():
+    """`mactowin wrap` bundles whatever the runtime imports that is not Python's own."""
+    import ast
+    import sys
+
+    from mactowin.macrun.cli import WHEELS
+
+    names = {"PIL": "pillow", "pypdfium2_raw": "pypdfium2"}
+    used = set()
+    for f in (Path(__file__).parent.parent / "mactowin" / "macrun").rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text("utf-8"))):
+            if isinstance(node, ast.Import):
+                used |= {a.name.split(".")[0] for a in node.names}
+            elif isinstance(node, ast.ImportFrom) and not node.level:
+                used.add(node.module.split(".")[0])
+    third = {names.get(n, n) for n in used if n not in sys.stdlib_module_names and n != "mactowin"}
+    assert third <= {w[0] for w in WHEELS}, third
+
+
+@pytest.mark.parametrize("arch,first", [("arm64", "arm64 arm64 16384 16384"), ("x86_64", "x86_64 x86_64 4096 4096")])
+def test_which_mac_a_program_sees(arch, first, tmp_path):
+    """The processor's name, the size of memory pages, and Intel's older names of functions."""
+    pytest.importorskip("unicorn")
+    (tmp_path / "file").write_text("12345")
+    try:
+        (tmp_path / "link").symlink_to("file")
+    except OSError:
+        pytest.skip("no symbolic links here")
+    r = subprocess.run([sys.executable, "-m", "mactowin", "run", "--mac-arch", arch, str(DATA / "intelnames"), str(tmp_path / "link")],
+                       capture_output=True, text=True, timeout=120, cwd=Path(__file__).parent.parent)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.splitlines() == [first, "0 0 file 1 link 1 size 5"] + (["mounts 1 1"] if arch == "x86_64" else [])

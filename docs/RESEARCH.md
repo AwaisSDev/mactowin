@@ -292,9 +292,9 @@ Running an arbitrary Mac GUI app means rebuilding macOS's userspace on Windows:
 
 | Layer | Needed for | Status in mactowin |
 |---|---|---|
-| CPU and loader | any binary | ✅ arm64 Mach-O, dyld fixups, `dlopen` (x86-64 binaries: not yet) |
+| CPU and loader | any binary | ✅ arm64 and x86-64 Mach-O, dyld fixups, `dlopen` |
 | libSystem | any binary | ✅ musl plus the Python layer: files, threads, processes, kqueue, terminals, sockets |
-| Objective-C runtime | every Cocoa app | ✅ Apple arm64 ABI: classes, categories, `objc_msgSend` tail calls, ARC, blocks |
+| Objective-C runtime | every Cocoa app | ✅ Apple's arm64 and x86-64 ABIs: classes, categories, `objc_msgSend` tail calls, ARC, blocks |
 | Foundation | every Cocoa app | 🟡 strings, numbers, collections, notifications, timers, bundles, defaults |
 | AppKit | GUI apps | 🟡 windows, views, controls, drawing, menus, alerts → native Win32 |
 | nib/storyboard loading | most Xcode-made apps | ❌ next: NSKeyedUnarchiver plus the object graph |

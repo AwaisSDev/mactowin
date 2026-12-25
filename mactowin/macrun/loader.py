@@ -133,7 +133,10 @@ def architecture(path: str) -> str:
         have = slices(head)
     except MacToWinError:
         return "arm64"
-    wanted = [a for a in (os.environ.get("MACTOWIN_ARCH", ""), "arm64", "x86_64") if CPUS.get(a) in have]
+    here = os.path.dirname(os.path.abspath(__file__))     # (a wrapped program has the libraries for one processor only)
+    ready = {"arm64": os.path.join(here, "libc.dylib"), "x86_64": os.path.join(here, "x86_64", "libc.dylib")}
+    wanted = [a for a in (os.environ.get("MACTOWIN_ARCH", ""), "arm64", "x86_64")
+              if CPUS.get(a) in have and os.path.exists(ready[a])]
     return wanted[0] if wanted else "arm64"
 
 

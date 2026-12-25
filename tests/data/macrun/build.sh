@@ -20,6 +20,7 @@ build libctest.c libctest
 LIBS=../../../mactowin/macrun            # (what tools/macrun-syslibs builds)
 build libstest.c libstest $LIBS/libsqlite3.dylib $LIBS/libz.1.dylib $LIBS/libbz2.1.0.dylib
 build spawntest.c spawntest
+build intelnames.c intelnames
 # C++: libc++ headers from tools/macrun-libcxx (run its build.py first)
 CXXB=../../../tools/macrun-libcxx/build
 if [ -d "$CXXB/sysroot" ]; then

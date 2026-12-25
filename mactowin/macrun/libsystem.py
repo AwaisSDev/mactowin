@@ -1019,17 +1019,17 @@ def _write_stat(L, addr: int, st: os.stat_result) -> None:
     L.m.write(addr, blob)
 
 
-@libc("stat", "lstat")
+@libc("stat", "stat64", "lstat", "lstat64")
 def _stat(L):
     try:
-        _write_stat(L, L.arg(1), os.lstat(L.path(0)) if L.stub_kind == "lstat" else os.stat(L.path(0)))
+        _write_stat(L, L.arg(1), os.lstat(L.path(0)) if L.stub_kind in ("lstat", "lstat64") else os.stat(L.path(0)))
         L.ret(0)
     except OSError as e:
         L.errno_from(e)
         L.ret(-1)
 
 
-@libc("fstat")
+@libc("fstat", "fstat64")
 def _fstat(L):
     f = L.fds.get(L.iarg(0))
     try:

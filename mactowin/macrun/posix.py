@@ -719,7 +719,7 @@ def _openat(L):
     L.free_(tmp)
 
 
-@libc("fstatat")
+@libc("fstatat", "fstatat64")
 def _fstatat(L):
     path = _at_path(L, 0, 1)
     try:
@@ -832,15 +832,15 @@ def _statfs_blob(mount: bytes = b"/", fstype: bytes = b"apfs") -> bytes:
             + b"/dev/disk3s1".ljust(1024, b"\0") + bytes(32))
 
 
-@libc("statfs", "fstatfs")
+@libc("statfs", "statfs64", "fstatfs", "fstatfs64")
 def _statfs(L):
     L.m.write(L.arg(1), _statfs_blob())
     L.ret(0)
 
 
-@libc("getfsstat", "getmntinfo")
+@libc("getfsstat", "getfsstat64", "getmntinfo", "getmntinfo64")
 def _getfsstat(L):
-    if L.stub_kind == "getmntinfo":
+    if L.stub_kind in ("getmntinfo", "getmntinfo64"):
         buf = L.data.get("mntinfo") or L.data.setdefault("mntinfo", L.malloc_(2168))
         L.m.write(buf, _statfs_blob())
         L.m.put_u64(L.arg(0), buf)

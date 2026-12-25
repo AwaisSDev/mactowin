@@ -1,10 +1,11 @@
-"""`mactowin run` and `mactowin wrap`: execute or package compiled arm64 macOS programs."""
+"""`mactowin run` and `mactowin wrap`: execute or package compiled macOS programs."""
 
 from __future__ import annotations
 
 import os
 import re
 import shutil
+import struct
 import sys
 import tarfile
 import tempfile
@@ -13,12 +14,13 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from ..util import Log, MacToWinError, safe_extract_tar, windows_safe_name
+from .loader import CPUS, architecture, load_macho, slices
 
 def resolve_program(target: Path, workdir: Optional[Path] = None) -> Tuple[Path, Dict[str, str]]:
     """Find the Mach-O executable to run and the macOS->host path mappings it needs.
 
     Accepts a Mach-O file, a .app bundle, a Homebrew bottle (.tar.gz), an extracted keg or
-    ``brew:<formula>[/<program>]`` (downloads the formula's Apple Silicon bottle).
+    ``brew:<formula>[/<program>]`` (downloads the formula's bottle, for Apple silicon unless MACTOWIN_ARCH says x86_64).
     """
     if str(target).startswith("brew:"):
         from .homebrew import resolve_formula
@@ -80,6 +82,9 @@ def homebrew_path_map(exe: Path) -> Dict[str, str]:
 def sibling_kegs(exe: Path) -> List[Path]:
     """Kegs laid out next to the program's keg (<root>/<formula>/<version>), as in a wrapped folder."""
     exe = Path(exe).resolve()
+    app = next((p for p in exe.parents if p.suffix == ".app"), None)
+    if app is not None:                                   # a wrapped app has them in a folder beside it
+        return sorted(k for k in (app.parent / "kegs").glob("*/*") if k.is_dir())
     if exe.parent.name != "bin" or len(exe.parents) < 4:
         return []
     root = exe.parents[2].parent
@@ -88,7 +93,6 @@ def sibling_kegs(exe: Path) -> List[Path]:
 
 def make_homebrew(exe: Path, allow_fetch: bool = True):
     from .homebrew import Homebrew
-    from .loader import architecture
 
     return Homebrew(arch=architecture(str(exe)), allow_fetch=allow_fetch and not os.environ.get("MACTOWIN_NO_FETCH"),
                     extra_kegs=sibling_kegs(exe))
@@ -98,6 +102,13 @@ def enable_terminal() -> None:
     """Let Windows consoles interpret the ANSI/VT escape sequences macOS programs print."""
     if os.name != "nt":
         return
+    import ctypes
+
+    if hasattr(ctypes.WinDLL("ntdll"), "wine_get_version"):               # type: ignore[attr-defined]
+        import _winapi
+
+        if hasattr(_winapi, "CopyFile2"):                 # older versions of Wine stop at this call; shutil can do without
+            del _winapi.CopyFile2
     try:
         import ctypes
 
@@ -174,20 +185,30 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
     return machine.run()
 
 
-def needed_kegs(exe: Path, homebrew) -> List[Path]:
+def needed_kegs(exe: Path, homebrew, bundle: Optional[Path] = None) -> List[Path]:
     """Every Homebrew keg the program's libraries come from (fetching them if needed)."""
-    from .loader import load_macho
 
     seen, kegs, queue = set(), [], [Path(exe)]
+    if bundle is not None:                                # an app: also what its own libraries and tools need
+        for f in bundle.rglob("*"):
+            if not f.is_file() or f.is_symlink() or f.stat().st_size < 4096:
+                continue
+            with open(f, "rb") as h:
+                head = h.read(4096)
+            try:
+                if CPUS[homebrew.arch] in slices(head):
+                    queue.append(f)
+            except (MacToWinError, struct.error):         # no program
+                pass
     while queue:
-        img = load_macho(str(queue.pop()))
+        img = load_macho(str(queue.pop()), arch=homebrew.arch)
         for name in img.dylibs:
             if name in seen:
                 continue
             seen.add(name)
             path = homebrew.library(name)
             if path is None:
-                if not name.startswith(("/usr/lib/", "/System/")):
+                if not name.startswith(("/usr/lib/", "/System/")) and bundle is None:
                     raise MacToWinError(f"{exe.name} needs {name}, which could not be found")
                 continue
             keg = next((k for k in homebrew.kegs.values() if k in path.parents), None)
@@ -200,10 +221,19 @@ def needed_kegs(exe: Path, homebrew) -> List[Path]:
 # --------------------------------------------------------------------------- wrap
 
 LAUNCH_MODULE = "mactowin.macrun"
+KEG_EXTRAS = shutil.ignore_patterns(".brew", "INSTALL_RECEIPT.json", "include", "*.a", "man", "doc", "info", "pkgconfig", "cmake")
+# Windows wheels from PyPI, checksum-verified: (project, version, end of the file's name, only for apps, licence)
+WHEELS = (("unicorn", "2.1.4", "cp37-abi3-win_amd64.whl", False, "GPLv2, the processor's emulator: https://www.unicorn-engine.org"),
+          ("kiwisolver", "1.5.1", "cp{tag}-cp{tag}-win_amd64.whl", True, "BSD, Auto Layout's solver: https://github.com/nucleic/kiwi"),
+          ("pillow", "13.0.0", "cp{tag}-cp{tag}-win_amd64.whl", True, "MIT-CMU, images: https://python-pillow.org"),
+          ("pypdfium2", "5.16.0", "py3-none-win_amd64.whl", True, "BSD and Apache 2.0, PDF pages: https://github.com/pypdfium2-team/pypdfium2"),
+          ("pypdf", "7.4.2", "py3-none-any.whl", True, "BSD, PDF files: https://github.com/py-pdf/pypdf"),
+          ("tzdata", "2026.6", "py2.py3-none-any.whl", False, "Apache 2.0, time zones: https://github.com/python/tzdata"),
+          ("tzlocal", "5.4.5", "py3-none-any.whl", False, "MIT, the PC's time zone: https://github.com/regebro/tzlocal"))
 
 
 def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, python_version: str = "3.12") -> Path:
-    """Package a macOS arm64 command-line program as a Windows folder with a native .exe launcher.
+    """Package a macOS program or app as a Windows folder with a native .exe launcher.
 
     The folder contains the Mac program, mactowin's runtime, the official Windows embeddable
     Python and the Unicorn CPU emulator, so it runs on a PC without anything installed.
@@ -227,6 +257,9 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     if bundle is not None:
         shutil.copytree(bundle, mac_dir / bundle.name, symlinks=False)
         rel_exe = Path("mac") / bundle.name / exe.relative_to(bundle)
+        for k in needed_kegs(exe, make_homebrew(exe), bundle):
+            Log.info(f"Bundling {k.parent.name} {k.name}")
+            shutil.copytree(k, mac_dir / "kegs" / k.parent.name / k.name, symlinks=False, ignore=KEG_EXTRAS)
     elif exe.parent.name == "bin":
         copied = set()
         for k in [keg] + needed_kegs(exe, make_homebrew(exe)):
@@ -235,8 +268,7 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
             copied.add(k.resolve())
             Log.info(f"Bundling {k.parent.name} {k.name}")
             shutil.copytree(k, mac_dir / k.parent.name / k.name, symlinks=False,
-                            ignore=shutil.ignore_patterns(".brew", "INSTALL_RECEIPT.json", "include", "*.a",
-                                                          "man", "doc", "info", "pkgconfig", "cmake"))
+                            ignore=KEG_EXTRAS)
         rel_exe = Path("mac") / keg.parent.name / keg.name / "bin" / exe.name
     else:
         (mac_dir).mkdir()
@@ -252,11 +284,10 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     site.mkdir(parents=True, exist_ok=True)
     (out / "python" / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nsite-packages\nimport site\n", "utf-8")
 
-    # 3) Unicorn, and for apps kiwisolver (Auto Layout): Windows wheels from PyPI, checksum-verified
-    wheels = [("unicorn", "2.1.4", "cp37-abi3-win_amd64.whl")]
-    if bundle is not None:
-        wheels.append(("kiwisolver", "1.5.1", f"cp{tag}-cp{tag}-win_amd64.whl"))
-    for project, version, suffix in wheels:
+    # 3) the libraries mactowin's runtime needs
+    wheels = [w for w in WHEELS if bundle is not None or not w[3]]
+    for project, version, suffix, _for_apps, _licence in wheels:
+        suffix = suffix.format(tag=tag)
         data = fetch_json(f"https://pypi.org/pypi/{project}/{version}/json", cache_name=f"pypi-{project}-{version}.json")
         wheel = next((f for f in data["urls"] if f["filename"].endswith(suffix)), None)
         if not wheel:
@@ -271,7 +302,13 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
     pkg_dst.mkdir()
     for f in ("__init__.py", "util.py", "macho.py", "bundle.py", "download.py"):
         shutil.copy2(pkg_src / f, pkg_dst / f)
-    shutil.copytree(pkg_src / "macrun", pkg_dst / "macrun", ignore=shutil.ignore_patterns("__pycache__"))
+    arch = architecture(str(exe))                         # (the libraries for the other processor stay out)
+    shutil.copytree(pkg_src / "macrun", pkg_dst / "macrun", ignore=shutil.ignore_patterns(
+        "__pycache__", *(["x86_64"] if arch == "arm64" else ["swift", "metal-lib"])))
+    if arch != "arm64":
+        shutil.copytree(pkg_src / "macrun" / arch / "swift", pkg_dst / "macrun" / arch / "swift")
+        for f in (pkg_dst / "macrun").glob("*.dylib"):
+            f.unlink()
 
     # 5) native launcher: <name>.exe -> python.exe -m mactowin.macrun <mac program> <args>
     win_rel = str(rel_exe).replace("/", "\\")
@@ -284,12 +321,11 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
                   version={"product_name": app_name, "file_description": f"{app_name} (macOS program)",
                            "version": "1.0.0", "original_filename": f"{app_name}.exe"})
     (out / "README.txt").write_text(
-        f"{app_name} for Windows\r\n\r\nThis folder runs the original macOS (Apple Silicon) program\r\n"
-        f"{rel_exe.as_posix()} with mactowin's runtime: the Unicorn CPU emulator executes its ARM code\r\n"
-        f"and mactowin answers its macOS system calls. Run {app_name}.exe from a terminal.\r\n\r\n"
-        "Unicorn is licensed under GPLv2 (https://www.unicorn-engine.org).\r\n"
-        + ("kiwisolver (Auto Layout's constraint solver) is BSD-licensed (https://github.com/nucleic/kiwi).\r\n"
-           if bundle is not None else ""), "utf-8")
+        f"{app_name} for Windows\r\n\r\nThis folder runs the original macOS ({'Apple Silicon' if arch == 'arm64' else 'Intel'}) program\r\n"
+        f"{rel_exe.as_posix()} with mactowin's runtime: the Unicorn CPU emulator executes its code\r\n"
+        f"and mactowin answers its macOS system calls. Run {app_name}.exe{'' if gui_app else ' from a terminal'}.\r\n\r\n"
+        "Other people's work in this folder, besides the program itself:\r\n"
+        + "".join(f"- {project} {version} ({licence})\r\n" for project, version, _s, _a, licence in wheels), "utf-8")
     Log.info(f"Wrapped {exe.name} -> {out / (app_name + '.exe')}")
     return out / f"{app_name}.exe"
 

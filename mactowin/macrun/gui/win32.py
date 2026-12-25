@@ -1421,7 +1421,11 @@ class Win32Backend(Backend):
         old = gdi32.SelectObject(mem, bmp)
         # copy what is on screen (the window is in front); PrintWindow misses child controls on
         # some systems, so it is only the fallback
-        if not gdi32.BitBlt(mem, 0, 0, width, height, screen, rc.left, rc.top, SRCCOPY):
+        # (only the part that is on the screens: Wine copies nothing at all when some of it is outside)
+        x0, y0, sw, sh = (user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))
+        left, top = max(rc.left, x0), max(rc.top, y0)
+        right, bottom = min(rc.right, x0 + sw), min(rc.bottom, y0 + sh)
+        if not gdi32.BitBlt(mem, left - rc.left, top - rc.top, right - left, bottom - top, screen, left, top, SRCCOPY):
             user32.PrintWindow(w.native, mem, PW_RENDERFULLCONTENT)
         bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
         buf = ctypes.create_string_buffer(width * height * 4)

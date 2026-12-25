@@ -42,7 +42,7 @@ $ mactowin convert "Some Game.dmg"
 | **Python** (py2app, PyInstaller) | Reuses the app's bytecode with the official Windows *embeddable* Python of the same minor version. Compiled extension modules are replaced with Windows wheels from PyPI, using the app's own package version where it can be found | ✅ tested end-to-end |
 | Unity, Flutter, Qt, Tauri, .NET/Xamarin, wxWidgets, SDL | Detected and explained. These ship machine code compiled for macOS, so the app has to be rebuilt from source (the report says how) | ℹ️ analysis only |
 | Native Swift / Objective‑C / C++ (AppKit, SwiftUI, Catalyst) | The binary can't be converted. **With the Swift source, `mactowin port` builds a native Windows app** (see below) | 🛠️ source port |
-| Compiled macOS **command-line** programs (arm64), e.g. Homebrew bottles | **`mactowin run` / `mactowin wrap` run the original binary**, no source needed: an ARM CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
+| Compiled macOS **command-line** programs (Apple silicon and Intel), e.g. Homebrew bottles | **`mactowin run` / `mactowin wrap` run the original binary**, no source needed: a CPU emulator plus a stand-in for macOS's system library (see below) | 🧪 experimental |
 
 "Tested end-to-end" means the test suite builds a Mac-style bundle, converts it, then **runs the
 resulting `.exe` on Windows** (or Wine) and checks the program's output. For example, an
@@ -121,11 +121,11 @@ every change.
 
 ## Compiled macOS command-line programs: `mactowin run` and `mactowin wrap`
 
-No source code? For command-line programs, mactowin can run the **original Apple Silicon
-binary** on Windows (or Linux). It loads the Mach-O file itself, executes its ARM code with the
+No source code? For command-line programs, mactowin can run the **original macOS
+binary**, for Apple silicon or Intel, on Windows (or Linux). It loads the Mach-O file itself, executes its code with the
 [Unicorn](https://www.unicorn-engine.org) CPU emulator, and answers its calls into macOS:
 
-- a **C library compiled from [musl](https://musl.libc.org)** for arm64 macOS runs inside the
+- a **C library compiled from [musl](https://musl.libc.org)** for macOS (both processors) runs inside the
   emulator and handles strings, formatting, regex, wide characters, time conversion, iconv and libm.
   See `tools/macrun-libc`.
 - a **Python layer** handles everything that needs the operating system: files, directories,
@@ -141,6 +141,7 @@ binary** on Windows (or Linux). It loads the Mach-O file itself, executes its AR
 pip install "mactowin[run] @ git+https://github.com/AwaisSDev/mactowin"
 
 mactowin run brew:figlet -f slant Hello      # any Homebrew formula: fetches the arm64 bottle
+mactowin run --mac-arch x86_64 brew:jq .    # the Intel build instead (also for universal programs)
 mactowin run ./some-mac-tool --help          # a Mach-O file, .app, bottle .tar.gz or keg
 mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everything it needs
 ```
@@ -148,7 +149,7 @@ mactowin wrap brew:jq -o out                 # out/jq-win-x64/jq.exe + everythin
 ### Compiled AppKit apps
 
 Compiled Objective-C AppKit apps run too, on native Windows windows. mactowin includes an
-Objective-C runtime for Apple's arm64 ABI and a growing part of Foundation and AppKit (windows,
+Objective-C runtime for Apple's arm64 and x86-64 ABIs and a growing part of Foundation and AppKit (windows,
 views, controls, tables and outlines, scroll and text views, menus, documents, printing, sound, drag and drop).
 Windows and controls become real Win32 windows and controls. A custom view's `drawRect:` runs the
 app's own code and paints with GDI.
@@ -162,7 +163,7 @@ app's own code and paints with GDI.
 - **Auto Layout**: constraints from nibs, layout anchors, `NSLayoutConstraint` (including the visual
   format language), content hugging and compression resistance, intrinsic sizes and `NSStackView`,
   solved with the Cassowary algorithm ([kiwisolver](https://github.com/nucleic/kiwi), BSD).
-- **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's arm64 ABI (see
+- **C++**: LLVM's libc++, libc++abi and libunwind, built for Apple's ABIs (see
   `tools/macrun-libcxx`), so C++ programs compiled by Apple's toolchain run, exceptions included.
 - **Swift**: programs run on the real Swift runtime and standard library (swift.org's own build for
   macOS, shipped with mactowin). The pieces macOS adds around it (the ObjectiveC overlay, the Swift
@@ -206,7 +207,7 @@ mactowin wrap MyApp.app -o out    # out/MyApp-win-x64/MyApp.exe, a windowed Wind
 
 #### Real apps
 
-These are the unmodified arm64 apps as their makers publish them. Each one is used for what it is for, not only
+These are the unmodified apps as their makers publish them. Each one is used for what it is for, not only
 opened:
 
 | App | What was done with it |
@@ -220,12 +221,17 @@ opened:
 | [Hex Fiend](https://hexfiend.com) | edits and saves files, binary templates |
 | [Itsycal](https://www.mowglii.com/itsycal/) | its calendar and settings |
 | SelfControl, KeepingYouAwake, Mounty | their windows, menus and settings |
+| [MacDown](https://macdown.uranusjr.com) (Intel only) | edits Markdown with colours and a live preview |
+| [Gas Mask](https://github.com/2ndalpha/gasmask) (Intel only) | shows and colours the hosts file |
+
+Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
+says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
 
 They were tested with mactowin's own off-screen display on Linux, and the Windows parts (dialogs, hot keys, the
 tray, fonts, printing) under Wine. **They have not been tried on a real Windows PC yet**, only the test apps above
 have. Expect rough edges, and please report them.
 
-What does not work yet: SwiftUI apps, drawing with Metal, Intel-only apps, video, microphone and MIDI, AppleScript beyond
+What does not work yet: SwiftUI apps, drawing with Metal, 32-bit (i386) apps, video, microphone and MIDI, AppleScript beyond
 dialogs and notifications, and Core Image. A program that needs something mactowin lacks stops with a message that
 names it.
 
@@ -264,7 +270,7 @@ mactowin ships is swift.org's (Apache License 2.0 with Runtime Library Exception
 | v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ |
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ |
 | v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven (off-screen and under Wine) |
-| v0.5 | Intel (x86-64) binaries | next |
+| v0.5 | Intel (x86-64) binaries | ✅ command-line programs, Swift, and GUI apps (off-screen and under Wine) |
 | v1.0 | Metal translation (compute done, via metal2vulkan), audio and broader system services | in progress |
 
 ## Install

@@ -9,6 +9,7 @@ which runs under emulation like the program itself.
 
 from __future__ import annotations
 
+import os
 import re
 import tarfile
 from pathlib import Path
@@ -226,11 +227,15 @@ def _materialize_links(base: Path, links) -> None:
                 pass
 
 
+def wanted_arch() -> str:
+    return "x86_64" if os.environ.get("MACTOWIN_ARCH") == "x86_64" else "arm64"
+
+
 def resolve_formula(spec: str) -> Path:
     """'jq' or 'brew:jq' or 'jq/jq' (formula/binary) -> the executable inside its keg."""
     spec = spec[5:] if spec.startswith("brew:") else spec
     formula, _, binary = spec.replace("\\", "/").partition("/")  # Path() on Windows turns / into \
-    keg = Homebrew().keg(formula)
+    keg = Homebrew(arch=wanted_arch()).keg(formula)
     if keg is None:
         raise MacToWinError(f"Could not get Homebrew formula {formula}")
     bindir = keg / "bin"
