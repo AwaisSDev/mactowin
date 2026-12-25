@@ -573,9 +573,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     dependencies: [
         {_scui_dependency()},
-        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),
-        // (its version 2 has symbolic links in it, which Git for Windows does not make)
-        .package(url: "https://github.com/pointfreeco/swift-issue-reporting", "1.4.0"..<"2.0.0"),{extra_pkgs}
+        .package(url: "https://github.com/stackotter/swift-image-formats", .upToNextMinor(from: "0.6.0")),{extra_pkgs}
     ],
     targets: [
 {chr(10).join(targets)}
@@ -690,6 +688,32 @@ _ERR_RE = re.compile(r"^(?P<file>(?:[A-Za-z]:)?[^:\n]+\.swift):(?P<line>\d+):(?P
                      re.M)
 
 
+def replace_links(checkouts: Path) -> int:
+    """Copies in place of the symbolic links of downloaded packages: Git for Windows makes text files of links, or, where it may make
+    links, ones that do not lead to folders. The number of links replaced."""
+    replaced = 0
+    git = shutil.which("git")
+    for repo in sorted(checkouts.iterdir()) if git and checkouts.is_dir() else []:
+        listed = subprocess.run([git, "ls-files", "-s", "-z"], cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        for line in listed.decode("utf-8", "replace").split("\0"):
+            if not line.startswith("120000 "):
+                continue
+            blob, link = line.split()[1], repo / line.split("\t", 1)[1]
+            to = subprocess.run([git, "cat-file", "blob", blob], cwd=repo, stdout=subprocess.PIPE).stdout.decode("utf-8", "replace")
+            real = Path(os.path.normpath(link.parent / to))
+            if repo not in real.parents or real in link.parents or not real.exists() or not os.path.lexists(link):
+                continue                                     # (out of the package, around itself, or nowhere)
+            if link.is_dir() and not link.is_symlink():
+                continue                                     # (copied already)
+            try:
+                link.unlink()
+            except PermissionError:                          # (a link to a folder, as Windows sees it)
+                os.rmdir(link)
+            shutil.copytree(real, link) if real.is_dir() else shutil.copy2(real, link)
+            replaced += 1
+    return replaced
+
+
 def build_package(pkg: Path, release: bool = True) -> tuple:
     env = dict(os.environ)
     # Only build the backend for this OS (Swift Build would otherwise compile GTK on Windows).
@@ -698,6 +722,9 @@ def build_package(pkg: Path, release: bool = True) -> tuple:
     if not swift:
         raise MacToWinError("The Swift toolchain was not found. Install it from https://www.swift.org/install/ "
                             "(on Windows: `winget install Swift.Toolchain`), then re-run with --build")
+    if os.name == "nt":
+        subprocess.run([swift, "package", "resolve"], cwd=pkg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        replace_links(pkg / ".build" / "checkouts")
     cmd = [swift, "build", "-c", "release" if release else "debug"]
     Log.info("Building with Swift (the first build downloads and compiles SwiftCrossUI; this takes a while) ...")
     proc = subprocess.run(cmd, cwd=pkg, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

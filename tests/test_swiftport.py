@@ -218,3 +218,31 @@ def test_untitled_windows_get_the_app_name():
     out = title_untitled_windows('WindowGroup {\n}\nWindowGroup("Keep") { }\nWindowGroup(id: "x") { }\n', 'My "App"')
     assert out.startswith('WindowGroup("My \\"App\\"") {')
     assert 'WindowGroup("Keep")' in out and 'WindowGroup(id: "x")' in out
+
+
+def test_links_in_packages_become_copies(tmp_path):
+    """Git for Windows writes a link as a small text file: what it leads to is put there."""
+    import shutil
+    import subprocess
+
+    from mactowin.swiftport import replace_links
+
+    if not shutil.which("git"):
+        pytest.skip("needs git")
+    repo = tmp_path / "checkouts" / "package"
+    (repo / "Sources" / "Shared").mkdir(parents=True)
+    (repo / "Sources" / "Shared" / "a.swift").write_text("let a = 1\n")
+    (repo / "Sources" / "App").mkdir()
+
+    def git(*words, **more):
+        return subprocess.run(["git", *words], cwd=repo, check=True, stdout=subprocess.PIPE, **more).stdout.decode().strip()
+
+    git("init", "-q")
+    for name, to in (("Sources/App/Shared", "../Shared"), ("Sources/App/out", "../../../../elsewhere")):
+        blob = git("hash-object", "-w", "--stdin", input=to.encode())
+        git("update-index", "--add", "--cacheinfo", f"120000,{blob},{name}")
+        (repo / name).write_text(to)
+    assert replace_links(tmp_path / "checkouts") == 1
+    assert (repo / "Sources" / "App" / "Shared" / "a.swift").read_text() == "let a = 1\n"
+    assert (repo / "Sources" / "App" / "out").read_text() == "../../../../elsewhere"
+    assert replace_links(tmp_path / "checkouts") == 0
