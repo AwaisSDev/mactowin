@@ -4,10 +4,13 @@
 set -e
 cd "$(dirname "$0")"
 B="python3 ../../../../tools/macrun-swift/build.py --toolchain ${SWIFT_TOOLCHAIN:?set SWIFT_TOOLCHAIN}"
-build() {   # build <source name> <output>
+L=$PWD/../../../../mactowin/macrun
+build() {   # build <source name> <output> [frameworks written in Swift, of mactowin's own]
     mkdir -p "tmp-$1" && cp "$1.swift" "tmp-$1/main.swift"
-    $B --compile "tmp-$1/main.swift" -o "$2"
-    $B --arch x86_64 --compile "tmp-$1/main.swift" -o "$2.x86_64"
+    arm= intel=
+    for f in $3; do arm="$arm --lib $L/swift/$f.dylib"; intel="$intel --lib $L/x86_64/swift/$f.dylib"; done
+    $B $arm --compile "tmp-$1/main.swift" -o "$2"
+    $B --arch x86_64 $intel --compile "tmp-$1/main.swift" -o "$2.x86_64"
     ${LIPO:-llvm-lipo-18} -create "$2" "$2.x86_64" -output "$2.both" && mv "$2.both" "$2"
     rm -r "tmp-$1" "$2.x86_64"
 }
@@ -16,6 +19,7 @@ build Bridging Bridging
 build Values Values
 build Types Types
 build Queues Queues
+build Crypto Crypto "CryptoKit Network"
 mkdir -p Sketch.app/Contents/MacOS
 build Sketch Sketch.app/Contents/MacOS/Sketch
 cat > Sketch.app/Contents/Info.plist <<PLIST

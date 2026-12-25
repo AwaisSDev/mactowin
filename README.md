@@ -171,6 +171,7 @@ app's own code and paints with GDI.
   with `CGFloat`) are mactowin's own, compiled from Swift source with Apple's symbol names (see
   `tools/macrun-swift`). Swift AppKit apps work: `NSView` subclasses, `NSApplicationDelegate`,
   `#selector` actions, Auto Layout anchors.
+  CryptoKit (built from Apple's open swift-crypto, Apache 2.0) and Network's basic types are there too.
 - **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
   save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
 - **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.

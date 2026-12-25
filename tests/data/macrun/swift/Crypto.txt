@@ -1,0 +1,15 @@
+SHA256 digest: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+ddaf35a193617abacc417349ae204131 900150983cd24fb0d6963f7d28e17f72
+true false
+127da4ced6a839b8
+true
+0101010101010101010101011783ea77c5672be370c12a7874d452ce779be9
+abc
+refused: authenticationFailure
+true 31
+fd1724385aa0c75b true false
+true 128
+true -----BEGIN PUBLIC KEY-----
+true
+192.168.1.20 no 2001:db8::1:0:0:1 1.2.3.4
+example.com 443 true

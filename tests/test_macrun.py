@@ -1242,6 +1242,14 @@ def test_javascriptcore():
 
 
 @needs_unicorn
+def test_cryptokit_and_network():
+    """CryptoKit (hashes, sealing, signatures, key agreement, PEM) and Network's addresses in a compiled Swift program."""
+    r = run_mac(DATA / "swift" / "Crypto", timeout=300)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "swift" / "Crypto.txt").read_text().splitlines()
+
+
+@needs_unicorn
 def test_core_animation():
     """Layers: geometry, key paths, the tree, what they draw (rows of pixels as letters), animations, transactions."""
     r = run_mac(DATA / "foundation" / "layertest")

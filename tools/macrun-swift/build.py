@@ -64,17 +64,21 @@ OVERLAYS = [
      "/usr/lib/swift/libswiftFoundation.dylib", ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
                                                  "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
     # frameworks written in Swift alone
-    ("Network", ["overlays/Network/Path.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
+    ("Network", ["overlays/Network/Path.swift", "overlays/Network/Endpoint.swift"], "/System/Library/Frameworks/Network.framework/Versions/A/Network",
      ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"),
       "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2"]),
+    ("CryptoKit", sorted(f"overlays/CryptoKit/{f.name}" for f in (HERE / "overlays/CryptoKit").glob("*.swift")),
+     "/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit",
+     ["-I", str(SDK / "usr/include/Darwin"), "-I", str(SDK / "usr/include"), "-Xcc", "-DSWIFT_SDK_OVERLAY_DISPATCH_EPOCH=2",
+      "-Xfrontend", "-disable-availability-checking", "-enable-experimental-feature", "Lifetimes"]),
 ]
-SWIFT_ONLY = {"Network"}
+SWIFT_ONLY = {"Network", "CryptoKit"}
 
 
 # which Python modules of macrun answer which macOS library (for the generated .tbd stubs)
 LIBRARIES = {
     "libSystem": ("/usr/lib/libSystem.B.dylib", {"posix", "libsystem", "darwin", "threads", "net", "process",
-                                                 "terminal", "events", "swift", "dispatch"}),
+                                                 "terminal", "events", "swift", "dispatch", "cryptokit"}),
     "libobjc": ("/usr/lib/libobjc.A.dylib", {"objc", "objc_dynamic"}),
     "Foundation": ("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
                    {"foundation", "foundation_extras", "foundation_time", "foundation_plist", "foundation_collections", "foundation_geometry", "foundation_misc", "foundation_archive", "foundation_decimal", "foundation_net", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_calendar", "foundation_values", "attributed:NS", "nib:NSCoder", "nib:NSKeyedUnarchiver", "*:NS"}),
