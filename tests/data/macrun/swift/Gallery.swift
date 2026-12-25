@@ -254,6 +254,65 @@ struct Masks: View {
   }
 }
 
+/// Fills with shadows, materials, gradients as the color of text and pictures, and dates.
+struct Styles: View {
+  let day = Date(timeIntervalSinceReferenceDate: 700_000_000)     // 8 March 2023, 20:26:40 UTC
+  var body: some View {
+    VStack(spacing: 14) {
+      HStack(spacing: 24) {
+        RoundedRectangle(cornerRadius: 10).fill(.white).frame(width: 60, height: 60).shadow(color: .black.opacity(0.6), radius: 6, x: 0, y: 4)
+        Circle().fill(LinearGradient(colors: [.red, .orange], startPoint: .top, endPoint: .bottom)).frame(width: 60, height: 60)
+          .shadow(radius: 8)
+        RoundedRectangle(cornerRadius: 10).fill(.yellow.shadow(.drop(color: .black, radius: 4, y: 3))).frame(width: 60, height: 60)
+        Capsule().fill(Color.blue).frame(width: 60, height: 30).background(Color.green.opacity(0.4), in: RoundedRectangle(cornerRadius: 4))
+      }
+      Text("on glass").padding(10).background(Material.regular, in: RoundedRectangle(cornerRadius: 8))
+      Text("thin").padding(6).background(Material.ultraThin)
+      Text("rainbow").font(.title).foregroundStyle(LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing))
+      Image(systemName: "star.fill").foregroundStyle(LinearGradient(colors: [.yellow, .red], startPoint: .top, endPoint: .bottom))
+      Text(day, style: .date)
+      Text(day, style: .time)
+      Text(Date.now.addingTimeInterval(-3661), style: .timer)
+      Text(Date.now.addingTimeInterval(-7200), style: .relative)
+      Text(Date.now.addingTimeInterval(-90000), style: .offset)
+      Text(day...day.addingTimeInterval(5400))
+      Text(timerInterval: Date.now...Date.now.addingTimeInterval(125), countsDown: true)
+    }
+    .environment(\.timeZone, TimeZone(identifier: "UTC")!)
+    .environment(\.locale, Locale(identifier: "en_US"))
+    .frame(width: 420, height: 520)
+    .background(Color(white: 0.92))
+  }
+}
+
+/// One of AppKit's text fields, without its frame, above a list that takes all the rest.
+struct PlainField: NSViewRepresentable {
+  @Binding var text: String
+  func makeNSView(context: Context) -> NSTextField {
+    let field = NSTextField(frame: .zero)
+    field.isBordered = false
+    field.isBezeled = false
+    field.drawsBackground = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.font = .systemFont(ofSize: 13)
+    return field
+  }
+  func updateNSView(_ field: NSTextField, context: Context) { field.stringValue = text }
+}
+
+struct Hosted: View {
+  @State var text = "query"
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack { PlainField(text: $text).frame(maxWidth: .infinity) }.padding(.horizontal, 9).padding(.vertical, 7)
+      Divider()
+      ScrollView { VStack(alignment: .leading) { ForEach(0..<30) { Text("row \($0)") } } }
+    }
+    .frame(width: 300, height: 400).background(Color.yellow)
+  }
+}
+
 @main
 struct GalleryApp: App {
   var body: some Scene {
@@ -269,6 +328,8 @@ struct GalleryApp: App {
       case "reading": Reading()
       case "watching": Watching()
       case "masks": Masks()
+      case "hosted": Hosted()
+      case "styles": Styles()
       default: Controls()
       }
     }

@@ -1483,6 +1483,64 @@ def test_swiftui_masks(tmp_path):
 
 
 @needs_unicorn
+def test_swiftui_styles(tmp_path):
+    """Shadows of shapes and of fills, materials, text and a picture in gradients, dates and ranges of dates."""
+    from PIL import Image
+
+    (texts,), picture = gallery("styles", "texts", tmp_path)
+    for words in ("March 8, 2023", "8:26 PM", "8:26\N{EN DASH}9:56 PM", "2 hr, 0 min", "+1 day"):
+        assert words in texts, texts
+    assert any(f"1:01:0{n}" in texts for n in range(1, 10)) and any(f"2:0{n}" in texts for n in range(6)), texts
+    img = Image.open(picture).convert("RGB")
+    ground = img.getpixel((5, img.height - 5))
+    top = img.height - 520
+    assert img.getpixel((84, top + 74)) == (255, 255, 255)
+    assert all(sum(img.getpixel(at)) < sum(ground) - 60 for at in ((84, top + 107), (252, top + 106)))       # below two of them
+    word = [img.getpixel((x, y)) for x in range(160, 260) for y in range(top + 205, top + 240)]
+    left, right = word[:35 * 20], word[-35 * 20:]
+    assert any(r > 200 and b < 110 for r, _g, b in left) and any(b > 200 and r < 90 for r, _g, b in right)
+    assert not any(b > 200 and r < 90 for r, _g, b in left) and not any(r > 200 and b < 110 for r, _g, b in right)
+
+
+@needs_unicorn
+def test_a_plain_field_in_swiftui(tmp_path):
+    """It is one line high, and stays without frame and ground while it is edited."""
+    from PIL import Image
+
+    (texts,), picture = gallery("hosted", "clickat:80,15;wait:200;keys:ab;wait:200;texts", tmp_path)
+    assert "queryab" in texts
+    img = Image.open(picture).convert("RGB")
+    top = img.height - 400
+    ground = img.getpixel((3, top + 3))
+    assert all(img.getpixel((200, top + y)) == ground for y in range(32)) and img.getpixel((200, top + 32)) != ground
+
+
+def test_seasons_of_systems():
+    """What a program asks when it wants to know whether it was built for macOS 14 "or the like"."""
+    from mactowin.macrun.darwin import season
+
+    assert season(0x0A0E00) == 0 and season(0x0D0500) < 0x07E70901 <= season(0x0E0000) < 0x07E80000 == season(0x0F0000)
+    assert season(0x1A0500) == 0x07E90500 and season(0x1B0200) == 0x07EA0200
+
+
+@needs_unicorn
+def test_paint_mixes_with_what_is_there(tmp_path):
+    """Compositing operations and blend modes, transparency layers, pictures over clear pixels; and in a window only a view's own drawing."""
+    from PIL import Image
+
+    program = DATA / "swift" / "Mixing"
+    r = run_mac(program)
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == (DATA / "swift" / "Mixing.txt").read_text().splitlines()
+    picture = tmp_path / "window.png"
+    r = run_mac(program, "window", env={"MACTOWIN_GUI": "image", "MACTOWIN_GUI_SCRIPT": f"wait:200;shot:{picture};quit"})
+    assert r.returncode == 0, r.stderr.decode()
+    img = Image.open(picture).convert("RGB")
+    top, yellow = img.height - 100, (255, 255, 0)
+    assert [img.getpixel((x, top + y)) for x, y in ((20, 40), (75, 40), (75, 90), (130, 40))] == [yellow, (255, 0, 0), yellow, yellow]
+
+
+@needs_unicorn
 def test_clocks_and_centers():
     r = run_mac(DATA / "swift" / "Sleeps")
     assert r.returncode == 0, r.stderr.decode()

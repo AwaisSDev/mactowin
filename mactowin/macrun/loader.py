@@ -32,6 +32,8 @@ LC_MAIN = 0x80000028
 LC_DYLD_CHAINED_FIXUPS = 0x80000034
 LC_DYLD_EXPORTS_TRIE = 0x80000033
 LC_UNIXTHREAD = 0x5
+LC_VERSION_MIN_MACOSX = 0x24
+LC_BUILD_VERSION = 0x32
 
 
 @dataclass
@@ -69,6 +71,7 @@ class MachOImage:
     install_name: str = ""
     start: Optional[int] = None        # where a program from before OS X 10.8 starts (LC_UNIXTHREAD)
     rpaths: List[str] = field(default_factory=list)   # LC_RPATH entries (@executable_path/../Frameworks...)
+    built_for: Tuple[int, int] = (0, 0)               # the oldest macOS it runs on, and the SDK it was built with: 0x000F0100 is 15.1
 
     @property
     def base(self) -> int:
@@ -164,6 +167,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
     symtab = None
     install_name = ""
     rpaths: List[str] = []
+    built_for = (0, 0)
     off = 32
     for _ in range(ncmds):
         cmd, size = struct.unpack_from("<II", data, off)
@@ -189,6 +193,8 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
             install_name = _cstr(data[off + name_off: off + size])
         elif cmd == LC_UNIXTHREAD:                        # flavor, count, then the registers: rip or pc
             start = struct.unpack_from("<Q", data, off + 16 + (16 * 8 if arch == "x86_64" else 32 * 8))[0]
+        elif cmd in (LC_BUILD_VERSION, LC_VERSION_MIN_MACOSX):
+            built_for = struct.unpack_from("<2I", data, off + (12 if cmd == LC_BUILD_VERSION else 8))
         elif cmd == LC_MAIN:
             entry = struct.unpack_from("<Q", data, off + 8)[0]
         elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY):
@@ -200,7 +206,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
         off += size
 
     img = MachOImage(path, data, segments, entry, dylibs, [], [], {}, is_dylib=(filetype == 6),
-                     install_name=install_name, rpaths=rpaths, start=start)
+                     install_name=install_name, rpaths=rpaths, start=start, built_for=built_for)
     if symtab:
         _read_symbols(img, *symtab)
     if dyld_info:

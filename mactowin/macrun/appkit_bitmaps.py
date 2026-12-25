@@ -477,13 +477,16 @@ def _cg_image(R, obj, sel):
 
 # ======================================================================= drawing them, and into them
 
-def _draw(R: Runtime, obj: int, rect, src=(0.0, 0.0, 0.0, 0.0), alpha: float = 1.0, upright: bool = False) -> None:
+def _draw(R: Runtime, obj: int, rect, src=(0.0, 0.0, 0.0, 0.0), alpha: float = 1.0, upright: bool = False,
+          operation: int = 2) -> None:
     from .appkit_extras import _part
+    from .gui import mixing
 
     d = appkit.app_state(R).drawing
     px = rep_pixels(R, obj) if d.ctx.painter is not None else None
     if px is not None and alpha > 0:
-        d.ctx.image(rect, *_part(px, rep(R, obj).size, src), alpha, upside_down=upright and d.flipped)
+        with d.ctx.blending(mixing.operation(operation) or d.ctx.gs.blend):
+            d.ctx.image(rect, *_part(px, rep(R, obj).size, src), alpha, upside_down=upright and d.flipped)
 
 
 @method("NSImageRep", "draw")
@@ -510,7 +513,7 @@ def _draw_part(R, obj, sel):
     import struct
 
     fraction = struct.unpack("<d", R.m.read(R.m.sp, 8))[0]
-    _draw(R, obj, rect_args(R), rect_args(R, 4), max(0.0, min(1.0, fraction)), bool(R.x(3) & 0xFF))
+    _draw(R, obj, rect_args(R), rect_args(R, 4), max(0.0, min(1.0, fraction)), bool(R.x(3) & 0xFF), R.x(2))
     R.ret(1)
 
 

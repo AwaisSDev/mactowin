@@ -180,8 +180,14 @@ def _cg_shadow(R, L, c):
     c.gs.shadow = (R.d(0), R.d(1), R.d(2), color) if isinstance(color, tuple) else None
 
 
+@on_context("CGContextSetBlendMode")
+def _cg_blend(R, L, c):
+    mode = L.arg(1) & 0xFFFFFFFF
+    c.gs.blend = mode if mode < 28 else 0
+
+
 @libc("CGContextSetShouldAntialias", "CGContextSetAllowsAntialiasing", "CGContextSetInterpolationQuality",
-      "CGContextSetBlendMode", "CGContextSetFlatness", "CGContextSetTextDrawingMode", "CGContextSetShouldSmoothFonts",
+      "CGContextSetFlatness", "CGContextSetTextDrawingMode", "CGContextSetShouldSmoothFonts",
       "CGContextSetAllowsFontSmoothing", "CGContextSetFontSmoothingStyle", "CGContextSetAllowsFontSubpixelPositioning",
       "CGContextSetShouldSubpixelPositionFonts", "CGContextSetAllowsFontSubpixelQuantization",
       "CGContextSetShouldSubpixelQuantizeFonts", "CGContextSetRenderingIntent", "CGContextSetPatternPhase",
@@ -265,8 +271,10 @@ def _cg_draw_rect(R, L, c):
     (path.ellipse if "Ellipse" in kind else path.rect)(*r)
     path = path.transformed(c.gs.ctm)
     if kind == "CGContextClearRect":
-        if c.painter is not None:
-            c.painter.clear_rect(transformed_rect(c.full(), r))
+        from .gui.mixing import CLEAR
+
+        with c.blending(CLEAR):
+            c.fill_path(path)
     elif "Fill" in kind:
         c.fill_path(path)
     else:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -111,7 +112,8 @@ PATCHES = {                                               # file: (what is writt
         ("import COpenSwiftUI\n", "import COpenSwiftUI\nimport Foundation\n")],
     "CommandsList.swift": [("                if let resolver = operation.resolver {\n                    resolver(operation, &resolved)\n                }\n",
                             "                operation.resolve(into: &resolved)\n")],
-    "Text+View.swift": [("            var outputs = makeCommonAttributes(view: view, inputs: inputs)\n            let options = representation.representationOptions(inputs: inputs)\n"
+    "Text+View.swift": [("        if requiresTextLayoutManager {\n", "        if requiresTextLayoutManager, false {                 // (it is an empty class here)\n"),
+                        ("            var outputs = makeCommonAttributes(view: view, inputs: inputs)\n            let options = representation.representationOptions(inputs: inputs)\n"
                          "            _openSwiftUIUnimplementedWarning()\n",
                          "            var outputs = _ViewOutputs()\n            representation.makeRepresentation(\n                inputs: inputs,\n"
                          "                context: Attribute(MakeRepresentableContext(text: view.value, environment: inputs.environment)),\n                outputs: &outputs\n            )\n"),
@@ -135,6 +137,32 @@ PATCHES = {                                               # file: (what is writt
                            "    static func dismantleNSView(_ view")],
     "DisplayListViewPlatform.swift": [("try? ctx.drawLayer(flags: []) { _ in\n            // TODO: Blocked by GraphicsContext\n            _openSwiftUIUnimplementedFailure()\n",
                                        "ctx.withCGContext { layer.render(in: $0) \n")],
+    "SymbolEffect.swift": [("        get { _openSwiftUIUnimplementedFailure() }\n        set { _openSwiftUIUnimplementedFailure() }\n", "        get { [] }\n        set {}\n")],
+    "ShapeLayer.swift": [("    mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint {\n        _openSwiftUIUnimplementedFailure()\n    }\n",
+                          """    mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint {
+        let color = paint as? Color.Resolved
+        var shadow = shadow
+        if let color { shadow.color.opacity *= color.opacity }
+        switch ShapeType(path) {
+        case .empty:
+            platform.setShadow(nil, layer: layer)
+            return
+        case let .rect(_, radius, style) where color != nil:
+            layer.shadowPathIsBounds = true
+            layer.shadowPath = nil
+            if updateShape {
+                layer.cornerRadius = radius
+                layer.cornerCurve = style == .continuous ? .continuous : .circular
+            }
+        default:
+            let moved = offset == .zero ? path : path.applying(CGAffineTransform(translationX: -offset.x, y: -offset.y))
+            layer.shadowPathIsBounds = false
+            layer.shadowPath = color != nil || paint.isOpaque ? moved.cgPath : nil
+            if updateShape { layer.cornerRadius = 0 }
+        }
+        platform.setShadow(shadow, layer: layer)
+    }
+""")],
     "Drop.swift": [
         ("    case closure(isTargeted: Binding<Bool>?, perform: ([NSItemProvider]) -> Bool)", "    case closure(isTargeted: Binding<Bool>?, perform: ([NSItemProvider], CGPoint) -> Bool)"),
         ("            return action(dropItemProviders(from: sender.pasteboard, for: contentTypes))", "            return action(dropItemProviders(from: sender.pasteboard, for: contentTypes), info(for: sender).location)"),
@@ -181,6 +209,40 @@ PATCHES = {                                               # file: (what is writt
 }
 
 
+# what OpenSwiftUI stops the program for where it is not done, with something that does no harm instead: file -> (the lines before, what to do)
+GAPS = {
+    "Material.swift": [("    package func _apply(to shape: inout _ShapeStyle_Shape) {\n", "        material._apply(to: &shape)\n")],
+    "ContentTransition.swift": [
+        ("        layoutDirection: LayoutDirection\n    ) {\n", ""),
+        ("        modifier: _GraphValue<_ContentTransitionGroup>,\n        inputs: _ViewInputs,\n        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs\n    ) -> _ViewOutputs {\n",
+         "        body(_Graph(), inputs)\n"),
+        ("        modifier: _GraphValue<ContentTransitionEffect>,\n        inputs: _ViewInputs,\n        body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs\n    ) -> _ViewOutputs {\n",
+         "        body(_Graph(), inputs)\n")],
+    "SymbolEffect.swift": [("        for identifier: Int\n    ) {\n", "")],
+    "Image.swift": [("        logicalListener: AnimationListener?\n    ) -> UInt32 {\n", "        0\n")],
+    "GraphicsContext.swift": [("        content: (inout GraphicsContext) throws -> Void\n    ) throws {\n", "        var layer = self\n        try content(&layer)\n")],
+    "NSViewResponder.swift": [("    var focusItem: FocusItem? {\n", "        nil\n"), ("    var isInVisibleRect: Bool {\n", "        true\n"),
+                              ("    var focusRingView: (NSView & FocusRingDelegate)? {\n", "        nil\n")],
+    "AttributeGraphAdditions.swift": [("    package func addTraceEvent<T>(_ event: UnsafePointer<Int8>, value: T) {\n", ""),
+                                      ("    package static func cancelCurrentUpdateIfDeadlinePassed() -> Bool {\n", "        false\n")],
+    "ListStyle.swift": [(f"struct {name}LabeledContentStyle: LabeledContentStyle {{\n    func makeBody(configuration: Configuration) -> some View {{\n",
+                         "        LeadingTrailingLabeledContentStyle(spacing: nil).makeBody(configuration: configuration)\n")
+                        for name in ("Accessibility", "FormBox", "GroupedFormTextField")],
+    "GradientPaint.swift": [("    package func draw(path: Path, style: PathDrawingStyle, in context: GraphicsContext, bounds: CGRect?) {\n", """        let rect = path.boundingRect
+        guard !rect.isEmpty, !rect.isNull, !rect.isInfinite else { return }
+        let moved = CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
+        guard let image = makeImage(path: path.applying(moved).cgPath, bounds: (bounds ?? rect).applying(moved), size: rect.size, scale: 2) else { return }
+        context.withCGContext { cg in
+            cg.saveGState()
+            cg.translateBy(x: rect.minX, y: rect.maxY)
+            cg.scaleBy(x: 1, y: -1)
+            cg.draw(image, in: CGRect(origin: .zero, size: rect.size))
+            cg.restoreGState()
+        }
+""")],
+}
+
+
 class SwiftUI:
     """OpenSwiftUI as the one module SwiftUI, and what it needs, which is linked into it."""
 
@@ -210,6 +272,11 @@ class SwiftUI:
         """Darling's headers are not quite Apple's, and where that matters its sources have both ways; mactowin's are written
         like Apple's. (Its own additions, like ImageRenderer, stay.)"""
         root = self.stage / "Sources"
+        for mine in sorted((HERE / "packages/OpenSwiftUI").glob("*.swift")):       # whole files (most from a newer OpenSwiftUI), its own way or missing there
+            theirs = list(root.rglob(mine.name))
+            if len(theirs) > 1:
+                raise SystemExit(f"{mine.name}: replaces {len(theirs)} files")
+            shutil.copy(mine, theirs[0] if theirs else root / "OpenSwiftUICore" / mine.name)
         keep = {"NamedColor.swift", "NamedImage.swift", "Drag.swift"}
         for path in root.rglob("*.swift"):
             text = path.read_text("utf-8")
@@ -219,6 +286,11 @@ class SwiftUI:
             if "OpenObservation" in new:                     # the system's module, which the classes of programs are written with
                 new = re.sub(r"(@_spi\(OpenSwiftUI\)\s*)?((?:public |package )?import )OpenObservation", r"@_spi(SwiftUI) \2Observation", new)
                 new = new.replace("OpenObservation.", "Observation.")
+            for before, instead in GAPS.get(path.name, ()):
+                gap = before + "        _openSwiftUIUnimplementedFailure()\n"
+                if new.count(gap) != 1:
+                    raise SystemExit(f"{path}: {new.count(gap)} gaps after {before!r}")
+                new = new.replace(gap, before + instead)
             for old, say in PATCHES.get(path.name, ()):
                 found = old.search(new) if isinstance(old, re.Pattern) else old in new
                 if not found:
@@ -307,6 +379,18 @@ class SwiftUI:
             shutil.copytree(self.at["openswiftui"] / "Sources" / part, source / part)
         text = source / "OpenSwiftUI_SPI/Overlay/Foundation/Localization.m"      # (macOS's way: with Markdown)
         text.write_text(text.read_text("utf-8").replace("#if OPENSWIFTUI_DARLING", "#if 0"), "utf-8")
+        text = source / "OpenSwiftUI_SPI/Overlay/Foundation/BaseDateProvider.m"          # (its few strings inside: there is no bundle)
+        strings = plistlib.loads((source / "OpenSwiftUI_SPI/Resources/CoreDateProvider.strings").read_bytes())
+        table = ", ".join(f'@"{k}": @"{v}"' for k, v in strings.items())
+        body = text.read_text("utf-8")
+        new = re.sub(r"(NSString \*LocalizedString\(NSString \*key, NSLocale \*locale\) \{\n).*?^\}", lambda m: m.group(1) + f"""    static NSDictionary *known;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{{ known = @{{{table}}}; }});
+    return known[key];
+}}""", body, flags=re.S | re.M)
+        if new == body or not table:
+            raise SystemExit("BaseDateProvider.m: LocalizedString is not what it was")
+        text.write_text(new, "utf-8")
         own = HERE / "packages" / "SwiftUI" / "shims"        # (instead of headers whose licences do not fit, and of AppKit's own)
         for header in own.glob("*.h"):
             for there in source.rglob(header.name):

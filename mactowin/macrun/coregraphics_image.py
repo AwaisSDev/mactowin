@@ -552,10 +552,9 @@ def _draw_image(L):
 @libc("CGContextBeginTransparencyLayer", "CGContextBeginTransparencyLayerWithRect",
       "CGContextEndTransparencyLayer")
 def _transparency_layer(L):
-    """The layer's own state, over what is there: its alpha applies to each thing drawn, not to the whole."""
     c = cg._ctx(_R(L), L.arg(0))
     if c is not None:
-        c.restore() if "End" in L.stub_kind else c.save()
+        c.end_layer() if "End" in L.stub_kind else c.begin_layer()
 
 
 # ======================================================================= layers: pictures drawn once and used often

@@ -657,9 +657,10 @@ def draw_in_context(R: Runtime, obj: int, rect, src=(0.0, 0.0, 0.0, 0.0), alpha:
     w, h, data = _part(px, st.size, src)
     if st.template:
         data = _tinted(data, (0.0, 0.0, 0.0, 1.0))
-    if operation == 1:                                     # NSCompositingOperationCopy: nothing shows through
-        d.ctx.painter.clear_rect(appkit.device_rect(R, rect))
-    d.ctx.image(rect, w, h, data, alpha, upside_down=upright and d.flipped)
+    from .gui import mixing
+
+    with d.ctx.blending(mixing.operation(operation) or d.ctx.gs.blend):
+        d.ctx.image(rect, w, h, data, alpha, upside_down=upright and d.flipped)
 
 
 @_new("NSImage", "drawInRect:")
@@ -691,7 +692,8 @@ def _image_composite(R, obj, sel):
     after = 6 if "fromRect" in sel else 2
     w, h = src[2:] if src[2] > 0 and src[3] > 0 else _img(R, obj).size
     y = R.d(1) - h if appkit.app_state(R).drawing.flipped else R.d(1)
-    draw_in_context(R, obj, (R.d(0), y, w, h), src, R.d(after) if "fraction" in sel else 1.0)
+    draw_in_context(R, obj, (R.d(0), y, w, h), src, R.d(after) if "fraction" in sel else 1.0,
+                    operation=2 if sel.startswith("dissolve") else R.x(2))
 
 
 # ---------------------------------------------------------------- image views

@@ -629,7 +629,9 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         return text_w + 4, text_h + 2
     if v.kind == "field":
         # one that is edited has no width of its own; without any other hint it gets a usable one
-        return (NO_INTRINSIC if v.editable and v.frame[2] > 0 else max(text_w + 8, 96.0)), text_h + 8
+        from .appkit_labels import frame_style
+
+        return (NO_INTRINSIC if v.editable and v.frame[2] > 0 else max(text_w + 8, 96.0)), text_h + (8 if frame_style(R, v)[0] else 2)
     if v.kind == "popup":
         return text_w + 42, 25.0
     if v.kind == "slider":
@@ -778,16 +780,17 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         if not c.active:
             continue
         items = [i for i in (c.first, c.second) if i]
-        resolved = []
+        resolved, theirs = [], {}
         for i in items:
             g = R.state.get(i)
             if isinstance(g, dict) and "owner" in g:
-                guides[i] = g
+                theirs[i] = g
                 resolved.append(g["owner"])
             else:
                 resolved.append(i)
         if resolved and all(i in members for i in resolved):
             cons.append(c)
+            guides.update(theirs)
     stacks = [v for v in views if getattr(v, "stack", None) is not None]
     grids = [v for v in views if ("grid", v.obj) in R.state]
     if not cons and not stacks and not grids:

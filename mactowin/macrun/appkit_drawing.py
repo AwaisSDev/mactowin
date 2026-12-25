@@ -165,7 +165,24 @@ def _gc_antialias(R, obj, sel):
     R.ret(1)
 
 
-_GC_SETTINGS = {"imageInterpolation": 0, "compositingOperation": 2, "colorRenderingIntent": 0}
+_GC_SETTINGS = {"imageInterpolation": 0, "colorRenderingIntent": 0}
+
+
+@_new("NSGraphicsContext", "setCompositingOperation:")
+def _gc_set_operation(R, obj, sel):
+    from .gui.mixing import operation
+
+    d = R.state.get(("gc", obj))
+    if d is not None:
+        d.ctx.gs.blend = operation(R.x(2))
+
+
+@_new("NSGraphicsContext", "compositingOperation")
+def _gc_operation(R, obj, sel):
+    from .gui.mixing import OPERATIONS
+
+    d = R.state.get(("gc", obj))
+    R.ret(OPERATIONS.index(d.ctx.gs.blend) if d is not None else 2)
 
 
 @_new("NSGraphicsContext", *_GC_SETTINGS)

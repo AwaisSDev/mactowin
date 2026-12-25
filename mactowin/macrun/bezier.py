@@ -407,48 +407,42 @@ def _rects(L, ptr: int, count: int) -> List[tuple]:
     return [struct.unpack("<4d", L.m.read(ptr + 32 * i, 32)) for i in range(count)]
 
 
-CLEAR, COPY, DESTINATION_OUT = 0, 1, 8                      # NSCompositingOperation
+def _fill(R: Runtime, op: int, r, rgba=None) -> None:
+    """Fill a rect with an NSCompositingOperation."""
+    from .gui.mixing import COPY, operation
 
-
-def _operation(R: Runtime, op: int, rects) -> bool:
-    """Whether an operation other than painting over was done."""
     c = context(R)
-    see_through = op == COPY and c.gs.fill[3] == 0 or op == DESTINATION_OUT and c.gs.fill[3] == 1
-    if not (op == CLEAR or see_through):
-        return False
-    if c.painter is not None:
-        for r in rects:
-            c.painter.clear_rect(appkit.device_rect(R, r))
-    return True
+    mode = operation(op) or c.gs.blend
+    if mode == COPY and c.color(rgba or c.gs.fill)[3] >= 0.999:
+        mode = 0
+    with c.blending(mode):
+        fill_rect(R, r, rgba) if rgba else fill_rect(R, r)
+
+
+COPIED = 1                                                 # NSCompositingOperationCopy
 
 
 @libc("NSRectFill")
 def _ns_rect_fill(L):
-    r = rect_args(L.m.objc)
-    if not _operation(L.m.objc, COPY, [r]):
-        fill_rect(L.m.objc, r)
+    _fill(L.m.objc, COPIED, rect_args(L.m.objc))
 
 
 @libc("NSRectFillUsingOperation")
 def _ns_rect_fill_op(L):
-    r = rect_args(L.m.objc)
-    if not _operation(L.m.objc, L.arg(0), [r]):
-        fill_rect(L.m.objc, r)
+    _fill(L.m.objc, L.arg(0), rect_args(L.m.objc))
 
 
 @libc("NSRectFillList", "NSRectFillListUsingOperation")
 def _rect_fill_list(L):
-    rects = _rects(L, L.arg(0), L.arg(1))
-    if not _operation(L.m.objc, L.arg(2) if L.stub_kind.endswith("Operation") else COPY, rects):
-        for r in rects:
-            fill_rect(L.m.objc, r)
+    for r in _rects(L, L.arg(0), L.arg(1)):
+        _fill(L.m.objc, L.arg(2) if L.stub_kind.endswith("Operation") else COPIED, r)
 
 
 @libc("NSRectFillListWithColors", "NSRectFillListWithColorsUsingOperation")
 def _rect_fill_list_colors(L):
     # (const NSRect *rects, NSColor *const *colors, NSInteger count[, op])
     for i, r in enumerate(_rects(L, L.arg(0), L.arg(2))):
-        fill_rect(L.m.objc, r, _color_rgba(L.m.objc, L.m.u64(L.arg(1) + 8 * i)))
+        _fill(L.m.objc, L.arg(3) if L.stub_kind.endswith("Operation") else COPIED, r, _color_rgba(L.m.objc, L.m.u64(L.arg(1) + 8 * i)))
 
 
 @libc("NSRectFillListWithGrays")

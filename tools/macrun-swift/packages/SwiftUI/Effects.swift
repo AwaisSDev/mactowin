@@ -334,3 +334,37 @@ private struct PointerModifier: ViewModifier {
         }
     }
 }
+
+// (Apple's are compiled into the programs that use them, too.)
+@available(macOS 12.0, *)
+extension ShapeStyle where Self == Material {
+  @_alwaysEmitIntoClient public static var regularMaterial: Material { .regular }
+  @_alwaysEmitIntoClient public static var thickMaterial: Material { .thick }
+  @_alwaysEmitIntoClient public static var thinMaterial: Material { .thin }
+  @_alwaysEmitIntoClient public static var ultraThinMaterial: Material { .ultraThin }
+  @_alwaysEmitIntoClient public static var ultraThickMaterial: Material { .ultraThick }
+  @_alwaysEmitIntoClient public static var bar: Material { .bar }
+}
+
+@available(macOS 12.0, *)
+extension ShapeStyle where Self == LinearGradient {
+  public static func linearGradient(_ gradient: Gradient, startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
+    LinearGradient(gradient: gradient, startPoint: startPoint, endPoint: endPoint)
+  }
+  public static func linearGradient(colors: [Color], startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
+    LinearGradient(gradient: Gradient(colors: colors), startPoint: startPoint, endPoint: endPoint)
+  }
+  public static func linearGradient(stops: [Gradient.Stop], startPoint: UnitPoint, endPoint: UnitPoint) -> LinearGradient {
+    LinearGradient(gradient: Gradient(stops: stops), startPoint: startPoint, endPoint: endPoint)
+  }
+}
+
+@available(macOS 12.0, *)
+extension ShapeStyle where Self == RadialGradient {
+  public static func radialGradient(_ gradient: Gradient, center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) -> RadialGradient {
+    RadialGradient(gradient: gradient, center: center, startRadius: startRadius, endRadius: endRadius)
+  }
+  public static func radialGradient(colors: [Color], center: UnitPoint, startRadius: CGFloat, endRadius: CGFloat) -> RadialGradient {
+    RadialGradient(gradient: Gradient(colors: colors), center: center, startRadius: startRadius, endRadius: endRadius)
+  }
+}

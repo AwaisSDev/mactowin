@@ -1908,8 +1908,13 @@ def _pthread_once(L):
 
 @libc("_NSGetExecutablePath")
 def _ns_exe_path(L):
-    p = guest_path(L.m.exe_path)
-    L.m.write(L.arg(0), p + b"\0")
+    """(buffer, *size): -1 and the size needed if there is less room"""
+    p = guest_path(L.m.exe_path) + b"\0"
+    if L.arg(1) and L.m.u32(L.arg(1)) < len(p) or not L.arg(0):
+        if L.arg(1):
+            L.m.write(L.arg(1), struct.pack("<I", len(p)))
+        return L.ret(-1)
+    L.m.write(L.arg(0), p)
     L.ret(0)
 
 

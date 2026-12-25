@@ -11,7 +11,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from .foundation import new_array, new_number, new_string, py_str
-from .objc import Runtime, classmethod_, host_class, method
+from .objc import KNOWN_STRING_CONSTANTS, Runtime, classmethod_, host_class, method
 
 host_class("NSTimeZone", "NSObject")
 REFERENCE = 978307200.0          # 2001-01-01 00:00:00 UTC, NSDate's reference date
@@ -1052,3 +1052,46 @@ def _iso_date(R, obj, sel):
 @classmethod_("NSISO8601DateFormatter", "stringFromDate:timeZone:formatOptions:")
 def _iso_class_string(R, cls, sel):
     R.ret(new_string(R, _iso_format(date_value(R, R.x(2)), R.x(4))))
+
+
+# ======================================================================= a format taken apart (SwiftUI's ranges of dates use these)
+
+KNOWN_STRING_CONSTANTS.update({f"_NSDateFormatterPattern{k}Key": f"NSDateFormatterPattern{k}Key" for k in ("Literal", "String", "Character")})
+
+
+def format_parts(pattern: str) -> List[tuple]:
+    """(text, whether it is no field): "h:mm a" is h, ":", mm, " ", a."""
+    return [(m.group(0), not m.group(0)[0].isalpha()) for m in re.finditer(r"([A-Za-z])\1*|(?:'(?:[^']|'')*'|[^A-Za-z'])+", pattern)]
+
+
+@classmethod_("NSDateFormatter", "_componentsFromFormatString:")
+def _df_components(R, cls, sel):
+    from .foundation_collections import new_dictionary
+
+    R.ret(new_array(R, [new_dictionary(R, [(new_string(R, "NSDateFormatterPatternLiteralKey"), new_number(R, literal)),
+                                          (new_string(R, "NSDateFormatterPatternStringKey"), new_string(R, text))])
+                        for text, literal in format_parts(py_str(R, R.x(2)) if R.x(2) else "")]))
+
+
+@classmethod_("NSDateFormatter", "_formatStringFromComponents:")
+def _df_from_components(R, cls, sel):
+    from .foundation_collections import _items
+
+    key = new_string(R, "NSDateFormatterPatternStringKey")
+    R.ret(new_string(R, "".join(py_str(R, R.send(c, "objectForKey:", key)) for c in _items(R, R.x(2)))))
+
+
+@method("NSDateFormatter", "_attributedStringWithFieldsFromDate:")
+def _df_with_fields(R, obj, sel):
+    from .foundation_collections import new_dictionary
+
+    if not R.x(2):
+        return R.ret(0)
+    f = _fmt(R, obj)
+    d = local_datetime(date_value(R, R.x(2)), _zone(f.zone or _local_zone_name()))
+    out = R.send(R.send(R.host("NSMutableAttributedString").addr, "alloc"), "init")
+    for text, literal in format_parts(_effective_pattern(f)):
+        attributes = 0 if literal else new_dictionary(R, [(new_string(R, "NSDateFormatterPatternCharacterKey"), new_string(R, text))])
+        part = R.send(R.send(R.host("NSAttributedString").addr, "alloc"), "initWithString:attributes:", new_string(R, format_pattern(text, d)), attributes)
+        R.send(out, "appendAttributedString:", part)
+    R.ret(out)

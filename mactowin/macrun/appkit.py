@@ -1274,6 +1274,11 @@ def paint_view(R: Runtime, v: ViewState, p) -> None:
             seen, gs = visible_rect(R, v), app_state(R).drawing.ctx.gs
             gs.clip = transformed_rect(gs.ctm, seen)
             R.send(v.obj, "drawRect:", fargs=seen)
+            if app_state(R).drawing.ctx.mixes:
+                from .gui.mixing import mixers
+
+                mixers(R).add(R.class_of(v.obj))
+                _changed(R, v)
         else:
             HOST_DRAW[v.kind](R, v, p)
 

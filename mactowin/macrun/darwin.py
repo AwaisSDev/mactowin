@@ -107,15 +107,45 @@ def _dyld_platform(L):
     L.ret(1)  # PLATFORM_MACOS
 
 
-@libc("dyld_get_program_sdk_version", "dyld_get_sdk_version", "dyld_get_program_min_os_version",
-      "dyld_get_min_os_version")
-def _dyld_sdk(L):
-    L.ret(0x000F0000)  # 15.0
+def _built_for(L, name: str) -> int:
+    """The SDK the program was built with, or (min_os, minos) the oldest macOS it runs on: 0x000F0100 is 15.1."""
+    oldest, sdk = L.m.images[0].built_for
+    return oldest if "min" in name else sdk or oldest
 
 
-@libc("dyld_program_sdk_at_least", "dyld_program_minos_at_least", "_dyld_program_sdk_at_least")
-def _dyld_at_least(L):
-    L.ret(1)
+def _dyld_version(name):
+    libc(name)(lambda L: L.ret(_built_for(L, name)))
+
+
+for _name in ("dyld_get_program_sdk_version", "dyld_get_sdk_version", "dyld_get_program_min_os_version", "dyld_get_min_os_version"):
+    _dyld_version(_name)
+
+# Apple names the systems of one season together (iOS 17, macOS 14...) by a date; when each macOS came
+SEASONS = [(0x0A0F00, 0x07E30901), (0x0A0F01, 0x07E31201), (0x0A0F04, 0x07E40301), (0x0B0000, 0x07E40901), (0x0B0300, 0x07E50301),
+           (0x0C0000, 0x07E50901), (0x0C0100, 0x07E51201), (0x0C0300, 0x07E60301), (0x0D0000, 0x07E60901), (0x0D0300, 0x07E62300),
+           (0x0E0000, 0x07E70901), (0x0E0200, 0x07E70D01)]
+
+
+def season(version: int) -> int:
+    major, minor = version >> 16, version >> 8 & 0xFF
+    if major >= 15:                                       # from here on a year and which of its releases
+        return (2024 + (major - 15 if major < 26 else major - 25) << 16) + (minor << 8)
+    return max((date for since, date in SEASONS if since <= version), default=0)
+
+
+def _dyld_at_least(name):
+    @libc(name)
+    def ask(L):
+        platform, wanted = L.arg(0) & 0xFFFFFFFF, L.arg(0) >> 32 & 0xFFFFFFFF
+        mine = _built_for(L, name)
+        if platform == 0xFFFFFFFF:                        # only Apple's frameworks ask by season, here SwiftUI: what it does for
+            L.ret(int(season(max(mine, 0x1A0000)) >= wanted))                        # older programs is not all there
+        else:
+            L.ret(int(platform == 1 and mine >= wanted))
+
+
+for _name in ("dyld_program_sdk_at_least", "dyld_program_minos_at_least", "_dyld_program_sdk_at_least"):
+    _dyld_at_least(_name)
 
 
 RTLD_NEXT, RTLD_DEFAULT, RTLD_SELF, RTLD_MAIN_ONLY = -1, -2, -3, -5

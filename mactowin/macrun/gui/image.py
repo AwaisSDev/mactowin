@@ -80,6 +80,22 @@ class PilPainter(Shapes):
     def img(self):
         return self.d._image
 
+    @property
+    def can_mix(self) -> bool:
+        """Whether its pixels know how much of them is there (a window's do not: they show what lies behind a view, too)."""
+        return self.img.mode == "RGBA"
+
+    def mix(self, source, cover, at, mode: int) -> None:
+        """A picture onto the pixels at a place, with a blend mode. cover: how much of each pixel it touches (None: all)."""
+        from .mixing import mixed
+
+        img, (x, y) = self.img, at
+        box = (max(0, x), max(0, y), min(img.width, x + source.width), min(img.height, y + source.height))
+        if box[2] <= box[0] or box[3] <= box[1]:
+            return
+        part = (box[0] - x, box[1] - y, box[2] - x, box[3] - y)
+        img.paste(mixed(img.crop(box), source.crop(part), mode, cover.crop(part) if cover is not None else None), box[:2])
+
     # ---------------------------------------------------------------- clipping: draw everywhere, then put back
     def push(self, x, y, clip=None):
         """Move the origin to (x, y); draw only inside clip until pop()."""
@@ -258,8 +274,12 @@ class PilPainter(Shapes):
             src.putalpha(src.getchannel("A").point(lambda a: int(a * alpha)))
         target = getattr(self.d, "_image", None)
         if target is not None:
-            src = src.convert("RGBA")
-            target.paste(src, (int(round(self.ox + x)), int(round(self.oy + y))), src)
+            at = int(round(self.ox + x)), int(round(self.oy + y))
+            if target.mode != "RGBA":
+                return target.paste(src, at, src)
+            cut = max(0, -at[0]), max(0, -at[1])           # (Pillow wants a place inside)
+            if cut[0] < src.width and cut[1] < src.height and at[0] < target.width and at[1] < target.height:
+                target.alpha_composite(src, (at[0] + cut[0], at[1] + cut[1]), cut)
 
 
 

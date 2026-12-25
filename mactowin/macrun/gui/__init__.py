@@ -190,6 +190,7 @@ class Backend:
         """Draw views (what appkit.shown_views lists) with their layers and effects."""
         from .. import appkit
         from .draw import draw_view
+        from .mixing import draw_mixing
 
         from ..coreanimation import begin_view, clip_view, end_view, layer_of
         from ..view_effects import Group, effects
@@ -240,7 +241,7 @@ class Backend:
                 if st is not None:
                     begin_view(R, v, p)
                 if st is None or not R.state.get(("update-layer", v.obj)):
-                    draw_view(self, R, v, p)
+                    draw_mixing(R, v, p, lambda onto, v=v: draw_view(self, R, v, onto))
             finally:
                 p.pop()
             if st is not None:

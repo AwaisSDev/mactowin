@@ -8,6 +8,7 @@ the emulator.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from typing import Callable, List, Optional, Sequence, Tuple
 
 Point = Tuple[float, float]
@@ -462,6 +463,7 @@ class GState:
         self.shadow: Optional[tuple] = None                # (dx, dy, blur, rgba)
         self.fill_space = self.stroke_space = 3            # components of the current colour spaces
         self.anti_alias = True
+        self.blend = 0                                     # CGBlendMode (gui/mixing.py)
 
     @property
     def text_pos(self) -> Point:
@@ -524,13 +526,87 @@ class ContextData:
     """A drawing destination: a view being drawn, a bitmap, or nothing (painter None)."""
 
     def __init__(self, painter=None, device: Optional[Callable[[float, float], Point]] = None, bounds: Optional[Rect] = None):
-        self.painter = painter
+        self._painter = painter
+        self._mixing = None                                # the painter in front of it for a blend mode
+        self.mixes = False                                 # it was asked to mix with what is there, and its painter cannot
+        self.layers: List[Optional[tuple]] = []            # transparency layers begun
         self.device = device or (lambda x, y: (x, y))      # what the CTM gives -> the painter's points
         self.gs = GState()
         self.gs.clip = bounds
         self.stack: List[GState] = []
         self.path = PathData()                             # points as the CTM of their time put them
         self.bitmap = None                                 # coregraphics_image.Bitmap, for a bitmap context
+
+    @property
+    def painter(self):
+        blend = self.gs.blend
+        if not blend or self._painter is None:
+            return self._painter
+        from .gui.mixing import Mixing, Nothing
+
+        now = self._mixing
+        if now is None or now.p is not self._painter:
+            if getattr(self._painter, "can_mix", None) is None:                    # (paper)
+                return self._painter
+            now = self._mixing = Mixing(self._painter, blend) if self._painter.can_mix else Nothing(self._painter)
+        now.mode = blend
+        self.mixes = self.mixes or isinstance(now, Nothing)
+        return now
+
+    @painter.setter
+    def painter(self, painter) -> None:
+        self._painter = painter
+
+    @contextmanager
+    def blending(self, mode: int):
+        """While one thing is painted with this blend mode."""
+        before, self.gs.blend = self.gs.blend, mode
+        try:
+            yield
+        finally:
+            self.gs.blend = before
+
+    def begin_layer(self) -> None:
+        """What is drawn from here on is kept aside, until end_layer() puts all of it down as one: with the alpha, the shadow and
+        the blend mode of now."""
+        from .gui.mixing import beside
+
+        self.save()
+        p = self._painter
+        box = None
+        if p is not None and getattr(p, "can_mix", None) is not None and self.gs.clip is not None:
+            x, y, w, h = transformed_rect(matrix_of(self.device), self.gs.clip)
+            x0, y0 = math.floor(p.ox + x), math.floor(p.oy + y)
+            box = (x0, y0, math.ceil(p.ox + x + w) - x0, math.ceil(p.oy + y + h) - y0)
+        if box is None or not (0 < box[2] <= 8000 and 0 < box[3] <= 8000):
+            self.layers.append(None)
+            return
+        self.layers.append((p, box, len(self.stack)))
+        self._painter = beside(p, box)
+        self.gs.alpha, self.gs.shadow, self.gs.blend = 1.0, None, 0
+
+    def end_layer(self) -> None:
+        if not self.layers:
+            return
+        begun = self.layers.pop()
+        if begun is None:
+            return self.restore()
+        p, box, depth = begun
+        while len(self.stack) > depth:
+            self.restore()
+        layer = self._painter
+        self._drop_clips()
+        self._painter, self.gs = p, self.stack.pop()
+        img, (x, y, w, h) = layer.img, box
+        if self.gs.shadow is not None:
+            from .gui.mixing import shaded
+
+            dx, dy, blur, color = self.gs.shadow
+            (ax, ay), (zx, zy) = self.device(dx, dy), self.device(0.0, 0.0)
+            img = shaded(img, (ax - zx, ay - zy), blur, color)
+        self.painter.image((float(x - p.ox), float(y - p.oy), float(w), float(h)), w, h, img.tobytes(), self.gs.alpha)
+        if hasattr(p, "found"):
+            p.found.extend([text, tx + x, ty + y, tw, th] for text, tx, ty, tw, th in getattr(layer, "found", ()))
 
     # ---------------------------------------------------------------- state
     def save(self) -> None:
@@ -550,6 +626,8 @@ class ContextData:
 
     def finish(self) -> None:
         """Drawing is over: leave the painter as it was."""
+        while self.layers:
+            self.end_layer()
         while self.stack:
             self.restore()
         if self.painter is not None:

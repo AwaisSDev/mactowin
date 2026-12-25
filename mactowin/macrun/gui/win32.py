@@ -299,6 +299,8 @@ def _argb(c) -> int:
 class GdiPainter(Shapes):
     """Rects and text through GDI, everything with curves, slopes or transparency through GDI+."""
 
+    can_mix = False                                              # (its pixels do not know what is a view's own)
+
     def __init__(self, hdc):
         self.hdc = hdc
         self.objects = []
