@@ -803,8 +803,8 @@ def _mas_font_traits(R, obj, sel):
     def change(old):
         font = attribute(R, old, "NSFont")
         f = font_face(R, font)
-        bold = True if traits & 2 else False if traits & 4 else f.bold
-        italic = True if traits & 1 else False if traits & 0x1000000 else f.italic
+        bold = False if traits & 4 else True if traits & 2 else f.bold       # (asked for both, the "un" one wins)
+        italic = False if traits & 0x1000000 else True if traits & 1 else f.italic
         new = make_font(R, font_size(R, font), Face(f.family, bold, italic, "" if bold != f.bold else f.weight))
         return merge(R, old, {("s", "NSFont"): (0, new)})
     change_attributes(R, obj, R.x(3), R.x(4), change)

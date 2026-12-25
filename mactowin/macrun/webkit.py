@@ -474,7 +474,7 @@ def _frame_simple(R, obj, sel):
     R.send(R.state[obj], sel + ":", 0)
 
 
-@method("WebFrame", "parentFrame", "globalContext", "DOMDocument", "provisionalDataSource")
+@method("WebFrame", "parentFrame", "DOMDocument", "provisionalDataSource")
 def _frame_none(R, obj, sel):
     R.ret(0)
 
@@ -492,6 +492,20 @@ def _frame_view(R, obj, sel):
 @method("WebView", "documentView")
 def _web_document_view(R, obj, sel):
     R.ret(_pieces(R, obj).text)
+
+
+@method("WebFrame", "javaScriptContext")
+def _frame_script(R, obj, sel):
+    """A context of its own: pages are shown as text, so there is no document in it."""
+    key = ("frame-context", obj)
+    if key not in R.state:
+        R.state[key] = R.send(R.send(R.host("JSContext").addr, "alloc"), "init")
+    R.ret(R.state[key])
+
+
+@method("WebFrame", "globalContext")
+def _frame_script_ref(R, obj, sel):
+    R.ret(R.send(R.send(obj, "javaScriptContext"), "JSGlobalContextRef"))
 
 
 @method("WebFrame", "name")

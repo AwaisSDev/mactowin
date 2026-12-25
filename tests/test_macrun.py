@@ -1198,6 +1198,18 @@ def test_streams_messages_events_and_launch_services(tmp_path):
 
 
 @needs_unicorn
+def test_javascriptcore():
+    """Scripts, values both ways, blocks and JSExport objects as functions, exceptions, the C interface."""
+    r = run_mac(DATA / "foundation" / "jstest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "é 1,4,9 0.25", "1 two <null> 1 2.5, {", "    a = 1;", "}", "v3 hey!3 (3)", "42 Rex wuff",
+        "a point; 4; 9; hello you, x now 4, same 1", "exception: ReferenceError: nothing is not defined",
+        "handler: RangeError: too far", "undefined 1, still works 2",
+        '{"sum":6.5,"re":"a<1>b<22>","big":"1180591620717411303424"} 0']
+
+
+@needs_unicorn
 def test_older_programs(tmp_path):
     """+resolveInstanceMethod:, NSURLConnection and NSURLDownload with delegates, ICU's uregex, freopen, write barriers."""
     r = run_mac(DATA / "foundation" / "oldtest", str(tmp_path))

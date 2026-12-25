@@ -40,7 +40,8 @@ DYLIB_BASE = 0x3_0000_0000
 BUNDLED = {"/usr/lib/libc++.1.dylib": "libc++.1.dylib", "/usr/lib/libc++abi.dylib": "libc++.1.dylib",
            "/usr/lib/libsqlite3.dylib": "libsqlite3.dylib", "/usr/lib/libsqlite3.0.dylib": "libsqlite3.dylib",
            "/usr/lib/libz.1.dylib": "libz.1.dylib", "/usr/lib/libz.dylib": "libz.1.dylib",
-           "/usr/lib/libbz2.1.0.dylib": "libbz2.1.0.dylib"}
+           "/usr/lib/libbz2.1.0.dylib": "libbz2.1.0.dylib",
+           "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore": "JavaScriptCore.dylib"}
 MMAP_BASE = 0x10_0000_0000       # mmap() and large malloc() blocks
 MMAP_END = 0x80_0000_0000
 
@@ -771,7 +772,8 @@ class Machine:
         """Load a library (and what it needs) while the program runs; returns its handle."""
         from . import exceptions
 
-        host = Path(self.map_path(path))
+        own = BUNDLED.get(path)
+        host = self.LIBRARIES / own if own else Path(self.map_path(path))
         if not host.is_file():
             found = self._find_dylib(path)
             if found is None:
@@ -848,6 +850,9 @@ class Machine:
 
     def _missing_stub(self, symbol: str) -> int:
         def missing():
+            if symbol in self.exported:                    # of a library that was loaded since
+                self.redirect_pc = self.exported[symbol]
+                return
             if os.environ.get("MACTOWIN_LENIENT"):     # diagnostics: note it, answer 0, go on
                 if symbol not in self.lenient_seen:
                     self.lenient_seen.add(symbol)

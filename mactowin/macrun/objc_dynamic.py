@@ -4,7 +4,7 @@ object_setClass), method and property lists, ivar access, method exchange and bl
 from __future__ import annotations
 
 import struct
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from .libsystem import libc
 from .objc import ObjCClass, Runtime, _method_record
@@ -337,16 +337,94 @@ def _property_attribute_value(L):
     L.ret(0)
 
 
-@libc("protocol_copyPropertyList", "protocol_copyMethodDescriptionList", "protocol_copyProtocolList")
-def _protocol_lists(L):
-    count_ptr = L.arg(3) if L.stub_kind == "protocol_copyMethodDescriptionList" else L.arg(1)
-    _ret_list(L, [], count_ptr)
+# a protocol_t: isa, name, protocols, then lists of methods (instance, class, optional instance, optional class), properties
+_LISTS = {(True, True): 24, (True, False): 32, (False, True): 40, (False, False): 48}
+
+
+def _compiled(R: Runtime, proto: int) -> int:
+    """The program's own record of a protocol, which has its members."""
+    from .objc import _protocol_name
+
+    return R.guest_protocols.get(_protocol_name(R, proto), 0)
+
+
+def _descriptions(R: Runtime, proto: int, required: bool, instance: bool) -> List[Tuple[str, int]]:
+    """(selector, address of its types)."""
+    m = R.m
+    at = m.u64(proto + _LISTS[(required, instance)]) if proto else 0
+    if not at:
+        return []
+    flags, count = struct.unpack("<II", m.read(at, 8))
+    size, out = flags & 0xFFFC, []
+    for i in range(count):
+        e = at + 8 + i * size
+        if flags & 0x80000000:
+            name, types = struct.unpack("<ii", m.read(e, 8))
+            out.append((R.sel_name(e + name if flags & 0x40000000 else m.u64(e + name)), e + 4 + types))
+        else:
+            out.append((R.sel_name(m.u64(e)), m.u64(e + 8)))
+    return out
+
+
+def _property_records(R: Runtime, proto: int) -> List[int]:
+    at = R.m.u64(proto + 56) if proto else 0
+    if not at:
+        return []
+    size, count = struct.unpack("<II", R.m.read(at, 8))
+    return [at + 8 + i * size for i in range(count)]
+
+
+def protocol_members(R: Runtime, name: str) -> Optional[dict]:
+    """What a protocol the program compiled declares: methods, properties (name -> attributes), protocols it inherits."""
+    proto = R.guest_protocols.get(name)
+    if not proto:
+        return None
+    m = R.m
+    return {"methods": [s for required in (True, False) for s, _t in _descriptions(R, proto, required, True)],
+            "properties": {m.cstr(m.u64(p)).decode(): m.cstr(m.u64(p + 8)).decode() for p in _property_records(R, proto)},
+            "protocols": R._protocol_names(m.u64(proto + 16)) if m.u64(proto + 16) else []}
+
+
+@libc("protocol_copyPropertyList")
+def _protocol_properties(L):
+    R = _R(L)
+    _ret_list(L, _property_records(R, _compiled(R, L.arg(0))), L.arg(1))
+
+
+@libc("protocol_copyProtocolList")
+def _protocol_protocols(L):
+    R = _R(L)
+    proto = _compiled(R, L.arg(0))
+    at = R.m.u64(proto + 16) if proto else 0
+    _ret_list(L, [R.m.u64(at + 8 + 8 * i) for i in range(R.m.u64(at))] if at else [], L.arg(1))
+
+
+@libc("protocol_copyMethodDescriptionList")
+def _protocol_methods(L):
+    R, count_ptr = _R(L), L.arg(3)
+    found = _descriptions(R, _compiled(R, L.arg(0)), bool(L.arg(1) & 0xFF), bool(L.arg(2) & 0xFF))
+    if count_ptr:
+        L.m.write(count_ptr, struct.pack("<I", len(found)))
+    if not found:
+        return L.ret(0)
+    at = L.malloc_(16 * len(found) + 16)
+    L.m.write(at, b"".join(struct.pack("<QQ", R.sel(s), t) for s, t in found) + bytes(16))
+    L.ret(at)
 
 
 @libc("protocol_getMethodDescription")
 def _protocol_method_description(L):
-    L.ret(0)
-    L.m.set_x(1, 0)
+    R = _R(L)
+    from .objc import _protocol_name
+
+    name, sel, how = _protocol_name(R, L.arg(0)), R.sel_name(L.arg(1)), (bool(L.arg(2) & 0xFF), bool(L.arg(3) & 0xFF))
+    asked = L.arg(1)
+    protos = [R.guest_protocols.get(name, 0)]
+    if protos[0] and R.m.u64(protos[0] + 16):
+        protos += [R.guest_protocols.get(n, 0) for n in R._protocol_names(R.m.u64(protos[0] + 16))]
+    types = next((t for p in protos if p for s, t in _descriptions(R, p, *how) if s == sel), 0)
+    L.ret(asked if types else 0)
+    L.m.set_x(1, types)
 
 
 @libc("objc_allocateProtocol")

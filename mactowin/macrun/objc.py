@@ -413,6 +413,7 @@ class Runtime:
         self.empty_cache = m.alloc_data(16)
         self.data_cells: Dict[str, int] = {}
         self.initialized: set = set()     # classes that have had +initialize
+        self.guest_protocols: Dict[str, int] = {}          # name -> the protocol_t a program compiled
         self.resolved: set = set()        # (class, selector): asked for with +resolveInstanceMethod:
         self.imp_type_ptrs: Dict[int, int] = {}            # guest IMP -> its method's type encoding
         self.ivar_type_ptrs: Dict[Tuple[int, str], int] = {}   # (class, ivar) -> its type encoding
@@ -778,6 +779,7 @@ class Runtime:
                 proto = m.u64(plist + 8 + 8 * i)
                 name = m.cstr(m.u64(proto + 8)).decode("utf-8", "replace")
                 out.append(name)
+                self.guest_protocols.setdefault(name, proto)
                 if m.u64(proto + 16):
                     out += self._protocol_names(m.u64(proto + 16))
         except Exception:  # noqa: BLE001 - malformed lists are ignored

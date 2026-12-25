@@ -381,10 +381,10 @@ def _fm_font(R, obj, sel):
 def _fm_trait(R, obj, sel):
     size, _f = font(R, R.x(2))
     f, on, trait = font_face(R, R.x(2)), "NotHave" not in sel, R.x(3)
-    if trait & (0x01000000 | 0x4):                         # NSUnitalicFontMask, NSUnboldFontMask
-        trait, on = (ITALIC if trait & 0x01000000 else 0) | (BOLD if trait & 0x4 else 0), False
-    R.ret(make_font(R, size, Face("Menlo" if trait & FIXED and on and not f.mono else f.family,
-                                  on if trait & BOLD else f.bold, on if trait & ITALIC else f.italic)) if R.x(2) else 0)
+    bold, italic = on if trait & BOLD else f.bold, on if trait & ITALIC else f.italic
+    if on:                                                 # NSUnboldFontMask, NSUnitalicFontMask
+        bold, italic = bold and not trait & 0x4, italic and not trait & 0x01000000
+    R.ret(make_font(R, size, Face("Menlo" if trait & FIXED and on and not f.mono else f.family, bold, italic)) if R.x(2) else 0)
 
 
 @_new("NSFontManager", "convertFont:toSize:")

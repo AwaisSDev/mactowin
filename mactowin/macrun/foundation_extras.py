@@ -274,7 +274,7 @@ def find_resource(R: Runtime, obj: int, name: str, ext: str, subdir: str = "") -
 @method("NSBundle", "pathForResource:ofType:", "pathForResource:ofType:inDirectory:")
 def _bundle_resource_path(R, obj, sel):
     name = py_str(R, R.x(2)) if R.x(2) else ""
-    ext = py_str(R, R.x(3)) if R.x(3) else ""
+    ext = (py_str(R, R.x(3)) if R.x(3) else "").removeprefix(".")
     sub = py_str(R, R.x(4)) if sel.endswith("inDirectory:") and R.x(4) else ""
     p = find_resource(R, obj, name, ext, sub)
     R.ret(new_string(R, _guest(p)) if p else 0)
@@ -283,7 +283,7 @@ def _bundle_resource_path(R, obj, sel):
 @method("NSBundle", "URLForResource:withExtension:", "URLForResource:withExtension:subdirectory:")
 def _bundle_resource_url(R, obj, sel):
     name = py_str(R, R.x(2)) if R.x(2) else ""
-    ext = py_str(R, R.x(3)) if R.x(3) else ""
+    ext = (py_str(R, R.x(3)) if R.x(3) else "").removeprefix(".")
     sub = py_str(R, R.x(4)) if sel.endswith("subdirectory:") and R.x(4) else ""
     p = find_resource(R, obj, name, ext, sub)
     R.ret(new_url(R, file_url(_guest(p), os.path.isdir(p))) if p else 0)
@@ -291,7 +291,7 @@ def _bundle_resource_url(R, obj, sel):
 
 @method("NSBundle", "pathsForResourcesOfType:inDirectory:")
 def _bundle_paths_of_type(R, obj, sel):
-    ext = py_str(R, R.x(2)) if R.x(2) else ""
+    ext = (py_str(R, R.x(2)) if R.x(2) else "").removeprefix(".")
     sub = py_str(R, R.x(3)) if R.x(3) else ""
     d = os.path.join(_resources(bundle_root(R, obj)), sub)
     names = sorted(os.listdir(d)) if os.path.isdir(d) else []
