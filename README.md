@@ -4,8 +4,8 @@
 
 > **In development.** MacLayer is not finished: expect missing pieces and rough edges. The current work is towards version 1.0
 > (see the [roadmap](#roadmap)). Every change is tested on real Windows: programs for the terminal, test programs for Apple silicon and Intel
-> made with AppKit, Swift and SwiftUI, and four small apps in windows of their own. **Large third-party apps, Metal and audio have not
-> been tried on real Windows yet**, only on Linux with an off-screen display, and in part under Wine. Reports are welcome.
+> made with AppKit, Swift, SwiftUI and Metal, and 17 well-known Mac apps, which are downloaded, opened and closed there. **What the apps
+> do beyond that was tried on Linux** with an off-screen display, and in part under Wine; audio not yet on Windows. Reports are welcome.
 >
 > MacLayer was called *mactowin* until December 2026.
 
@@ -105,6 +105,7 @@ app's own code and paints with GDI.
   with many additions: controls, lists, tables, split views, sheets, menus, toolbars, animation, drawing. Combine is there too.
 - **CoreGraphics and CoreText**: `CGContext` drawing (paths, curves, arcs, transforms, colors,
   save/restore), `CGPath`, geometry, and text layout with `CTFont`, `CTLine` and `CTFramesetter`.
+- **Core Data**: models (`.momd` or made in code), contexts, relationships, fetching, stores in SQLite as Apple lays them out.
 - **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
 - **Sound, web views, services**: audio playback, `WKWebView` for simple pages (HTML text without scripts: there is no browser engine),
   notifications, preferences, the keychain (protected by Windows; elsewhere it is forgotten when the program ends), undo, services between threads and programs.
@@ -167,20 +168,28 @@ opened (on Linux, off-screen: see the note below):
 Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
 says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
 
-They were tested with MacLayer's own off-screen display on Linux, and part of the Windows side (dialogs, hot keys, the
-tray, fonts, printing) under Wine. **None of these apps has been tried on a real Windows PC yet**, only the small test apps above
-have. Please report what you find.
+They were used with MacLayer's own off-screen display on Linux, and part of the Windows side (dialogs, hot keys, the
+tray, fonts, printing) under Wine. On real Windows the [Real Mac apps on Windows](.github/workflows/real-apps.yml) workflow downloads each
+of them, opens it, looks for its windows or its icon in the notification area, and quits it. More than that has not been tried there yet:
+please report what you find.
 
 #### What does not work yet
 
 - Emulation is slow: a large app like cmux needs about 40 seconds to start, and everything takes longer than on a Mac.
+- Memory: strings, arrays and other plain values are given back, and so are Swift's own objects. Objects of an app's own
+  Objective-C classes are not, so an app that is open for days grows, and what it does in `dealloc` does not happen.
 - Web pages with scripts or elaborate layout, video, microphone and camera, MIDI, AppleScript beyond dialogs and notifications.
 - Metal: compiling shader source at run time, ray tracing, mesh shaders.
 - SwiftUI: documents (`DocumentGroup`), some effects of symbols, and other rarely used parts.
 - iCloud, Apple's app store and purchases, sign-in with Apple, system extensions, kernel extensions. 32-bit (i386) programs.
 
 A program that needs something MacLayer lacks stops with a message that names it (`MACLAYER_LENIENT=1` tries to go on).
-`MACLAYER_LOG=1` shows what the program writes to the system log.
+All settings: [docs/SETTINGS.md](docs/SETTINGS.md).
+`MACLAYER_LOG=1` shows what the program writes to the system log. Programs that an app starts in the background end with it
+(`MACLAYER_KEEP=1`: they stay, as on a Mac).
+
+Metal needs a graphics driver with Vulkan 1.3 (those of the last years by AMD, Intel and NVIDIA have it). `MACLAYER_METAL=0` tells an app
+that there is no Metal: most then draw in another way.
 
 `maclayer wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
@@ -284,9 +293,9 @@ every change.
 | v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app | ✅ | ✅ |
 | v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ | ✅ |
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ | ✅ |
-| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ eleven | not tested yet |
+| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ seventeen | ✅ opened and closed |
 | v0.5 | Intel (x86-64) binaries: command-line programs, Swift, GUI apps | ✅ | ✅ test programs |
-| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | SwiftUI and services: ✅ test programs; Metal, audio: not tested yet |
+| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | ✅ test programs (Metal on Mesa's CPU driver); audio: not tested yet |
 
 The version number is still 0.1.0: there has been no release.
 

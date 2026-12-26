@@ -8,6 +8,10 @@ on:
   schedule:
     - cron: "43 3 * * 1"
   workflow_dispatch:
+    inputs:
+      apps:
+        description: "Only these (such as: iterm2 cmux); a name several times: as often"
+        default: ""
 
 permissions:
   contents: read
@@ -35,9 +39,10 @@ jobs:
       - name: Open each app, look for its windows, quit it
         env:
           GH_TOKEN: ${{ github.token }}
+          APPS: ${{ inputs.apps }}
         run: |
           . .\tests\lavapipe.ps1
-          python tests/real_apps.py apps
+          python tests/real_apps.py apps @($env:APPS -split "\s+" | Where-Object { $_ })
           exit $LASTEXITCODE
       - name: What the apps that failed said
         if: failure()

@@ -40,6 +40,8 @@ def run(name: str, out: Path) -> dict:
         env["MACLAYER_GUI_SCRIPT"] = re.sub(r"wait:(\d+)", lambda m: f"wait:{min(int(m[1]), 3000)}", env["MACLAYER_GUI_SCRIPT"])
     start = time.monotonic()
     log = out / f"{name}.log"
+    if log.exists():
+        log = out / f"{name}-{len(list(out.glob(name + '*.log'))) + 1}.log"
     with open(log, "wb") as f:
         try:
             code = subprocess.run([sys.executable, "-m", "maclayer", "run", f"cask:{name}"], stdout=f, stderr=subprocess.STDOUT,
@@ -60,6 +62,8 @@ def main() -> int:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     names = sys.argv[2:] or list(APPS)
+    if len(set(names)) < len(names):                      # (one several times: one after the other)
+        os.environ["APPS_AT_ONCE"] = "1"
     with ThreadPoolExecutor(int(os.environ.get("APPS_AT_ONCE", "3"))) as pool:
         results = []
         for r in pool.map(lambda n: run(n, out), names):
