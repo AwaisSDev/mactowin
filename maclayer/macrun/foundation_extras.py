@@ -775,11 +775,15 @@ def data_bytes(R: Runtime, obj: int) -> bytes:
     return b""
 
 
+SPARE = 32          # bytes behind mutable data: Apple's has some, and programs write there (iTerm2: one character beyond each of its lines)
+
+
 def _store(R: Runtime, obj: int, data: bytes) -> DataState:
     cap = max(len(data), 16)
-    ptr = R.m.libc.malloc_(cap)
-    if data:
-        R.m.write(ptr, data)
+    spare = SPARE if R.is_kind(obj, "NSMutableData") else 0
+    ptr = R.m.libc.malloc_(cap + spare)
+    if data or spare:
+        R.m.write(ptr, data + bytes(spare))
     st = DataState(ptr, len(data), cap)
     R.state[obj] = st
     return st
@@ -973,9 +977,8 @@ def _grow(R: Runtime, st: DataState, need: int) -> None:
     if need <= st.capacity:
         return
     cap = max(need, st.capacity * 2)
-    ptr = R.m.libc.malloc_(cap)
-    if st.length:
-        R.m.write(ptr, R.m.read(st.ptr, st.length))
+    ptr = R.m.libc.malloc_(cap + SPARE)
+    R.m.write(ptr, R.m.read(st.ptr, st.length) + bytes(cap + SPARE - st.length))
     st.ptr, st.capacity = ptr, cap      # (the old block is kept: pointers to it may still be read)
 
 

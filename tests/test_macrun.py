@@ -1768,6 +1768,13 @@ def test_what_lies_on_the_stack_is_not_counted():
 
 
 @needs_unicorn
+def test_writes_beyond_the_end():
+    """Mutable data has room behind it; where another block has lost its size to such a write, nothing that is needed goes."""
+    r = run_mac(DATA / "foundation" / "beyondtest", env={"MACLAYER_GC": "test"})
+    assert (r.returncode, r.stdout.decode()) == (0, "lines 40 of 40\nchurned 173780\nstill there 300 of 300\n"), r.stderr.decode()
+
+
+@needs_unicorn
 def test_objects_nobody_has_any_more():
     """540,000 objects are made, some are kept in various ways: these stay whole, and the others go."""
     r = run_mac(DATA / "swift" / "Garbage", env={"MACLAYER_GC": "log"})

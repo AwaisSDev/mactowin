@@ -77,12 +77,18 @@ static u64 *own(const u64 *object, u64 k, int *piece) {
     return inside(b) ? b : 0;
 }
 
+/* A program that writes beyond the end of a block destroys the size of the one behind it. */
+static inline int sound(const u64 *p) {
+    u64 size = ROOM(p);
+    return size && !(size & 15) && (u64)p + size <= maclayer_heap->next;
+}
+
 /* Of the addresses given only those that are blocks stay; returns how many. */
 EXPORT u64 maclayer_gc_begin(u64 **objects, u64 n) {
     u64 i, kept = 0, *a;
     gc.found = gc.done = 0;
     for (i = 0; i < n; i++)
-        if (inside(objects[i])) {
+        if (inside(objects[i]) && sound(objects[i])) {
             covers(objects[i], ROOM(objects[i]));
             objects[kept++] = objects[i];
         }
@@ -109,6 +115,12 @@ EXPORT void maclayer_gc_roots(void) {
     u64 at, size;
     for (at = h->start; at < h->next; at += 16 + size) {
         u64 *p = (u64 *)(at + 16), g = PLACE(p), *end;
+        if (__builtin_expect(!sound(p), 0)) {              /* up to the next block in use: whatever it is, what it names is needed */
+            for (end = p + 2; (u64)end < h->next && !(is_block(end) && sound(end)); end += 2) {}
+            size = (u64)end < h->next ? (u64)end - (u64)p - 16 : h->next - at - 16;
+            maclayer_gc_scan(p, p + size / 8);
+            continue;
+        }
         size = ROOM(p);
         if (!is_block(p) || BIT(start, g)) continue;
         end = p + size / 8;
