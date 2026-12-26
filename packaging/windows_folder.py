@@ -6,12 +6,14 @@
 
 import shutil
 import sys
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from maclayer import __version__  # noqa: E402
+from maclayer.download import download, fetch_json  # noqa: E402
 from maclayer.launcher_build import launch_config, make_launcher  # noqa: E402
 from maclayer.macrun.cli import WHEELS, windows_python  # noqa: E402
 
@@ -34,7 +36,21 @@ Help, source code and what does not work yet: https://github.com/AwaisSDev/MacLa
 MacLayer is under the MIT licence: LICENSE. Other people's work in this folder:
 - Python (PSF licence): python\\LICENSE.txt
 {wheels}- what MacLayer's runtime is built from: python\\site-packages\\maclayer\\macrun\\NOTICES.md
+Unicorn's source code and its licence, the GPL version 2, are in the folder unicorn-source.
 """
+
+
+def unicorn_source(out: Path) -> None:
+    """The GPL asks for it: who gets the program gets its source, too."""
+    version = next(w[1] for w in WHEELS if w[0] == "unicorn")
+    files = fetch_json(f"https://pypi.org/pypi/unicorn/{version}/json", cache_name=f"pypi-unicorn-{version}.json")["urls"]
+    one = next(f for f in files if f["packagetype"] == "sdist")
+    archive = download(one["url"], filename=one["filename"], sha256=one["digests"]["sha256"], subdir="wheels")
+    out.mkdir()
+    shutil.copy2(archive, out / one["filename"])
+    with tarfile.open(archive) as tar:
+        licence = min((n for n in tar.getnames() if n.rsplit("/", 1)[-1] == "COPYING"), key=len)
+        (out / "COPYING.txt").write_bytes(tar.extractfile(licence).read())
 
 
 def main() -> int:
@@ -49,6 +65,7 @@ def main() -> int:
                   version={"product_name": "MacLayer", "file_description": "MacLayer: Mac apps on Windows", "version": __version__,
                            "original_filename": "maclayer.exe"})
     shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
+    unicorn_source(out / "unicorn-source")
     wheels = "".join(f"- {project} {version} ({licence})\n" for project, version, _s, _a, licence in WHEELS)
     (out / "README.txt").write_text(README.format(version=__version__, wheels=wheels).replace("\n", "\r\n"), "utf-8", newline="")
     archive = shutil.make_archive(str(out), "zip", out.parent, name)

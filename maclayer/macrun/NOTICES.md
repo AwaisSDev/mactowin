@@ -32,7 +32,8 @@ texts are in this folder, `swift/` and `metal-lib/`.
 
 `maclayer run` needs the **[Unicorn](https://www.unicorn-engine.org) CPU emulator, which is under the GNU GPL version 2**. It is not in
 this repository and not in MacLayer's package: `pip install "maclayer[run]"` gets it from PyPI, from its own authors. MacLayer's own code
-stays under the MIT licence. But a folder made by `maclayer wrap` contains Unicorn: whoever passes such a folder on has to follow the
+stays under the MIT licence. The download for Windows on the releases page contains it, with its source code and
+licence next to it. A folder made by `maclayer wrap` contains Unicorn, too: whoever passes such a folder on has to follow the
 GPL 2 for it (its source is at https://github.com/unicorn-engine/unicorn), as well as the licence of the Mac program inside.
 
 The same extra installs kiwisolver (BSD), Pillow (MIT-CMU), pypdfium2 (BSD and Apache 2.0), pypdf (BSD), and on Windows tzdata (Apache 2.0)

@@ -19,11 +19,12 @@ slow, and not every one works.
 - "Start at login" works; files have owners, permissions and times as Unix programs expect; pointers and tool tips are Windows' own.
 - When an app with windows asks for something that is missing, it goes on without it, and a message says what it was. Command-line tools stop.
 
-**A download for Windows** that needs nothing installed: unpack it, and drop a Mac app on `maclayer.exe`. (`maclayer-converter.exe` only
-converts, with a small window.)
+**A download for Windows** that needs nothing installed: unpack it, and drop a Mac app on `maclayer.exe`. It is not signed, so
+Windows may warn at the first start ("More info", then "Run anyway"). `.dmg` files need [7-Zip](https://www.7-zip.org).
+(`maclayer-converter.exe` only converts, with a small window.)
 
 **Converting apps built on cross-platform runtimes** (`maclayer convert`): Electron, NW.js, Godot, LÖVE, Ren'Py, Java, Python.
 
 **Porting SwiftUI source code** (`maclayer port`): a native Windows app from the source of a Mac app.
 
-What does not work yet is in the [README](README.md#what-does-not-work-yet).
+What does not work yet is in the [README](https://github.com/AwaisSDev/MacLayer#what-does-not-work-yet).

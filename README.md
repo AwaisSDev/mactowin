@@ -318,6 +318,7 @@ What changed is in the [CHANGELOG](CHANGELOG.md).
 ## Install
 
 **Windows:** the `.zip` from the [releases](https://github.com/AwaisSDev/MacLayer/releases) has everything in it, Python too. Unpack it anywhere.
+It is not signed, so Windows may warn at the first start: "More info", then "Run anyway".
 
 Otherwise, MacLayer needs Python 3.9+ and has **no required dependencies**.
 
@@ -472,8 +473,8 @@ MacLayer contains and builds on other people's open-source work, each under its 
 [maclayer/macrun/NOTICES.md](maclayer/macrun/NOTICES.md). Two to know about:
 
 - **[Unicorn](https://www.unicorn-engine.org), the CPU emulator behind `maclayer run`, is under the GNU GPL version 2.** It is not part of
-  this repository or package; `pip install "maclayer[run]"` installs it separately. Folders made by `maclayer wrap` contain it, so
-  passing those on is subject to the GPL 2.
+  this repository or package; `pip install "maclayer[run]"` installs it separately. The download for Windows contains it with its
+  source code. Folders made by `maclayer wrap` contain it, too, so passing those on is subject to the GPL 2.
 - The Metal library is under the LGPL 3.0, from [metal2vulkan](https://github.com/steelbrain/metal2vulkan). It is a separate file that
   is only loaded when a program uses Metal; everything else works without it.
 
