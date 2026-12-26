@@ -12,6 +12,9 @@ on:
       apps:
         description: "Only these (such as: iterm2 cmux); a name several times: as often"
         default: ""
+      gc:
+        description: "MACLAYER_GC: log,often puts the collector under pressure"
+        default: "log"
 
 permissions:
   contents: read
@@ -40,6 +43,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPS: ${{ inputs.apps }}
+          MACLAYER_GC: ${{ inputs.gc || 'log' }}
         run: |
           . .\tests\lavapipe.ps1
           python tests/real_apps.py apps @($env:APPS -split "\s+" | Where-Object { $_ })

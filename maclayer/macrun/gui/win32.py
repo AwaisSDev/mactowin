@@ -1437,8 +1437,6 @@ class Win32Backend(Backend):
                     self.worked = False
                     try:
                         guarded(self.R, lambda: about_to_wait(self.R))
-                        if self.R.garbage.due:
-                            self.R.garbage.here()
                     except BaseException as e:   # noqa: BLE001
                         self.error = e
                         break
@@ -1465,6 +1463,12 @@ class Win32Backend(Backend):
                 user32.DispatchMessageW(ctypes.byref(msg))
                 if self.error is not None:
                     break
+                if self.R.garbage.due and self.loop_depth == 1:      # (in an inner loop, something further out may have objects in hand)
+                    try:
+                        self.R.garbage.here()
+                    except BaseException as e:   # noqa: BLE001
+                        self.error = e
+                        break
         finally:
             self.loop_depth -= 1
         if self.error is not None:

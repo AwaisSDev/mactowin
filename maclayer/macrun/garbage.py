@@ -13,7 +13,8 @@ Swift's objects do count. Those that Python was ever given have one reference mo
 
 It happens where no method written in Python is under way, so that none has an object in hand which is written down nowhere yet.
 
-MACLAYER_GC=0 turns it off; =test collects all the time, and fills the memory with nonsense instead of reusing it; =log tells of it.
+MACLAYER_GC=0 turns it off; =test collects all the time, and fills the memory with nonsense instead of reusing it; =often collects ten
+times as often as usual; =log tells of it, and what was where when somebody uses it still.
 (Several, with commas between.)"""
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ VALUES = frozenset((
     "NSLayoutXAxisAnchor NSLayoutYAxisAnchor NSLayoutDimension NSURLRequest NSMutableURLRequest NSHTTPURLResponse NSURLResponse "
     "NSOrderedSet NSMutableOrderedSet NSCountedSet NSPersonNameComponents NSDateInterval NSRegularExpression NSTextCheckingResult").split())
 AT_LEAST = 60_000                                          # so many new ones before it is worth looking
-NONE, TEST, LOG = 1, 2, 4
+NONE, TEST, LOG, OFTEN = 1, 2, 4, 8
 _PLAIN = frozenset((str, int, float, bool, bytes, type(None)))
 _STILL = frozenset((Import, Segment, FunctionType, BuiltinFunctionType, ModuleType, type, weakref.ref))      # no object's address is in these
 _INNER = frozenset((list, tuple, dict, set, frozenset, containers.Items, containers.Table))
@@ -61,13 +62,15 @@ class Collector:
         self.held_before: set = set()
         self.enough = 2 * AT_LEAST
         self.input = 0.0                                   # when somebody last used the mouse or the keyboard
-        self.how = sum({"0": NONE, "test": TEST, "log": LOG}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
+        self.how = sum({"0": NONE, "test": TEST, "log": LOG, "often": OFTEN}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
         self.room = (0, 0)                                 # memory for the notes, and how much
         self.own_types = set(_INNER)
         self.graves: Dict[str, str] = {}                   # (with =log: what was where, by address as text: a number would keep it)
         self.rounds = 0
         if self.how & TEST:
             self.next = 200
+        elif self.how & OFTEN:
+            self.next = AT_LEAST // 10
 
     def born(self, obj: int) -> None:
         """A new object of one of these classes."""
@@ -99,7 +102,7 @@ class Collector:
             m.uc.context_restore(saved)
         if whole:
             self.enough = max(2 * AT_LEAST, 3 * (len(self.known) + len(self.old) + len(self.R.held)) // 2)
-        self.next = max(200, len(self.known) // 4) if self.how & TEST else AT_LEAST
+        self.next = max(200, len(self.known) // 4) if self.how & TEST else AT_LEAST // 10 if self.how & OFTEN else AT_LEAST
         if self.how & LOG:
             print(f"[garbage] {gone} of {before} objects and {self.let_go} references to Swift's, {(time.perf_counter() - begun) * 1000:.0f} ms", file=sys.stderr)
 
