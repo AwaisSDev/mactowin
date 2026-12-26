@@ -1466,7 +1466,7 @@ def test_odds_and_ends(tmp_path):
         "terminfo: 0 1 colors 256 am 1 up ESCOA none 1 nothing 1", "unknown terminal: -1 0", "processes: 136 1 1 oddstest 1",
         "sysctl: 0 648 1 1 oddstest", "glob: 0 2 glob-b.txt glob-a1.txt 1", "no match: -3", "sorted: 9 7 5 3 1",
         "times: 7/12 -0.9167 21/1000 1 1", "invalid: 0 583", "pixels: 1 2 5", "block: 11 0 data", "clusters: 1+2 3+5",
-        "entities: <b> AB &none;"]
+        "disk: disk3s1 apfs 1 1", "entities: <b> AB &none;"]
 
 
 @needs_unicorn

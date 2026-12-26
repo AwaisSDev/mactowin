@@ -79,6 +79,10 @@ extern int CMBlockBufferCreateWithMemoryBlock(id, void *, size_t, id, void *, si
 extern int CMBlockBufferCopyDataBytes(id, size_t, size_t, void *);
 extern size_t CMBlockBufferGetDataLength(id);
 
+extern id DASessionCreate(id), DADiskCreateFromVolumePath(id, id, id), DADiskCopyDescription(id);
+extern const char *DADiskGetBSDName(id);
+extern NSString *const kDADiskDescriptionVolumeKindKey, *const kDADiskDescriptionMediaSizeKey, *const kDADiskDescriptionVolumePathKey;
+
 int main(void) { @autoreleasepool {
     Item *a = item(1), *b = [a copy];
     b->dot = 2;
@@ -144,5 +148,10 @@ int main(void) { @autoreleasepool {
     NSString *text = @"ae\u0301\U0001F468\u200D\U0001F469z";
     Range r1 = CFStringGetRangeOfComposedCharactersAtIndex(text, 2), r2 = CFStringGetRangeOfComposedCharactersAtIndex(text, 5);
     printf("clusters: %ld+%ld %ld+%ld\n", r1.location, r1.length, r2.location, r2.length);
+    id disk = DADiskCreateFromVolumePath(nil, DASessionCreate(nil), [NSURL fileURLWithPath:@"/"]);
+    NSDictionary *about = DADiskCopyDescription(disk);
+    NSString *kind = [about objectForKey:kDADiskDescriptionVolumeKindKey], *bytes = [about objectForKey:kDADiskDescriptionMediaSizeKey];
+    printf("disk: %s %s %d %d\n", DADiskGetBSDName(disk), [kind UTF8String], [[bytes description] length] > 6,
+           [about objectForKey:kDADiskDescriptionVolumePathKey] != nil);
     printf("entities: %s\n", [CFXMLCreateStringByUnescapingEntities(nil, @"&lt;b&gt; &#65;&#x42; &amp;none;", nil) UTF8String]);
 } return 0; }

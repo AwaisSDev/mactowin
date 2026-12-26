@@ -2030,33 +2030,6 @@ def _nsun_list(R, obj, sel):
     R.ret(new_array(R, []))
 
 
-# ======================================================================= disks
-
-@libc("DASessionCreate", "DAApprovalSessionCreate")
-def _da_session(L):
-    R = L.m.objc
-    L.ret(R.alloc(R.host("NSObject")))
-
-
-@libc("DARegisterDiskAppearedCallback", "DARegisterDiskDisappearedCallback", "DARegisterDiskDescriptionChangedCallback",
-      "DARegisterDiskMountApprovalCallback", "DARegisterDiskUnmountApprovalCallback", "DASessionScheduleWithRunLoop",
-      "DASessionUnscheduleFromRunLoop", "DASessionSetDispatchQueue", "DAUnregisterCallback",
-      "DAUnregisterApprovalCallback")
-def _da_noop(L):
-    L.ret(0)
-
-
-@libc("DADiskCreateFromBSDName", "DADiskCreateFromVolumePath", "DADiskCopyDescription", "DADiskGetBSDName",
-      "DADiskCopyWholeDisk")
-def _da_disk(L):
-    L.ret(0)
-
-
-@libc("DADiskUnmount", "DADiskMount", "DADiskEject", "DADiskRename", "DADiskClaim", "DADiskUnclaim")
-def _da_op(L):
-    L.ret(0)
-
-
 __all__ = ["named_image", "image_rgba", "draw_image", "draw_image_view", "status_item_clicked",
            "status_item_icon", "status_item_menu", "status_item_summary", "status_item_tooltip",
            "status_item_visible", "bag_value"]
