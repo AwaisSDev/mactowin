@@ -529,8 +529,21 @@ def _guide_frame(R, obj, sel):
     st = R.state.get(obj) or {}
     if st.get("free") or not st.get("owner"):
         return R.ret_d(*st.get("frame", (0.0,) * 4))
-    _x, _y, w, h = view(R, st["owner"]).frame
-    R.ret_d(st["inset"], st["inset"], max(0.0, w - 2 * st["inset"]), max(0.0, h - 2 * st["inset"]))
+    v = view(R, st["owner"])
+    _x, _y, w, h = v.frame
+    top, left, bottom, right = _guide_insets(R, st)
+    R.ret_d(left, top if v.flipped else bottom, max(0.0, w - left - right), max(0.0, h - top - bottom))
+
+
+def _guide_insets(R: Runtime, g: dict) -> Tuple[float, float, float, float]:
+    """(top, left, bottom, right) of a view's own guides: its margins, and what is not safe to put anything in."""
+    from .appkit import view
+    from .appkit_small import safe_insets
+
+    if g.get("free") or not g.get("owner"):
+        return (0.0,) * 4
+    top, left, bottom, right = safe_insets(R, view(R, g["owner"]))
+    return top + g["inset"], left + g["inset"], bottom + g["inset"], right + g["inset"]
 
 
 NO_INTRINSIC = -1.0
@@ -877,28 +890,28 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
 
     def expr(item, attr):
         g = guides.get(item)
-        inset = g["inset"] if g else 0.0
+        above, left, below, right = _guide_insets(R, g) if g else (0.0,) * 4
         if item in free:
             vv = free[item]
             attr = {FIRST_BASELINE: TOP, LAST_BASELINE: BOTTOM}.get(attr, attr)
         else:
             vv = seen[g["owner"] if g else item]
         if attr in (LEFT, LEADING):
-            return vv.left + inset
+            return vv.left + left
         if attr in (RIGHT, TRAILING):
-            return vv.left + vv.width - inset
+            return vv.left + vv.width - right
         if attr == TOP:
-            return vv.top + inset
+            return vv.top + above
         if attr == BOTTOM:
-            return vv.top + vv.height - inset
+            return vv.top + vv.height - below
         if attr == WIDTH:
-            return vv.width - 2 * inset
+            return vv.width - left - right
         if attr == HEIGHT:
-            return vv.height - 2 * inset
+            return vv.height - above - below
         if attr == CENTER_X:
-            return vv.left + vv.width / 2
+            return vv.left + vv.width / 2 + (left - right) / 2
         if attr == CENTER_Y:
-            return vv.top + vv.height / 2
+            return vv.top + vv.height / 2 + (above - below) / 2
         if attr == FIRST_BASELINE:
             return vv.first
         if attr == LAST_BASELINE:

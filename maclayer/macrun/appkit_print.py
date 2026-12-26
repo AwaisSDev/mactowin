@@ -11,7 +11,7 @@ import struct
 import sys
 from typing import Dict, List, Optional, Tuple
 
-from . import appkit
+from . import appkit, language
 from .appkit import Drawing, app_state, gui, view, window
 from .foundation import new_array, new_number, new_string, py_str
 from .foundation_collections import new_dictionary
@@ -50,12 +50,8 @@ AUTO, FIT, CLIP = 0, 1, 2                                  # NSPrintingPaginatio
 
 def _usual_paper() -> str:
     """Letter where it is used, A4 everywhere else."""
-    import locale
-
-    place = (os.environ.get("LC_ALL") or os.environ.get("LC_PAPER") or os.environ.get("LANG") or "")
-    if os.name == "nt":
-        place = locale.getlocale()[0] or ""
-    return "na-letter" if any(p in place for p in ("_US", "_CA", "_MX", "United States", "Canada", "Mexico")) else "iso-a4"
+    place = os.environ.get("LC_PAPER") or language.identifier()
+    return "na-letter" if any(p in place for p in ("_US", "_CA", "_MX")) else "iso-a4"
 
 
 def _defaults(R: Runtime) -> List[Tuple[str, int]]:

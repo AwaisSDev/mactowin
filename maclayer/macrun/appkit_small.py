@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Tuple
+
 from . import appkit
 from .appkit import _item, _menu, gui, view
 from .appkit_extras import APPKIT_MODULES, _new, bag_value
@@ -134,7 +136,45 @@ def _full_screen(R, obj, sel):
 
 @method("NSView", "safeAreaInsets")
 def _safe_area(R, obj, sel):
-    R.ret_d(0.0, 0.0, 0.0, 0.0)
+    R.ret_d(*safe_insets(R, view(R, obj)))
+
+
+def safe_insets(R: Runtime, v) -> Tuple[float, float, float, float]:
+    """(top, left, bottom, right): what the program added to this view, and as much of what it added to those around it as reaches here."""
+    top, left, bottom, right = R.state.get(("safe-area", v.obj), (0.0,) * 4)
+    if v.superview and R.data_cells.get("safe-areas"):
+        s = view(R, v.superview)
+        t, l, b, r = safe_insets(R, s)
+        if t or l or b or r:
+            x, y, w, h = v.frame
+            under, over = y, s.frame[3] - y - h
+            if s.flipped:
+                under, over = over, under
+            top, left = top + max(0.0, t - over), left + max(0.0, l - x)
+            bottom, right = bottom + max(0.0, b - under), right + max(0.0, r - (s.frame[2] - x - w))
+    return top, left, bottom, right
+
+
+@method("NSView", "additionalSafeAreaInsets")
+def _added_safe_area(R, obj, sel):
+    R.ret_d(*R.state.get(("safe-area", obj), (0.0,) * 4))
+
+
+@method("NSView", "setAdditionalSafeAreaInsets:")
+def _add_safe_area(R, obj, sel):
+    from .autolayout import request_layout
+
+    R.state[("safe-area", obj)] = tuple(R.d(i) for i in range(4))
+    R.data_cells.setdefault("safe-areas", set()).add(("safe-area", obj))
+    request_layout(R)
+
+
+@method("NSView", "safeAreaRect")
+def _safe_rect(R, obj, sel):
+    v = view(R, obj)
+    top, left, bottom, right = safe_insets(R, v)
+    x, y = v.origin
+    R.ret_d(x + left, y + (top if v.flipped else bottom), max(0.0, v.frame[2] - left - right), max(0.0, v.frame[3] - top - bottom))
 
 
 @method("NSView", "addToolTipRect:owner:userData:")

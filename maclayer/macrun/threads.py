@@ -319,6 +319,8 @@ class Scheduler:
                         break
                     waits = [t.deadline for t in self._others(me) + [me] if t.blocked and t.deadline is not None]
                     if not waits:
+                        if until():                      # (its own time came since this was asked, a moment ago)
+                            break
                         raise self._deadlock()
                     time.sleep(max(0.0, min(waits) - time.time()))
                     continue

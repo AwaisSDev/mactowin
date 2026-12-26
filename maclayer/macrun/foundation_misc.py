@@ -15,6 +15,7 @@ import time
 import unicodedata
 from typing import List, Optional, Tuple
 
+from . import language
 from .foundation import (_defaults, bool_number, _save_defaults, info_plist, new_array, new_number, new_string,
                          post_notification, py_str, py_value)
 from .foundation_collections import _cls_new, _items, _new, _raise, new_dictionary, signed
@@ -119,6 +120,10 @@ def _lookup(R: Runtime, obj: int, key: str):
                 return _decode(other[key])
         except (OSError, ValueError):
             pass
+    if key in ("AppleLanguages", "AppleLocale", "AppleMeasurementUnits", "AppleMetricUnits"):          # (the global domain's)
+        inches = language.identifier().endswith(("_US", "_LR", "_MM"))
+        return {"AppleLanguages": language.languages(), "AppleLocale": language.identifier(),
+                "AppleMeasurementUnits": "Inches" if inches else "Centimeters", "AppleMetricUnits": not inches}[key]
     reg = _registered(R)
     return _decode(reg[key]) if key in reg else None
 

@@ -141,8 +141,16 @@ def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = N
     if not _verify(tmp, sha256, sha512):
         tmp.unlink(missing_ok=True)
         raise MacLayerError(f"Checksum mismatch for {filename}; the download may be corrupted or tampered with")
-    tmp.replace(dest)
-    return dest
+    for attempt in range(20):
+        try:
+            tmp.replace(dest)
+            return dest
+        except PermissionError:                              # Windows: another process was quicker, and reads it just now
+            if dest.exists() and dest.stat().st_size == tmp.stat().st_size:
+                tmp.unlink(missing_ok=True)
+                return dest
+            time.sleep(0.1 * (attempt + 1))
+    raise MacLayerError(f"{dest} cannot be written: another program uses it")
 
 
 def file_hash(path: Path, algo: str = "sha256") -> str:

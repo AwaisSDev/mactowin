@@ -19,6 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from . import language
 from .foundation import (Plural, _dict, bundle_dir, fill_error, from_python, info_plist, new_array,
                          new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
@@ -248,9 +249,8 @@ def _bundle_info_key(R, obj, sel):
 
 def _preferred_lprojs(root: str) -> List[str]:
     res = _resources(root)
-    lang = (os.environ.get("LANG") or "en").split(".")[0].split("_")[0]
-    out = []
-    for name in (lang, "Base", "en", "English"):
+    out: List[str] = []
+    for name in (*language.folders(), "Base", "en", "English"):
         d = os.path.join(res, name + ".lproj")
         if os.path.isdir(d) and d not in out:
             out.append(d)

@@ -33,7 +33,12 @@ jobs:
           python-version: "3.13"
       - run: pip install -e ".[run]"
       - name: Open each app, look for its windows, quit it
-        run: python tests/real_apps.py apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .\tests\lavapipe.ps1
+          python tests/real_apps.py apps
+          exit $LASTEXITCODE
       - name: What the apps that failed said
         if: failure()
         run: |

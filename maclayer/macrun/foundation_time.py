@@ -4,12 +4,12 @@ zoneinfo. NSDate holds Unix time (float seconds). NSCalendar is in foundation_ca
 from __future__ import annotations
 
 import datetime as dt
-import locale as pylocale
 import os
 import re
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from . import language
 from .foundation import new_array, new_number, new_string, py_str
 from .objc import KNOWN_STRING_CONSTANTS, Runtime, classmethod_, host_class, method
 
@@ -413,17 +413,7 @@ def _tz_copy(R, obj, sel):
 # ======================================================================= NSLocale
 
 def _host_locale() -> str:
-    for var in ("LC_ALL", "LC_TIME", "LANG"):
-        v = os.environ.get(var)
-        if v and v not in ("C", "POSIX"):
-            return v.split(".")[0]
-    try:
-        loc = pylocale.getlocale()[0]
-        if loc:
-            return loc.split(".")[0]
-    except Exception:  # noqa: BLE001
-        pass
-    return "en_US"
+    return language.identifier()
 
 
 def new_locale(R: Runtime, ident: str) -> int:
@@ -460,7 +450,7 @@ def _locale_init(R, obj, sel):
 
 @classmethod_("NSLocale", "preferredLanguages")
 def _locale_languages(R, cls, sel):
-    R.ret(new_array(R, [new_string(R, _host_locale().replace("_", "-"))]))
+    R.ret(new_array(R, [new_string(R, tag) for tag in language.languages()]))
 
 
 @method("NSLocale", "localeIdentifier", "identifier")
