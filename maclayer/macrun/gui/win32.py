@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as W
+import functools
 import math
 import os
 import struct
@@ -23,7 +24,7 @@ from typing import Callable, Dict, List, Optional
 
 from ..exceptions import guarded
 from ..graphics import outline
-from . import Backend
+from . import Backend, fontchoice
 from .draw import Shapes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -391,11 +392,25 @@ class GdiPainter(Shapes):
 
     # ---------------------------------------------------------------- text and images
     def text(self, x, y, s, size, bold, color):
-        font = _font(size, bold)
-        gdi32.SelectObject(self.hdc, font)
         gdi32.SetBkMode(self.hdc, TRANSPARENT)
         gdi32.SetTextColor(self.hdc, _rgb(color))
-        gdi32.TextOutW(self.hdc, int(self.ox + x), int(self.oy + y), s, len(s.encode("utf-16-le")) // 2)
+        parts = _parts(s, size, bold)
+        before = gdi32.SetTextAlign(self.hdc, 24) if len(parts) > 1 else 24
+        if before != 24:                                     # (several fonts stand on one baseline)
+            gdi32.SelectObject(self.hdc, _font(size, bold))
+            tm = TEXTMETRICW()
+            gdi32.GetTextMetricsW(self.hdc, ctypes.byref(tm))
+            y += tm.tmAscent
+        for part, font in parts:
+            gdi32.SelectObject(self.hdc, font)
+            units = len(part.encode("utf-16-le")) // 2
+            gdi32.TextOutW(self.hdc, int(self.ox + x), int(self.oy + y), part, units)
+            if len(parts) > 1:
+                sz = W.SIZE()
+                gdi32.GetTextExtentPoint32W(self.hdc, part, units, ctypes.byref(sz))
+                x += sz.cx
+        if before != 24:
+            gdi32.SetTextAlign(self.hdc, before)
 
     def text_on(self, x, baseline, s, size, bold, color):
         """Text standing on a baseline, whatever the font's ascent."""
@@ -434,15 +449,6 @@ class GdiPainter(Shapes):
 _FONTS: Dict[tuple, int] = {}
 
 
-# the Windows fonts closest to the Mac's, and their size relative to it
-_FACES = {"Menlo": ("Consolas", 1.095), "Monaco": ("Consolas", 1.095), "SF Mono": ("Consolas", 1.095),
-          "Andale Mono": ("Consolas", 1.095), "Courier": ("Courier New", 1.0), "Helvetica": ("Arial", 1.0),
-          "Helvetica Neue": ("Arial", 1.0), "Times": ("Times New Roman", 1.0), "Palatino": ("Palatino Linotype", 1.0),
-          "Lucida Grande": ("Lucida Sans Unicode", 1.0), "Gill Sans": ("Gill Sans MT", 1.0),
-          "Avenir": ("Segoe UI", 1.0), "Avenir Next": ("Segoe UI", 1.0), "Futura": ("Segoe UI", 1.0),
-          "Optima": ("Segoe UI", 1.0), "SF Pro": ("Segoe UI", 1.0)}
-
-
 _FONT_FILES: Dict[tuple, bytes] = {}
 
 
@@ -456,16 +462,28 @@ def _font(size: float, bold):
             f = _FONTS[key] = gdi32.CreateFontW(-int(round(size)), 0, 0, 0, max(own.weight, 700) if bold else own.weight,
                                                 int(getattr(bold, "italic", False)), 0, 0, 1, 0, 0, 5, 0, own.gdi[:31])
             return f
-        family = getattr(bold, "family", "")
-        name, scale = _FACES.get(family, (family, 1.0)) if family and family[0] != "." else ("Segoe UI", 96 / 72 * 0.92)
+        name, scale = fontchoice.on_windows(bold)
         mono, serif = getattr(bold, "mono", False), getattr(bold, "serif", False)
-        if not mono and scale == 1.0:
-            scale = 1.1                          # as much larger as the system font is drawn
         kind = 0x31 if mono else 0x12 if serif else 0            # what to look for when the font is missing
         f = gdi32.CreateFontW(-int(round(size * scale)), 0, 0, 0, 700 if bold else 400,
                               int(getattr(bold, "italic", False)), 0, 0, 1, 0, 0, 5, kind, name)
         _FONTS[key] = f
     return f
+
+
+def _parts(s: str, size: float, face) -> list:
+    """(part of a text, its font): another one for the characters that the font has not."""
+    font = _font(size, face)
+    if fontchoice.plain(s) or getattr(face, "own", None) is not None:
+        return [(s, font)]
+    file, scale = fontchoice.file_on_windows(face)
+    found = fontchoice.pieces(s, fontchoice._find(file))
+    return [(part, font if which < 0 else _other_font(which, int(round(size * scale)))) for part, which in found]
+
+
+@functools.lru_cache(maxsize=256)
+def _other_font(which: int, pixels: int) -> int:
+    return gdi32.CreateFontW(-pixels, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, fontchoice.OTHERS[which][0])
 
 
 class _TaskButton(ctypes.Structure):
@@ -970,7 +988,7 @@ class Win32Backend(Backend):
                         ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", W.LPCWSTR), ("hInstance", W.HINSTANCE),
                         ("lpszStyle", W.LPWSTR), ("nFontType", W.WORD), ("padding", W.WORD), ("nSizeMin", ctypes.c_int),
                         ("nSizeMax", ctypes.c_int)]
-        shown = _FACES.get(face.family, (face.family, 1.0))[0]
+        shown = fontchoice.FACES.get(face.family, (face.family, 1.0))[0]
         if shown.startswith("."):
             shown = "Segoe UI"
         lf = LOGFONTW(height=-round(size * 96 / 72), weight=700 if face.bold else 400, italic=int(face.italic), charset=1, name=shown[:31])
@@ -1543,9 +1561,13 @@ class Win32Backend(Backend):
         try:
             w = h = 0
             for line in (text or " ").split("\n"):
-                sz = W.SIZE()
-                gdi32.GetTextExtentPoint32W(hdc, line or " ", len(line or " "), ctypes.byref(sz))
-                w, h = max(w, sz.cx), h + sz.cy
+                wide = high = 0
+                for part, f in _parts(line or " ", *font):
+                    sz = W.SIZE()
+                    gdi32.SelectObject(hdc, f)
+                    gdi32.GetTextExtentPoint32W(hdc, part, len(part.encode("utf-16-le")) // 2, ctypes.byref(sz))
+                    wide, high = wide + sz.cx, high or sz.cy
+                w, h = max(w, wide), h + high
             return float(w), float(h)
         finally:
             gdi32.SelectObject(hdc, old)

@@ -258,6 +258,13 @@ class NibLoader:
                 if v is not None:
                     return new_number(R, float(v) if kind == "d" else int(v), kind)
             return new_number(R, 0)
+        if n in ("NSData", "NSMutableData"):
+            from .foundation_extras import new_data
+
+            held = next((v for k, v in arch.values if k in ("NS.bytes", "NS.data")), b"")
+            while isinstance(held, ObjectRef):          # (keyed archives keep the bytes apart)
+                held = self.a.objects[held.index].get("value", b"")
+            return new_data(R, bytes(held) if isinstance(held, (bytes, bytearray)) else b"")
         if n == "$value":                               # a plain value in a keyed archive
             from .foundation_extras import new_data
 

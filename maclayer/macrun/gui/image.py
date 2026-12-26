@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 from ..exceptions import guarded
 from ..graphics import outline
-from . import Backend
+from . import Backend, fontchoice
 from .draw import Shapes
 
 TITLE_BAR = 28
@@ -42,6 +42,13 @@ def _font(size: float, bold=False):
         if weight and bold and not own.bold:                   # one file for all weights
             f.set_variation_by_axes([min(700.0, a[3]) if i in weight else a[2] for i, a in enumerate(own.axes)])
         return f
+    if os.name == "nt":                              # the same ones as in a window, where it is measured
+        name, scale = fontchoice.file_on_windows(bold)
+        for file in (name, "arialbd.ttf" if bold else "arial.ttf"):
+            try:
+                return ImageFont.truetype(file, max(1, int(round(size * scale))))
+            except OSError:
+                continue
     if getattr(bold, "mono", False):                 # as wide as Menlo: 0.602 of the size
         names = ["DejaVuSansMono" + {(0, 0): "", (1, 0): "-Bold", (0, 1): "-Oblique", (1, 1): "-BoldOblique"}[
             int(bool(bold)), int(italic)] + ".ttf", "DejaVuSansMono.ttf", "cour.ttf"]
@@ -63,6 +70,24 @@ def _font(size: float, bold=False):
         return ImageFont.load_default(size=int(size))
     except TypeError:
         return ImageFont.load_default()
+
+
+def _parts(s: str, font):
+    """(part of a text, its font): another one for what the font has not."""
+    if fontchoice.plain(s):
+        return [(s, font)]
+    return [(part, font if which < 0 else _other(which, font.size)) for part, which in fontchoice.pieces(s, _path(font))]
+
+
+def _path(font) -> Optional[str]:
+    return font.path if isinstance(getattr(font, "path", None), str) else None
+
+
+@functools.lru_cache(maxsize=64)
+def _other(which: int, size: float):
+    from PIL import ImageFont
+
+    return ImageFont.truetype(fontchoice.OTHERS[which][1], size)
 
 
 SMOOTH = 4                          # samples per pixel, each way, for the edges of paths
@@ -255,11 +280,16 @@ class PilPainter(Shapes):
         self._paint(mask.reduce(SMOOTH), box, color)
 
     def text(self, x, y, s, size, bold, color):
-        self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=_font(size, bold))
+        font = _font(size, bold)
+        if fontchoice.plain(s):
+            return self.d.text((self.ox + x, self.oy + y), s, fill=_rgba(color), font=font)
+        self.text_on(x, y + font.getmetrics()[0], s, size, bold, color)
 
     def text_on(self, x, baseline, s, size, bold, color):
         """Text standing on a baseline, whatever the font's ascent."""
-        self.d.text((self.ox + x, self.oy + baseline), s, fill=_rgba(color), font=_font(size, bold), anchor="ls")
+        for part, font in _parts(s, _font(size, bold)):
+            self.d.text((self.ox + x, self.oy + baseline), part, fill=_rgba(color), font=font, anchor="ls")
+            x += font.getlength(part)
 
     def image(self, r, width, height, rgba, alpha=1.0):
         """Draw RGBA pixels (straight alpha, top row first) scaled into rect r."""
@@ -331,7 +361,7 @@ class ImageBackend(Backend):
 
     def measure_text(self, text, font):
         f, lines = _font(font[0], font[1]), (text or " ").split("\n")
-        return max(float(f.getlength(line)) for line in lines), len(lines) * font[0] * 1.25
+        return max(sum(float(of.getlength(part)) for part, of in _parts(line, f)) for line in lines), len(lines) * font[0] * 1.25
 
     # ---------------------------------------------------------------- loop (virtual time)
     def waits(self) -> bool:

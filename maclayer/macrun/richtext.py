@@ -892,6 +892,11 @@ def _as_encode(R, obj, sel):
         put("NSAttributeInfo", new_data(R, bytes(out)))
 
 
+def _archived(alignment: int) -> int:
+    """Archives count as Intel Macs do: right is 1, center 2."""
+    return {1: 2, 2: 1}.get(alignment, alignment)
+
+
 @method("NSParagraphStyle", "initWithCoder:")
 def _para_init_coder(R, obj, sel):
     coder, bag = R.x(2), {}
@@ -901,7 +906,8 @@ def _para_init_coder(R, obj, sel):
     for key, name in (("NSAlignment", "alignment"), ("NSLineBreakMode", "lineBreakMode"),
                       ("NSWritingDirection", "baseWritingDirection")):
         if has(key):
-            bag[name] = (R.send(coder, "decodeIntegerForKey:", new_string(R, key)), 0.0)
+            value = R.send(coder, "decodeIntegerForKey:", new_string(R, key))
+            bag[name] = (_archived(value) if key == "NSAlignment" else value, 0.0)
     for key, name in (("NSLineSpacing", "lineSpacing"), ("NSParagraphSpacing", "paragraphSpacing"),
                       ("NSParagraphSpacingBefore", "paragraphSpacingBefore"), ("NSHeadIndent", "headIndent"),
                       ("NSTailIndent", "tailIndent"), ("NSFirstLineHeadIndent", "firstLineHeadIndent"),
@@ -921,7 +927,7 @@ def _para_init_coder(R, obj, sel):
 def _tab_init_coder(R, obj, sel):
     coder = R.x(2)
     R.state[("tab", obj)] = (R.send(coder, "decodeDoubleForKey:", new_string(R, "NSLocation"), float_result=True),
-                             R.send(coder, "decodeIntegerForKey:", new_string(R, "NSAlignment")), 0)
+                             _archived(R.send(coder, "decodeIntegerForKey:", new_string(R, "NSAlignment"))), 0)
     R.ret(obj)
 
 

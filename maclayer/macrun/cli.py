@@ -169,6 +169,10 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
                 maps: Optional[List[str]] = None, trace: bool = False) -> int:
     from .runtime import Machine
 
+    if os.environ.get("MACLAYER_STUCK"):                 # say every so many seconds where everything is
+        import faulthandler
+
+        faulthandler.dump_traceback_later(float(os.environ["MACLAYER_STUCK"]), repeat=True)
     exe, mapping = resolve_program(target)
     for m in maps or []:
         if "=" not in m:
