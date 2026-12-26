@@ -69,7 +69,7 @@ def library_path() -> Optional[Path]:
     import json
     import lzma
 
-    from ..download import cache_dir
+    from ..download import cache_dir, put_in_place
 
     entry = json.loads(manifest_file.read_text()).get(plat)
     if not entry:
@@ -85,10 +85,9 @@ def library_path() -> Optional[Path]:
         sys.stderr.write("[metal] the packaged Metal library is damaged (checksum mismatch)\n")
         return None
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(".part")
+    tmp = target.with_suffix(f".{os.getpid()}.part")
     tmp.write_bytes(data)
-    os.replace(tmp, target)
-    return target
+    return put_in_place(tmp, target)
 
 
 class Backend:

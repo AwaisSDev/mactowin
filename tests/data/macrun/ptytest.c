@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
         execl(self, self, "tty", (char *)0);
         _exit(99);
     }
-    expect(master, "size 80x24");
+    expect(master, "size 80x24\r\n");                 /* (the whole line: what is typed is echoed at once) */
     write(master, "hello\n", 6);
     expect(master, "raw ");
     expect(master, "min 1");

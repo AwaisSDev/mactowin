@@ -9,10 +9,11 @@ An Assets.car file is a BOMStore ("bill of materials" container) holding a few n
     RENDITIONS      tree: rendition key -> CSI rendition ('CTSI' header, TLVs, payload)
 
 BOM structures are big-endian; everything CoreUI writes inside them is little-endian. Bitmap payloads are 'CELM'
-(MLEC) wrappers around raw, RLE, gzip, LZVN, LZFSE or "deepmap2" pixel data, optionally split into 'KCBC' row chunks;
+(MLEC) wrappers around raw, RLE, gzip, LZVN, LZFSE, palette, "deepmap" or "deepmap2" pixel data, optionally split into
+'KCBC' row chunks;
 small images are usually packed into shared atlases ("ZZZZPackedAsset-...") that other renditions reference with an
 'INLK' internal link. Format knowledge comes from public reverse-engineering write-ups (notably Timac's "Reverse
-engineering the .car file format") plus analysis of real catalogs; deepmap2 was worked out from sample data.
+engineering the .car file format") plus analysis of real catalogs; the deepmaps were worked out from sample data.
 
 Pure Python; Pillow is only imported (lazily) to decode embedded JPEG/HEIF renditions. Malformed input raises
 ValueError.
@@ -28,7 +29,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from . import lzfse
 
-__all__ = ['AssetCatalog', 'Rendition', 'BOMStore', 'CARError', 'decode_deepmap2', 'encode_png']
+__all__ = ['AssetCatalog', 'Rendition', 'BOMStore', 'CARError', 'decode_deepmap', 'decode_deepmap2', 'encode_png']
 
 
 class CARError(ValueError):
@@ -333,6 +334,10 @@ def _decompress_pixels(comp: int, payload: bytes, expected: int, bpp: int, width
         return out
     if comp in (3, 4):
         return _decompress_lz(payload, expected or None)
+    if comp == 8:
+        return _decode_palette(_decompress_lz(payload), width, rows, bpp)
+    if comp == 10:
+        return decode_deepmap(payload, width, rows, bpp)
     return None
 
 
@@ -372,11 +377,10 @@ def _deepmap2_unfilter(modes: bytes, residual_hi: bytes, residual_lo: bytes, w: 
             cur = d[:]
             for i in range(nch, rowlen):
                 cur[i] += cur[i - nch]
-        elif mode == 4:  # average of left and up, rounded up
-            cur = [0] * rowlen
-            for i in range(rowlen):
-                left = cur[i - nch] if i >= nch else 0
-                cur[i] = ((left + prev[i] + 1) >> 1) + d[i]
+        elif mode == 4:  # average of left and up, rounded up; for the first pixel: up
+            cur = [a + b for a, b in zip(prev, d)]
+            for i in range(nch, rowlen):
+                cur[i] = ((cur[i - nch] + prev[i] + 1) >> 1) + d[i]
         elif mode == 1:  # select left or up for the whole pixel, by the first channel (brightness) alone
             cur = [0] * rowlen
             for c in range(nch):
@@ -497,6 +501,67 @@ def decode_deepmap2(payload: bytes, width: int, height: int, bpp: int) -> bytes:
         p += ln
         y += rows
     return bytes(out)
+
+
+def decode_deepmap(payload: bytes, width: int, rows: int, bpp: int) -> bytes:
+    """Decode the first deepmap ('dmap', one per band of rows) to what decode_deepmap2 gives.
+
+    Layout (little-endian): u32 5, u32 channels, u64 length, 'dmap', u8 encoding, u8, u8, u8 channels; for encoding 4 a
+    palette (u32 colour count, the colours); then tiles from left to right, 256 pixels wide (the last: what is left), each
+    a u32 length and an LZFSE or bare LZVN stream. The encodings are deepmap2's, except for the palette: there the tile
+    has its alpha plane first, and then the 8-bit indices (what a colour of the palette says about alpha is not used).
+    """
+    if len(payload) < 24 or payload[16:20] != b'dmap' or payload[23] != bpp or bpp not in (2, 4):
+        raise CARError('deepmap: bad header')
+    encoding, p, palette = payload[20], 24, []
+    if encoding == 4:
+        count = struct.unpack_from('<I', payload, p)[0]
+        palette = [payload[p + 4 + i * bpp:p + 4 + (i + 1) * bpp] for i in range(min(count, 256))]
+        p += 4 + count * bpp
+    elif encoding not in (2, 3):
+        raise CARError(f'deepmap: unsupported encoding {encoding}')
+    out = [bytearray() for _ in range(rows)]
+    for x in range(0, width, 256):
+        w = min(256, width - x)
+        if p + 4 > len(payload):
+            raise CARError('deepmap: truncated tile header')
+        ln = struct.unpack_from('<I', payload, p)[0]
+        if p + 4 + ln > len(payload):
+            raise CARError('deepmap: truncated tile')
+        nch = 3 if bpp == 4 else 1
+        size = {2: rows * w * (1 + 2 * nch) + rows, 3: rows * w * bpp, 4: 2 * rows * w}[encoding]
+        raw = _decompress_lz(payload[p + 4:p + 4 + ln], size + 7 & ~7)
+        if len(raw) < size:
+            raise CARError('deepmap: tile too short')
+        if encoding == 2:
+            raw = _deepmap2_chunk_filtered(raw, w, rows, nch)
+        elif encoding == 4:
+            alpha, numbers = raw[:rows * w], raw[rows * w:size]
+            if max(numbers) >= len(palette):
+                raise CARError('deepmap: palette index out of range')
+            raw = bytearray(b''.join([palette[i] for i in numbers]))
+            raw[bpp - 1::bpp] = alpha
+        for y in range(rows):
+            out[y] += raw[y * w * bpp:(y + 1) * w * bpp]
+        p += 4 + ln
+    return b''.join(out)
+
+
+def _decode_palette(data: bytes, width: int, rows: int, bpp: int) -> bytes:
+    """An image with a table of its colours: u32 0xcafef00d, u32 1, u16 count, the colours (alpha first), then for each
+    pixel a number: one byte, or two if there are more than 256 colours."""
+    if len(data) < 10 or data[:4] != b'\x0d\xf0\xfe\xca':
+        raise CARError('palette: bad header')
+    count, n = struct.unpack_from('<H', data, 8)[0], width * rows
+    p = 10 + count * bpp
+    kind, size = ('H', 2) if count > 256 else ('B', 1)
+    if p + n * size > len(data):
+        raise CARError('palette: truncated')
+    colors = [data[i:i + bpp][::-1] for i in range(10, p, bpp)]
+    numbers = struct.unpack_from(f'<{n}{kind}', data, p)
+    if n and max(numbers) >= count:
+        raise CARError('palette: index out of range')
+    return b''.join([colors[i] for i in numbers])
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -899,7 +964,7 @@ def _decode_bitmap(csi: _CSI) -> Optional[RGBAImage]:
             raise CARError('deepmap2: truncated')
         pixels = decode_deepmap2(body[16:], w, h, bpp)
         stride = bpp * w
-    elif comp in (5, 6, 7, 8, 9, 10):
+    elif comp in (5, 6, 7, 9):
         return None
     elif version == 1 or p[16:20] == b'KCBC':             # (version 3 has them too)
         # 'KCBC' chunks, each holding a band of rows.
@@ -916,7 +981,7 @@ def _decode_bitmap(csi: _CSI) -> Optional[RGBAImage]:
             data = _decompress_pixels(comp, body, rows * stride, bpp, w, rows)
             if data is None:
                 return None
-            if comp == 1:  # RLE rows are tightly packed
+            if comp in (1, 8, 10):  # their rows are tightly packed
                 data = b''.join(data[r * bpp * w:(r + 1) * bpp * w].ljust(stride, b'\0') for r in range(rows))
             chunks.append(data[:rows * stride])
             rows_total += rows
@@ -929,7 +994,7 @@ def _decode_bitmap(csi: _CSI) -> Optional[RGBAImage]:
         pixels = _decompress_pixels(comp, body, h * stride, bpp, w, h)
         if pixels is None:
             return None
-        if comp == 1:
+        if comp in (1, 8, 10):
             stride = bpp * w
     if len(pixels) < stride * (h - 1) + bpp * w:
         raise CARError('bitmap: pixel data too short')

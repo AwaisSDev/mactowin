@@ -85,7 +85,12 @@ def fetch_bytes(url: str, cache_name: Optional[str] = None, max_age: Optional[fl
         raise
     if path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.part")              # (another process must not read half of it)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        except PermissionError:                              # (on Windows: while another one reads it; then that is new enough)
+            tmp.unlink(missing_ok=True)
     return data
 
 
@@ -102,6 +107,24 @@ def url_exists(url: str) -> bool:
         return False
 
 
+def put_in_place(tmp: Path, dest: Path) -> Path:
+    """A finished download gets its name. Several programs may be after the same file at once: the first one's stays, because another may
+    be reading it already (Windows refuses to open a file that is just being replaced)."""
+    for attempt in range(40):
+        try:
+            if os.name == "nt":
+                tmp.rename(dest)                             # (never onto one that is there)
+            else:
+                tmp.replace(dest)
+            return dest
+        except FileExistsError:
+            tmp.unlink(missing_ok=True)
+            return dest
+        except PermissionError:                              # (a virus scanner looks at the new file)
+            time.sleep(0.05 * (attempt + 1))
+    raise MacLayerError(f"{dest} cannot be written: another program uses it")
+
+
 def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = None,
              sha512: Optional[str] = None, subdir: str = "downloads",
              headers: Optional[Dict[str, str]] = None) -> Path:
@@ -114,7 +137,7 @@ def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = N
         if _verify(dest, sha256, sha512, quiet=True):
             Log.debug(f"cache hit: {dest}")
             return dest
-        dest.unlink()
+        dest.unlink(missing_ok=True)
     Log.info(f"Downloading {url}")
     tmp = dest.with_suffix(f"{dest.suffix}.{os.getpid()}.part")          # (another process may want it too)
     try:
@@ -141,16 +164,7 @@ def download(url: str, filename: Optional[str] = None, sha256: Optional[str] = N
     if not _verify(tmp, sha256, sha512):
         tmp.unlink(missing_ok=True)
         raise MacLayerError(f"Checksum mismatch for {filename}; the download may be corrupted or tampered with")
-    for attempt in range(20):
-        try:
-            tmp.replace(dest)
-            return dest
-        except PermissionError:                              # Windows: another process was quicker, and reads it just now
-            if dest.exists() and dest.stat().st_size == tmp.stat().st_size:
-                tmp.unlink(missing_ok=True)
-                return dest
-            time.sleep(0.1 * (attempt + 1))
-    raise MacLayerError(f"{dest} cannot be written: another program uses it")
+    return put_in_place(tmp, dest)
 
 
 def file_hash(path: Path, algo: str = "sha256") -> str:
@@ -277,8 +291,7 @@ class RemoteZip:
         if (crc_now & 0xFFFFFFFF) != crc:
             tmp.unlink(missing_ok=True)
             raise MacLayerError(f"CRC mismatch extracting {name}")
-        tmp.replace(dest)
-        return dest
+        return put_in_place(tmp, dest)
 
 
 def fetch_zip_member(url: str, member: str, dest_name: str, subdir: str = "members") -> Path:

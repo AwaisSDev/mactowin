@@ -21,12 +21,27 @@ APPS = {
     "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", 
     # (closes what it has to announce; its own tool must reach it from its terminal)
     "cmux": "wait:40000;clickat:435,24;wait:3000;keys:cmux ping > {proof};key:return;wait:25000;",
+    "alt-tab": "wait:3000;", "pearcleaner": "wait:4000;", "jordanbaird-ice": "status:;wait:1500;menu:Permissions;wait:3000;", "stats": "wait:3000;",
+    "hiddenbar": "wait:3000;", "linearmouse": "wait:3000;", "monitorcontrol": "wait:3000;", "the-unarchiver": "", "latest": "wait:8000;",
+    "swiftbar": "answer:{plugins};wait:8000;",              # (asks for its folder of plugins while it starts; ours has one)
 }
 
 
 def script(name: str, out: Path) -> str:
     # (what is typed into a terminal: a file with a name of its own in the home folder, where its shell begins)
-    return f"wait:4000;{APPS.get(name, '')}dump;shot:{out / (name + '.png')};quit;wait:1000;key:return".replace("{proof}", proof(name).name)
+    steps = APPS.get(name, "")
+    first = steps[:steps.index(";") + 1] if steps.startswith("answer:") else ""
+    return f"{first}wait:4000;{steps[len(first):]}dump;shot:{out / (name + '.png')};quit;wait:1000;key:return".replace("{proof}", proof(name).name).replace(
+        "{plugins}", str(out / "plugins"))
+
+
+PLUGIN = """#!/bin/bash
+echo "Pears $((6*7))"
+echo "---"
+echo "A line of its menu"
+"""
+REAL_TIME = {"alt-tab", "swiftbar"}                      # wait for what others do, also off-screen
+SHOWN = {"swiftbar": "status item title='Pears 42'"}     # what has to be there at the end
 
 
 ANSWERS = {"iterm2": "42", "cmux": "PONG"}              # what is typed there has to put into a file
@@ -41,8 +56,14 @@ def run(name: str, out: Path) -> dict:
                MACLAYER_GUI_SCRIPT=script(name, out))
     asked = "{proof}" in APPS.get(name, "")
     proof(name).unlink(missing_ok=True)
+    if name == "swiftbar":
+        (out / "plugins").mkdir(exist_ok=True)
+        (out / "plugins" / "pears.10s.sh").write_text(PLUGIN, "utf-8", newline="\n")
+        (out / "plugins" / "pears.10s.sh").chmod(0o755)
     if env.get("MACLAYER_GUI") == "image":                  # its seconds are not real ones, but full of frames to draw
         env["MACLAYER_GUI_SCRIPT"] = re.sub(r"wait:(\d+)", lambda m: f"wait:{min(int(m[1]), 3000)}", env["MACLAYER_GUI_SCRIPT"])
+        if name in REAL_TIME:
+            env.update(MACLAYER_GUI_REALTIME="1", MACLAYER_GUI_TIMEOUT="400")
     start = time.monotonic()
     log = out / f"{name}.log"
     if log.exists():
@@ -57,10 +78,11 @@ def run(name: str, out: Path) -> dict:
     windows = len(re.findall(r"^window .*visible=True", text, re.M))
     items = len(re.findall(r"^status item ", text, re.M))
     answered = not asked or proof(name).is_file() and proof(name).read_text().strip() == ANSWERS[name]
+    shown = SHOWN.get(name, "") in text
     errors = re.findall(r"^(?:maclayer: .*|[A-Za-z.]*Error: .*|\[macrun\] .*(?:trap|fault).*)$", text, re.M)
     return {"name": name, "code": code, "windows": windows, "items": items, "seconds": round(time.monotonic() - start),
-            "error": errors[-1][:200] if errors else "" if answered else "its shell did not do what was typed",
-            "ok": code == 0 and bool(windows or items) and answered}
+            "error": errors[-1][:200] if errors else "" if answered and shown else f"not there: {SHOWN[name]}" if answered else "its shell did not do what was typed",
+            "ok": code == 0 and bool(windows or items) and answered and shown}
 
 
 def main() -> int:

@@ -1037,7 +1037,7 @@ def _open(L):
         from . import modes, posix
 
         permissions = modes.masked(posix._va(L, 0)) if flags & O_CREAT else 0o666                # (variadic: on the stack)
-        new = os.name == "nt" and flags & O_CREAT and not os.path.exists(path)
+        new = os.name == "nt" and flags & O_CREAT and not path.startswith("/dev/") and not os.path.exists(path)   # (devices are no files there)
         fh, waits = open_file(path, flags, permissions)
         if new:
             modes.change(path, permissions, new=True)

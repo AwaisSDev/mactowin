@@ -1,6 +1,7 @@
 """Packages from Homebrew: put in their place in one step, whoever else wants them at the same time."""
 
 import io
+import os
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 
@@ -28,3 +29,21 @@ def test_a_package_many_want_at_once(tmp_path, monkeypatch):
     assert set(kegs) == {half.parent}
     assert (kegs[0] / "bin" / "first").read_text() == "part\n" and len(list(half.iterdir())) == 60
     assert [p.name for p in homebrew.Homebrew.kegs_dir().iterdir()] == ["tool"]
+
+
+def test_the_first_download_stays(tmp_path, monkeypatch):
+    """Two programs after the same file: what is there already is not replaced on Windows, because somebody may be reading it."""
+    from maclayer import download
+
+    dest = tmp_path / "file"
+    first, second = tmp_path / "a.part", tmp_path / "b.part"
+    first.write_text("first"), second.write_text("second")
+    assert download.put_in_place(first, dest) == dest and dest.read_text() == "first"
+    if os.name != "nt":                                     # (as Windows does it)
+        def rename(self, target):
+            if target.exists():
+                raise FileExistsError(17, "there already", str(target))
+            os.rename(self, target)
+        monkeypatch.setattr(type(dest), "rename", rename)
+        monkeypatch.setattr(download, "os", type("os", (), {"name": "nt"}))
+    assert download.put_in_place(second, dest) == dest and dest.read_text() == "first" and not second.exists()

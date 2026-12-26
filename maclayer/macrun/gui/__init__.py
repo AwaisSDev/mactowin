@@ -34,6 +34,8 @@ class Backend:
         self.error: Optional[BaseException] = None
         self._widths = {}
         self.answers: List[List[str]] = []    # what the script chooses in the next file dialogs
+        while self.script and self.script[0].startswith("answer:"):            # (at its beginning: also for what is asked while the app starts)
+            self.answers.append(self._answer(self.script.pop(0)[7:]))
         self.status_items: List[int] = []     # NSStatusItems in the menu bar (the notification area)
 
     # ---------------------------------------------------------------- model changes (no-ops by default)
@@ -365,6 +367,10 @@ class Backend:
         raise NotImplementedError
 
     # ---------------------------------------------------------------- automation
+    @staticmethod
+    def _answer(arg: str) -> List[str]:
+        return [p for p in arg.split("|") if p]
+
     def start_script(self) -> None:
         if self.script_started or not self.script:
             return
@@ -467,7 +473,7 @@ class Backend:
             if w is not None and appkit.window_should_close(R, w.obj):
                 appkit.close_window(R, w.obj)
         elif cmd == "answer":       # what the next open or save panel answers; nothing: cancelled
-            self.answers.append([p for p in arg.split("|") if p])
+            self.answers.append(self._answer(arg))
         elif cmd == "quit":
             appkit.terminate(R, quietly=True)
         elif cmd == "dump":

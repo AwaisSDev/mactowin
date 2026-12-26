@@ -39,7 +39,7 @@
 
 The steps: `wait:<ms>`, `click:<button>`, `clicktext:<text>`, `clickat:x,y`, `dblclickat:x,y`, `rightclickat:x,y`, `drag:x,y,x2,y2`,
 `wheel:x,y,dx,dy`, `type:<text>` (into the first text field), `keys:<text>` (to whatever has the keyboard), `key:cmd+shift+s`,
-`hotkey:<key>`, `select:<item>`, `menu:<item>`, `menus`, `status:<n>`, `answer:<path>` (for the next file dialog), `texts`, `dump`,
+`hotkey:<key>`, `select:<item>`, `menu:<item>`, `menus`, `status:<n>`, `answer:<path>` (for the next file dialog; at the beginning of a script: also for one that comes while the app starts), `texts`, `dump`,
 `shot:<file.png>`, `close`, `quit`. For example:
 
 ```bash
