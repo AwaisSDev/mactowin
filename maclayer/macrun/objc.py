@@ -672,7 +672,10 @@ class Runtime:
         """One more reference to a copied block; False if it is none."""
         if obj not in self.m.libc.alloc_sizes or self.m.u64(obj) != self.block_class:
             return False
-        self.m.write(obj + 8, struct.pack("<I", self.m.u32(obj + 8) + BLOCK_ONE))
+        flags = self.m.u32(obj + 8)
+        if not flags & BLOCK_COUNT:                  # Gone already: a register nobody uses may still point to it. Were it counted again,
+            return False                             # it would end a second time, and what it captured be released twice.
+        self.m.write(obj + 8, struct.pack("<I", flags + BLOCK_ONE))
         return True
 
     def count_up(self, obj: int) -> bool:
@@ -689,6 +692,10 @@ class Runtime:
         except Exception:  # noqa: BLE001 - not an object: a number, a pointer to something else
             return False
         if counted:
+            word = self.m.u64(obj + 8)               # (in its deinit: it goes whatever anybody counts. A table beside it: Swift knows)
+            going = self.m.call(self.m.exported["_swift_isDeallocating"], obj) & 0xFF if word >> 63 else word >> 32 & 1
+            if going:
+                return False
             self.m.call(self.swift_retain, obj)
         return counted
 
@@ -729,7 +736,8 @@ class Runtime:
             v = self.m.x(2 + i)
             if keeps or v not in self.m.libc.alloc_sizes or self.m.u64(v) != self.block_class:
                 self.hold(v)                 # (methods that keep a block copy it; Swift checks that others let go of it)
-        if sel.endswith(("bjects:count:", "bjects:forKeys:count:")):
+        # (for ... in passes room on the stack, to be filled: what lies there from before is nobody's any more)
+        if sel.endswith(("bjects:count:", "bjects:forKeys:count:")) and not sel.startswith("countByEnumerating"):
             count = self.m.x(2 + sel.count(":") - 1)
             for i in range(sel.count(":") - 1):
                 for n in range(count):

@@ -37,7 +37,7 @@ def apply(m: Matrix, x: float, y: float) -> Point:
 def invert(m: Matrix) -> Matrix:
     a, b, c, d, tx, ty = m
     det = a * d - b * c
-    if abs(det) < 1e-12:
+    if det == 0:
         return m
     ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
     return ia, ib, ic, id_, -(tx * ia + ty * ic), -(tx * ib + ty * id_)

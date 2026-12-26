@@ -53,6 +53,8 @@ VARIADIC = {"_NSLog": 1, "_printf": 1, "_fprintf": 2, "_dprintf": 2, "_syslog": 
             "_asl_log": 4, "_os_log_with_args": 4, "_sentinel": 0, "_ulimit": 1, "___sprintf_chk": 4, "___snprintf_chk": 5,
             "_simple_asl_log": 2, "_simple_dprintf": 2, "_curl_easy_setopt": 2, "_sysctlbyname": 5,
             "_CFBundleCopyLocalizedStringForLocalizationTableURLAndFormat": 5, "_CFMessagePortCreateLocal": 5}
+# methods without a public declaration, which signatures.py cannot know
+PRIVATE_METHODS = {"setFrameTransform:": "v@:{=dddddd}", "_setFrameWithAlignmentRect:": "v@:{={=dd}{=dd}}"}
 VARIADIC_METHODS = {
     "stringWithFormat:", "initWithFormat:", "initWithFormat:locale:", "localizedStringWithFormat:", "appendFormat:",
     "stringByAppendingFormat:", "arrayWithObjects:", "initWithObjects:", "setWithObjects:", "orderedSetWithObjects:",
@@ -420,7 +422,7 @@ class MachineX86(Machine):
         from .signatures import METHODS
 
         p, stret = None, bool(self.v.shift)
-        for types in METHODS.get(sel, "").split("|"):
+        for types in (METHODS.get(sel) or PRIVATE_METHODS.get(sel, "")).split("|"):
             if types and (plan(types).in_memory == stret or obj is None):
                 p = plan(types)
                 break

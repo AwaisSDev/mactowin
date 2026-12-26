@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tarfile
 import tempfile
 import time
@@ -184,17 +185,20 @@ def fetch_keg(formula: str, arch: str = "arm64") -> Path:
     tgz = download(url, filename=f"{formula}-{version}.{arch}.bottle.tar.gz", sha256=sha, subdir="bottles",
                    headers=ANYONE)
     # (other programs may be after the same one just now: each unpacks in a folder of its own, the first to be ready puts it in place)
-    with tempfile.TemporaryDirectory(prefix=".u-", dir=base, ignore_cleanup_errors=True) as own:
+    own = Path(tempfile.mkdtemp(prefix=".u-", dir=base))
+    try:
         with tarfile.open(tgz) as tf:
-            safe_extract_tar(tf, Path(own))
+            safe_extract_tar(tf, own)
             links = [(m.name, m.linkname) for m in tf.getmembers() if m.issym()]
-        _materialize_links(Path(own), links)
-        kegs = sorted((Path(own) / formula).iterdir()) if (Path(own) / formula).is_dir() else []
+        _materialize_links(own, links)
+        kegs = sorted((own / formula).iterdir()) if (own / formula).is_dir() else []
         keg = next((k for k in kegs if k.name == version), kegs[-1] if kegs else None)
         if keg is None:
             raise MacLayerError(f"The {formula} bottle did not contain a keg")
         (keg / ".maclayer-complete").write_text(url, "utf-8")
         return _put_in_place(keg, base / formula / keg.name)
+    finally:
+        shutil.rmtree(own, ignore_errors=True)
 
 
 def _put_in_place(keg: Path, dest: Path) -> Path:
@@ -222,7 +226,6 @@ def _materialize_links(base: Path, links) -> None:
     """
     import os
     import posixpath
-    import shutil
 
     for _ in range(3):  # a link to a link resolves in a later round
         for name, target in links:

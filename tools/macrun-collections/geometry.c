@@ -94,7 +94,8 @@ EXPORT Transform CGAffineTransformConcat(Transform a, Transform b) { return join
 EXPORT Transform CGAffineTransformInvert(Transform m) {
     double det = m.a * m.d - m.b * m.c;
     if (det == 0) return m;
-    return (Transform){m.d / det, -m.b / det, -m.c / det, m.a / det, (m.c * m.ty - m.d * m.tx) / det, (m.b * m.tx - m.a * m.ty) / det};
+    double a = m.d / det, b = -m.b / det, c = -m.c / det, d = m.a / det;
+    return (Transform){a, b, c, d, -(m.tx * a + m.ty * c), -(m.tx * b + m.ty * d)};
 }
 
 static inline int equal(Transform a, Transform b) {

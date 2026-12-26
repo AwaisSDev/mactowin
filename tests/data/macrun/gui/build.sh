@@ -10,3 +10,8 @@ $CC -target arm64-apple-macos13 -O1 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostd
 $LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup -o guitest guitest.o \
     ../appkit/AppKit.tbd ../appkit/Foundation.tbd ../appkit/libobjc.tbd ../libSystem.tbd
 rm -f guitest.o
+$CC -target arm64-apple-macos13 -O1 -nostdinc -isystem ../sdk -isystem "$($CC -print-resource-dir)/include" -ffp-contract=off \
+    -c geometrytest.c -o geometrytest.o
+$LD -arch arm64 -platform_version macos 13.0 13.0 -undefined dynamic_lookup -o geometrytest geometrytest.o \
+    ../appkit/CoreGraphics.tbd ../appkit/Foundation.tbd ../libSystem.tbd
+rm -f geometrytest.o

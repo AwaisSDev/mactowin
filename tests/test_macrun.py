@@ -1694,6 +1694,14 @@ def test_the_keychain_is_remembered(tmp_path):
 
 
 @needs_unicorn
+def test_geometry():
+    """The compiled arithmetic with rectangles and transforms, and the one in Python: the same results in thousands of cases."""
+    fast, slow = (run_mac(DATA / "gui" / "geometrytest", env=env) for env in ({}, {"MACLAYER_NO_GEOMETRY": "1"}))
+    assert fast.returncode == slow.returncode == 0, slow.stderr.decode()
+    assert fast.stdout == slow.stdout and len(fast.stdout.splitlines()) == 42
+
+
+@needs_unicorn
 def test_a_busy_main_queue_leaves_room_for_others():
     r = run_mac(DATA / "foundation" / "fairtest")
     assert (r.returncode, r.stdout.decode().splitlines()) == (0, ["the thread worked, the timer ticked, hundreds of blocks"]), r.stderr.decode()
@@ -1727,6 +1735,13 @@ def test_variables_move_when_a_superclass_has_grown():
     r = run_mac(DATA / "foundation" / "layouttest")
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == ["sum 10, flag 7, thing 5, 2.5", "aligned 0 0, small at 24"]
+
+
+@needs_unicorn
+def test_what_lies_on_the_stack_is_not_counted():
+    """for ... in gives room on the stack for objects: the addresses there from before are not those of objects somebody has."""
+    r = run_mac(DATA / "foundation" / "loopstest")
+    assert (r.returncode, r.stdout.decode()) == (0, "counted 2, gone 0, letters 14 14, still 0\n"), r.stderr.decode()
 
 
 @needs_unicorn
