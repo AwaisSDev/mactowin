@@ -25,7 +25,7 @@
 | `MACLAYER_STUCK=30` | Every 30 seconds, says what the program is doing: for one that hangs |
 | `MACLAYER_TRACE=1` | Shows every call of a system function (a great many) |
 | `MACLAYER_TRACE_MSG=NSWindow,setTitle:` | Shows messages to these classes, or of these names |
-| `MACLAYER_GC=0` | Gives no memory back. If a fault is gone with it, please say so in the report. `=log` tells of each collection; `=often` makes ten times as many |
+| `MACLAYER_GC=0` | Gives no memory back. If a fault is gone with it, please say so in the report. `=log` tells of each collection; `=often` makes ten times as many; `=check` looks for mistakes (slow). Several with commas between |
 | `MACLAYER_NO_FAST_SEND=1`, `MACLAYER_NO_GEOMETRY=1` | Do in Python what compiled code does otherwise (slow; to compare the two) |
 
 ## For tests

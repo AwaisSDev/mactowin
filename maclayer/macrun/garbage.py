@@ -14,7 +14,8 @@ Swift's objects do count. Those that Python was ever given have one reference mo
 It happens where no method written in Python is under way, so that none has an object in hand which is written down nowhere yet.
 
 MACLAYER_GC=0 turns it off; =test collects all the time, and fills the memory with nonsense instead of reusing it; =often collects ten
-times as often as usual; =log tells of it, and what was where when somebody uses it still.
+times as often as usual; =log tells of it, and what was where when somebody uses it still; =check looks through all memory for what
+is about to go, in the simplest way there is, and tells where it was found (slow).
 (Several, with commas between.)"""
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from types import BuiltinFunctionType, FunctionType, ModuleType
 from typing import Dict, List
 
 from . import containers
+from .libsystem import MAGIC
 from .loader import Import, Segment
 
 VALUES = frozenset((
@@ -39,7 +41,7 @@ VALUES = frozenset((
     "NSLayoutXAxisAnchor NSLayoutYAxisAnchor NSLayoutDimension NSURLRequest NSMutableURLRequest NSHTTPURLResponse NSURLResponse "
     "NSOrderedSet NSMutableOrderedSet NSCountedSet NSPersonNameComponents NSDateInterval NSRegularExpression NSTextCheckingResult").split())
 AT_LEAST = 60_000                                          # so many new ones before it is worth looking
-NONE, TEST, LOG, OFTEN = 1, 2, 4, 8
+NONE, TEST, LOG, OFTEN, CHECK = 1, 2, 4, 8, 16
 _PLAIN = frozenset((str, int, float, bool, bytes, type(None)))
 _STILL = frozenset((Import, Segment, FunctionType, BuiltinFunctionType, ModuleType, type, weakref.ref))      # no object's address is in these
 _INNER = frozenset((list, tuple, dict, set, frozenset, containers.Items, containers.Table))
@@ -62,7 +64,7 @@ class Collector:
         self.held_before: set = set()
         self.enough = 2 * AT_LEAST
         self.input = 0.0                                   # when somebody last used the mouse or the keyboard
-        self.how = sum({"0": NONE, "test": TEST, "log": LOG, "often": OFTEN}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
+        self.how = sum({"0": NONE, "test": TEST, "log": LOG, "often": OFTEN, "check": CHECK}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
         self.room = (0, 0)                                 # memory for the notes, and how much
         self.own_types = set(_INNER)
         self.graves: Dict[str, str] = {}                   # (with =log: what was where, by address as text: a number would keep it)
@@ -344,6 +346,8 @@ class Collector:
         dead = [o for o in dead if o not in held]
         gone = len(dead)
         self.rounds += 1
+        if self.how & CHECK:
+            self._check(set(dead), (notes, notes + self.room[1]))
         if self.how & LOG:
             for obj in dead + let_go:
                 c = R.by_addr.get(m.u64(obj) & 0x7FFFFFFFFFF8)
@@ -366,6 +370,45 @@ class Collector:
             call(at["_maclayer_gc_release"], objects, len(let_go), at["_swift_release"], R.block_class, m.stub_for("__Block_release"))
         self.let_go = len(let_go)
         return gone
+
+    def _check(self, dead: set, skip: tuple) -> None:
+        """Is the address of one that goes still written somewhere? (In others that go, or in freed blocks, it may be.)"""
+        from array import array
+        from bisect import bisect_right
+
+        R, m = self.R, self.R.m
+        starts, at, end = [], m.libc.heap_start, m.libc.heap_next
+        while at < end:
+            starts.append(at + 16)
+            at += 16 + m.u32(at)
+        # (what belongs to one goes, too: a string's characters, a collection's elements, eight bytes behind their block's beginning)
+        told, theirs = 0, dead | {at for o in dead for own in (m.u64(o + 16),) for at in (own, own - 8)}
+        fixed = [(s.vmaddr + m.slides[id(img)], s.vmaddr + m.slides[id(img)] + s.vmsize) for img in m.images for s in img.segments
+                 if not s.prot & 2 or s.name in ("__TEXT", "__LINKEDIT", "__DATA_CONST")]
+        for lo, hi in sorted({(r[0], r[1]) for r in m.memory.pages.values()}):
+            while lo < hi:
+                to = min(lo + (1 << 22), hi)
+                if not skip[0] <= lo < skip[1]:
+                    words = array("Q", m.read(lo, to - lo))
+                    for word in set(words) & dead:
+                        i = words.index(word)
+                        place, what = lo + 8 * i, ""
+                        if m.libc.heap_start <= place < end:
+                            block = starts[bisect_right(starts, place) - 1]
+                            c = R.by_addr.get(m.u64(block) & 0x7FFFFFFFFFF8)
+                            if block in theirs or not self._is_block(block):
+                                continue
+                            what = f"{c.name if c else 'a block'} {block:#x} of {m.u32(block - 16)} bytes, at {place - block}"
+                        elif any(a <= place < b for a, b in fixed):
+                            continue
+                        told += 1
+                        if told <= 40:
+                            print(f"[garbage] {word:#x} {R.class_of(word).name} is still at {place:#x}: {what or m.describe(place)}", file=sys.stderr)
+                lo = to
+        print(f"[garbage] checked: {told} places", file=sys.stderr)
+
+    def _is_block(self, p: int) -> bool:
+        return self.R.m.u64(p - 8) == MAGIC ^ p
 
     def _see(self, words: List[int], lo: int, hi: int) -> None:
         m = self.R.m
