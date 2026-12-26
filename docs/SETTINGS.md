@@ -20,12 +20,12 @@
 
 | Variable | What it does |
 |---|---|
-| `MACLAYER_LENIENT=1` | Goes on when a program asks for something MacLayer does not have, and lists it: the first thing to try, and a good part of a report |
+| `MACLAYER_LENIENT` | When a program asks for something MacLayer does not have, an app with windows goes on without it, and a command-line tool stops. What it was is said either way (`[maclayer] missing: ...`), and is a good part of a report. `=1`: every program goes on. `=0`: every program stops |
 | `MACLAYER_LOG=1` | Shows what programs write to the system log. A full path instead of `1`: programs started by others write there, too, and why they failed |
 | `MACLAYER_STUCK=30` | Every 30 seconds, says what the program is doing: for one that hangs |
 | `MACLAYER_TRACE=1` | Shows every call of a system function (a great many) |
 | `MACLAYER_TRACE_MSG=NSWindow,setTitle:` | Shows messages to these classes, or of these names |
-| `MACLAYER_GC=0` | Gives no memory back. If a fault is gone with it, please say so in the report. `=log` tells of each collection; `=often` makes ten times as many; `=check` looks for mistakes (slow). Several with commas between |
+| `MACLAYER_GC=0` | Gives no memory back. If a fault is gone with it, please say so in the report. `=log` tells of each collection; `=often` makes ten times as many; `=check` looks through all memory before anything goes, and tells who wrote beyond the end of a block (slow); `=writes` also watches what MacLayer itself writes (very slow); `=test` collects all the time and fills the memory with nonsense. Several with commas between |
 | `MACLAYER_NO_FAST_SEND=1`, `MACLAYER_NO_GEOMETRY=1` | Do in Python what compiled code does otherwise (slow; to compare the two) |
 
 ## For tests
@@ -38,7 +38,7 @@
 | `MACLAYER_GUI_SCRIPT` | Uses the app: steps with `;` between them |
 
 The steps: `wait:<ms>`, `click:<button>`, `clicktext:<text>`, `clickat:x,y`, `dblclickat:x,y`, `rightclickat:x,y`, `drag:x,y,x2,y2`,
-`wheel:x,y,dx,dy`, `type:<text>` (into the first text field), `keys:<text>` (to whatever has the keyboard), `key:cmd+shift+s`,
+`wheel:x,y,dx,dy`, `hover:x,y` (says what the pointer looks like there, and the tool tip), `type:<text>` (into the first text field), `keys:<text>` (to whatever has the keyboard), `key:cmd+shift+s`,
 `hotkey:<key>`, `select:<item>`, `menu:<item>`, `menus`, `status:<n>`, `answer:<path>` (for the next file dialog; at the beginning of a script: also for one that comes while the app starts), `texts`, `dump`,
 `shot:<file.png>`, `close`, `quit`. For example:
 

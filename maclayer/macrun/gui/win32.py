@@ -227,6 +227,12 @@ VK = {0x0D: "return", 0x09: "tab", 0x08: "delete", 0x1B: "escape", 0x2E: "forwar
       **{0x70 + i: f"f{i + 1}" for i in range(12)}}
 
 
+def _send_text(hwnd, message: int, wparam: int, text: str) -> int:
+    """A message whose second value is a text."""
+    room = ctypes.create_unicode_buffer(text)
+    return user32.SendMessageW(hwnd, message, wparam, ctypes.addressof(room))
+
+
 def hot_key(code: int, modifiers: int):
     """(MOD_ flags, virtual key) of Windows for a Mac key code with Carbon's modifiers; None: no such key here.
     The modifiers are those of the menus: Ctrl for Command, Alt for Option, the Windows key for Control."""
@@ -760,7 +766,7 @@ class Win32Backend(Backend):
         elif v.kind == "field":
             from ..appkit_fields import field_session, placeholder
 
-            user32.SendMessageW(hwnd, EM_SETCUEBANNER, 1, ctypes.c_wchar_p(placeholder(self.R, v)))
+            _send_text(hwnd, EM_SETCUEBANNER, 1, placeholder(self.R, v))
             s = field_session(self.R, v.obj)
             if s is not None:                    # already being edited before the window showed
                 self.select_text(v, s.anchor, s.head)
@@ -909,7 +915,7 @@ class Win32Backend(Backend):
         elif v.kind == "field":
             from ..appkit_fields import placeholder
 
-            user32.SendMessageW(v.native, EM_SETCUEBANNER, 1, ctypes.c_wchar_p(placeholder(self.R, v)))
+            _send_text(v.native, EM_SETCUEBANNER, 1, placeholder(self.R, v))
         user32.EnableWindow(v.native, bool(v.enabled))
 
     def read_text(self, v) -> str:

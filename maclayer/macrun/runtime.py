@@ -4,6 +4,7 @@ Apple's system library are answered by Python implementations (see libsystem.py)
 
 from __future__ import annotations
 
+import functools
 import os
 import struct
 import sys
@@ -136,7 +137,7 @@ class Machine:
         self.argv = argv
         self.env = dict(env if env is not None else os.environ)
         self.search_paths = [Path(p) for p in (search_paths or [])]
-        self.lenient_seen: set = set()   # MACLAYER_LENIENT: what was missing
+        self.missing_seen: set = set()   # what the program asked for in vain
         self.path_map = dict(path_map or {})
         from .process import shared_paths
 
@@ -942,15 +943,32 @@ class Machine:
             return data
         return self.stub_for(sym)
 
+    @functools.cached_property
+    def lenient(self) -> bool:
+        """Whether the program goes on when it asks for something that is not here. One with windows does: most of it may work without.
+        A command-line tool stops, for a wrong result is worse than none. MACLAYER_LENIENT says otherwise: 1 always, 0 never."""
+        wish = os.environ.get("MACLAYER_LENIENT", "")
+        if wish:
+            return wish != "0"
+        return any(f"/{kit}.framework/" in d for i in self.images for d in i.dylibs for kit in ("AppKit", "SwiftUI"))
+
+    def goes_on(self, what: str) -> bool:
+        """The program asked for something that is not here. True: it goes on, with nothing for an answer."""
+        if not self.lenient:
+            return False
+        if what not in self.missing_seen:
+            if not self.missing_seen:
+                sys.stderr.write("[maclayer] This program uses something maclayer does not have yet. It goes on, but something in it may not work:\n")
+            self.missing_seen.add(what)
+            sys.stderr.write(f"[maclayer] missing: {what}\n")
+        return True
+
     def _missing_stub(self, symbol: str) -> int:
         def missing():
             if symbol in self.exported:                    # of a library that was loaded since
                 self.redirect_pc = self.exported[symbol]
                 return
-            if os.environ.get("MACLAYER_LENIENT"):     # diagnostics: note it, answer 0, go on
-                if symbol not in self.lenient_seen:
-                    self.lenient_seen.add(symbol)
-                    sys.stderr.write(f"[lenient] missing function {symbol.lstrip('_')}()\n")
+            if self.goes_on(f"{symbol.lstrip('_')}()"):
                 self.set_x(0, 0)
                 return
             raise MacLayerError(f"the program called {symbol.lstrip('_')}(), which maclayer's macOS layer "

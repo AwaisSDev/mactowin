@@ -833,6 +833,8 @@ class StatusItemState:
     def __init__(self, length: float):
         self.length = length
         self.button = 0
+        self.view = 0                                     # what is shown instead of the button (setView:)
+        self.drawn_later = False                          # its icon will be drawn anew in a moment
         self.menu = 0
         self.visible = True
         self.title = ""
@@ -874,6 +876,7 @@ def _status_item_new(R, obj, sel):
                     fargs=(0.0, 0.0, 22.0, 22.0))
     st.button = button
     R.state[("status-item", button)] = item
+    R.data_cells["status_views"] = True
     _status_changed(R, item)
     R.ret(item)
 
@@ -921,7 +924,10 @@ def _si_length(R, obj, sel):
 
 @_new("NSStatusItem", "setLength:")
 def _si_set_length(R, obj, sel):
-    _si(R, obj).length = R.d(0)
+    st = _si(R, obj)
+    st.length = R.d(0)
+    if st.button and st.length > 0:
+        R.send(st.button, "setFrameSize:", fargs=(st.length, 22.0))
 
 
 @_new("NSStatusItem", "isVisible")
@@ -984,9 +990,24 @@ def _si_autosave(R, obj, sel):
 
 
 @_new("NSStatusItem", "setHighlightMode:", "setBehavior:", "setEnabled:", "setDoubleAction:",
-      "sendActionOn:", "setView:", "setAlternateImage:", "setAttributedTitle:")
+      "sendActionOn:", "setAlternateImage:", "setAttributedTitle:")
 def _si_noop(R, obj, sel):
     pass
+
+
+@_new("NSStatusItem", "setView:")
+def _si_set_view(R, obj, sel):
+    st, old = _si(R, obj), _si(R, obj).view
+    st.view = R.x(2)
+    R.state.pop(("status-item", old), None)
+    if st.view:
+        R.state[("status-item", st.view)] = obj
+    _status_changed(R, obj)
+
+
+@_new("NSStatusItem", "view")
+def _si_view(R, obj, sel):
+    R.ret(_si(R, obj).view)
 
 
 @_new("NSStatusItem", "behavior")
@@ -1076,15 +1097,73 @@ def status_item_summary(R: Runtime, item: int) -> str:
     if st.menu:
         parts.append("menu=[" + ", ".join(appkit._item(R, i).title for i in appkit._menu(R, st.menu).items
                                           if not appkit._item(R, i).separator) + "]")
+    own = status_item_picture(R, item)
+    if own is not None:
+        parts.append(f"drawn {own.width}x{own.height}")
     parts.append(f"tooltip={status_item_tooltip(R, item)!r}")
     if not st.visible:
         parts.append("hidden")
     return " ".join(parts)
 
 
-def status_item_icon(R: Runtime, item: int, size: int) -> bytes:
-    """size x size RGBA pixels for the notification area: the item's image (templates in white, as the
-    Windows taskbar is dark), or its title's first letters."""
+def status_view_changed(R: Runtime, v: ViewState) -> None:
+    """Something in a view changed that is in no window: in the menu bar, the item's icon is drawn anew, but once for many changes."""
+    while v.superview:
+        v = view(R, v.superview)
+    item = _button_item(R, v.obj)
+    st = _si(R, item) if item else None
+    if st is None or st.drawn_later:
+        return
+
+    def draw() -> None:
+        st.drawn_later = False
+        if item in gui(R).status_items:
+            _status_changed(R, item)
+
+    from .dispatch import later
+
+    st.drawn_later = True
+    later(R, 0.1, draw)
+
+
+def status_item_picture(R: Runtime, item: int):
+    """What the program's own views in a status item show, as an image without its empty edges; None: it has none, or they are empty."""
+    from .appkit_bitmaps import picture_of
+
+    st = _si(R, item)
+    root = st.view or st.button
+    if not root or not (st.view or view(R, root).subviews):
+        return None
+    boxes = [rect for _v, rect, _seen in appkit.shown_views(R, root)]
+    if not boxes:
+        return None
+    from PIL import Image
+
+    v = view(R, root)
+    wide = min(max(x + w for x, _y, w, _h in boxes), 400.0)              # (the views may be wider than the button)
+    if wide < 1 or v.frame[3] < 1:
+        return None
+    w, h, rgba = picture_of(R, root, (0.0, 0.0, wide, v.frame[3]), itself=bool(st.view))
+    im = Image.frombytes("RGBA", (w, h), rgba)
+    box = im.getchannel("A").getbbox()
+    return im.crop(box) if box else None
+
+
+def _on_dark(im):
+    """A picture made for a light menu bar, for a dark one: what is grey or black gets as light as it was dark; colours stay."""
+    from PIL import Image, ImageChops
+
+    r, g, b, a = im.split()
+    most, least = ImageChops.lighter(ImageChops.lighter(r, g), b), ImageChops.darker(ImageChops.darker(r, g), b)
+    grey = ImageChops.subtract(most, least).point(lambda n: 255 if n < 40 else 0)
+    turned = ImageChops.invert(most)
+    return Image.merge("RGBA", [Image.composite(turned, c, grey) for c in (r, g, b)] + [a])
+
+
+def status_item_icon(R: Runtime, item: int, size: int, dark: bool = True) -> bytes:
+    """size x size RGBA pixels for the notification area: what the program draws there itself, the item's image, or its title's first
+    letters. dark: the taskbar is; templates are white there, else black."""
+    ink = 1.0 if dark else 0.0
     img = status_item_image(R, item)
     px = image_rgba(R, img) if img else None
     try:
@@ -1094,8 +1173,13 @@ def status_item_icon(R: Runtime, item: int, size: int) -> bytes:
     if Image is None:
         return bytes([255, 255, 255, 255 if px else 0]) * (size * size)
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    if px is not None:
-        data = _tinted(px[2], (1.0, 1.0, 1.0, 1.0)) if _img(R, img).template else px[2]
+    own = status_item_picture(R, item)
+    if own is not None:
+        k = min(size / own.width, size / own.height)
+        im = (_on_dark(own) if dark else own).resize((max(1, round(own.width * k)), max(1, round(own.height * k))), Image.LANCZOS)
+        canvas.alpha_composite(im, ((size - im.width) // 2, (size - im.height) // 2))
+    elif px is not None:
+        data = _tinted(px[2], (ink, ink, ink, 1.0)) if _img(R, img).template else px[2]
         im = Image.frombytes("RGBA", (px[0], px[1]), data)
         im.thumbnail((size, size), Image.LANCZOS)
         canvas.alpha_composite(im, ((size - im.width) // 2, (size - im.height) // 2))
@@ -1107,7 +1191,7 @@ def status_item_icon(R: Runtime, item: int, size: int) -> bytes:
         f = _font(size * 0.8, True)
         text = title.strip()[:2]
         l, t, r, b = d.textbbox((0, 0), text, font=f)
-        d.text(((size - (r - l)) / 2 - l, (size - (b - t)) / 2 - t), text, fill=(255, 255, 255, 255), font=f)
+        d.text(((size - (r - l)) / 2 - l, (size - (b - t)) / 2 - t), text, fill=(int(255 * ink),) * 3 + (255,), font=f)
     return canvas.tobytes()
 
 
@@ -1128,6 +1212,11 @@ def status_item_clicked(R: Runtime, item: int, show_menu) -> None:
         appkit.perform_action(R, bv.action, bv.target, button)
     elif st.action:
         appkit.perform_action(R, st.action, st.target, item)
+    elif st.view:                                         # (a view of the program's own: it gets the click itself)
+        from .appkit_events import DOWN, UP, new_event
+
+        for kind, what in ((DOWN, "mouseDown:"), (UP, "mouseUp:")):
+            R.send(st.view, what, new_event(R, kind, clicks=1))
 
 
 # ======================================================================= menus

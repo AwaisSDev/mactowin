@@ -1967,6 +1967,10 @@ static int tiles;
 + (void)setClass:(Class)c forClassName:(NSString *)n;
 @end
 extern NSString *NSStringFromClass(Class c);
+@interface NSObject (NotThere)
+- (id)methodThatIsNotThere;
+@end
+extern long functionThatIsNotThere(void);
 @protocol Places
 - (int)authorizationStatus;
 - (void)startUpdatingLocation;
@@ -2038,8 +2042,54 @@ extern NSString *NSStringFromClass(Class c);
     id<Places> manager = [[objc_getClass("CLLocationManager") alloc] init];
     [manager setDelegate:self];
 }
+- (void)locationManager:(id)m didFailWithError:(NSError *)e {
+    say(@"%@ %d", e.domain, (int)e.code);
+    id v = left;                                                    // (what is missing here: an app goes on without)
+    say(@"missing: %d %ld", [v methodThatIsNotThere] == nil, functionThatIsNotThere());
+}
 - (void)locationManagerDidChangeAuthorization:(id<Places>)m { say(@"location: %d", [m authorizationStatus]); [m startUpdatingLocation]; }
-- (void)locationManager:(id)m didFailWithError:(NSError *)e { say(@"%@ %d", e.domain, (int)e.code); }
+@end
+
+// ---------------------------------------------------------------- menubar: views a program draws itself in the menu bar; fields with grey words
+@protocol StatusItem
+@property (readonly) NSView *button;
+- (void)setView:(NSView *)v;
+- (void)setLength:(double)n;
+@end
+@protocol StatusBar
+- (id<StatusItem>)statusItemWithLength:(double)n;
+@end
+@interface Gauge : NSView @end
+@implementation Gauge {
+@public
+    double level;
+}
+- (void)drawRect:(NSRect)r { [[NSColor redColor] set]; NSRectFill(NSMakeRect(2, 2, level, 10)); }
+- (void)mouseDown:(NSEvent *)e { say(@"the gauge was clicked"); }
+@end
+@interface Menubar : NSObject @end
+@implementation Menubar {
+    id<StatusItem> one, two;
+    Gauge *gauge;
+}
+- (void)start {
+    id<StatusBar> bar = [objc_getClass("NSStatusBar") performSelector:@selector(systemStatusBar)];
+    one = [bar statusItemWithLength:-1];
+    gauge = [[Gauge alloc] initWithFrame:NSMakeRect(0, 0, 40, 22)];
+    gauge->level = 8;
+    [one setLength:40];
+    [one.button addSubview:gauge];
+    say(@"button %.0f wide", one.button.frame.size.width);
+    two = [bar statusItemWithLength:-1];
+    Gauge *other = [[Gauge alloc] initWithFrame:NSMakeRect(0, 0, 30, 22)];
+    other->level = 20;
+    [two setView:other];
+    NSTextField *f = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 20, 200, 24)];
+    f.placeholderString = @"Grüße 😀";
+    [root addSubview:f];
+    [self performSelector:@selector(more) withObject:nil afterDelay:5];
+}
+- (void)more { gauge->level = 30; [gauge setNeedsDisplay:YES]; }
 @end
 
 @interface Tests : NSObject @end

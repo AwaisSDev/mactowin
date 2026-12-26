@@ -252,16 +252,37 @@ WHEELS = (("unicorn", "2.1.4", "cp37-abi3-win_amd64.whl", False, "GPLv2, the pro
           ("tzlocal", "5.4.5", "py3-none-any.whl", False, "MIT, the PC's time zone: https://github.com/regebro/tzlocal"))
 
 
+def windows_python(out: Path, wheels, python_version: str = "3.12") -> Path:
+    """Put the official Windows embeddable Python and these libraries into out/python. The folder where its modules go."""
+    from ..converters.base import ConvertContext
+    from ..converters.python_app import PythonConverter
+    from ..download import download, fetch_json
+
+    full = PythonConverter()._install_python(out / "python", python_version, ConvertContext(out_dir=out, arch="x64"))
+    minor = ".".join(full.split(".")[:2])
+    tag = minor.replace(".", "")
+    site = out / "python" / "site-packages"
+    site.mkdir(parents=True, exist_ok=True)
+    (out / "python" / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nsite-packages\nimport site\n", "utf-8")
+    for project, version, suffix, _for_apps, _licence in wheels:
+        suffix = suffix.format(tag=tag)
+        data = fetch_json(f"https://pypi.org/pypi/{project}/{version}/json", cache_name=f"pypi-{project}-{version}.json")
+        wheel = next((f for f in data["urls"] if f["filename"].endswith(suffix)), None)
+        if not wheel:
+            raise MacLayerError(f"No Windows wheel of {project} {version} for Python {minor} found on PyPI")
+        whl = download(wheel["url"], filename=wheel["filename"], sha256=wheel["digests"]["sha256"], subdir="wheels")
+        with zipfile.ZipFile(whl) as zf:
+            zf.extractall(site)
+    return site
+
+
 def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, python_version: str = "3.12") -> Path:
     """Package a macOS program or app as a Windows folder with a native .exe launcher.
 
     The folder contains the Mac program, maclayer's runtime, the official Windows embeddable
     Python and the Unicorn CPU emulator, so it runs on a PC without anything installed.
     """
-    from ..converters.python_app import PythonConverter
-    from ..download import download, fetch_json
     from ..launcher_build import launch_config, make_launcher
-    from ..converters.base import ConvertContext
 
     exe, _mapping = resolve_program(target)
     keg = exe.parent.parent if exe.parent.name == "bin" else exe.parent
@@ -295,28 +316,11 @@ def wrap_program(target: Path, out_root: Path, name: Optional[str] = None, pytho
         shutil.copy2(exe, mac_dir / exe.name)
         rel_exe = Path("mac") / exe.name
 
-    # 2) Windows embeddable Python
-    ctx = ConvertContext(out_dir=out, arch="x64")
-    full = PythonConverter()._install_python(out / "python", python_version, ctx)
-    minor = ".".join(full.split(".")[:2])
-    tag = minor.replace(".", "")
-    site = out / "python" / "site-packages"
-    site.mkdir(parents=True, exist_ok=True)
-    (out / "python" / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nsite-packages\nimport site\n", "utf-8")
-
-    # 3) the libraries maclayer's runtime needs
+    # 2) Windows' Python, 3) the libraries maclayer's runtime needs
     wheels = [w for w in WHEELS if bundle is not None or not w[3]]
-    for project, version, suffix, _for_apps, _licence in wheels:
-        suffix = suffix.format(tag=tag)
-        data = fetch_json(f"https://pypi.org/pypi/{project}/{version}/json", cache_name=f"pypi-{project}-{version}.json")
-        wheel = next((f for f in data["urls"] if f["filename"].endswith(suffix)), None)
-        if not wheel:
-            raise MacLayerError(f"No Windows wheel of {project} {version} for Python {minor} found on PyPI")
-        whl = download(wheel["url"], filename=wheel["filename"], sha256=wheel["digests"]["sha256"], subdir="wheels")
-        with zipfile.ZipFile(whl) as zf:
-            zf.extractall(site)
+    site = windows_python(out, wheels, python_version)
 
-    # 4) maclayer's runtime (pure Python)
+    # 4) maclayer's runtime
     pkg_src = Path(__file__).resolve().parent.parent
     pkg_dst = site / "maclayer"
     pkg_dst.mkdir()

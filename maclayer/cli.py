@@ -349,7 +349,62 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+MAC_FILES = (".app", ".dmg", ".zip", ".pkg", ".tbz", ".tgz", ".xz", ".gz", ".bz2")
+
+
+def _names_a_program(word: str) -> bool:
+    """`maclayer SomeApp.dmg` (also: a file dropped on maclayer.exe) and `maclayer cask:iterm2` mean `maclayer run ...`."""
+    return word.startswith(("cask:", "brew:")) or word.rstrip("/\\").lower().endswith(MAC_FILES) and os.path.exists(word)
+
+
+def _own_console() -> bool:
+    """Whether this console was opened for maclayer alone (by a double-click) and closes with it."""
+    if os.name != "nt" or not (sys.stdin and sys.stdin.isatty()):
+        return False
+    import ctypes
+
+    ids = (ctypes.c_uint32 * 8)()
+    return 0 < ctypes.windll.kernel32.GetConsoleProcessList(ids, 8) <= 2         # (the launcher and this)
+
+
+def _ask() -> int:
+    """maclayer.exe was double-clicked: ask what to open, and stay until the window is closed."""
+    print(f"MacLayer {__version__}: runs Mac apps on Windows.\n\n"
+          "Drag a Mac app into this window (.app, .dmg, .zip or .pkg) and press Enter,\n"
+          "or type the name of one from https://formulae.brew.sh/cask/, for example  cask:hex-fiend\n"
+          "Just Enter closes this window.\n")
+    while True:
+        try:
+            wish = input("> ").strip().strip('"')
+        except (EOFError, KeyboardInterrupt):
+            return 0
+        if not wish:
+            return 0
+        if wish.startswith("maclayer "):
+            wish = wish[9:].strip()
+        import shlex
+
+        words = [wish] if os.path.exists(wish) else [w.strip('"') for w in shlex.split(wish, posix=False)]
+        if len(words) == 1 and not _names_a_program(words[0]) and not os.path.exists(words[0]):
+            words[0] = f"cask:{words[0]}"
+        try:
+            main(words)
+        except SystemExit:                                # (what argparse and programs that end do)
+            pass
+        print()
+
+
 def main(argv: Optional[List[str]] = None) -> int:
+    if argv is None and len(sys.argv) > 1 and _own_console():        # (a file was dropped on maclayer.exe: what went wrong has to stay readable)
+        code = main(sys.argv[1:])
+        if code:
+            input("Press Enter to close this window. ")
+        return code
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and _names_a_program(argv[0]):
+        argv.insert(0, "run")
+    if not argv and _own_console():                                 # (double-clicked)
+        return _ask()
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.verbose:

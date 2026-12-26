@@ -25,7 +25,42 @@ jobs:
           name: python-package
           path: dist/*
 
-  windows-exe:
+  windows-folder:      # everything maclayer needs, Python included: unpack and use
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - run: python packaging/windows_folder.py dist
+      - name: Use it as somebody would who has nothing else installed
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive (Get-Item dist\*.zip) "$env:RUNNER_TEMP\somewhere else"
+          $m = (Get-Item "$env:RUNNER_TEMP\somewhere else\*\maclayer.exe").FullName
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          & $m --version
+          $out = (& $m run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
+          if (-not $out.Contains("| | /| / / / / __")) { throw "figlet did not draw" }
+          $env:MACLAYER_GUI_SCRIPT = "wait:4000;dump;shot:$pwd\dist\app.png;quit"
+          & $m cask:hex-fiend 2>&1 | Tee-Object -Variable log | Out-Host
+          if ($LASTEXITCODE -ne 0 -or -not (($log -join "`n") -match "(?m)^window .*visible=True")) { throw "no window of Hex Fiend" }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: windows-folder
+          path: dist/*.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: picture-of-the-app
+          path: dist/app.png
+
+  windows-converter:   # one file, with a small window: only converts and analyzes (it cannot run Mac programs)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -35,25 +70,35 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install . pyinstaller
-      - run: pyinstaller --onefile --name maclayer --collect-data maclayer packaging/maclayer_main.py
-      - run: dist\maclayer.exe --version
+      - run: pyinstaller --onefile --name maclayer-converter --collect-data maclayer packaging/maclayer_main.py
+      - run: dist\maclayer-converter.exe --version
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
-          name: windows-exe
-          path: dist/maclayer.exe
+          name: windows-converter
+          path: dist/maclayer-converter.exe
 
   publish:
-    needs: [python-package, windows-exe]
+    needs: [python-package, windows-folder, windows-converter]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write   # makes the release
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
         with:
           path: artifacts
+          pattern: "{python-package,windows-folder,windows-converter}"
           merge-multiple: true
+      - name: The part of CHANGELOG.md about this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="${version%.0}" '/^## /{on = ($2 == v || $2 == v ".0")} on && !/^## /' CHANGELOG.md > notes.md
+          test -s notes.md
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:
+          name: MacLayer ${{ github.ref_name }}
+          body_path: notes.md
           files: artifacts/*
-          generate_release_notes: true

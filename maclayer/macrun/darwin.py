@@ -307,7 +307,7 @@ def _mach_ok(L):
     L.ret(KERN_SUCCESS)
 
 
-@libc("task_info", "thread_info", "host_statistics", "host_statistics64", "host_info", "task_threads",
+@libc("task_info", "thread_info", "task_threads",
       "task_get_exception_ports", "task_set_exception_ports", "task_swap_exception_ports", "thread_swap_exception_ports", "thread_get_state")
 def _mach_fail(L):
     L.ret(KERN_FAILURE)

@@ -853,6 +853,10 @@ def _changed(R: Runtime, v: ViewState, layout: bool = False) -> None:
         w = window(R, v.window)
         if w.native is not None:
             gui(R).update_view(w, v, layout)
+    elif R.data_cells.get("status_views"):                # (views in the menu bar are in no window here)
+        from .appkit_extras import status_view_changed
+
+        status_view_changed(R, v)
 
 
 @method("NSResponder", "becomeFirstResponder", "resignFirstResponder")

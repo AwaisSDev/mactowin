@@ -14,7 +14,13 @@ slow, and not every one works.
 - SwiftUI on a build of OpenSwiftUI, Combine, CryptoKit, parts of Network.
 - Core Data, the keychain (protected by Windows), preferences, notifications, simple web pages, PDF.
 - Apps by name from Homebrew's catalogue: `maclayer run cask:iterm2`; tools: `maclayer run brew:jq`.
-- 17 well-known apps are opened on real Windows for every change.
+- 27 well-known apps are opened on real Windows for every change.
+- System monitors see the PC's real processors and memory. What an app draws itself in the menu bar becomes its icon in the notification area.
+- "Start at login" works; files have owners, permissions and times as Unix programs expect; pointers and tool tips are Windows' own.
+- When an app with windows asks for something that is missing, it goes on without it, and a message says what it was. Command-line tools stop.
+
+**A download for Windows** that needs nothing installed: unpack it, and drop a Mac app on `maclayer.exe`. (`maclayer-converter.exe` only
+converts, with a small window.)
 
 **Converting apps built on cross-platform runtimes** (`maclayer convert`): Electron, NW.js, Godot, LÖVE, Ren'Py, Java, Python.
 

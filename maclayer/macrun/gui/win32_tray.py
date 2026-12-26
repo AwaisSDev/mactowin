@@ -43,6 +43,16 @@ HWND_MESSAGE = -3
 SM_CXSMICON = 49
 
 
+def taskbar_is_dark() -> bool:
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return not winreg.QueryValueEx(key, "SystemUsesLightTheme")[0]
+    except OSError:
+        return True                                       # (Windows before 10 1903: always)
+
+
 def icon_handle(rgba: bytes, size: int) -> int:
     """An HICON of size x size RGBA pixels."""
     return cursor_handle(size, size, rgba)
@@ -84,7 +94,7 @@ class Tray:
         from .. import appkit_extras
 
         size = user32.GetSystemMetrics(SM_CXSMICON) or 16
-        return icon_handle(appkit_extras.status_item_icon(self.backend.R, item, size), size)
+        return icon_handle(appkit_extras.status_item_icon(self.backend.R, item, size, taskbar_is_dark()), size)
 
     def _data(self, item, icon_id: int, icon: int) -> NOTIFYICONDATAW:
         from .. import appkit_extras

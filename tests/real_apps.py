@@ -81,7 +81,7 @@ def run(name: str, out: Path) -> dict:
     answered = not asked or proof(name).is_file() and proof(name).read_text().strip() == ANSWERS[name]
     shown = SHOWN.get(name, "") in text
     errors = re.findall(r"^(?:maclayer: .*|[A-Za-z.]*Error: .*|\[macrun\] .*(?:trap|fault).*)$", text, re.M)
-    return {"name": name, "code": code, "windows": windows, "items": items, "seconds": round(time.monotonic() - start),
+    return {"name": name, "code": code, "windows": windows, "items": items, "missing": re.findall(r"^\[maclayer\] missing: (.*)$", text, re.M), "seconds": round(time.monotonic() - start),
             "error": errors[-1][:200] if errors else "" if answered and shown else f"not there: {SHOWN[name]}" if answered else "its shell did not do what was typed",
             "ok": code == 0 and bool(windows or items) and answered and shown}
 
@@ -98,6 +98,8 @@ def main() -> int:
             results.append(r)
             print(f"{'ok  ' if r['ok'] else 'FAIL'} {r['name']:<16} exit {r['code']}, {r['windows']} windows, {r['items']} menu bar items, "
                   f"{r['seconds']} s  {r['error']}", flush=True)
+            for what in r["missing"]:                     # (the app went on without: something to add to maclayer)
+                print(f"       {what}", flush=True)
     good = sum(r["ok"] for r in results)
     print(f"{good} of {len(results)} apps")
     return 0 if good == len(results) else 1

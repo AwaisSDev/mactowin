@@ -2,10 +2,10 @@
 
 **Run macOS apps on Windows, without their source code.**
 
-> **In development.** MacLayer is not finished: expect missing pieces and rough edges. The current work is towards version 1.0
-> (see the [roadmap](#roadmap)). Every change is tested on real Windows: programs for the terminal, test programs for Apple silicon and Intel
-> made with AppKit, Swift, SwiftUI and Metal, and 17 well-known Mac apps, which are downloaded, opened and closed there. **What the apps
-> do beyond that was tried on Linux** with an off-screen display, and in part under Wine; audio not yet on Windows. Reports are welcome.
+> **What to expect.** Many Mac apps open and work, but not every one, and all of them are slower than on a Mac: the processor is emulated.
+> Every change is tested on real Windows: programs for the terminal, test programs for Apple silicon and Intel made with AppKit, Swift,
+> SwiftUI and Metal, and 27 well-known Mac apps, which are downloaded, opened and closed there. **What the apps do beyond that was mostly
+> tried on Linux** with an off-screen display, and in part under Wine; sound has not been tried on Windows yet. Reports are welcome.
 >
 > MacLayer was called *mactowin* until December 2026.
 
@@ -18,6 +18,10 @@ MacLayer does three things:
    own code and assets are kept, and the macOS runtime is exchanged for the official Windows build of the same version. The result is a
    normal Windows app at full speed.
 3. **Ports SwiftUI source code** (`maclayer port`): builds a native Windows app from the source of a Mac app.
+
+**On Windows, without installing anything:** download `maclayer-...-win-x64.zip` from the
+[releases](https://github.com/AwaisSDev/MacLayer/releases), unpack it, and drop a Mac app on `maclayer.exe`, or double-click it and type the
+name of an app. For `.dmg` files, [7-Zip](https://www.7-zip.org) has to be there. In a terminal, or with Python:
 
 ```bash
 pip install "maclayer[run] @ git+https://github.com/AwaisSDev/MacLayer"
@@ -109,6 +113,8 @@ app's own code and paints with GDI.
 - **Core Animation**: layers of every kind in windows, layer trees of views, animations with their timing, transactions.
 - **Sound, web views, services**: audio playback, `WKWebView` for simple pages (HTML text without scripts: there is no browser engine),
   notifications, preferences, the keychain (protected by Windows; elsewhere it is forgotten when the program ends), undo, services between threads and programs.
+- **At home on Windows**: status items go into the notification area, "Start at login" works for real, the pointer and tool tips are Windows' own,
+  files have owners, permissions and times as Unix programs expect them, and dialogs for files are those of Windows.
 - **Metal**: a program's Metal calls run on Vulkan through
   [metal2vulkan](https://github.com/steelbrain/metal2vulkan), which compiles the program's own
   `.metallib` shaders (Apple's AIR) to Vulkan pipelines, on any Vulkan 1.3 GPU or Mesa's CPU driver.
@@ -164,6 +170,14 @@ opened (on Linux, off-screen: see the note below):
 | SelfControl, KeepingYouAwake, Mounty | their windows, menus and settings |
 | [MacDown](https://macdown.uranusjr.com) (Intel only) | edits Markdown with colours and a live preview |
 | [Gas Mask](https://github.com/2ndalpha/gasmask) (Intel only) | shows and colours the hosts file |
+| [SwiftBar](https://swiftbar.app) | runs a plugin and shows what it says in the menu bar |
+
+These are newer here. They open and show their first windows or settings correctly; most were not used beyond that:
+[AltTab](https://alt-tab.app), [Pearcleaner](https://itsalin.com/appInfo/?id=pearcleaner), [Ice](https://icemenubar.app),
+[Stats](https://github.com/exelban/stats), [Hidden Bar](https://github.com/consolelabs/hidden), [LinearMouse](https://linearmouse.org),
+[MonitorControl](https://github.com/MonitorControl/MonitorControl), [The Unarchiver](https://theunarchiver.com),
+[Latest](https://max.codes/latest). What an app wants to do to macOS itself (hide the menu bar's icons, switch between other apps' windows,
+dim a display) mostly has nothing to act on here.
 
 Programs for Intel processors run the same way. Universal apps use their Apple silicon code unless `--mac-arch x86_64`
 says otherwise. The emulated Intel processor has SSE4.2 but no AVX.
@@ -183,7 +197,8 @@ please report what you find.
 - SwiftUI: documents (`DocumentGroup`), some effects of symbols, and other rarely used parts.
 - iCloud, Apple's app store and purchases, sign-in with Apple, system extensions, kernel extensions. 32-bit (i386) programs.
 
-A program that needs something MacLayer lacks stops with a message that names it (`MACLAYER_LENIENT=1` tries to go on).
+When an app with windows asks for something MacLayer lacks, it goes on without it, and a message says what it was: something in the app may
+then not work. A command-line tool stops instead, since a wrong result is worse than none. `MACLAYER_LENIENT=1` or `=0` decides for both.
 All settings: [docs/SETTINGS.md](docs/SETTINGS.md).
 `MACLAYER_LOG=1` shows what the program writes to the system log. Programs that an app starts in the background end with it
 (`MACLAYER_KEEP=1`: they stay, as on a Mac).
@@ -194,7 +209,7 @@ that there is no Metal: most then draw in another way.
 `maclayer wrap` makes a folder you can copy to any PC. It holds the program and its libraries,
 the embeddable Python, Unicorn and a small native `.exe` launcher. Nothing needs to be installed.
 
-Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew `arm64_sequoia` bottles; last on 19 December 2026, before v0.4):
+Verified on Windows by the `macOS programs on Windows` workflow (real Homebrew bottles for Apple silicon, on every change):
 
 | Program | Kind | Result |
 |---|---|---|
@@ -293,15 +308,18 @@ every change.
 | v0.1 | Mach-O loader, libSystem, threads, sockets, Objective-C runtime, first AppKit app | ✅ | ✅ |
 | v0.2 | nibs and storyboards, libc++/libc++abi/libunwind, Auto Layout | ✅ | ✅ |
 | v0.3 | Swift runtime, CoreGraphics and CoreText | ✅ | ✅ |
-| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ seventeen | ✅ opened and closed |
+| v0.4 | ten real, unmodified third-party macOS GUI apps | ✅ now 27 | ✅ opened and closed |
 | v0.5 | Intel (x86-64) binaries: command-line programs, Swift, GUI apps | ✅ | ✅ test programs |
-| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | in progress | ✅ test programs (Metal on Mesa's CPU driver); audio: not tested yet |
+| v1.0 | Metal, audio, SwiftUI, memory that is given back, more system services | ✅ | ✅ test programs (Metal on Mesa's CPU driver) and 27 real apps; sound: not tried yet |
 
-The version number is still 0.1.0: there has been no release.
+Next: apps made with SwiftData and App Intents, functions that are new in macOS 26, a faster start of large apps, web pages with scripts.
+What changed is in the [CHANGELOG](CHANGELOG.md).
 
 ## Install
 
-MacLayer needs Python 3.9+ and has **no required dependencies**.
+**Windows:** the `.zip` from the [releases](https://github.com/AwaisSDev/MacLayer/releases) has everything in it, Python too. Unpack it anywhere.
+
+Otherwise, MacLayer needs Python 3.9+ and has **no required dependencies**.
 
 ```bash
 pip install git+https://github.com/AwaisSDev/MacLayer                     # convert, port, analyze

@@ -540,8 +540,8 @@ def _for_caching(R, obj, sel):
     R.ret(new_rep(R, w, h, bytes(4 * w * h)))
 
 
-def picture_of(R: Runtime, obj: int, rect) -> Tuple[int, int, bytes]:
-    """A part of a view with everything in it, as pixels."""
+def picture_of(R: Runtime, obj: int, rect, itself: bool = True) -> Tuple[int, int, bytes]:
+    """A part of a view with everything in it, as pixels. itself=False: only what is in it."""
     from PIL import Image, ImageDraw
 
     from .gui.image import PilPainter
@@ -551,7 +551,8 @@ def picture_of(R: Runtime, obj: int, rect) -> Tuple[int, int, bytes]:
     if not v.flipped:
         y = v.frame[3] - y - h                            # from the top
     im = Image.new("RGBA", (max(1, int(round(w))), max(1, int(round(h)))), (0, 0, 0, 0))
-    appkit.gui(R).compose_views(list(appkit.shown_views(R, obj)), PilPainter(ImageDraw.Draw(im), -x, v.above - y))
+    appkit.gui(R).compose_views(list(appkit.shown_views(R, obj)), PilPainter(ImageDraw.Draw(im), -x, v.above - y),
+                               skip=lambda one: one is v and not itself)
     return im.width, im.height, im.tobytes()
 
 

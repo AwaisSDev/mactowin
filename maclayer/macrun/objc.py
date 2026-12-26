@@ -1248,12 +1248,7 @@ class Runtime:
     def unrecognized(self, obj: int, c: ObjCClass, sel: str) -> None:
         kind = "+" if c.is_meta else "-"
         cname = c.name
-        if os.environ.get("MACLAYER_LENIENT"):     # diagnostics: note it once, answer nil, go on
-            key = f"{kind}[{cname} {sel}]"
-            seen = self.data_cells.setdefault("lenient_seen", set())
-            if key not in seen:
-                seen.add(key)
-                sys.stderr.write(f"[lenient] missing method {key}\n")
+        if self.m.goes_on(f"{kind}[{cname} {sel}]"):
             return
         missing = getattr(self.by_name.get(cname), "missing", False)
         hint = (f"{cname} is not implemented by maclayer's macOS frameworks yet" if missing else
@@ -1302,7 +1297,7 @@ class Runtime:
                 if fallback(self, obj, c, sel):
                     return
             self.unrecognized(obj, c, sel)
-            self.ret(0)                      # (MACLAYER_LENIENT only: otherwise it raised)
+            self.ret(0)                      # (it goes on: else it raised)
             self.m.set_x(1, 0)
             self.ret_d(0.0, 0.0, 0.0, 0.0)   # nil, a zero NSRange or a zero NSRect
             self.ret_d(0.0, 0.0, 0.0, 0.0)
@@ -1409,7 +1404,7 @@ class Runtime:
                         m.set_x(i, v)
                     for i, v in enumerate(saved[1]):
                         m.set_d(i, v)
-            self.unrecognized(obj, c, sel)             # (goes on with MACLAYER_LENIENT only)
+            self.unrecognized(obj, c, sel)             # (returns when the program goes on without)
             return (0, 0, (0.0,) * 4) if full else 0.0 if float_result else 0
         kind, target = found
         m = self.m

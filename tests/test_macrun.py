@@ -664,6 +664,15 @@ def test_bundled_sqlite_zlib_bzip2(tmp_path):
 
 
 @needs_unicorn
+def test_system_monitor():
+    r = run_mac(DATA / "monitortest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "load 0 4", "each 0 all there 1, 4 each", "they ran 1, given back 0", "time goes on 1", "basic 0 12 cpus 1 memory 1",
+        "vm 0 38 fits 1 free 1", "small room 0 2 1", "boot 0 16 1", "swap 0 32 1", "average 3 1", "unknown 4"]
+
+
+@needs_unicorn
 def test_objc_exceptions():
     """@throw/@catch/@finally/@synchronized, NSExceptions of Foundation's, exceptions crossing Foundation's frames,
     C++ destructors and exceptions among them, and what an uncaught one does."""
@@ -854,12 +863,37 @@ def test_gui_text_fields():
                        "about", "ok, model bound 0", "ok, model new name 0"]
 
 
+@needs_unicorn
+def test_gui_menubar():
+    """What a program draws itself in the menu bar becomes the icon; a view there that is clicked is told."""
+    pytest.importorskip("PIL")
+    said = gui_test("menubar", "status:2")
+    assert said == ["button 40 wide", "the gauge was clicked"]
+    r = run_mac(DATA / "gui" / "guitest", "menubar", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": "dump;wait:9000;dump;quit"})
+    assert re.findall(r"^status item .*(drawn \d+x\d+)", r.stderr.decode() + r.stdout.decode(), re.M) == [
+        "drawn 8x10", "drawn 20x10", "drawn 30x10", "drawn 20x10"]
+
+
+@needs_unicorn
+@pytest.mark.skipif(os.name != "nt", reason="needs Windows' windows")
+@pytest.mark.parametrize("window", ["menubar", "fields", "shares"])
+def test_gui_real_windows(window):
+    r = run_mac(DATA / "gui" / "guitest", window, env={"MACLAYER_GUI_SCRIPT": "wait:500;dump;quit"})
+    assert r.returncode == 0, r.stderr.decode("utf-8", "replace")
+
+
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_shares():
     """Panes keep the least width their constraints give them, a row in a stack is as high as what it holds; classes get other names in archives;
-    the computer does not say where it is."""
+    the computer does not say where it is. What is not there at all does not end an app, unless one asks for that."""
     assert gui_test("shares", "wait:900") == [
-        "left 150 right 249", "row 34 high, box at 4 8", "unknown: 1", "a Boskoop is a Pear now", "location: 2", "kCLErrorDomain 1"]
+        "left 150 right 249", "row 34 high, box at 4 8", "unknown: 1", "a Boskoop is a Pear now", "location: 2", "kCLErrorDomain 1",
+        "missing: 1 0"]
+    how = {"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT": "wait:900;quit"}
+    said = run_mac(DATA / "gui" / "guitest", "shares", env=how).stderr.decode()
+    assert "missing: -[NSView methodThatIsNotThere]" in said and "missing: functionThatIsNotThere()" in said
+    strict = run_mac(DATA / "gui" / "guitest", "shares", env={**how, "MACLAYER_LENIENT": "0"})
+    assert strict.returncode != 0 and b"methodThatIsNotThere" in strict.stderr and b"missing: 1 0" not in strict.stdout
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")

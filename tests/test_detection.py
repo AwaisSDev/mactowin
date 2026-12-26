@@ -227,3 +227,15 @@ def test_output_exists_requires_force(tmp_path):
     (out / "x").write_text("x")
     with pytest.raises(MacLayerError, match="--force"):
         convert_bundle(MacBundle.open(fx.love_app(tmp_path)), tmp_path / "out")
+
+
+def test_a_program_alone_is_run(tmp_path, monkeypatch):
+    """`maclayer Some.app` and `maclayer cask:x`: as when a file is dropped on maclayer.exe."""
+    import maclayer.macrun.cli as run
+
+    seen = []
+    monkeypatch.setattr(run, "run_program", lambda program, args, **_: seen.append((str(program), args)) or 0)
+    app = tmp_path / "Some.app"
+    app.mkdir()
+    assert main([str(app)]) == 0 and main(["cask:x", "-a"]) == 0
+    assert seen == [(str(app), []), ("cask:x", ["-a"])]

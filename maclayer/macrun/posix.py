@@ -1156,10 +1156,12 @@ def _sysctl_value(name: str, arch: str = "arm64"):
         if name.startswith("hw.optional."):
             return 0, 4
     ncpu = os.cpu_count() or 1
-    try:
-        mem = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except (ValueError, OSError, AttributeError):
-        mem = 8 << 30
+    from . import pcstate
+
+    state = pcstate.sysctl(name, 4096 if arch == "x86_64" else 16384)
+    if state is not None:
+        return state, None
+    mem = pcstate.memory().total if name.startswith("hw.memsize") else 0
     ints = {"hw.ncpu": ncpu, "hw.activecpu": ncpu, "hw.physicalcpu": ncpu, "hw.logicalcpu": ncpu,
             "hw.physicalcpu_max": ncpu, "hw.logicalcpu_max": ncpu, "hw.perflevel0.physicalcpu": ncpu,
             "hw.perflevel0.logicalcpu": ncpu, "hw.nperflevels": 1, "hw.pagesize": 16384,
@@ -1213,7 +1215,7 @@ def _sysctlbyname(L):
 _MIB = {(6, 3): "hw.ncpu", (6, 25): "hw.activecpu", (6, 24): "hw.memsize", (6, 7): "hw.pagesize",
         (6, 1): "hw.machine", (6, 2): "hw.model", (1, 1): "kern.ostype", (1, 2): "kern.osrelease",
         (1, 4): "kern.version", (1, 8): "kern.argmax", (1, 10): "kern.hostname", (1, 3): "kern.osrevision",
-        (8, 1): "user.cs_path"}
+        (8, 1): "user.cs_path", (1, 21): "kern.boottime", (2, 5): "vm.swapusage", (2, 2): "vm.loadavg"}
 
 
 @libc("sysctl")
@@ -1263,7 +1265,10 @@ def _pathconf(L):
 @libc("getloadavg")
 def _getloadavg(L):
     n = L.iarg(1)
-    L.m.write(L.arg(0), struct.pack(f"<{n}d", *([0.5] * n)))
+    from . import pcstate
+
+    n = min(n, 3)
+    L.m.write(L.arg(0), struct.pack(f"<{n}d", *pcstate.load()[:n]))
     L.ret(n)
 
 
@@ -1277,12 +1282,18 @@ def _getpagesize(L):
     L.ret(L.m.PAGE)
 
 
+def _memory_pages(L) -> int:
+    from .pcstate import memory
+
+    return memory().total // L.m.PAGE
+
+
 @libc("sysconf")
 def _sysconf(L):
     name = L.iarg(0)
     ncpu = os.cpu_count() or 1
     L.ret({29: L.m.PAGE, 47: L.m.PAGE, 57: ncpu, 58: ncpu, 5: 10240, 1: 1 << 20, 3: 100, 2: 128, 26: 128,
-           71: 1024, 70: 1024, 200: (8 << 30) // L.m.PAGE}.get(name, MASK64))
+           71: 1024, 70: 1024, 200: _memory_pages(L) if name == 200 else 0}.get(name, MASK64))
 
 
 # ======================================================================= users and groups
