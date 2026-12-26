@@ -1701,33 +1701,6 @@ def _dc_autosave(R, obj, sel):
     R.ret_d(0.0)
 
 
-@_cls_new("NSCursor", "arrowCursor", "IBeamCursor", "pointingHandCursor", "closedHandCursor", "openHandCursor",
-          "resizeLeftRightCursor", "resizeUpDownCursor", "crosshairCursor", "operationNotAllowedCursor",
-          "dragCopyCursor", "currentCursor", "currentSystemCursor", "contextualMenuCursor", "disappearingItemCursor",
-          "resizeLeftCursor", "resizeRightCursor", "resizeUpCursor", "resizeDownCursor", "dragLinkCursor",
-          "IBeamCursorForVerticalLayout")
-def _cursor(R, cls, sel):
-    cache = R.data_cells.setdefault("cursors", {})
-    if sel not in cache:
-        cache[sel] = R.alloc(R.by_addr[cls])
-    R.ret(cache[sel])
-
-
-@_cls_new("NSCursor", "hide", "unhide", "setHiddenUntilMouseMoves:", "pop")
-def _cursor_class_noop(R, cls, sel):
-    pass
-
-
-@_new("NSCursor", "set", "push", "pop", "setOnMouseEntered:", "setOnMouseExited:", "mouseEntered:", "mouseExited:")
-def _cursor_noop(R, obj, sel):
-    pass
-
-
-@_new("NSCursor", "initWithImage:hotSpot:")
-def _cursor_init(R, obj, sel):
-    R.ret(obj)
-
-
 def _appearance(R: Runtime, name: str) -> int:
     cache = R.data_cells.setdefault("appearances", {})
     if name not in cache:
@@ -1816,8 +1789,7 @@ def _tracking_init(R, obj, sel):
     R.ret(obj)
 
 
-@_new("NSView", "addTrackingArea:", "removeTrackingArea:", "updateTrackingAreas", "addCursorRect:cursor:",
-      "discardCursorRects", "resetCursorRects", "setCanDrawSubviewsIntoLayer:", "setAppearance:",
+@_new("NSView", "addTrackingArea:", "removeTrackingArea:", "updateTrackingAreas", "setCanDrawSubviewsIntoLayer:", "setAppearance:",
       "setAccessibilityLabel:", "setAccessibilityIdentifier:", "setAccessibilityElement:", "setAccessibilityRole:",
       "setFocusRingType:", "setToolTip:", "setPostsFrameChangedNotifications:", "setPostsBoundsChangedNotifications:",
       "setUserInterfaceLayoutDirection:", "setMenu:", "scrollRectToVisible:",

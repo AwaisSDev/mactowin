@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import plistlib
 import re
 import sqlite3
 import subprocess
@@ -1731,6 +1732,18 @@ def test_gui_companions_end_with_the_app(monkeypatch):
 
 
 @needs_unicorn
+def test_gui_pointers_and_tool_tips():
+    """Rectangles with a shape of their own, text, the divider of a split view, what the program sets itself; and what is said there."""
+    r = run_mac(DATA / "gui" / "guitest", "pointers", env={"MACLAYER_GUI": "image", "MACLAYER_GUI_SCRIPT":
+                "hover:25,75;wait:1200;hover:75,75;hover:120,75;hover:175,75;hover:120,30;hover:60,139;hover:60,169;hover:300,250;hover:250,250;quit"})
+    assert r.stdout.decode().splitlines() == ["mine 3,4", "shown 1, then 1", "asked 1"], r.stderr.decode()
+    told = [line[6:] for line in r.stderr.decode().splitlines() if line.startswith(("[gui] pointer", "[gui] tip"))]
+    assert told == ["pointer hand 'tip 1 at 25,25 for 7'", "tip 'tip 1 at 25,25 for 7'", "pointer cross ''", "pointer arrow ''",
+                    "pointer grab ''", "pointer grab ''", "pointer text ''", "pointer arrow 'only a label'", "pointer sides 'two halves'",
+                    "pointer arrow 'two halves'"]
+
+
+@needs_unicorn
 def test_gui_layouts_come_to_rest():
     """A view as large as no rounded number says, and a text that is made before the program runs, in a place of fixed width."""
     assert gui_test("settled", "wait:900") == ["laid out a few times; around 180.047 x 14.375, text 300 x 30"]
@@ -1793,6 +1806,23 @@ def test_permissions_owners_and_times(tmp_path):
     if os.name == "nt":                                    # (the time of the last look at a file is its own affair)
         got, wanted = (re.sub(r"\bread \d+", "read", t) for t in (got, wanted))
     assert got.splitlines() == wanted.splitlines()
+
+
+@needs_unicorn
+@pytest.mark.skipif(os.name == "nt" and not os.environ.get("CI"), reason="writes to the user's list of programs that start at login")
+def test_smaller_things(tmp_path):
+    """File coordination, Spotlight, hard links, lists and times in words, start at login, Touch ID."""
+    app, files, home = tmp_path / "Rest.app" / "Contents", tmp_path / "files", tmp_path / "home"
+    for folder in (app / "MacOS", files, home):
+        folder.mkdir(parents=True)
+    (app / "MacOS" / "Rest").write_bytes((DATA / "foundation" / "resttest").read_bytes())
+    (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "org.maclayer.rest-test", "CFBundleExecutable": "Rest"}))
+    r = run_mac(app / "MacOS" / "Rest", str(files), env={"HOME": str(home), "XDG_CONFIG_HOME": str(home)})
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == [
+        "read one.txt", "write one.txt and two.txt", "linked 1, 2 names, mine 501", "again 0: 516", "set 1: 600, 1000000000",
+        "one; one and two; one, 2, and three", "2 hours ago, in 1 minute, 2 weeks ago", "yesterday, 3h ago", "login 0 1 1 1 0",
+        "touch 0: com.apple.LocalAuthentication -6", "query 1", "password 0: -5", "gathered 0, busy 0"]
 
 
 @needs_unicorn

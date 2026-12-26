@@ -1820,6 +1820,67 @@ static int tiles;
 }
 @end
 
+// ---------------------------------------------------------------- what the pointer looks like, and tool tips
+@interface NSCursor : NSObject
++ (NSCursor *)pointingHandCursor;
++ (NSCursor *)crosshairCursor;
++ (NSCursor *)closedHandCursor;
++ (NSCursor *)arrowCursor;
++ (NSCursor *)currentCursor;
++ (void)hide;
++ (void)unhide;
+- (instancetype)initWithImage:(NSImage *)i hotSpot:(NSPoint)p;
+- (NSPoint)hotSpot;
+- (void)set;
+- (void)push;
+- (void)pop;
+@end
+@interface NSTextField (Pointers)
+- (void)setSelectable:(BOOL)f;
+@end
+@interface NSView (Pointers)
+- (void)addCursorRect:(NSRect)r cursor:(NSCursor *)c;
+- (long)addToolTipRect:(NSRect)r owner:(id)o userData:(void *)d;
+@property (copy) NSString *toolTip;
+@end
+@interface Spots : NSView { int asked; } @end
+@implementation Spots
+- (void)resetCursorRects {
+    say(@"asked %d", ++asked);
+    [self addCursorRect:NSMakeRect(0, 0, 50, 50) cursor:[NSCursor pointingHandCursor]];
+    [self addCursorRect:NSMakeRect(50, 0, 50, 50) cursor:[NSCursor crosshairCursor]];
+}
+- (NSString *)view:(NSView *)v stringForToolTip:(long)tag point:(NSPoint)p userData:(void *)d {
+    return [NSString stringWithFormat:@"tip %ld at %.0f,%.0f for %ld", tag, p.x, p.y, (long)d];
+}
+- (void)mouseMoved:(id)e { if ([self convertPoint:[e locationInWindow] fromView:nil].x > 150) [[NSCursor closedHandCursor] set]; }
+@end
+@interface Pointers : NSObject @end
+@implementation Pointers
+- (void)start {
+    Spots *spots = [[Spots alloc] initWithFrame:NSMakeRect(0, 200, 200, 100)];
+    [root addSubview:spots];
+    [spots addToolTipRect:NSMakeRect(0, 0, 50, 50) owner:spots userData:(void *)7];
+    NSTextField *text = field(150, @"editable", nil), *label = field(120, @"label", nil);
+    label.editable = NO;
+    [(id)label setSelectable:NO];
+    label.toolTip = @"only a label";
+    NSSplitView *split = [[NSSplitView alloc] initWithFrame:NSMakeRect(200, 0, 200, 100)];
+    split.vertical = YES;
+    [split addSubview:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)]];
+    [split addSubview:[[NSView alloc] initWithFrame:NSMakeRect(109, 0, 91, 100)]];
+    [root addSubview:split];
+    split.toolTip = @"two halves";
+    (void)text;
+    NSCursor *mine = [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithSize:NSMakeSize(16, 16)] hotSpot:NSMakePoint(3, 4)];
+    say(@"mine %.0f,%.0f", mine.hotSpot.x, mine.hotSpot.y);
+    [mine push];
+    BOOL shown = [NSCursor currentCursor] == mine;
+    [mine pop];
+    say(@"shown %d, then %d", shown, [NSCursor currentCursor] == [NSCursor arrowCursor]);
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

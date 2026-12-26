@@ -177,18 +177,6 @@ def _safe_rect(R, obj, sel):
     R.ret_d(x + left, y + (top if v.flipped else bottom), max(0.0, v.frame[2] - left - right), max(0.0, v.frame[3] - top - bottom))
 
 
-@method("NSView", "addToolTipRect:owner:userData:")
-def _tool_tip_rect(R, obj, sel):
-    tips = R.state.setdefault(("tool-tip-rects", obj), [])
-    tips.append((tuple(R.d(i) for i in range(4)), R.x(2)))
-    R.ret(len(tips))
-
-
-@method("NSView", "removeToolTip:", "removeAllToolTips")
-def _remove_tips(R, obj, sel):
-    R.state.pop(("tool-tip-rects", obj), None)
-
-
 @method("NSView", "gestureRecognizers")
 def _gestures(R, obj, sel):
     R.ret(new_array(R, list(R.state.get(("gestures", obj), []))))

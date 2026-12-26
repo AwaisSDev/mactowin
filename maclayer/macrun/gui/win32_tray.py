@@ -31,7 +31,6 @@ _sig(shell32.Shell_NotifyIconW, W.BOOL, W.DWORD, ctypes.POINTER(NOTIFYICONDATAW)
 _sig(user32.CreateIconIndirect, W.HICON, ctypes.POINTER(ICONINFO))
 _sig(user32.DestroyIcon, W.BOOL, W.HICON)
 _sig(user32.TrackPopupMenu, W.BOOL, W.HMENU, W.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HWND, W.LPVOID)
-_sig(user32.GetCursorPos, W.BOOL, ctypes.POINTER(W.POINT))
 _sig(user32.DestroyMenu, W.BOOL, W.HMENU)
 _sig(gdi32.CreateBitmap, W.HBITMAP, ctypes.c_int, ctypes.c_int, W.UINT, W.UINT, W.LPVOID)
 
@@ -46,16 +45,21 @@ SM_CXSMICON = 49
 
 def icon_handle(rgba: bytes, size: int) -> int:
     """An HICON of size x size RGBA pixels."""
+    return cursor_handle(size, size, rgba)
+
+
+def cursor_handle(width: int, height: int, rgba: bytes, x: int = -1, y: int = 0) -> int:
+    """An icon, or with a point that points: a cursor."""
     bgra = bytearray(len(rgba))
     bgra[0::4], bgra[1::4], bgra[2::4], bgra[3::4] = rgba[2::4], rgba[1::4], rgba[0::4], rgba[3::4]
-    bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), size, -size, 1, 32, 0, 0, 0, 0, 0, 0)
+    bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
     bits = ctypes.c_void_p()
     hdc = user32.GetDC(None)
     color = gdi32.CreateDIBSection(hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
     user32.ReleaseDC(None, hdc)
     ctypes.memmove(bits, bytes(bgra), len(bgra))
-    mask = gdi32.CreateBitmap(size, size, 1, 1, None)
-    info = ICONINFO(True, 0, 0, mask, color)
+    mask = gdi32.CreateBitmap(width, height, 1, 1, None)
+    info = ICONINFO(x < 0, max(x, 0), y, mask, color)
     icon = user32.CreateIconIndirect(ctypes.byref(info))
     gdi32.DeleteObject(mask)
     gdi32.DeleteObject(color)

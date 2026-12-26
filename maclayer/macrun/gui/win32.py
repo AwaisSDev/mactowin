@@ -73,6 +73,15 @@ class PAINTSTRUCT(ctypes.Structure):
                 ("fIncUpdate", W.BOOL), ("rgbReserved", ctypes.c_byte * 32)]
 
 
+class TOOLINFOW(ctypes.Structure):
+    _fields_ = [("cbSize", W.UINT), ("uFlags", W.UINT), ("hwnd", W.HWND), ("uId", ctypes.c_size_t), ("rect", W.RECT),
+                ("hinst", W.HINSTANCE), ("lpszText", ctypes.c_void_p), ("lParam", W.LPARAM)]
+
+
+class TRACKMOUSEEVENT(ctypes.Structure):
+    _fields_ = [("cbSize", W.DWORD), ("dwFlags", W.DWORD), ("hwndTrack", W.HWND), ("dwHoverTime", W.DWORD)]
+
+
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [("biSize", W.DWORD), ("biWidth", W.LONG), ("biHeight", W.LONG), ("biPlanes", W.WORD),
                 ("biBitCount", W.WORD), ("biCompression", W.DWORD), ("biSizeImage", W.DWORD),
@@ -132,6 +141,9 @@ _sig(user32.EnableWindow, W.BOOL, W.HWND, W.BOOL)
 _sig(user32.SetForegroundWindow, W.BOOL, W.HWND)
 _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 _sig(user32.LoadCursorW, W.HANDLE, W.HINSTANCE, W.LPVOID)
+_sig(user32.SetCursor, W.HANDLE, W.HANDLE)
+_sig(user32.TrackMouseEvent, W.BOOL, ctypes.POINTER(TRACKMOUSEEVENT))
+_sig(user32.GetCursorPos, W.BOOL, ctypes.POINTER(W.POINT))
 _sig(user32.PostQuitMessage, None, ctypes.c_int)
 _sig(gdi32.CreateSolidBrush, W.HBRUSH, W.COLORREF)
 _sig(gdi32.SelectObject, W.HGDIOBJ, W.HDC, W.HGDIOBJ)
@@ -202,7 +214,7 @@ WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
 SS_LEFT, ES_AUTOHSCROLL, ES_PASSWORD = 0, 0x80, 0x20
 MF_STRING, MF_POPUP, MF_SEPARATOR, MF_CHECKED, MF_GRAYED, MF_BYPOSITION = 0, 0x10, 0x800, 0x8, 0x1, 0x400
-WM_INITMENUPOPUP = 0x117
+WM_INITMENUPOPUP, WM_SETCURSOR, WM_MOUSELEAVE = 0x117, 0x20, 0x2A3
 CS_HREDRAW, CS_VREDRAW = 2, 1
 SRCCOPY, PW_RENDERFULLCONTENT = 0xCC0020, 2
 TRANSPARENT = 1
@@ -540,6 +552,8 @@ class Win32Backend(Backend):
         self.next_id = 100
         self.quitting = False
         self.loop_depth = 0
+        self.cursors: Dict[object, int] = {}
+        self.tip_window = None
         cursor = user32.LoadCursorW(None, ctypes.c_void_p(32512))   # IDC_ARROW
         for name, style in (("MacLayerWindow", 0), ("MacLayerView", CS_HREDRAW | CS_VREDRAW)):
             wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), style, self.proc, 0, 0, self.hinst, None, cursor,
@@ -644,6 +658,68 @@ class Win32Backend(Backend):
         return self.app_icons
 
     app_icons: Optional[list] = None
+
+    # ---------------------------------------------------------------- the pointer, tool tips
+    SHAPES = {"arrow": 32512, "text": 32513, "hand": 32649, "grab": 32646, "sides": 32644, "updown": 32645, "cross": 32515, "no": 32648}
+    shape: object = "arrow"
+
+    def show_cursor(self, shape) -> None:
+        self.shape = shape
+        user32.SetCursor(self._cursor())
+
+    def _cursor(self):
+        """The HCURSOR of the shape that is wanted."""
+        shape = self.shape
+        if shape is None:
+            return None
+        made = self.cursors.get(shape)
+        if made is None:
+            if isinstance(shape, tuple):
+                from ..appkit_cursor import picture
+                from .win32_tray import cursor_handle
+
+                found = picture(self.R, shape)
+                made = cursor_handle(*found) if found is not None else None
+            made = self.cursors[shape] = made or user32.LoadCursorW(None, ctypes.c_void_p(self.SHAPES.get(shape, 32512)))
+        return made
+
+    def _tip_window(self):
+        if self.tip_window is None:
+            ctypes.WinDLL("comctl32").InitCommonControls()
+            self.tip_window = user32.CreateWindowExW(8, "tooltips_class32", None, WS_POPUP | 3, 0, 0, 0, 0, None, None, self.hinst, None)
+            info = self._tip_info("")
+            user32.SendMessageW(self.tip_window, WM_USER + 50, 0, ctypes.addressof(info))        # TTM_ADDTOOLW
+            user32.SendMessageW(self.tip_window, WM_USER + 24, 0, 400)                           # TTM_SETMAXTIPWIDTH: more lines
+        return self.tip_window
+
+    def _tip_info(self, text: str):
+        self.tip_text = ctypes.create_unicode_buffer(text)
+        return TOOLINFOW(ctypes.sizeof(TOOLINFOW), 0xA0, None, 1, W.RECT(), None, ctypes.addressof(self.tip_text), 0)      # TTF_TRACK, _ABSOLUTE
+
+    def show_tip(self, w, text: str) -> None:
+        tip, at, info = self._tip_window(), W.POINT(), self._tip_info(text)
+        user32.GetCursorPos(ctypes.byref(at))
+        user32.SendMessageW(tip, WM_USER + 57, 0, ctypes.addressof(info))                        # TTM_UPDATETIPTEXTW
+        user32.SendMessageW(tip, WM_USER + 18, 0, (at.y + 20 & 0xFFFF) << 16 | at.x + 4 & 0xFFFF)          # TTM_TRACKPOSITION
+        user32.SendMessageW(tip, WM_USER + 17, 1, ctypes.addressof(info))                        # TTM_TRACKACTIVATE
+        if w.native is not None:                          # (hear of it when the pointer leaves the window)
+            track = TRACKMOUSEEVENT(ctypes.sizeof(TRACKMOUSEEVENT), 2, w.native, 0)
+            user32.TrackMouseEvent(ctypes.byref(track))
+
+    def hide_tip(self) -> None:
+        if self.tip_window is not None:
+            info = self._tip_info("")
+            user32.SendMessageW(self.tip_window, WM_USER + 17, 0, ctypes.addressof(info))
+
+    def _over_control(self, w, hwnd) -> None:
+        """The pointer moves over one of Windows' own controls: it has a shape itself, but a tool tip may belong to it."""
+        from ..appkit_cursor import rest
+
+        v, at = self.views_by_hwnd.get(hwnd), W.POINT()
+        if v is not None:
+            user32.GetCursorPos(ctypes.byref(at))
+            user32.ScreenToClient(w.native, ctypes.byref(at))
+            rest(self.R, w, v.obj, (at.x, w.frame[3] - (at.y - w.bar)))
 
     def is_native(self, v) -> bool:
         """Whether Windows has a control for this view; maclayer draws the others."""
@@ -1204,6 +1280,15 @@ class Win32Backend(Backend):
             return 0
         if msg == WM_ERASEBKGND and w is not None:
             return 1
+        if msg == WM_SETCURSOR and w is not None and lparam & 0xFFFF == 1:             # (over the content)
+            if wparam == hwnd:
+                user32.SetCursor(self._cursor())
+                return 1
+            self._over_control(w, wparam)
+        if msg == WM_MOUSELEAVE:
+            from ..appkit_cursor import left
+
+            left(self.R)
         if msg == WM_SETFOCUS and w is not None:
             self._refocus(w)                 # the window came to the front: back to where the user was typing
             return 0

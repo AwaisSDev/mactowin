@@ -136,10 +136,13 @@ def key(R: Runtime, w, name: str, flags: int = 0, text: Optional[str] = None, up
 
 
 def post(R: Runtime, ev: int) -> None:
+    from .appkit_cursor import away
     from .appkit_drag import feed
 
     if feed(R, ev):                        # (something is being dragged)
         return
+    if _info(R, ev).get("type") not in (MOVED, KEY_UP, FLAGS):
+        away(R)
     st = events(R)
     if st.waiting:
         st.queue.append(ev)
@@ -179,6 +182,8 @@ def _hover(R: Runtime, w, loc) -> None:
             continue
         inside[obj] = now
         sel = "mouseEntered:" if now else "mouseExited:"
+        if now and area["options"] & 4 and area["owner"] and R.responds(area["owner"], "cursorUpdate:"):
+            R.send(area["owner"], "cursorUpdate:", new_event(R, 17, w.obj, location=loc, area=obj))
         if area["options"] & 1 and area["owner"] and R.responds(area["owner"], sel):
             R.send(area["owner"], sel, new_event(R, ENTERED if now else EXITED, w.obj, location=loc, area=obj))
 
@@ -343,6 +348,7 @@ def _win_send_event(R, obj, sel):
     name = _MOUSE_SEL.get(kind)
     if name is None:
         return
+    from .appkit_cursor import moved
     from .gestures import begins, feed as feed_gestures
 
     if kind in (DOWN, RIGHT_DOWN, 25):
@@ -367,6 +373,7 @@ def _win_send_event(R, obj, sel):
         return R.send(hit, name, ev)
     if kind == MOVED:
         hit = hit_view(R, w, e["location"])
+        moved(R, w, hit, e["location"])
     else:
         hit = st.captured or hit_view(R, w, e["location"])
         if kind in (UP, RIGHT_UP, 26):

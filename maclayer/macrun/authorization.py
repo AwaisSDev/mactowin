@@ -97,11 +97,6 @@ def _job(L):
     L.ret(0)
 
 
-@libc("SMLoginItemSetEnabled")
-def _login_item(L):
-    L.ret(1)
-
-
 @libc("SMJobCopyDictionary")
 def _job_dictionary(L):
     L.ret(0)

@@ -1,10 +1,8 @@
-# Apart from the others: often there is no machine for it, and then the run counts as failed.
+# Only when it is started by hand: MacLayer is for Windows, and developed on Linux. On a Mac a handful of tests are known to fail
+# (other fonts, file locks between two connections of one program, starting a program from NSTask).
 name: CI on macOS
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:

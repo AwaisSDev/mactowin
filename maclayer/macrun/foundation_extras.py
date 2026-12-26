@@ -1317,8 +1317,8 @@ def _give_attributes(R: Runtime, host: str, attributes: int) -> None:
     if "NSFilePosixPermissions" in given:
         modes.change(host, int(R.send(given["NSFilePosixPermissions"], "longLongValue")))
     if "NSFileModificationDate" in given:
-        R.send(given["NSFileModificationDate"], "timeIntervalSince1970")
-        modes.set_times(host, None, int(R.d(0) * 10 ** 9))
+        when = R.send(given["NSFileModificationDate"], "timeIntervalSince1970", float_result=True)
+        modes.set_times(host, None, int(when * 10 ** 9))
 
 
 @method("NSFileManager", "setAttributes:ofItemAtPath:error:")

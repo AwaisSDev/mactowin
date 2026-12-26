@@ -48,6 +48,9 @@ class Backend:
     def set_menu(self, menu): pass
     def minimize_window(self, w): pass
     def focus(self, w, v): pass
+    def show_cursor(self, shape): pass                     # appkit_cursor.NAMED's, ("image", ...), or None: hidden
+    def show_tip(self, w, text): sys.stderr.write(f"[gui] tip {text!r}\n")
+    def hide_tip(self): pass
     def select_text(self, v, anchor, head): pass
 
     def text_selection(self, v) -> Optional[Tuple[int, int]]:
@@ -401,6 +404,13 @@ class Backend:
             if v is None:
                 raise RuntimeError("GUI script: no editable text field")
             self.type_text(v, arg)
+        elif cmd == "hover":        # hover:x,y  the pointer goes there: what does it look like, and what does it say?
+            from ..appkit_cursor import described
+            from ..appkit_events import mouse
+
+            x, y = (float(n) for n in arg.split(","))
+            mouse(R, self.front_window(), "move", x, y)
+            sys.stderr.write(f"[gui] pointer {described(R)}\n")
         elif cmd in ("clickat", "dblclickat", "rightclickat", "drag", "wheel"):    # x,y in the front window
             self.pointer(cmd, [float(n) for n in arg.split(",")])
         elif cmd == "texts":        # everything written in the front window, with its place
