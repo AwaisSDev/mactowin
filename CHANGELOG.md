@@ -1,6 +1,6 @@
 # Changes
 
-## 1.0 (not released yet)
+## 1.0 (December 2026)
 
 The first version that is meant for others to use. In short: many Mac apps open and work on Windows without their source code. They are
 slow, and not every one works.

@@ -46,7 +46,7 @@ jobs:
           $env:PATH = "C:\Windows\System32;C:\Windows"
           & $m --version
           $out = (& $m run brew:figlet -f slant Windows) -join "`n"; Write-Host $out
-          if (-not $out.Contains("| | /| / / / / __")) { throw "figlet did not draw" }
+          if (-not $out.Contains("| | /| / / / __ ")) { throw "figlet did not draw" }
           $env:MACLAYER_GUI_SCRIPT = "wait:4000;dump;shot:$pwd\dist\app.png;quit"
           & $m cask:hex-fiend 2>&1 | Tee-Object -Variable log | Out-Host
           if ($LASTEXITCODE -ne 0 -or -not (($log -join "`n") -match "(?m)^window .*visible=True")) { throw "no window of Hex Fiend" }

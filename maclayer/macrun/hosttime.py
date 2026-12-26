@@ -21,3 +21,4 @@ def install() -> None:
         return t
     time.time = now
     time.time_ns = lambda: int(now() * 1e9)
+    time.monotonic, time.monotonic_ns = time.perf_counter, time.perf_counter_ns      # (both count from when the PC was started)

@@ -211,7 +211,6 @@ WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_CHILD, WS_VISIBLE, WS_BORDER, WS_TABSTOP = (0
 WS_CLIPCHILDREN, WS_POPUP = 0x2000000, 0x80000000
 WM_SOON = 0x8000 + 77                                    # (WM_APP and more: one's own)
 EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL, EM_SETCUEBANNER = 0x100, 0x300, 0xB0, 0xB1, 0x1501
-WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
 SS_LEFT, ES_AUTOHSCROLL, ES_PASSWORD = 0, 0x80, 0x20
 MF_STRING, MF_POPUP, MF_SEPARATOR, MF_CHECKED, MF_GRAYED, MF_BYPOSITION = 0, 0x10, 0x800, 0x8, 0x1, 0x400
@@ -480,6 +479,18 @@ def _font(size: float, bold):
                               int(getattr(bold, "italic", False)), 0, 0, 1, 0, 0, 5, kind, name)
         _FONTS[key] = f
     return f
+
+
+@functools.lru_cache(maxsize=256)
+def _line(font: int) -> int:
+    """How high a line of a GDI font is."""
+    hdc = user32.GetDC(None)
+    old = gdi32.SelectObject(hdc, font)
+    tm = TEXTMETRICW()
+    gdi32.GetTextMetricsW(hdc, ctypes.byref(tm))
+    gdi32.SelectObject(hdc, old)
+    user32.ReleaseDC(None, hdc)
+    return tm.tmHeight
 
 
 def _parts(s: str, size: float, face) -> list:
@@ -753,7 +764,7 @@ class Win32Backend(Backend):
         cid = self.next_id
         self.next_id += 1
         make = {"button": (0, "BUTTON", v.text, BS_PUSHBUTTON), "checkbox": (0, "BUTTON", v.text, BS_AUTOCHECKBOX),
-                "field": (WS_EX_CLIENTEDGE, "EDIT", v.text, ES_AUTOHSCROLL)}[v.kind]
+                "field": (0, "EDIT", v.text, ES_AUTOHSCROLL)}[v.kind]
         if v.kind == "field" and self.R.is_kind(v.obj, "NSSecureTextField"):
             style |= ES_PASSWORD
         hwnd = user32.CreateWindowExW(make[0], make[1], make[2], style | make[3], x, y, vw, vh, w.native, cid,
@@ -793,7 +804,13 @@ class Win32Backend(Backend):
         if v.kind == "field":                        # (the magnifying glass and the button there are drawn)
             from ..appkit_fields import lead
 
-            x, vw = x + int(lead(self.R, v)), vw - int(lead(self.R, v)) - int(v.trailing)
+            # (its frame is drawn, too: Windows' own takes up so much that the words would be cut off in a Mac's low fields)
+            x, vw = x + 4 + int(lead(self.R, v)), max(vw - 8 - int(lead(self.R, v)) - int(v.trailing), 1)
+            line = _line(_font(*v.font))
+            if vh <= 2.2 * line:
+                y, vh = y + max((vh - line) // 2, 1), max(min(line, vh - 2), 1)
+            else:
+                y, vh = y + 2, vh - 4
         return x, y, vw, vh
 
     def _clip(self, v) -> None:
@@ -1199,8 +1216,6 @@ class Win32Backend(Backend):
         old = gdi32.SelectObject(mem, bmp)
         dirty = ps.rcPaint
         painter = GdiPainter(mem)
-        from ..appkit_fields import lead
-
         try:
             user32.FillRect(mem, ctypes.byref(rc), self.bg_brush)
             if w.background:
@@ -1209,7 +1224,7 @@ class Win32Backend(Backend):
             bar = int(w.bar)
             painter.push(0, bar)
             try:
-                self.compose(w, painter, skip=lambda v: v.native is not None and not v.trailing and not lead(self.R, v),
+                self.compose(w, painter, skip=lambda v: v.native is not None and v.kind != "field",
                              within=(dirty.left, dirty.top - bar, dirty.right - dirty.left, dirty.bottom - dirty.top))
             finally:
                 painter.pop()
@@ -1344,6 +1359,8 @@ class Win32Backend(Backend):
             v = next((x for x in self.controls_by_id.values() if x.native == lparam), None)
             if v is not None and v.text_color:
                 gdi32.SetTextColor(wparam, _rgb(v.text_color))
+            if v is not None and v.kind == "field":       # (one that is not enabled)
+                return gdi32.GetStockObject(0)            # WHITE_BRUSH
             return self.bg_brush
         if msg == WM_CLOSE and hwnd in self.windows_by_hwnd:
             w = self.windows_by_hwnd[hwnd]
@@ -1638,6 +1655,7 @@ class Win32Backend(Backend):
         count = W.DWORD(0)
         gdi32.AddFontMemResourceEx(data, len(data), None, ctypes.byref(count))
         _FONTS.clear()
+        _line.cache_clear()
 
     def font_file(self, size, face):
         """GDI gives a font's file whatever it chose for the name; a collection's fonts one at a time."""

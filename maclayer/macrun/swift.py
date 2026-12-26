@@ -367,6 +367,8 @@ def _csops(L):
 def _asl_log(L):
     # Swift's fatalError() reports through Apple System Log: write the message to stderr
     msg = L.s(3 if L.stub_kind == "asl_log" else 1)
+    if msg == b"%s":                                      # (Swift's runtime, which has written it to stderr already)
+        return L.ret(0)
     L.err.write(msg.rstrip(b"\n") + b"\n")
     L.err.flush()
     L.ret(0)

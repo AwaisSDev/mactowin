@@ -447,7 +447,9 @@ def draw_control(b, R, v, p) -> None:
         from ..appkit_fields import field_session, lead, placeholder
         from ..appkit_labels import frame_style
 
-        s = field_session(R, v.obj)
+        s, hint = field_session(R, v.obj), placeholder(R, v)
+        if v.native is not None:                          # (Windows' own field lies in the frame, and shows the words)
+            s, text, hint = None, "", ""
         bezel, back = frame_style(R, v)
         if s is not None and (v.on_dark or in_table(R, v)):    # what is edited in a list is on its own white
             back = bezel = True
@@ -455,7 +457,7 @@ def draw_control(b, R, v, p) -> None:
             color = WHITE
         p.push(0.0, 0.0, rect)                            # (nothing of it shows beside it)
         try:
-            field(b, p, rect, text, placeholder(R, v), v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
+            field(b, p, rect, text, hint, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
                   (v.background or WHITE) if back else None, bezeled=bezel,
                   selection=(s.start, s.end) if s else None, ellipsis=s is None, lead=lead(R, v))
         finally:

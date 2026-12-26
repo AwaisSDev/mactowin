@@ -17,8 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # name: what to do before the picture; the slower ones get more time
 APPS = {
     "hex-fiend": "", "itsycal": "status:;wait:1500;", "vienna": "wait:4000;", "skim": "", "textmate": "", "hammerspoon": "",
-    "transmission": "", "quicksilver": "", "selfcontrol": "", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
-    "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", 
+    "transmission": "", "quicksilver": "", "selfcontrol": "answer:Don't Send Reports;", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
+    "sequel-ace": "answer:Don't Share;wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", 
     # (closes what it has to announce; its own tool must reach it from its terminal. Typed again later: the first time it may not be ready)
     "cmux": "wait:40000;clickat:435,24;wait:3000;keys:cmux ping > {proof};key:return;wait:15000;clickat:600,400;wait:1000;keys:cmux ping > {proof};"
             "key:return;wait:25000;",

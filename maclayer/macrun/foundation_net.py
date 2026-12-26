@@ -10,6 +10,7 @@ with Apple's codes.
 
 from __future__ import annotations
 
+import http.client
 import os
 import tempfile
 import urllib.error
@@ -33,7 +34,7 @@ for _n, _s in (("NSURLRequest", "NSObject"), ("NSMutableURLRequest", "NSURLReque
 
 NSURLErrorDomain = "NSURLErrorDomain"
 ERR_UNKNOWN, ERR_CANCELLED, ERR_BAD_URL, ERR_TIMED_OUT = -1, -999, -1000, -1001
-ERR_CANNOT_FIND_HOST, ERR_CANNOT_CONNECT, ERR_NOT_CONNECTED = -1003, -1004, -1009
+ERR_CANNOT_FIND_HOST, ERR_CANNOT_CONNECT, ERR_CONNECTION_LOST, ERR_NOT_CONNECTED = -1003, -1004, -1005, -1009
 TIMEOUT = 30.0
 
 
@@ -337,6 +338,8 @@ def _load(req: Request, piece=None):
             while going:
                 body = h.read1(65536)
                 if not body:
+                    if h.length:                          # (how much is still to come: the connection broke off)
+                        raise http.client.IncompleteRead(b"", h.length)
                     break
                 going = piece(body)
             return b"", answer, 0
@@ -351,6 +354,8 @@ def _load(req: Request, piece=None):
                                      url)
     except TimeoutError:
         return b"", None, (ERR_TIMED_OUT, "The request timed out.", url)
+    except (http.client.IncompleteRead, ConnectionError):
+        return b"", None, (ERR_CONNECTION_LOST, "The network connection was lost.", url)
     except Exception as e:  # noqa: BLE001
         return b"", None, (ERR_UNKNOWN, f"An unknown error occurred. ({e})", url)
 

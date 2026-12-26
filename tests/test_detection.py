@@ -239,3 +239,25 @@ def test_a_program_alone_is_run(tmp_path, monkeypatch):
     app.mkdir()
     assert main([str(app)]) == 0 and main(["cask:x", "-a"]) == 0
     assert seen == [(str(app), []), ("cask:x", ["-a"])]
+
+
+def test_a_download_that_breaks_off_is_an_error():
+    import socket
+    import threading
+
+    from maclayer.macrun.foundation_net import Request, _load
+
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        for _ in range(2):
+            c = server.accept()[0]
+            c.recv(4096)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf of it")
+            c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    req, pieces = Request(f"http://127.0.0.1:{server.getsockname()[1]}/"), []
+    for piece in (None, lambda x: pieces.append(x) or True):
+        body, answer, err = _load(req, piece)
+        assert answer is None and err[0] == -1005, "NSURLErrorNetworkConnectionLost"
+    assert pieces[1:] == [b"half of it"]

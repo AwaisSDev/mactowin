@@ -269,7 +269,7 @@ class Backend:
         chosen = 0
         if self.answers and len(self.answers[0]) == 1 and self.answers[0][0] in buttons:
             chosen = buttons.index(self.answers.pop(0)[0])
-        sys.stderr.write(f"[alert] {message}\n{info}\n" + (f"-> {buttons[chosen]}\n" if len(buttons) > 1 else ""))
+        sys.stderr.write(f"[alert] {message}\n{info}\n" + (f"-> {buttons[chosen]}\n   (of: {' | '.join(buttons)})\n" if len(buttons) > 1 else ""))
         return chosen
 
     def notify(self, title: str, text: str) -> None:
