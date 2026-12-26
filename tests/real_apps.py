@@ -19,8 +19,9 @@ APPS = {
     "hex-fiend": "", "itsycal": "status:;wait:1500;", "vienna": "wait:4000;", "skim": "", "textmate": "", "hammerspoon": "",
     "transmission": "", "quicksilver": "", "selfcontrol": "", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
     "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", 
-    # (closes what it has to announce; its own tool must reach it from its terminal)
-    "cmux": "wait:40000;clickat:435,24;wait:3000;keys:cmux ping > {proof};key:return;wait:25000;",
+    # (closes what it has to announce; its own tool must reach it from its terminal. Typed again later: the first time it may not be ready)
+    "cmux": "wait:40000;clickat:435,24;wait:3000;keys:cmux ping > {proof};key:return;wait:15000;clickat:600,400;wait:1000;keys:cmux ping > {proof};"
+            "key:return;wait:25000;",
     "alt-tab": "wait:3000;", "pearcleaner": "wait:4000;", "jordanbaird-ice": "status:;wait:1500;menu:Permissions;wait:3000;", "stats": "wait:3000;",
     "hiddenbar": "wait:3000;", "linearmouse": "wait:3000;", "monitorcontrol": "wait:3000;", "the-unarchiver": "", "latest": "wait:8000;",
     "swiftbar": "answer:{plugins};wait:8000;",              # (asks for its folder of plugins while it starts; ours has one)

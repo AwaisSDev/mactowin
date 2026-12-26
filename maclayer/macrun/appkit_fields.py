@@ -412,6 +412,16 @@ def _field_background(R, obj, sel):
     appkit._changed(R, v)
 
 
+def placeholder(R: Runtime, v) -> str:
+    """What an empty field says, in gray."""
+    return v.placeholder or ("Search" if R.is_kind(v.obj, "NSSearchField") else "")
+
+
+def lead(R: Runtime, v) -> float:
+    """Room at a field's beginning: for a search field's magnifying glass."""
+    return 20.0 if v.kind == "field" and v.frame[2] >= 60 and R.is_kind(v.obj, "NSSearchField") else 0.0
+
+
 @_new("NSTextField", "drawsBackground", "isBezeled", "isBordered")
 def _field_look(R, obj, sel):
     key = sel[2].lower() + sel[3:] if sel.startswith("is") else sel

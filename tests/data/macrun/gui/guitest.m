@@ -1,6 +1,7 @@
 // GUI tests: guitest <name> puts up a window; the GUI script of the test drives it and the output says
 // what the program saw.
 #include "guitest.h"
+extern Class objc_getClass(const char *);
 
 static NSWindow *win;
 static NSView *root;
@@ -1940,10 +1941,109 @@ static int tiles;
 }
 @end
 
+// ---------------------------------------------------------------- shares: who gets how much room; and what a program calls its classes in archives
+@interface NSObject (Shares)
+- (Class)class;
+- (id)performSelector:(SEL)s withObject:(id)o;
+- (id)performSelector:(SEL)s;
+@end
+@interface NSCoder : NSObject
+- (void)encodeObject:(id)o forKey:(NSString *)k;
+- (id)decodeObjectForKey:(NSString *)k;
+@end
+@protocol NSCoding
+- (void)encodeWithCoder:(NSCoder *)c;
+- (id)initWithCoder:(NSCoder *)c;
+@end
+@interface NSView (Shares)
+@property (readonly) NSLayoutYAxisAnchor *centerYAnchor;
+@end
+@interface NSKeyedArchiver : NSCoder
++ (NSData *)archivedDataWithRootObject:(id)o;
++ (void)setClassName:(NSString *)n forClass:(Class)c;
+@end
+@interface NSKeyedUnarchiver : NSCoder
++ (id)unarchiveObjectWithData:(NSData *)d;
++ (void)setClass:(Class)c forClassName:(NSString *)n;
+@end
+extern NSString *NSStringFromClass(Class c);
+@protocol Places
+- (int)authorizationStatus;
+- (void)startUpdatingLocation;
+- (void)setDelegate:(id)d;
+@end
+@interface Apple : NSObject <NSCoding>
+@property (copy) NSString *kind;
+@end
+@implementation Apple
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:self.kind forKey:@"kind"]; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) self.kind = [c decodeObjectForKey:@"kind"]; return self; }
+@end
+@interface Pear : Apple @end
+@implementation Pear @end
+
+@interface Shares : NSObject <NSApplicationDelegate> @end
+@implementation Shares {
+    NSSplitView *split;
+    NSView *left, *right, *row, *box;
+}
+- (void)start {
+    split = [[NSSplitView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    split.vertical = YES;
+    split.dividerStyle = 2;
+    left = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 60, 300)];
+    right = [[NSView alloc] initWithFrame:NSMakeRect(61, 0, 339, 300)];
+    [split addSubview:left];
+    [split addSubview:right];
+    [left.widthAnchor constraintGreaterThanOrEqualToConstant:150].active = YES;           // (more than it has)
+    [root addSubview:split];
+    [split.leadingAnchor constraintEqualToAnchor:root.leadingAnchor].active = YES;
+    [split.trailingAnchor constraintEqualToAnchor:root.trailingAnchor].active = YES;
+    [split.topAnchor constraintEqualToAnchor:root.topAnchor].active = YES;
+    [split.bottomAnchor constraintEqualToAnchor:root.bottomAnchor].active = YES;
+    split.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSStackView *stack = [NSStackView stackViewWithViews:@[]];                            // a row is as high as what is in it
+    stack.orientation = 1;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [right addSubview:stack];
+    [stack.topAnchor constraintEqualToAnchor:right.topAnchor].active = YES;
+    [stack.leadingAnchor constraintEqualToAnchor:right.leadingAnchor].active = YES;
+    row = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 170)];
+    box = [NSView new];
+    box.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:box];
+    [box.heightAnchor constraintEqualToConstant:18].active = YES;
+    [box.widthAnchor constraintEqualToConstant:50].active = YES;
+    [box.centerYAnchor constraintEqualToAnchor:row.centerYAnchor].active = YES;
+    [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|->=8-[box]->=8-|" options:0 metrics:nil
+                                                                                       views:@{@"box": box}]];
+    [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-4-[box]->=4-|" options:0 metrics:nil
+                                                                                       views:@{@"box": box}]];
+    [stack addArrangedSubview:row];
+    [self performSelector:@selector(tell) withObject:nil afterDelay:0.2];
+}
+- (void)tell {
+    say(@"left %.0f right %.0f", left.frame.size.width, right.frame.size.width);
+    say(@"row %.0f high, box at %.0f %.0f", row.frame.size.height, box.frame.origin.x, box.frame.origin.y);
+    Apple *a = [Apple new];
+    a.kind = @"Boskoop";
+    [NSKeyedArchiver setClassName:@"Fruit" forClass:[Apple class]];
+    NSData *d = [NSKeyedArchiver archivedDataWithRootObject:a];
+    say(@"unknown: %d", [NSKeyedUnarchiver unarchiveObjectWithData:d] == nil);
+    [NSKeyedUnarchiver setClass:[Pear class] forClassName:@"Fruit"];
+    Apple *b = [NSKeyedUnarchiver unarchiveObjectWithData:d];
+    say(@"a %@ is a %@ now", b.kind, NSStringFromClass([b class]));
+    id<Places> manager = [[objc_getClass("CLLocationManager") alloc] init];
+    [manager setDelegate:self];
+}
+- (void)locationManagerDidChangeAuthorization:(id<Places>)m { say(@"location: %d", [m authorizationStatus]); [m startUpdatingLocation]; }
+- (void)locationManager:(id)m didFailWithError:(NSError *)e { say(@"%@ %d", e.domain, (int)e.code); }
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
-
-extern Class objc_getClass(const char *);
 
 int main(int argc, const char **argv) {
     NSApplication *app = [NSApplication sharedApplication];

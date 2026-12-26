@@ -3,6 +3,8 @@ their cells hold in nibs."""
 
 from __future__ import annotations
 
+from typing import Tuple
+
 from . import appkit
 from .appkit import gui, perform_action, view
 from .appkit_extras import APPKIT_MODULES, bag_value, from_window
@@ -97,14 +99,19 @@ def _pi_animate(R, obj, sel):
         appkit._changed(R, view(R, obj))
 
 
-@method("NSProgressIndicator", "intrinsicContentSize")
-def _progress_size(R, obj, sel):
+def progress_size(R: Runtime, obj: int) -> Tuple[float, float]:
+    """How large a wheel is; a bar is only as high as it is, and as wide as one likes (-1)."""
     p, size = progress(R, obj), bag_value(R, obj, "controlSize")
     size = size or int(p.small)
     if p.spinning:
         side = {1: 16.0, 2: 10.0, 3: 64.0}.get(size, 32.0)
-        return R.ret_d(side, side)
-    R.ret_d(-1.0, 12.0 if size in (1, 2) else 20.0)
+        return side, side
+    return -1.0, 12.0 if size in (1, 2) else 20.0
+
+
+@method("NSProgressIndicator", "intrinsicContentSize")
+def _progress_size(R, obj, sel):
+    R.ret_d(*progress_size(R, obj))
 
 
 @method("NSProgressIndicator", "sizeToFit")

@@ -77,6 +77,7 @@ class Encoder:
         self.finished = False
         self.data_obj = 0                         # initForWritingWithMutableData:
         self.unkeyed = 0
+        self.names: Dict[int, str] = {}           # what the program wants its classes to be called in the archive
 
 
 def _enc(R: Runtime, coder: int) -> Optional[Encoder]:
@@ -171,7 +172,8 @@ def encode_object(R: Runtime, enc: Encoder, obj: int) -> UID:
                 R.send(obj, "encodeWithCoder:", coder)
         finally:
             enc.current, enc.unkeyed = saved
-    d["$class"] = _class_uid(enc, classes)
+    called = enc.names.get(R.class_of(obj).addr) or R.data_cells.get("archive-names", {}).get(R.class_of(obj).addr)
+    d["$class"] = _class_uid(enc, [called] + classes[1:] if called else classes)
     return UID(idx)
 
 
@@ -386,14 +388,26 @@ def _ka_flags(R, obj, sel):
     R.ret(1)
 
 
-@method("NSKeyedArchiver", "setOutputFormat:", "setRequiresSecureCoding:", "setDelegate:", "setClassName:forClass:")
+@method("NSKeyedArchiver", "setOutputFormat:", "setRequiresSecureCoding:", "setDelegate:")
 def _ka_noop(R, obj, sel):
     pass
 
 
 @classmethod_("NSKeyedArchiver", "setClassName:forClass:")
-def _ka_class_noop(R, cls, sel):
-    pass
+@method("NSKeyedArchiver", "setClassName:forClass:")
+def _ka_set_class_name(R, obj, sel):
+    """The archive calls a class something else: every archiver's, or this one's."""
+    enc = _enc(R, obj)
+    table = enc.names if enc is not None else R.data_cells.setdefault("archive-names", {})
+    table[R.x(3)] = py_str(R, R.x(2)) if R.x(2) else ""
+
+
+@classmethod_("NSKeyedArchiver", "classNameForClass:")
+@method("NSKeyedArchiver", "classNameForClass:")
+def _ka_class_name(R, obj, sel):
+    enc = _enc(R, obj)
+    name = (enc.names if enc is not None else R.data_cells.get("archive-names", {})).get(R.x(2), "")
+    R.ret(new_string(R, name) if name else 0)
 
 
 # ======================================================================= decoding
@@ -406,6 +420,7 @@ class Decoder:
         self.current: Optional[dict] = None
         self.unkeyed = 0
         self.failed = False
+        self.classes: Dict[str, int] = {}         # what the program wants to be made for a class name of the archive
 
 
 def _dec(R: Runtime, coder: int) -> Optional[Decoder]:
@@ -549,6 +564,9 @@ def _decode_dict(R: Runtime, coder: int, dec: Decoder, idx: int, d: dict) -> int
     # the program's own class (or a framework class it knows how to decode itself)
     cls = 0
     for n in names:
+        cls = dec.classes.get(n) or R.data_cells.get("archive-classes", {}).get(n, 0)
+        if cls or n == "NSObject" != names[0]:            # (a bare NSObject in place of a class nobody knows helps no one)
+            break
         c = R.by_name.get(n)
         if c is not None and not getattr(c, "missing", False):
             cls = c.addr
@@ -631,8 +649,19 @@ def _ku_from_file(R, cls, sel):
 
 
 @classmethod_("NSKeyedUnarchiver", "setClass:forClassName:")
-def _ku_set_class(R, cls, sel):
-    pass
+@method("NSKeyedUnarchiver", "setClass:forClassName:")
+def _ku_set_class(R, obj, sel):
+    """An archive's class has another name in this program: for every unarchiver, or for this one."""
+    dec, name = _dec(R, obj), py_str(R, R.x(3))
+    table = dec.classes if dec is not None else R.data_cells.setdefault("archive-classes", {})
+    table[name] = R.x(2)
+
+
+@classmethod_("NSKeyedUnarchiver", "classForClassName:")
+@method("NSKeyedUnarchiver", "classForClassName:")
+def _ku_class_for(R, obj, sel):
+    dec, name = _dec(R, obj), py_str(R, R.x(2))
+    R.ret((dec.classes if dec is not None else R.data_cells.get("archive-classes", {})).get(name, 0))
 
 
 # instance side: a data decoder, or else the nib loader's coder

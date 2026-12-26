@@ -1103,7 +1103,9 @@ def _field_text_color(R, obj, sel):
 
 @method("NSTextField", "setPlaceholderString:")
 def _field_placeholder(R, obj, sel):
-    view(R, obj).placeholder = py_str(R, R.x(2))
+    v = view(R, obj)
+    v.placeholder = py_str(R, R.x(2)) if R.x(2) else ""
+    _changed(R, v)
 
 
 @classmethod_("NSButton", "buttonWithTitle:target:action:")

@@ -499,16 +499,42 @@ def segment_titles(R: Runtime, obj: int):
              segs.get(i, {}).get("Width", 0.0), bool(segs.get(i, {}).get("Selected"))) for i in range(n)]
 
 
+SEGMENT_ROOM = 14.0                                       # beside the words of a segment
+
+
+def natural_widths(b, segs, font) -> List[float]:
+    """How wide each segment would like to be (b: what measures text)."""
+    return [width or (b.text_width(label, font) if label else 0.0) + (image[0][0] + 2 if image else 0.0) + SEGMENT_ROOM
+            for label, image, width, _on in segs]
+
+
+def segment_widths(b, segs, font, total: float, equal: bool = False) -> List[float]:
+    """The segments' widths in a control `total` wide. Those with no width of their own share what is left: all alike if there is
+    room for each one's words (or `equal` says so), else each as wide as its words need, and a bit more or less."""
+    free = [i for i, s in enumerate(segs) if not s[2]]
+    out = [s[2] for s in segs]
+    if not free:
+        return out
+    left = total - sum(out)
+    wish = natural_widths(b, segs, font)
+    if equal or max(wish[i] for i in free) <= left / len(free) + 0.01:
+        for i in free:
+            out[i] = left / len(free)
+        return out
+    more = (left - sum(wish[i] for i in free)) / len(free)
+    for i in free:
+        out[i] = max(0.0, wish[i] + more)
+    return out
+
+
 def segment_clicked(R: Runtime, v, x: float) -> None:
     """A click at x in a segmented control: select that segment and send the action."""
-    from .appkit import perform_action
+    from .appkit import gui, perform_action
 
     segs = segment_titles(R, v.obj)
-    free = [s for s in segs if not s[2]]
-    each = (v.frame[2] - sum(s[2] for s in segs)) / len(free) if free else 0.0
+    widths = segment_widths(gui(R), segs, v.font, v.frame[2], bag_value(R, v.obj, "segmentDistribution") == 2)
     left = 0.0
-    for i, seg in enumerate(segs):
-        width = seg[2] or each
+    for i, (seg, width) in enumerate(zip(segs, widths)):
         if left <= x < left + width:
             mode = bag_value(R, v.obj, "trackingMode", 0)       # 0 select one, 1 select any, 2 momentary
             all_segs = _segments(R, v.obj)

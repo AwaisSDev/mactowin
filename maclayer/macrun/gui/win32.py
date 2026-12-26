@@ -25,7 +25,7 @@ from typing import Callable, Dict, List, Optional
 from ..exceptions import guarded
 from ..graphics import outline
 from . import Backend, fontchoice
-from .draw import Shapes
+from .draw import Shapes, pixels
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32")
@@ -139,6 +139,7 @@ _sig(user32.UpdateWindow, W.BOOL, W.HWND)
 _sig(user32.DestroyWindow, W.BOOL, W.HWND)
 _sig(user32.EnableWindow, W.BOOL, W.HWND, W.BOOL)
 _sig(user32.SetForegroundWindow, W.BOOL, W.HWND)
+_sig(user32.SetWindowPos, W.BOOL, W.HWND, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.UINT)
 _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 _sig(user32.LoadCursorW, W.HANDLE, W.HINSTANCE, W.LPVOID)
 _sig(user32.SetCursor, W.HANDLE, W.HANDLE)
@@ -209,7 +210,7 @@ WS_MINIMIZEBOX, WS_MAXIMIZEBOX, WS_CHILD, WS_VISIBLE, WS_BORDER, WS_TABSTOP = (0
                                                                               0x10000000, 0x800000, 0x10000)
 WS_CLIPCHILDREN, WS_POPUP = 0x2000000, 0x80000000
 WM_SOON = 0x8000 + 77                                    # (WM_APP and more: one's own)
-EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL = 0x100, 0x300, 0xB0, 0xB1
+EN_SETFOCUS, EN_CHANGE, EM_GETSEL, EM_SETSEL, EM_SETCUEBANNER = 0x100, 0x300, 0xB0, 0xB1, 0x1501
 WS_EX_CLIENTEDGE = 0x200
 BS_PUSHBUTTON, BS_AUTOCHECKBOX, BM_CLICK, BM_GETCHECK, BM_SETCHECK = 0, 3, 0xF5, 0xF0, 0xF1
 SS_LEFT, ES_AUTOHSCROLL, ES_PASSWORD = 0, 0x80, 0x20
@@ -372,8 +373,7 @@ class GdiPainter(Shapes):
     def fill_rect(self, r, color):
         if r[2] <= 0 or r[3] <= 0:
             return
-        x0, y0, x1, y1 = self._box(r)
-        x1, y1 = max(x1, x0 + 1), max(y1, y0 + 1)
+        (x0, x1), (y0, y1) = pixels(self.ox + r[0], r[2]), pixels(self.oy + r[1], r[3])
         if len(color) < 4 or color[3] >= 0.999:
             user32.FillRect(self.hdc, ctypes.byref(W.RECT(x0, y0, x1, y1)), self._brush(color))
         elif color[3] > 0:
@@ -404,30 +404,23 @@ class GdiPainter(Shapes):
 
     # ---------------------------------------------------------------- text and images
     def text(self, x, y, s, size, bold, color):
+        # (where the letters of Apple's system font stand in their line; Windows' has more room above them)
+        self.text_on(x, y + 0.97 * size, s, size, bold, color)
+
+    def text_on(self, x, baseline, s, size, bold, color):
+        """Text standing on a baseline, whatever the font's ascent."""
         gdi32.SetBkMode(self.hdc, TRANSPARENT)
         gdi32.SetTextColor(self.hdc, _rgb(color))
+        before = gdi32.SetTextAlign(self.hdc, 24)                   # TA_BASELINE
         parts = _parts(s, size, bold)
-        before = gdi32.SetTextAlign(self.hdc, 24) if len(parts) > 1 else 24
-        if before != 24:                                     # (several fonts stand on one baseline)
-            gdi32.SelectObject(self.hdc, _font(size, bold))
-            tm = TEXTMETRICW()
-            gdi32.GetTextMetricsW(self.hdc, ctypes.byref(tm))
-            y += tm.tmAscent
         for part, font in parts:
             gdi32.SelectObject(self.hdc, font)
             units = len(part.encode("utf-16-le")) // 2
-            gdi32.TextOutW(self.hdc, int(self.ox + x), int(self.oy + y), part, units)
+            gdi32.TextOutW(self.hdc, math.floor(self.ox + x + 0.5), math.floor(self.oy + baseline + 0.5), part, units)
             if len(parts) > 1:
                 sz = W.SIZE()
                 gdi32.GetTextExtentPoint32W(self.hdc, part, units, ctypes.byref(sz))
                 x += sz.cx
-        if before != 24:
-            gdi32.SetTextAlign(self.hdc, before)
-
-    def text_on(self, x, baseline, s, size, bold, color):
-        """Text standing on a baseline, whatever the font's ascent."""
-        before = gdi32.SetTextAlign(self.hdc, 24)                   # TA_BASELINE
-        self.text(x + 0.5, baseline + 0.5, s, size, bold, color)
         gdi32.SetTextAlign(self.hdc, before)
 
     def image(self, r, width, height, rgba, alpha=1.0):
@@ -765,8 +758,9 @@ class Win32Backend(Backend):
         if v.kind == "checkbox":
             user32.SendMessageW(hwnd, BM_SETCHECK, 1 if v.state else 0, 0)
         elif v.kind == "field":
-            from ..appkit_fields import field_session
+            from ..appkit_fields import field_session, placeholder
 
+            user32.SendMessageW(hwnd, EM_SETCUEBANNER, 1, ctypes.c_wchar_p(placeholder(self.R, v)))
             s = field_session(self.R, v.obj)
             if s is not None:                    # already being edited before the window showed
                 self.select_text(v, s.anchor, s.head)
@@ -790,7 +784,10 @@ class Win32Backend(Backend):
             from .draw import bezel
 
             return tuple(int(round(c)) for c in bezel((x, y, vw, vh)))
-        vw -= int(v.trailing)                        # (the button there is drawn)
+        if v.kind == "field":                        # (the magnifying glass and the button there are drawn)
+            from ..appkit_fields import lead
+
+            x, vw = x + int(lead(self.R, v)), vw - int(lead(self.R, v)) - int(v.trailing)
         return x, y, vw, vh
 
     def _clip(self, v) -> None:
@@ -909,6 +906,10 @@ class Win32Backend(Backend):
                 self.setting = False
         if v.kind == "checkbox":
             user32.SendMessageW(v.native, BM_SETCHECK, 1 if v.state else 0, 0)
+        elif v.kind == "field":
+            from ..appkit_fields import placeholder
+
+            user32.SendMessageW(v.native, EM_SETCUEBANNER, 1, ctypes.c_wchar_p(placeholder(self.R, v)))
         user32.EnableWindow(v.native, bool(v.enabled))
 
     def read_text(self, v) -> str:
@@ -1192,6 +1193,8 @@ class Win32Backend(Backend):
         old = gdi32.SelectObject(mem, bmp)
         dirty = ps.rcPaint
         painter = GdiPainter(mem)
+        from ..appkit_fields import lead
+
         try:
             user32.FillRect(mem, ctypes.byref(rc), self.bg_brush)
             if w.background:
@@ -1200,7 +1203,7 @@ class Win32Backend(Backend):
             bar = int(w.bar)
             painter.push(0, bar)
             try:
-                self.compose(w, painter, skip=lambda v: v.native is not None and not v.trailing,
+                self.compose(w, painter, skip=lambda v: v.native is not None and not v.trailing and not lead(self.R, v),
                              within=(dirty.left, dirty.top - bar, dirty.right - dirty.left, dirty.bottom - dirty.top))
             finally:
                 painter.pop()
@@ -1695,7 +1698,11 @@ class Win32Backend(Backend):
         user32.GetWindowRect(w.native, ctypes.byref(rc))
         width, height = rc.right - rc.left, rc.bottom - rc.top
         user32.SetForegroundWindow(w.native)
+        # (Windows does not let every program come to the front; above all others its window can be put for a moment)
+        above = bool(user32.GetWindowLongW(w.native, -20) & 8)
+        user32.SetWindowPos(w.native, -1, 0, 0, 0, 0, 0x13)                         # HWND_TOPMOST; no move, size or activation
         user32.UpdateWindow(w.native)
+        time.sleep(0.15)                                                            # until the screen shows it
         screen = user32.GetDC(None)
         mem = gdi32.CreateCompatibleDC(screen)
         bmp = gdi32.CreateCompatibleBitmap(screen, width, height)
@@ -1708,6 +1715,8 @@ class Win32Backend(Backend):
         right, bottom = min(rc.right, x0 + sw), min(rc.bottom, y0 + sh)
         if not gdi32.BitBlt(mem, left - rc.left, top - rc.top, right - left, bottom - top, screen, left, top, SRCCOPY):
             user32.PrintWindow(w.native, mem, PW_RENDERFULLCONTENT)
+        if not above:
+            user32.SetWindowPos(w.native, -2, 0, 0, 0, 0, 0x13)                     # HWND_NOTOPMOST
         bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), width, -height, 1, 32, 0, 0, 0, 0, 0, 0)
         buf = ctypes.create_string_buffer(width * height * 4)
         gdi32.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(bih), 0)

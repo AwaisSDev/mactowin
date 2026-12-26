@@ -64,6 +64,7 @@ class SplitState:
         self.items: Dict[int, int] = {}                   # pane -> NSSplitViewItem
         self.busy = False
         self.all = True                                   # arrangesAllSubviews
+        self.strained: Dict[int, tuple] = {}              # pane -> what the constraints in it allow (once they disagreed with its size)
 
 
 def split(R: Runtime, obj: int) -> SplitState:
@@ -118,10 +119,50 @@ def _dividers(R: Runtime, obj: int) -> List[Optional[Rect]]:
 
 def _limits(R: Runtime, obj: int, pane: int):
     item = split(R, obj).items.get(pane)
+    low, high = split(R, obj).strained.get(pane, (0.0, 1e9))
     if not item:
-        return 0.0, 1e9
+        return low, high
     least, most = (R.send(item, k, float_result=True) for k in ("minimumThickness", "maximumThickness"))
-    return max(0.0, least), most if most > 0 else 1e9
+    return max(low, least), max(low, min(high, most if most > 0 else 1e9))
+
+
+# (Auto Layout asks these three, see autolayout._solve. A pane has the size the split view gives it, unless constraints in it want
+#  another: then the split view hears of it, takes at least the room its panes need, and shares it out anew.)
+def split_strained(R: Runtime, obj: int, var) -> bool:
+    """Are there panes whose constraints have just been found not to allow their size? (var: the sizes found)"""
+    from .autolayout import limits_of
+
+    s, new = split(R, obj), False
+    axis = 0 if s.vertical else 1
+    for p in panes(R, obj):
+        if p in s.collapsed or _absent(R, s, p) or p not in var or not view(R, p).placed:
+            continue
+        found = (var[p].width if axis == 0 else var[p].height).value()
+        if abs(found - view(R, p).frame[2 + axis]) > 0.5:
+            limits = limits_of(R, p, axis)
+            if s.strained.get(p) != limits:
+                s.strained[p], new = limits, True
+    return new
+
+
+def split_least(R: Runtime, obj: int):
+    """(0 or 1: width or height, the least its panes need), if constraints in them say so."""
+    s = split(R, obj)
+    if not s.strained:
+        return None
+    ps = [p for p in panes(R, obj) if not is_collapsed(R, obj, p)]
+    gaps = sum(1 for d in _dividers(R, obj) if d is not None) * thickness(R, obj)
+    return 0 if s.vertical else 1, gaps + sum(_limits(R, obj, p)[0] for p in ps)
+
+
+def split_settled(R: Runtime, obj: int) -> bool:
+    """After a layout: share the room out again if the panes no longer fill it. (Did that move anything?)"""
+    s = split(R, obj)
+    if not s.strained or s.busy:
+        return False
+    before = sizes_now(R, obj)
+    adjust(R, obj)
+    return sizes_now(R, obj) != before
 
 
 def tile(R: Runtime, obj: int, sizes: Dict[int, float]) -> None:
@@ -651,9 +692,25 @@ def _svc_split(R, obj, sel):
     R.ret(sv)
 
 
+@method("NSSplitViewController", "initWithCoder:")
+def _svc_coder(R, obj, sel):
+    a, load = _coder(R, R.x(2))
+    obj = R.send(obj, "initWithCoder:", R.x(2), cls=R.host("NSViewController")) or obj
+    if isinstance(a.get("NSSplitView"), ObjectRef):       # (its panes come later: the nib's connections set the items)
+        R.state[("split-of", obj)] = load.value(a.get("NSSplitView"))
+    R.ret(obj)
+
+
 @method("NSSplitViewController", "setSplitView:")
 def _svc_set_split(R, obj, sel):
-    R.state[("split-of", obj)] = R.x(2)
+    new, old = R.x(2), R.state.get(("split-of", obj))
+    if new == old:
+        return
+    R.state[("split-of", obj)] = new
+    if old and new and R.send(obj, "isViewLoaded") & 0xFF and R.send(obj, "view") == old:
+        R.send(obj, "setView:", new)
+        for item in list(_split_items(R, obj)):
+            _add_pane(R, obj, item)
 
 
 @method("NSSplitViewController", "loadView")

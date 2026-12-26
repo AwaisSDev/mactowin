@@ -17,7 +17,7 @@ from typing import Callable, Optional
 from ..exceptions import guarded
 from ..graphics import outline
 from . import Backend, fontchoice
-from .draw import Shapes
+from .draw import Shapes, pixels
 
 TITLE_BAR = 28
 BG = (236, 236, 236, 255)
@@ -140,8 +140,8 @@ class PilPainter(Shapes):
     def clip_rect(self, r):
         img = self.img
         x, y, w, h = r
-        box = (max(0, int(round(self.ox + x))), max(0, int(round(self.oy + y))),
-               min(img.width, int(round(self.ox + x + w))), min(img.height, int(round(self.oy + y + h))))
+        x0, y0, x1, y1 = (int(math.floor(min(max(n, -1e6), 1e6) + 0.5)) for n in (self.ox + x, self.oy + y, self.ox + x + w, self.oy + y + h))
+        box = max(0, x0), max(0, y0), min(img.width, x1), min(img.height, y1)      # (rounded as in fill_rect: thin lines must not fall outside)
         self.levels[-1].append((img.copy(), box))
 
     def clip_path(self, contours, even_odd=False):
@@ -184,8 +184,7 @@ class PilPainter(Shapes):
         x, y, w, h = r
         if w <= 0 or h <= 0:
             return
-        x0, y0 = math.floor(self.ox + x + 0.5), math.floor(self.oy + y + 0.5)
-        x1, y1 = max(x0 + 1, math.floor(self.ox + x + w + 0.5)), max(y0 + 1, math.floor(self.oy + y + h + 0.5))
+        (x0, x1), (y0, y1) = pixels(self.ox + x, w), pixels(self.oy + y, h)
         self._paint(None, (x0, y0, x1, y1), color)
 
     def clear_rect(self, r):

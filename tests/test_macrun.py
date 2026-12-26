@@ -855,6 +855,14 @@ def test_gui_text_fields():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_shares():
+    """Panes keep the least width their constraints give them, a row in a stack is as high as what it holds; classes get other names in archives;
+    the computer does not say where it is."""
+    assert gui_test("shares", "wait:900") == [
+        "left 150 right 249", "row 34 high, box at 4 8", "unknown: 1", "a Boskoop is a Pear now", "location: 2", "kCLErrorDomain 1"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_mouse_and_keys():
     out = gui_test("mouse", "clickat:60,160;dblclickat:70,170;drag:60,160,100,180;wheel:70,170,3;keys:aB;clickat:5,5")
     assert out == ["down 10,10 clicks 1", "up 10,10", "down 20,20 clicks 1", "up 20,20", "down 20,20 clicks 2",

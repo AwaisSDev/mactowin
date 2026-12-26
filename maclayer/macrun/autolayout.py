@@ -486,6 +486,21 @@ def allowed_size(R: Runtime, obj: int, width: float, height: float) -> Tuple[flo
     return _solve(R, alone, fit=True, near=True) or (width, height)
 
 
+def limits_of(R: Runtime, obj: int, axis: int) -> Tuple[float, float]:
+    """How narrow and how wide (axis 1: low and high) the constraints inside a view let it be, whatever its frame says."""
+    from .appkit import WindowState, view
+
+    out = []
+    for wish in (0.0, 1e5):
+        size = list(view(R, obj).frame[2:])
+        size[axis] = wish
+        alone = WindowState(0, (0.0, 0.0) + tuple(size), 0)
+        alone.content = obj
+        found = _solve(R, alone, fit=True, near=True, hold=FRAME_PRIORITY)
+        out.append(round(found[axis], 3) if found else wish)
+    return out[0], out[1] if out[1] < 9e4 else 1e9
+
+
 def fitting_size(R: Runtime, obj: int) -> Tuple[float, float]:
     """The smallest size a view's constraints allow it."""
     from .appkit import WindowState, view
@@ -688,6 +703,10 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
 
         image = R.state.get(("image", v.obj), 0)
         return tuple(float(n) for n in _img(R, image).size) if image else (NO_INTRINSIC, NO_INTRINSIC)
+    if v.kind == "progress":
+        from .appkit_indicators import progress_size
+
+        return progress_size(R, v.obj)
     if v.kind == "switch":
         from .appkit_extras import bag_value
         from .appkit_switch import _SIZES
@@ -695,11 +714,9 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         return _SIZES.get(bag_value(R, v.obj, "controlSize"), _SIZES[0])
     if v.kind == "segmented":
         from .appkit import gui
-        from .appkit_controls import segment_titles
+        from .appkit_controls import natural_widths, segment_titles
 
-        backend, wide = gui(R), 0.0
-        for label, image, width, _on in segment_titles(R, v.obj):
-            wide += width or (backend.text_width(label, v.font) if label else 0.0) + (image[0][0] + 2 if image else 0.0) + 14.0
+        wide = sum(natural_widths(gui(R), segment_titles(R, v.obj), v.font))
         return (wide + 4.0, 24.0) if wide else (NO_INTRINSIC, 24.0)
     if v.kind == "box" and R.send(v.obj, "boxType") == 2:            # a separator line
         return (NO_INTRINSIC, 5.0) if v.frame[2] >= v.frame[3] else (5.0, NO_INTRINSIC)
@@ -758,6 +775,7 @@ def _strength(kiwi, priority: float):
 
 
 STAY_NEAR = 0.01                                            # weaker than any priority
+STAY_SMALL = 1.0                                            # too, but wins over all that would stay near
 FRAME_PRIORITY = 990.0                                      # what holds a view that is placed by its frame
 
 
@@ -810,10 +828,11 @@ def _wrapped_heights(R: Runtime, views, var, used: Dict[int, float]) -> Dict[int
 
 
 def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = False,
-           heights: Optional[Dict[int, float]] = None, passes: int = 3):
+           heights: Optional[Dict[int, float]] = None, passes: int = 3, hold: float = 500.0):
     """Solve the window's constraints and update view frames. False if there was nothing to do.
     With fit, only say how small the content could be: (width, height); with near too, the size closest to
-    the window's."""
+    the window's (hold: the priority of its size)."""
+    from .appkit_containers import split_least, split_settled, split_strained
     from .appkit import ViewState, view, window_rect
 
     from .appkit_grid import absent, grid_constraints, in_grid
@@ -874,7 +893,7 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         solver.addConstraint(e | "required")
     # the window's size holds at NSLayoutPriorityWindowSizeStayPut (500): content constraints of higher
     # priority resize the window, as they do on macOS
-    stay = _strength(kiwi, 50.0 if fit and not near else WINDOW_STAY_PUT)         # (NSLayoutPriorityFittingSizeCompression)
+    stay = _strength(kiwi, 50.0 if fit and not near else hold)         # (NSLayoutPriorityFittingSizeCompression)
     for e in (rv.width == W, rv.height == H):
         solver.addConstraint(e | stay)
     solver.addConstraint((rv.width >= 0) | "required")
@@ -919,9 +938,13 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
                 hug, resist = min(priority_of(v, "hug", axis), FRAME_PRIORITY - 10), priority_of(v, "resist", axis)
                 solver.addConstraint((dim <= size) | _strength(kiwi, hug))
                 solver.addConstraint((dim >= size) | _strength(kiwi, resist))
-        # stay near the current frame when underdetermined
-        for e in (vv.left == x, vv.top == y, vv.width == fw, vv.height == fh):
+        # stay near the current frame when underdetermined; what a stack holds is as small as the constraints in it allow
+        around = view(R, v.superview).stack if v.subviews and v.obj in constrained and in_stack(R, v) else None
+        for e in (vv.left == x, vv.top == y):
             solver.addConstraint(e | STAY_NEAR)
+        for dim, size, own, along in ((vv.width, fw, iw, 0), (vv.height, fh, ih, 1)):
+            small = around is not None and own < 0 and around.vertical == bool(along)
+            solver.addConstraint((dim == (0 if small else size)) | (STAY_SMALL if small else STAY_NEAR))
     seen = {v.obj: _Aligned(R, v, var[v.obj]) for v in views}
     free = {i: _Vars(kiwi, f"g{i:x}") for i, g in guides.items() if g.get("free")}
     for i, gv in free.items():
@@ -934,6 +957,11 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         stack_constraints(R, kiwi, solver, seen, v)
     for v in grids:
         grid_constraints(R, kiwi, solver, seen, v)
+    splits = [v for v in views if v.kind == "split"]
+    for v in splits:                                     # its panes may need room
+        least = split_least(R, v.obj)
+        if least:
+            solver.addConstraint(((var[v.obj].width if least[0] == 0 else var[v.obj].height) >= least[1]) | _strength(kiwi, FRAME_PRIORITY))
 
     def expr(item, attr):
         g = guides.get(item)
@@ -996,7 +1024,9 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
     if passes:                                           # labels that wrap: their height follows their width
         needed = _wrapped_heights(R, views, var, heights or {})
         if needed != (heights or {}):
-            return _solve(R, w, again, fit, near, needed, passes - 1)
+            return _solve(R, w, again, fit, near, needed, passes - 1, hold)
+        if any([split_strained(R, v.obj, var) for v in splits if v is not root or not near]):
+            return _solve(R, w, again, fit, near, heights, passes - 1, hold)
     if fit:
         return nw, nh
     for i, gv in free.items():
@@ -1025,6 +1055,8 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
     R.data_cells["layout_dirty"] = False
     before = {v.obj: v.frame for v in views} if changed and not again else {}
     _tell_resized_views(R, changed)
+    if any([split_settled(R, v.obj) for v in splits]) and not again:
+        return _solve(R, w, again=True)
     if any(v.frame != before[v.obj] for v in views if v.obj in before):     # scroll views and tables moved things
         _solve(R, w, again=True)
     return True
@@ -1091,7 +1123,7 @@ def _positioned_by_constraints(v, cons) -> bool:
 
 # ======================================================================= visual format language
 
-_VFL_GAP = re.compile(r"-(?:\(([^)]*)\)|([\w.@]+))-")          # -8-, -(>=8,<=20@500)-, -(-1)-
+_VFL_GAP = re.compile(r"-(?:\(([^)]*)\)|([<>=]*[\w.@]+))-")     # -8-, ->=8-, -(>=8,<=20@500)-, -(-1)-
 _VFL_VIEW = re.compile(r"\[(\w+)(?:\(([^)]*)\))?\]")
 
 

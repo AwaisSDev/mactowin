@@ -27,6 +27,16 @@ ACCENT = (0.0, 0.478, 1.0, 1.0)
 Font = Tuple[float, bool]
 
 
+def pixels(at: float, size: float) -> Tuple[int, int]:
+    """The pixels a filled stretch takes up: (first, one past the last). One thinner than a pixel gets the pixel its middle
+    lies in, so that a hairline never falls out of its view."""
+    first, last = math.floor(at + 0.5), math.floor(at + size + 0.5)
+    if last <= first:
+        first = math.floor(at + size / 2)
+        last = first + 1
+    return first, last
+
+
 class Shapes:
     """Simple shapes for a painter: crisp where their sides lie along the axes. Lines stay inside their rect."""
 
@@ -171,7 +181,8 @@ def bezel(rect):
     """Where a push button's face is in its frame: as on macOS some points inside, more so below."""
     x, y, w, h = rect
     if h >= 27 and w >= 24:
-        return x + 5, y + 4, w - 10, h - 10
+        face = max(22.0, h - 10)                          # (never so thin that the words do not fit)
+        return x + 5, y + (h - face) * 0.4, w - 10, face
     return x + 1, y + 1, w - 2, h - 2
 
 
@@ -266,13 +277,18 @@ def in_table(R, v) -> bool:
 
 
 def field(b, p, rect, text: str, placeholder: str, font: Font, color=TEXT, align=0, background=WHITE,
-          bezeled=True, selection=None, ellipsis=False) -> None:
-    """selection: (start, end) of a field being edited, or None."""
+          bezeled=True, selection=None, ellipsis=False, lead=0.0) -> None:
+    """selection: (start, end) of a field being edited, or None; lead: room at its beginning, for a magnifying glass."""
     x, y, w, h = rect
     if background:
         p.fill_rect(rect, background)
     if bezeled:
         p.stroke_rect(rect, BORDER, 1)
+    if lead:
+        cx, cy = x + 11, y + h / 2 - 1
+        p.oval((cx - 4, cy - 4, 8, 8), DIMMED, False, 1.4)
+        p.polyline([(cx + 3, cy + 3), (cx + 6.5, cy + 6.5)], DIMMED, 1.6, False)
+        x, w = x + lead, max(0.0, w - lead)
     inner = (x + 4, y, max(0.0, w - 8), h)
     if selection:
         a, z = (b.text_width(text[:i], font) for i in selection)
@@ -296,18 +312,17 @@ def popup(b, p, rect, title: str, font: Font, enabled=True, color=TEXT) -> None:
               (0.35, 0.35, 0.35, 1))
 
 
-def segments(b, p, rect, segs, font: Font, color=TEXT) -> None:
+def segments(b, p, rect, segs, font: Font, color=TEXT, equal=False) -> None:
     """segs: [(label, image or None, width or 0, selected)], image as in button()."""
+    from ..appkit_controls import segment_widths
+
     x, y, w, h = rect
     if not segs:
         return
-    free = [s for s in segs if not s[2]]
-    each = (w - sum(s[2] for s in segs)) / len(free) if free else 0
     p.round_rect((x, y + 1, w, h - 2), 5, 5, WHITE, True, 1)
     p.round_rect((x, y + 1, w, h - 2), 5, 5, BORDER, False, 1)
     sx = x
-    for i, (label, image, width, selected) in enumerate(segs):
-        sw = width or each
+    for i, ((label, image, _width, selected), sw) in enumerate(zip(segs, segment_widths(b, segs, font, w, equal))):
         if selected:
             p.fill_rect((sx + 1, y + 2, sw - 2, h - 4), (0.88, 0.88, 0.88, 1))
         if i:
@@ -429,7 +444,7 @@ def draw_control(b, R, v, p) -> None:
         checkbox(b, p, rect, v.text, v.font, v.state, color, v.enabled, v.kind == "radio")
     elif v.kind == "field":
         text = "•" * len(v.text) if R.is_kind(v.obj, "NSSecureTextField") else v.text
-        from ..appkit_fields import field_session
+        from ..appkit_fields import field_session, lead, placeholder
         from ..appkit_labels import frame_style
 
         s = field_session(R, v.obj)
@@ -440,9 +455,9 @@ def draw_control(b, R, v, p) -> None:
             color = WHITE
         p.push(0.0, 0.0, rect)                            # (nothing of it shows beside it)
         try:
-            field(b, p, rect, text, v.placeholder, v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
+            field(b, p, rect, text, placeholder(R, v), v.font, color, v.alignment & 3 if v.alignment < 3 else 0,
                   (v.background or WHITE) if back else None, bezeled=bezel,
-                  selection=(s.start, s.end) if s else None, ellipsis=s is None)
+                  selection=(s.start, s.end) if s else None, ellipsis=s is None, lead=lead(R, v))
         finally:
             p.pop()
         if v.trailing:                                    # a combo box's arrow
@@ -470,7 +485,8 @@ def draw_control(b, R, v, p) -> None:
     elif v.kind == "segmented":
         from .. import appkit_controls
 
-        segments(b, p, rect, appkit_controls.segment_titles(R, v.obj), v.font, color)
+        segments(b, p, rect, appkit_controls.segment_titles(R, v.obj), v.font, color,
+                 appkit_extras.bag_value(R, v.obj, "segmentDistribution") == 2)
     elif v.kind == "image":
         appkit_extras.draw_image_view(R, v, p)
     elif v.kind == "slider":

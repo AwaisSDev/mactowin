@@ -6,6 +6,7 @@ Both run the same automation script when MACLAYER_GUI_SCRIPT is set (used by tes
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
@@ -204,6 +205,10 @@ class Backend:
         from ..view_effects import Group, effects
 
         R = self.R
+        # (every view begins on a whole pixel, as on a Mac: else thin lines would be spread over two, and hardly show)
+        every = [(v, (math.floor(rect[0] + 0.5), math.floor(rect[1] + 0.5), *rect[2:]),
+                  (math.floor(seen[0] + 0.5), math.floor(seen[1] + 0.5), *seen[2:])) if all(map(math.isfinite, rect[:2] + seen[:2])) else (v, rect, seen)
+                 for v, rect, seen in every]
         open_layers = []                                  # [(view, its layer or the group it began, its rect, whether it clips)]
         painters = [p]
 
