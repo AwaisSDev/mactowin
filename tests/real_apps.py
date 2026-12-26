@@ -18,13 +18,24 @@ ROOT = Path(__file__).resolve().parent.parent
 APPS = {
     "hex-fiend": "", "itsycal": "status:;wait:1500;", "vienna": "wait:4000;", "skim": "", "textmate": "", "hammerspoon": "",
     "transmission": "", "quicksilver": "", "selfcontrol": "", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
-    "sequel-ace": "wait:4000;", "iterm2": "wait:20000;", "macdown": "wait:3000;", "gas-mask": "", "cmux": "wait:40000;",
+    "sequel-ace": "wait:4000;", "iterm2": "wait:26000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", "cmux": "wait:40000;",
 }
+
+
+def script(name: str, out: Path) -> str:
+    # (what is typed into a terminal: a file with a name of its own in the home folder, where its shell begins)
+    return f"wait:4000;{APPS.get(name, '')}dump;shot:{out / (name + '.png')};quit;wait:1000;key:return".replace("{proof}", proof(name).name)
+
+
+def proof(name: str) -> Path:
+    return Path.home() / f"maclayer-{name}.txt"
 
 
 def run(name: str, out: Path) -> dict:
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", MACLAYER_NO_OPEN="1", MACLAYER_STUCK="130",
-               MACLAYER_GUI_SCRIPT=f"wait:4000;{APPS.get(name, '')}dump;shot:{out / (name + '.png')};quit;key:return")
+               MACLAYER_GUI_SCRIPT=script(name, out))
+    asked = "{proof}" in APPS.get(name, "")
+    proof(name).unlink(missing_ok=True)
     if env.get("MACLAYER_GUI") == "image":                  # its seconds are not real ones, but full of frames to draw
         env["MACLAYER_GUI_SCRIPT"] = re.sub(r"wait:(\d+)", lambda m: f"wait:{min(int(m[1]), 3000)}", env["MACLAYER_GUI_SCRIPT"])
     start = time.monotonic()
@@ -38,9 +49,11 @@ def run(name: str, out: Path) -> dict:
     text = log.read_text("utf-8", "replace")
     windows = len(re.findall(r"^window .*visible=True", text, re.M))
     items = len(re.findall(r"^status item ", text, re.M))
+    answered = not asked or proof(name).is_file() and proof(name).read_text().strip() == "42"
     errors = re.findall(r"^(?:maclayer: .*|[A-Za-z.]*Error: .*|\[macrun\] .*(?:trap|fault).*)$", text, re.M)
     return {"name": name, "code": code, "windows": windows, "items": items, "seconds": round(time.monotonic() - start),
-            "error": errors[-1][:200] if errors else "", "ok": code == 0 and bool(windows or items)}
+            "error": errors[-1][:200] if errors else "" if answered else "its shell did not do what was typed",
+            "ok": code == 0 and bool(windows or items) and answered}
 
 
 def main() -> int:

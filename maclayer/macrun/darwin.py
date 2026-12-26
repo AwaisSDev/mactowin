@@ -158,7 +158,8 @@ def _dlopen(L):
         return L.ret(m.image_handle(m.images[0]))  # dlopen(NULL): the main program
     path = L.s(0).decode("utf-8", "replace")
     try:
-        handle = m.dlopen(path)
+        # Homebrew's zsh begins with a questionnaire for whoever has no .zshrc; a Mac's own does not
+        handle = m.dlopen(path) if "/zsh/newuser." not in path else None
     except Exception as e:  # noqa: BLE001 - a bad file must not kill the program
         handle = None
         L.data["dl:error"] = f"dlopen({path}): {e}".encode()

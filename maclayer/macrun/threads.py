@@ -286,7 +286,8 @@ class Scheduler:
     def _others(self, me: GuestThread) -> List[GuestThread]:
         return [t for t in self.threads if t is not me and not t.done and t not in self.parked]
 
-    def run_others(self, until=None, max_slices: Optional[int] = None) -> None:
+    def run_others(self, until=None, max_slices: Optional[int] = None, at_least: float = 0.0) -> None:
+        """Give the other threads their turns: until something is so, or so many turns and seconds."""
         m = self.m
         me = self.current
         if not self._others(me):
@@ -302,12 +303,12 @@ class Scheduler:
         self.in_run_others += 1
         m.nested_calls += 1                 # the stub hook we are in must restart its emulation afterwards
         m.call_depth = 0
-        slices = 0
+        slices, enough = 0, time.time() + at_least
         try:
             while True:
                 if until is not None and until():
                     break
-                if max_slices is not None and slices >= max_slices:
+                if max_slices is not None and slices >= max_slices and (not at_least or time.time() >= enough):
                     break
                 now = time.time()
                 for t in self.threads:
@@ -412,8 +413,9 @@ class Scheduler:
         from .dispatch import aside
 
         self.tick_pending = True
+        due = time.time() + self.SOON
 
-        def tick():
+        def tick(due=due):
             self.tick_pending = False
             if self.in_run_others or self.m.current_stub is None:
                 # not a moment the others can run (a nested run, or outside any call): try again
@@ -421,7 +423,10 @@ class Scheduler:
                 if self.alive >= 2:
                     self.schedule_tick()
                 return
-            self.run_others(max_slices=max(1, len(self._others(self.current))))
+            # When the main thread was busy for long, it is their turn for as long (on a Mac they had run meanwhile): else a program
+            # that draws all the time, each frame taking its time, would leave next to nothing for its other threads.
+            late = min(self.LONGEST_TURN, time.time() - due)
+            self.run_others(max_slices=max(1, len(self._others(self.current))), at_least=late if late > self.NESTED_SLICE else 0.0)
             others = self._others(self.current)
             if any(not t.blocked for t in others):
                 self.schedule_tick()
@@ -438,9 +443,12 @@ class Scheduler:
 
                     def wake():
                         self.wake_up = None
-                        tick()
+                        tick(first)
                     self.wake_up = first, backend.after(max(0.0, first - time.time()), aside(wake))
-        backend.after(0.01, aside(tick))
+        backend.after(self.SOON, aside(tick))
+
+    SOON = 0.01                  # seconds until the other threads get their turn from the run loop
+    LONGEST_TURN = 0.5           # all of them together, after the main thread was busy so long
 
     def _thread_exit(self) -> None:
         self.finish(self.m.returned)

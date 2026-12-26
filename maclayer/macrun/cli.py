@@ -150,6 +150,7 @@ def guest_environment(env: Dict[str, str]) -> Dict[str, str]:
     if os.name != "nt":
         return env
     from .libsystem import guest_path_str
+    from .process import user_shell
 
     for k, v in list(env.items()):
         parts = v.split(";")
@@ -161,7 +162,7 @@ def guest_environment(env: Dict[str, str]) -> Dict[str, str]:
     env["PATH"] = ":".join(system + [p for p in env.get("PATH", "").split(":") if p and p not in system])
     env.setdefault("TMPDIR", guest_path_str(tempfile.gettempdir()))
     env.setdefault("USER", os.environ.get("USERNAME", "user"))
-    env.setdefault("SHELL", "/bin/sh")
+    env["SHELL"] = user_shell()                           # (another one is a Windows program's)
     return env
 
 

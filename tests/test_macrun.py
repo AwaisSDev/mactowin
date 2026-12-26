@@ -1694,6 +1694,18 @@ def test_the_keychain_is_remembered(tmp_path):
 
 
 @needs_unicorn
+def test_a_busy_main_queue_leaves_room_for_others():
+    r = run_mac(DATA / "foundation" / "fairtest")
+    assert (r.returncode, r.stdout.decode().splitlines()) == (0, ["the thread worked, the timer ticked, hundreds of blocks"]), r.stderr.decode()
+
+
+@needs_unicorn
+def test_gui_layouts_come_to_rest():
+    """A view as large as no rounded number says, and a text that is made before the program runs, in a place of fixed width."""
+    assert gui_test("settled", "wait:900") == ["laid out a few times; around 180.047 x 14.375, text 300 x 30"]
+
+
+@needs_unicorn
 def test_core_data(tmp_path):
     """A model, objects and their relationships, fetching, saving, child contexts, rules; and the file read by another run."""
     program, store = DATA / "foundation" / "coredatatest", tmp_path / "library.sqlite"

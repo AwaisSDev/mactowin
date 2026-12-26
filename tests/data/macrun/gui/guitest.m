@@ -1760,6 +1760,47 @@ static int tiles;
 - (void)ringed { [self where:@"ring"]; }
 @end
 
+// ---------------------------------------------------------------- settled: layouts that come to an end
+@interface NSView (Layout) - (void)layout; @end
+@interface Odd : NSView @end                                /* as large as no rounded number says */
+@implementation Odd - (NSSize)intrinsicContentSize { return NSMakeSize(180.046875, 14.375); } @end
+@interface Around : NSView { @public int laid; Odd *odd; } @end
+@implementation Around
+- (void)layout {
+    [super layout];
+    laid++;
+    NSRect f = self.frame;
+    f.size = odd.intrinsicContentSize;
+    self.frame = f;
+}
+@end
+
+@interface Settled : NSObject @end
+@implementation Settled { Around *around; NSTextView *text; }
+- (void)start {
+    around = [[Around alloc] initWithFrame:NSMakeRect(20, 200, 10, 10)];
+    around->odd = [[Odd alloc] initWithFrame:NSMakeRect(0, 0, 0, 0)];
+    text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 300, 20)];
+    text.string = @"A text that would be happy with less room, but its place is fixed.";
+    text.horizontallyResizable = text.verticallyResizable = YES;
+    text.textContainer.widthTracksTextView = NO;
+    text.textContainer.containerSize = NSMakeSize(290, 10000);
+    [root addSubview:around];
+    [around addSubview:around->odd];
+    [around addSubview:text];
+    around.translatesAutoresizingMaskIntoConstraints = around->odd.translatesAutoresizingMaskIntoConstraints = text.translatesAutoresizingMaskIntoConstraints = NO;
+    tie(around->odd, 1, around, 1, 0), tie(around->odd, 3, around, 3, 0), tie(around->odd, 2, around, 2, 0), tie(around->odd, 4, around, 4, 0);
+    tie(text, 1, around, 1, 8), tie(text, 3, around->odd, 4, 3), tie(text, 7, nil, 0, 300);
+    tie(around, 1, root, 1, 20), tie(around, 3, root, 3, 50);
+    [self performSelector:@selector(say) withObject:nil afterDelay:0.6];
+}
+- (void)say {
+    int before = around->laid;
+    say(@"laid out %s; around %g x %g, text %g x %g", before && before < 12 ? "a few times" : "again and again",
+        around.frame.size.width, around.frame.size.height, text.frame.size.width, text.frame.size.height);
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

@@ -149,6 +149,8 @@ def gui(R: Runtime):
         from .dispatch import on_backend_ready
 
         on_backend_ready(R)                # main-queue work queued before the run loop existed
+        if R.state.get("stale-text"):
+            st.backend.rows_soon()         # (text views made before it are measured now)
     return st.backend
 
 

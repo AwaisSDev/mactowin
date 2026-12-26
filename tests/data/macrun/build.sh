@@ -52,6 +52,7 @@ objc foundation/sharedtest.m foundation/sharedtest
 objc foundation/oddstest.m foundation/oddstest
 objc foundation/keychaintest.m foundation/keychaintest
 objc foundation/coredatatest.m foundation/coredatatest
+objc foundation/fairtest.m foundation/fairtest
 $CC -target arm64-apple-macos13 -O2 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostdinc -isystem sdk -isystem "$RES/include" \
     -c foundation/layoutbase.m -o foundation/layoutbase.o
 objc foundation/layouttest.m foundation/layouttest foundation/layoutbase.o

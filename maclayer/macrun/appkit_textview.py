@@ -19,6 +19,7 @@ from .attributed import (NOT_FOUND, AttributedText, _atext, _or_empty, attribute
                          new_attributed, replace_text, without)
 from .foundation import method, new_array, new_number, new_string, post_notification, py_str
 from .foundation_collections import _items, _new, new_dictionary
+from .autolayout import settled
 from .objc import _HOST_CLASSES, Runtime, host_class
 from .textedit import Editor, paragraph, word_at
 
@@ -251,11 +252,12 @@ class TextEditor(Editor):
             clip = view(R, up).frame[2:] if up and R.is_kind(up, "NSClipView") else (0.0, 0.0)
             if not self.grows_down and not self.grows_across:
                 return
+            across, down = settled(R, self.obj)
             used = used_size(R, self.manager, self.container)
             nw, nh = w, h
-            if self.grows_across:
+            if self.grows_across and not across:
                 nw = max(self.least[0], clip[0], min(self.most[0], used[0] + 2 * self.inset[0]))
-            if self.grows_down:
+            if self.grows_down and not down:
                 nh = max(self.least[1], clip[1], min(self.most[1], used[1] + 2 * self.inset[1]))
             if (nw, nh) != (w, h):
                 R.send(self.obj, "setFrameSize:", fargs=(float(nw), float(nh)))

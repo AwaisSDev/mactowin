@@ -224,12 +224,16 @@ def drain_main(R: Runtime) -> int:
     st = _state(R)
     st["pending_main"] = False
     q = _queue(R, main_queue(R))
-    done = 0
-    while q.items:
+    # Those that were there when this began, and no more: a block that queues its successor would keep the run loop from everything
+    # else for good (input, timers, the turns of other threads).
+    done, waiting = 0, len(q.items)
+    while q.items and done < waiting:
         item = q.items.popleft()
         R.m.call(item.fn, item.ctx)
         done += 1
         _finished(R, item)
+    if q.items:
+        _schedule_main(R)
     return done
 
 

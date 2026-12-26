@@ -51,6 +51,21 @@ def _all(R: Runtime) -> Dict[int, None]:
     return R.data_cells.setdefault("constraints", {})
 
 
+def settled(R: Runtime, obj: int) -> Tuple[bool, bool]:
+    """Do constraints say how wide a view is, and how high? (Then it does not make itself as large as it would like to be.)"""
+    from .appkit import view
+
+    if getattr(view(R, obj), "translates", True):
+        return False, False
+    sides = set()
+    for o in _all(R):
+        c = R.state.get(o)
+        if c is not None and c.active and c.relation == 0 and obj in (c.first, c.second):
+            sides.add(c.a1 if c.first == obj else c.a2)
+    places = bool(sides & {1, 5}) + bool(sides & {2, 6}) + (9 in sides)         # left, right, the middle: two of them make a width
+    return 7 in sides or places > 1, 8 in sides or len(sides & {3, 4, 10}) > 1
+
+
 def new_constraint(R: Runtime, c: Constraint) -> int:
     obj = R.alloc(R.host("NSLayoutConstraint"))
     R.state[obj] = c
@@ -970,7 +985,8 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
         ty = vv.top.value() - pv.top.value()
         wd, ht = vv.width.value(), vv.height.value()
         y = ty if parent.flipped else pv.height.value() - (ty + ht)
-        new = (round(lx, 3), round(y, 3), round(wd, 3), round(ht, 3))
+        # (what is off by a rounding only stays: the program may have set it so, and would again)
+        new = tuple(was if abs(n - was) < 0.002 else round(n, 3) for n, was in zip((lx, y, wd, ht), v.frame))
         if new != v.frame:
             changed.append((v, v.frame))
         v.frame = new

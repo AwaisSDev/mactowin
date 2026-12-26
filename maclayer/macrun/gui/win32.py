@@ -1310,6 +1310,12 @@ class Win32Backend(Backend):
                 self._do(fn)
             if self.error is not None or number == last or time.perf_counter() > until:
                 break
+        # Windows brings timers only when no message waits. A program that always has more for the main thread to do would never see
+        # one, nor would its other threads get their turn (threads.schedule_tick): those whose time has come go off here.
+        now = time.perf_counter()
+        for tid in sorted((t for t, due in self.due.items() if due < now - 0.005), key=lambda t: self.due[t]):
+            if tid in self.due and self.error is None:
+                self._fire(tid)
         self._go_on_soon()
 
     helper: Optional[int] = None
