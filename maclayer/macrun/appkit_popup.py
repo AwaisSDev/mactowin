@@ -95,7 +95,7 @@ def press(R: Runtime, v) -> None:
 @method("NSPopUpButton", "initWithFrame:pullsDown:")
 def _init(R, obj, sel):
     down = R.x(2) & 0xFF
-    obj = R.send(obj, "initWithFrame:", fargs=tuple(R.d(i) for i in range(4))) or obj
+    obj = R.send(obj, "initWithFrame:", cls=R.host("NSPopUpButton"), fargs=tuple(R.d(i) for i in range(4))) or obj
     v = view(R, obj)
     v.kind = "popup"
     R.state.setdefault(("props", obj), {})["pullsDown"] = (down, 0.0)

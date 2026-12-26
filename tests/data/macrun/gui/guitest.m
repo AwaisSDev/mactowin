@@ -1626,6 +1626,140 @@ static CGColorRef ink(double r, double g, double b, double a) { return [NSColor 
 }
 @end
 
+/* ---------------------------------------------------------------- a collection view: two sections that flow, then a layout of one's own */
+@interface Tile : NSCollectionViewItem @end
+@implementation Tile
+static int tiles;
+- (void)loadView {
+    tiles++;
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    NSTextField *f = [NSTextField labelWithString:@""];
+    f.frame = NSMakeRect(4, 4, 60, 18);
+    [self.view addSubview:f];
+    self.textField = f;
+}
+- (void)setSelected:(BOOL)on {
+    [super setSelected:on];
+    self.textField.stringValue = [self.representedObject stringByAppendingString:on ? @"*" : @""];
+}
+@end
+
+@interface Ring : NSCollectionViewLayout @end
+@implementation Ring
+- (NSSize)collectionViewContentSize { return NSMakeSize(300, 200); }
+- (NSCollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)p {
+    NSCollectionViewLayoutAttributes *a = [NSCollectionViewLayoutAttributes layoutAttributesForItemWithIndexPath:p];
+    a.frame = NSMakeRect(20 * p.item, 100 * p.section + 10 * p.item, 50, 40);
+    a.zIndex = -p.item;
+    return a;
+}
+- (NSArray *)layoutAttributesForElementsInRect:(NSRect)r {
+    NSMutableArray *all = [NSMutableArray new];
+    for (int s = 0; s < 2; s++)
+        for (int i = 0; i < 3; i++) [all addObject:[self layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:i inSection:s]]];
+    return all;
+}
+@end
+
+@interface Grid : NSObject @end
+@implementation Grid { NSCollectionView *grid; NSMutableArray *words, *more; NSScrollView *scroll; }
+- (NSInteger)numberOfSectionsInCollectionView:(NSCollectionView *)v { return 2; }
+- (NSInteger)collectionView:(NSCollectionView *)v numberOfItemsInSection:(NSInteger)s { return s ? more.count : words.count; }
+- (NSCollectionViewItem *)collectionView:(NSCollectionView *)v itemForRepresentedObjectAtIndexPath:(NSIndexPath *)p {
+    NSCollectionViewItem *i = [v makeItemWithIdentifier:@"tile" forIndexPath:p];
+    i.representedObject = p.section ? more[p.item] : words[p.item];
+    [i view];
+    i.textField.stringValue = i.representedObject;
+    return i;
+}
+- (NSView *)collectionView:(NSCollectionView *)v viewForSupplementaryElementOfKind:(NSString *)k atIndexPath:(NSIndexPath *)p {
+    NSTextField *f = (NSTextField *)[v makeSupplementaryViewOfKind:k withIdentifier:@"head" forIndexPath:p];
+    f.stringValue = [NSString stringWithFormat:@"section %ld", (long)p.section];
+    return f;
+}
+- (NSSet *)collectionView:(NSCollectionView *)v shouldSelectItemsAtIndexPaths:(NSSet *)s {
+    NSMutableSet *ok = [NSMutableSet new];
+    for (NSIndexPath *p in s) if (![[v itemAtIndexPath:p].representedObject isEqual:@"no"]) [ok addObject:p];
+    return ok;
+}
+- (void)tell:(NSString *)what paths:(NSSet *)s {
+    NSMutableArray *a = [NSMutableArray new];
+    for (NSIndexPath *p in s) [a addObject:[NSString stringWithFormat:@"%ld.%ld", (long)p.section, (long)p.item]];
+    say(@"%@ %@", what, [[a sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" "]);
+}
+- (void)collectionView:(NSCollectionView *)v didSelectItemsAtIndexPaths:(NSSet *)s { [self tell:@"chosen" paths:s]; }
+- (void)collectionView:(NSCollectionView *)v didDeselectItemsAtIndexPaths:(NSSet *)s { [self tell:@"let go" paths:s]; }
+- (void)where:(NSString *)what {
+    NSMutableArray *a = [NSMutableArray new];
+    for (NSCollectionViewItem *i in grid.visibleItems)
+        [a addObject:[NSString stringWithFormat:@"%@ %d,%d", i.textField.stringValue, (int)i.view.frame.origin.x, (int)i.view.frame.origin.y]];
+    say(@"%@: %@", what, [a componentsJoinedByString:@"; "]);
+}
+- (void)start {
+    words = [@[@"a", @"b", @"c", @"no", @"e", @"f", @"g"] mutableCopy];
+    more = [NSMutableArray new];
+    for (int i = 0; i < 200; i++) [more addObject:[NSString stringWithFormat:@"m%d", i]];
+    scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 100, 400, 200)];
+    scroll.hasVerticalScroller = YES;
+    grid = [[NSCollectionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 200)];
+    NSCollectionViewFlowLayout *flow = [NSCollectionViewFlowLayout new];
+    flow.itemSize = NSMakeSize(80, 40);
+    flow.sectionInset = (NSEdgeInsets){5, 10, 5, 10};
+    flow.headerReferenceSize = NSMakeSize(0, 20);
+    grid.collectionViewLayout = flow;
+    grid.dataSource = self;
+    grid.delegate = self;
+    grid.selectable = YES;
+    grid.allowsMultipleSelection = YES;
+    [grid registerClass:[Tile class] forItemWithIdentifier:@"tile"];
+    [grid registerClass:[NSTextField class] forSupplementaryViewOfKind:NSCollectionElementKindSectionHeader withIdentifier:@"head"];
+    scroll.documentView = grid;
+    [root addSubview:scroll];
+    NSButton *b = [NSButton buttonWithTitle:@"Change" target:self action:@selector(change:)];
+    b.frame = NSMakeRect(10, 10, 100, 30);
+    [root addSubview:b];
+    b = [NSButton buttonWithTitle:@"Ring" target:self action:@selector(ring:)];
+    b.frame = NSMakeRect(120, 10, 100, 30);
+    [root addSubview:b];
+    b = [NSButton buttonWithTitle:@"End" target:self action:@selector(end:)];
+    b.frame = NSMakeRect(230, 10, 100, 30);
+    [root addSubview:b];
+    [win makeFirstResponder:grid];
+    [self performSelector:@selector(first) withObject:nil afterDelay:0.05];
+}
+- (void)first {
+    [self where:@"flows"];
+    say(@"content %d of %d wide", (int)grid.frame.size.height, (int)grid.frame.size.width);
+    NSIndexPath *p = [grid indexPathForItemAtPoint:NSMakePoint(200, 30)];
+    say(@"at 200,30: %ld.%ld, between: %d", (long)p.section, (long)p.item, [grid indexPathForItemAtPoint:NSMakePoint(5, 30)] != nil);
+}
+- (void)change:(id)x {
+    [grid performBatchUpdates:^{
+        [words removeObjectAtIndex:1];
+        [words insertObject:@"new" atIndex:3];
+        [grid deleteItemsAtIndexPaths:[NSSet setWithObject:[NSIndexPath indexPathForItem:1 inSection:0]]];
+        [grid insertItemsAtIndexPaths:[NSSet setWithObject:[NSIndexPath indexPathForItem:3 inSection:0]]];
+    } completionHandler:^(BOOL done) {
+        [self where:[NSString stringWithFormat:@"changed %d", done]];
+        [self tell:@"still chosen" paths:grid.selectionIndexPaths];
+    }];
+}
+- (void)end:(id)x {
+    [grid scrollToItemsAtIndexPaths:[NSSet setWithObject:[NSIndexPath indexPathForItem:199 inSection:1]] scrollPosition:4];
+    [self performSelector:@selector(atEnd) withObject:nil afterDelay:0.05];
+}
+- (void)atEnd {
+    NSCollectionViewItem *last = [grid itemAtIndexPath:[NSIndexPath indexPathForItem:199 inSection:1]];
+    say(@"the end: %@, few tiles made: %d, a at the top: %d", last.textField.stringValue, tiles < 90,
+        [grid itemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]] != nil);
+}
+- (void)ring:(id)x {
+    grid.collectionViewLayout = [Ring new];
+    [self performSelector:@selector(ringed) withObject:nil afterDelay:0.05];
+}
+- (void)ringed { [self where:@"ring"]; }
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

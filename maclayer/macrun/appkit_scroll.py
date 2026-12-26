@@ -292,6 +292,10 @@ def tile(R: Runtime, obj: int) -> None:
                 from .appkit_table import natural_size
 
                 dw, dh = natural_size(R, doc)
+            elif doc and R.is_kind(doc, "NSCollectionView"):
+                from .appkit_collection import natural_size as natural
+
+                dw, dh = natural(R, doc)
             show_v = st.has_vertical and dh > h - top + 0.5
             show_h = st.has_horizontal and dw > w - (BAR if show_v else 0) + 0.5
             show_v = st.has_vertical and dh > h - top - (BAR if show_h else 0) + 0.5
@@ -638,6 +642,10 @@ def _set_origin(R: Runtime, obj: int, x: float, y: float) -> None:
 
         if ("table", document(R, obj)) in R.state:
             scrolled(R, document(R, obj))
+        elif ("collection", document(R, obj)) in R.state:
+            from .appkit_collection import scrolled as moved
+
+            moved(R, document(R, obj))
         if v.superview and R.is_kind(v.superview, "NSScrollView"):
             R.send(v.superview, "reflectScrolledClipView:", obj)
     if bag_value(R, obj, "postsBoundsChangedNotifications", 1) & 0xFF:

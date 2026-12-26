@@ -8,8 +8,8 @@ from . import fontfiles
 from .fonts import (FAMILIES, SYSTEM, Face, compact, font, font_face, font_size, make_font, mono_family, named_font,
                     own_face, parse_name)
 from .foundation import method, new_array, new_number, new_string, py_str, py_value
-from .foundation_collections import _cls_new, _new, new_dictionary
-from .objc import Runtime, classmethod_, host_class
+from .foundation_collections import _items, _cls_new, _new, new_dictionary
+from .objc import KNOWN_STRING_CONSTANTS, Runtime, classmethod_, host_class
 
 APPKIT_MODULES.add("appkit_fonts")
 host_class("NSFontDescriptor", "NSObject")
@@ -343,6 +343,102 @@ def _faces(family: str):
 
 def _traits(f: Face) -> int:
     return (BOLD if f.bold else 0) | (ITALIC if f.italic else 0) | (FIXED if f.mono else 0)
+
+
+# ---------------------------------------------------------------- NSFontCollection: all fonts, those like some, and named lists of them
+
+for _n, _s in (("NSFontCollection", "NSObject"), ("NSMutableFontCollection", "NSFontCollection")):
+    host_class(_n, _s)
+NAMED_FONTS = {"_NSFontCollectionAllFonts": "com.apple.AllFonts", "_NSFontCollectionUser": "com.apple.UserFonts",
+               "_NSFontCollectionFavorites": "com.apple.Favorites", "_NSFontCollectionRecentlyUsed": "com.apple.Recents"}
+KNOWN_STRING_CONSTANTS.update(NAMED_FONTS)
+
+
+def _collection(R: Runtime, wanted=None, left_out=(), mutable: bool = False) -> int:
+    """wanted: descriptors' states, None for all there are."""
+    obj = R.alloc(R.host("NSMutableFontCollection" if mutable else "NSFontCollection"))
+    R.state[obj] = {"wanted": wanted, "not": list(left_out)}
+    return obj
+
+
+def _described(R: Runtime, array: int) -> list:
+    return [_desc(R, o) for o in _items(R, array)] if array else []
+
+
+def _fits(face: Face, wanted: dict) -> bool:
+    """Whether a font is what a descriptor speaks of: it may name the family, the font or only traits."""
+    f, said = wanted["face"], wanted["extra"]
+    if any(k in said for k in ("NSFontFamilyAttribute", "NSFontNameAttribute")) or not said:
+        if face.family != f.family:
+            return False
+    return ("NSFontNameAttribute" not in said and "NSFontFaceAttribute" not in said or (face.bold, face.italic) == (f.bold, f.italic))
+
+
+@classmethod_("NSFontCollection", "fontCollectionWithAllAvailableDescriptors", "fontCollectionWithDescriptors:",
+              "fontCollectionWithLocale:", "fontCollectionWithName:", "fontCollectionWithName:visibility:")
+def _fc_new(R, cls, sel):
+    mutable = R.by_addr[cls].name == "NSMutableFontCollection"
+    if sel == "fontCollectionWithDescriptors:":
+        return R.ret(_collection(R, _described(R, R.x(2)), mutable=mutable))
+    if "Name" in sel:
+        name, kept = py_str(R, R.x(2)), R.data_cells.setdefault("font-collections", {})
+        if name != NAMED_FONTS["_NSFontCollectionAllFonts"]:
+            return R.ret(kept.get(name) or (_collection(R, [], mutable=mutable) if name in NAMED_FONTS.values() else 0))
+    R.ret(_collection(R, mutable=mutable))
+
+
+@_cls_new("NSFontCollection", "allFontCollectionNames")
+def _fc_names(R, cls, sel):
+    names = [*NAMED_FONTS.values(), *R.data_cells.get("font-collections", {})]
+    R.ret(new_array(R, [new_string(R, n) for n in dict.fromkeys(names)]))
+
+
+@_cls_new("NSFontCollection", "showFontCollection:withName:visibility:error:", "hideFontCollectionWithName:visibility:error:",
+          "renameFontCollectionWithName:visibility:toName:error:")
+def _fc_keep(R, cls, sel):
+    kept = R.data_cells.setdefault("font-collections", {})
+    if sel.startswith("show"):
+        kept[py_str(R, R.x(3))] = R.send(R.x(2), "retain")
+    else:
+        old = kept.pop(py_str(R, R.x(2)), 0)
+        if sel.startswith("rename") and old:
+            kept[py_str(R, R.x(4))] = old
+    R.ret(1)
+
+
+@_new("NSFontCollection", "matchingDescriptors", "matchingDescriptorsWithOptions:", "matchingDescriptorsForFamily:",
+      "matchingDescriptorsForFamily:options:")
+def _fc_matching(R, obj, sel):
+    st, family = R.state[obj], py_str(R, R.x(2)) if "Family" in sel else None
+    found = [f for name in families(R) if family is None or name == family for f in _faces(name)
+             if (st["wanted"] is None or any(_fits(f, w) for w in st["wanted"])) and not any(_fits(f, w) for w in st["not"])]
+    R.ret(new_array(R, [_descriptor(R, 0.0, f, {"NSFontFamilyAttribute": new_string(R, f.family), "NSFontNameAttribute": new_string(R, f.name)})
+                        for f in found]))
+
+
+@_new("NSFontCollection", "queryDescriptors", "exclusionDescriptors")
+def _fc_query(R, obj, sel):
+    st = R.state[obj]["wanted" if sel.startswith("query") else "not"]
+    R.ret(new_array(R, [_descriptor(R, d["size"], d["face"], d["extra"]) for d in st]) if st is not None else 0)
+
+
+@_new("NSFontCollection", "setQueryDescriptors:", "setExclusionDescriptors:", "addQueryForDescriptors:", "removeQueryForDescriptors:")
+def _fc_change(R, obj, sel):
+    st, new = R.state[obj], _described(R, R.x(2))
+    if sel == "setExclusionDescriptors:":
+        st["not"] = new
+    elif sel.startswith("set"):
+        st["wanted"] = new
+    elif sel.startswith("add"):
+        st["wanted"] = (st["wanted"] or []) + new
+    else:
+        st["wanted"] = [d for d in st["wanted"] or [] if d["face"] not in [n["face"] for n in new]]
+
+
+@_new("NSFontCollection", "copy", "copyWithZone:", "mutableCopy", "mutableCopyWithZone:")
+def _fc_copy(R, obj, sel):
+    st = R.state[obj]
+    R.ret(_collection(R, None if st["wanted"] is None else list(st["wanted"]), st["not"], sel.startswith("mutable")))
 
 
 @_cls_new("NSFontManager", "sharedFontManager")

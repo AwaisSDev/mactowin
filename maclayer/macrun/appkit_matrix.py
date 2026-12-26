@@ -125,7 +125,7 @@ def _init(R, obj, sel):
         "initWithFrame:mode:cellClass:numberOfRows:numberOfColumns:")
 def _init_grid(R, obj, sel):
     frame, mode, what, rows, columns = tuple(R.d(i) for i in range(4)), R.x(2), R.x(3), R.x(4), R.x(5)
-    obj = R.send(obj, "initWithFrame:", fargs=frame) or obj
+    obj = R.send(obj, "initWithFrame:", cls=R.host("NSMatrix"), fargs=frame) or obj
     m = matrix(R, obj)
     m.mode = mode
     if ":prototype:" in sel:

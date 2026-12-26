@@ -821,3 +821,74 @@ void CGPDFContextClose(CGContextRef c);
 @end
 void NSBeep(void);
 
+/* collection views */
+typedef struct NSEdgeInsets { CGFloat top, left, bottom, right; } NSEdgeInsets;
+@protocol NSCopying @end
+@interface NSIndexPath : NSObject
++ (NSIndexPath *)indexPathForItem:(NSInteger)i inSection:(NSInteger)s;
+@property (readonly) NSInteger item, section;
+@end
+@interface NSCollectionViewLayoutAttributes : NSObject <NSCopying>
++ (instancetype)layoutAttributesForItemWithIndexPath:(NSIndexPath *)p;
+@property NSRect frame;
+@property NSInteger zIndex;
+@property CGFloat alpha;
+@property (strong) NSIndexPath *indexPath;
+@property (readonly) NSInteger representedElementCategory;
+@end
+@interface NSCollectionViewLayout : NSObject
+@property (readonly, weak) id collectionView;
+@property (readonly) NSSize collectionViewContentSize;
+- (void)prepareLayout;
+- (void)invalidateLayout;
+- (NSArray *)layoutAttributesForElementsInRect:(NSRect)r;
+- (NSCollectionViewLayoutAttributes *)layoutAttributesForItemAtIndexPath:(NSIndexPath *)p;
+@end
+@interface NSCollectionViewFlowLayout : NSCollectionViewLayout
+@property NSSize itemSize, headerReferenceSize, footerReferenceSize;
+@property CGFloat minimumLineSpacing, minimumInteritemSpacing;
+@property NSEdgeInsets sectionInset;
+@property NSInteger scrollDirection;
+@end
+@interface NSCollectionViewItem : NSViewController
+@property (strong) id representedObject;
+- (void)loadView;
+@property (getter=isSelected) BOOL selected;
+@property (readonly, weak) id collectionView;
+@property (weak) NSTextField *textField;
+- (void)prepareForReuse;
+@end
+@interface NSCollectionView : NSView
+@property (weak) id dataSource, delegate;
+@property (strong) NSCollectionViewLayout *collectionViewLayout;
+@property (getter=isSelectable) BOOL selectable;
+@property BOOL allowsMultipleSelection;
+@property (copy) NSSet *selectionIndexPaths;
+@property (copy) NSArray *backgroundColors;
+- (void)registerClass:(Class)c forItemWithIdentifier:(NSString *)i;
+- (void)registerClass:(Class)c forSupplementaryViewOfKind:(NSString *)k withIdentifier:(NSString *)i;
+- (NSCollectionViewItem *)makeItemWithIdentifier:(NSString *)i forIndexPath:(NSIndexPath *)p;
+- (NSView *)makeSupplementaryViewOfKind:(NSString *)k withIdentifier:(NSString *)i forIndexPath:(NSIndexPath *)p;
+- (void)reloadData;
+- (NSCollectionViewItem *)itemAtIndexPath:(NSIndexPath *)p;
+- (NSArray *)visibleItems;
+- (NSIndexPath *)indexPathForItem:(NSCollectionViewItem *)i;
+- (NSIndexPath *)indexPathForItemAtPoint:(NSPoint)p;
+- (void)insertItemsAtIndexPaths:(NSSet *)p;
+- (void)deleteItemsAtIndexPaths:(NSSet *)p;
+- (void)performBatchUpdates:(void (^)(void))u completionHandler:(void (^)(BOOL))h;
+- (void)scrollToItemsAtIndexPaths:(NSSet *)p scrollPosition:(NSUInteger)s;
+@end
+extern NSString *const NSCollectionElementKindSectionHeader;
+@interface NSSet (One)
++ (instancetype)setWithObject:(id)o;
+@end
+@interface NSMutableSet : NSSet
+- (void)addObject:(id)o;
+@end
+@interface NSArray (Sorting)
+- (NSArray *)sortedArrayUsingSelector:(SEL)s;
+@end
+@interface NSButton (Making)
++ (instancetype)buttonWithTitle:(NSString *)t target:(id)o action:(SEL)a;
+@end

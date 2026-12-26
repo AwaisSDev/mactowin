@@ -1195,6 +1195,21 @@ def test_gui_outline_view():
 
 
 @pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
+def test_gui_collection_view():
+    """NSCollectionView: items that flow in sections with headers, chosen by mouse and keys (one refuses), changed in a batch, 200 of
+    them scrolled through with few views, and then a layout of the program's own."""
+    out = gui_test("grid", "wait:300;clickat:20,40;key:right;clickat:120,85;key:shift+right;click:Change;wait:100;click:End;wait:200;"
+                           "click:Ring;wait:200")
+    flows, changed = out[0].split("; "), out[9].split("; ")
+    assert flows[:9] == ["flows: a 10,25", "b 105,25", "c 200,25", "no 295,25", "e 10,75", "f 105,75", "g 200,75", "m0 10,145", "m1 105,145"]
+    assert re.fullmatch("content 2640 of 38[0-9] wide", out[1])
+    assert out[2:9] == ["at 200,30: 0.2, between: 0", "chosen 0.0", "let go 0.0", "chosen 0.1", "let go 0.1", "chosen 0.5", "chosen 0.6"]
+    assert changed[:7] == ["changed 1: a 10,25", "c 105,25", "no 200,25", "new 295,25", "e 10,75", "f* 105,75", "g* 200,75"]
+    assert out[10:] == ["still chosen 0.5 0.6", "the end: m199, few tiles made: 1, a at the top: 0",
+                        "ring: a 0,0; c 20,10; no 40,20; m0 0,100; m1 20,110; m2 40,120"]
+
+
+@pytest.mark.skipif(not HAVE_PIL, reason="needs Pillow")
 def test_gui_file_panels(tmp_path):
     """NSOpenPanel and NSSavePanel: cancelled, several files, the extension added, and as a sheet."""
     a, b, notes = tmp_path / "a.txt", tmp_path / "b.png", tmp_path / "notes"

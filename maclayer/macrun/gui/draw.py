@@ -450,6 +450,9 @@ def draw_control(b, R, v, p) -> None:
             p.fill_rect((x, 0.5, v.trailing - 0.5, h - 1), (0.94, 0.94, 0.94, 1.0))
             p.stroke_rect((x, 0.0, v.trailing, h), BORDER, 1)
             p.polygon([(x + 6, h / 2 - 2), (w - 6, h / 2 - 2), (w - v.trailing / 2, h / 2 + 3)], (0.35, 0.35, 0.35, 1))
+    elif v.kind == "collection":
+        if v.background:
+            p.fill_rect(rect, v.background)
     elif v.kind == "label":
         if v.background:
             p.fill_rect(rect, v.background)

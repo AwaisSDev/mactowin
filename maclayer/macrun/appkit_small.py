@@ -9,7 +9,7 @@ from .appkit import _item, _menu, gui, view
 from .appkit_extras import APPKIT_MODULES, _new, bag_value
 from .foundation import new_array, new_string, py_str
 from .foundation_collections import _items
-from .objc import Runtime, classmethod_, host_class, method
+from .objc import _HOST_METHODS, Runtime, classmethod_, host_class, method
 
 APPKIT_MODULES.add("appkit_small")
 host_class("NSAccessibilityElement", "NSObject")
@@ -475,6 +475,52 @@ _ELEMENT = ("accessibilityLabel", "accessibilityRole", "accessibilityParent", "a
 @method("NSAccessibilityElement", *_ELEMENT)
 def _element_get(R, obj, sel):
     R.ret(bag_value(R, obj, sel[2].lower() + sel[3:] if sel.startswith("is") else sel, int(sel.startswith("is"))))
+
+
+_MORE = ("accessibilityLabel", "accessibilityRole", "accessibilitySubrole", "accessibilityTitle", "accessibilityHelp",
+         "accessibilityIdentifier", "accessibilityRoleDescription", "accessibilityValue", "accessibilityValueDescription",
+         "accessibilityPlaceholderValue", "accessibilityURL", "accessibilityWindow", "accessibilityTopLevelUIElement", "accessibilityParent",
+         "accessibilityChildren", "accessibilitySelectedChildren", "accessibilityVisibleChildren", "accessibilityRows", "accessibilityColumns",
+         "accessibilitySelectedRows", "accessibilityTitleUIElement", "accessibilityLinkedUIElements", "accessibilityCustomActions",
+         "accessibilitySortDirection", "accessibilityOrientation", "accessibilityIndex", "accessibilityNumberOfCharacters",
+         "accessibilitySelectedText", "accessibilityFocusedUIElement", "accessibilityWarningValue", "accessibilityCriticalValue",
+         "accessibilityMinValue", "accessibilityMaxValue", "accessibilityApplicationFocusedUIElement", "accessibilityFocusedWindow",
+         "accessibilityMainWindow", "accessibilityDocument", "accessibilityCustomRotors", "accessibilityAttributedUserInputLabels",
+         "accessibilityUserInputLabels", "isAccessibilityElement", "isAccessibilityEnabled", "isAccessibilityFocused",
+         "isAccessibilitySelected", "isAccessibilityExpanded", "isAccessibilityHidden", "isAccessibilityModal", "isAccessibilityMinimized",
+         "isAccessibilityMain", "isAccessibilityDisclosed", "isAccessibilityEdited", "isAccessibilityRequired",
+         "isAccessibilityAlternateUIVisible", "isAccessibilityProtectedContent", "isAccessibilityFrontmost", "isAccessibilityOrderedByRow")
+_ROLES = {"button": "AXButton", "checkbox": "AXCheckBox", "radio": "AXRadioButton", "label": "AXStaticText", "field": "AXTextField",
+          "textview": "AXTextArea", "popup": "AXPopUpButton", "slider": "AXSlider", "image": "AXImage", "table": "AXTable",
+          "scroll": "AXScrollArea", "scroller": "AXScrollBar", "segmented": "AXRadioGroup", "progress": "AXProgressIndicator",
+          "collection": "AXGrid"}
+
+
+def _accessible(R, obj, sel):
+    """What a program set, or what follows from the thing itself."""
+    name = sel[2].lower() + sel[3:] if sel.startswith("is") else sel
+    if name in R.state.get(("props", obj), {}):
+        return R.ret(bag_value(R, obj, name))
+    kinds = {"NSWindow": "AXWindow", "NSMenuItem": "AXMenuItem", "NSMenu": "AXMenu", "NSApplication": "AXApplication"}
+    if sel == "accessibilityRole":
+        role = next((r for k, r in kinds.items() if R.is_kind(obj, k)), "")
+        return R.ret(new_string(R, role or (_ROLES.get(view(R, obj).kind, "AXGroup") if R.is_kind(obj, "NSView") else "AXUnknown")))
+    if sel == "accessibilityTitle" and R.responds(obj, "title"):
+        return R.ret(R.send(obj, "title"))
+    if sel in ("accessibilityHelp", "accessibilityIdentifier") and R.responds(obj, "toolTip" if sel.endswith("Help") else "identifier"):
+        return R.ret(R.send(obj, "toolTip" if sel.endswith("Help") else "identifier"))
+    if sel in ("accessibilityWindow", "accessibilityTopLevelUIElement") and R.is_kind(obj, "NSView"):
+        return R.ret(view(R, obj).window)
+    if sel == "isAccessibilityEnabled":
+        return R.ret(R.send(obj, "isEnabled") if R.responds(obj, "isEnabled") else 1)
+    if sel == "isAccessibilityElement":
+        return R.ret(int(not R.is_kind(obj, "NSView") or view(R, obj).kind in _ROLES))
+    R.ret(0)
+
+
+for _c in ("NSView", "NSWindow", "NSMenuItem", "NSMenu", "NSCell", "NSApplication", "NSPopover", "NSToolbarItem", "NSDrawer"):
+    _there = _HOST_METHODS.get((_c, False), {})
+    method(_c, *(s for s in _MORE if s not in _there))(_accessible)
 
 
 @method("NSAccessibilityElement", "accessibilityFrame", "accessibilityFrameInParentSpace")

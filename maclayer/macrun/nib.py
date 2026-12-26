@@ -361,6 +361,11 @@ class NibLoader:
                          ("NSTitlebarAppearsTransparent", "setTitlebarAppearsTransparent:")):
             if arch.get(key):
                 R.send(win, sel, int(arch.get(key)))
+        bar = arch.get("NSViewClass")                                  # (what else was there once: a toolbar is now)
+        if isinstance(bar, ObjectRef) and self.a.objects[bar.index].class_name != "NSString":
+            bar = self.decode(bar.index)
+            if bar and R.is_kind(bar, "NSToolbar"):
+                R.send(win, "setToolbar:", bar)
         name = self.text(arch.get("NSFrameAutosaveName"))
         if name:
             R.send(win, "setFrameAutosaveName:", new_string(R, name))
