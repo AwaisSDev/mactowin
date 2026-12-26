@@ -141,6 +141,12 @@ public struct Stepper<Label>: View where Label: View {
         self.init(label(), onIncrement, onDecrement, onEditingChanged)
     }
 
+    @available(*, deprecated)
+    nonisolated public init(onIncrement: (() -> Void)?, onDecrement: (() -> Void)?, onEditingChanged: @escaping (Bool) -> Void = { _ in },
+                            @ViewBuilder label: () -> Label) {
+        self.init(label(), onIncrement, onDecrement, onEditingChanged)
+    }
+
     /// (A step that would leave the bounds ends at them; at them there is none.)
     nonisolated private static func steps<V>(_ value: Binding<V>, _ bounds: ClosedRange<V>?, _ step: V.Stride) -> (up: (() -> Void)?, down: (() -> Void)?) where V: Strideable {
         let now = value.wrappedValue

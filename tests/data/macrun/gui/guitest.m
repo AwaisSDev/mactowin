@@ -1881,6 +1881,65 @@ static int tiles;
 }
 @end
 
+// ---------------------------------------------------------------- a view that is placed before its container has a size
+@interface NSStackView (Grown)
+- (id)initWithFrame:(NSRect)f;
+@end
+@interface NSView (Grown)
+- (void)setSubviews:(NSArray *)v;
+@end
+@interface NSDate : NSObject
++ (id)dateWithTimeIntervalSince1970:(double)t;
+@end
+@interface NSTimeZone : NSObject
++ (id)timeZoneWithName:(NSString *)n;
+@end
+@interface NSDateFormatter : NSObject
+@property (copy) NSString *dateFormat;
+@property (copy) NSTimeZone *timeZone;
+- (NSString *)stringFromDate:(id)d;
+- (void)setAMSymbol:(NSString *)s;
+- (void)setPMSymbol:(NSString *)s;
+- (void)setShortMonthSymbols:(NSArray *)s;
+- (NSArray *)shortMonthSymbols;
+- (NSArray *)shortWeekdaySymbols;
+@end
+@interface Grown : NSObject @end
+@implementation Grown { NSView *main, *page; }
+- (void)start {
+    NSStackView *stack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    stack.orientation = 1;
+    stack.spacing = 0;
+    main = [NSView new];
+    [main.widthAnchor constraintEqualToConstant:400].active = YES;
+    [main.heightAnchor constraintEqualToConstant:240].active = YES;
+    NSView *footer = [NSView new];
+    [footer.heightAnchor constraintEqualToConstant:60].active = YES;
+    [stack addArrangedSubview:main];
+    [stack addArrangedSubview:footer];
+    page = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 240)];
+    [main addSubview:page];
+    win.contentView = stack;
+    [self performSelector:@selector(tell) withObject:nil afterDelay:0.2];
+}
+- (void)tell {
+    say(@"main %.0f %.0f %.0f %.0f", main.frame.origin.x, main.frame.origin.y, main.frame.size.width, main.frame.size.height);
+    say(@"page %.0f %.0f %.0f %.0f", page.frame.origin.x, page.frame.origin.y, page.frame.size.width, page.frame.size.height);
+    NSView *a = [NSView new], *b = [NSView new], *c = [NSView new];
+    page.subviews = @[a, b];
+    page.subviews = @[c, a];
+    say(@"%d views, in order %d, b left %d", (int)page.subviews.count, page.subviews[0] == c && page.subviews[1] == a, [b superview] == nil);
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.timeZone = [NSTimeZone timeZoneWithName:@"UTC"];
+    f.dateFormat = @"d MMM MMMM h a";
+    [f setAMSymbol:@"morning"];
+    [f setPMSymbol:@"evening"];
+    [f setShortMonthSymbols:@[@"Jä", @"Fe", @"Mä"]];
+    say(@"%@ / %@ / %d %@", [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:60 * 86400]], [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:72000]],
+        (int)[f shortMonthSymbols].count, [f shortWeekdaySymbols][0]);
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

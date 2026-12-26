@@ -232,3 +232,8 @@ extension Measurement: _ObjectiveCBridgeable {
   }
 }
 
+extension MeasurementFormatter {
+  public func string<UnitType>(from measurement: Measurement<UnitType>) -> String {
+    return string(from: Measurement<Unit>(value: measurement.value, unit: measurement.unit))
+  }
+}

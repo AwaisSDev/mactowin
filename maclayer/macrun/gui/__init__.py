@@ -529,7 +529,8 @@ class Backend:
 
     def front_window(self):
         ws = [w for w in self.windows() if w.visible]
-        return ws[-1] if ws else None
+        seen = [w for w in ws if w.frame[2] > 2 and w.frame[3] > 2]           # (some programs keep one that nobody can see)
+        return (seen or ws)[-1] if ws else None
 
     def walk(self, root: int):
         """A view and everything in it, back to front (hidden ones too)."""

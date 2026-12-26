@@ -561,7 +561,7 @@ def _button_cell_title(R, obj, sel):
 
     p, rect = appkit.painter(R), tuple(R.d(i) for i in range(4))
     if p is not None and R.x(2):
-        draw.text_in(gui(R), p, appkit.device_rect(R, rect), py_str(R, R.send(R.x(2), "string")), cell_font(R, obj),
+        draw.text_in(gui(R), p, appkit.device_rect(R, rect), py_str(R, R.x(2) if R.is_kind(R.x(2), "NSString") else R.send(R.x(2), "string")), cell_font(R, obj),
                      align=1)
     R.ret_d(*rect)
 

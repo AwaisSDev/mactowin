@@ -1,5 +1,6 @@
 // maclayer's DeveloperToolsSupport: names of colours and pictures in an app's asset catalogue, and what Xcode's previews are
 // declared with (nothing shows them here). After Apple's public documentation. MIT.
+import AppKit
 import CoreGraphics
 import Foundation
 
@@ -44,4 +45,19 @@ public protocol PreviewRegistry {
   static var line: Int { get }
   static var column: Int { get }
   @MainActor static func makePreview() throws -> Preview
+}
+
+// NSImage(resource:) and NSColor(resource:) are AppKit's, which maclayer builds before there are resources: under AppKit's names, here.
+extension NSImage {
+  @_silgen_name("$sSo7NSImageC6AppKitE8resourceAB21DeveloperToolsSupport13ImageResourceV_tcfC")
+  public static func _made(resource: __owned ImageResource) -> NSImage {
+    return resource.bundle.image(forResource: resource.name) ?? NSImage(size: .zero)
+  }
+}
+
+extension NSColor {
+  @_silgen_name("$sSo7NSColorC6AppKitE8resourceAB21DeveloperToolsSupport13ColorResourceV_tcfC")
+  public static func _made(resource: __owned ColorResource) -> NSColor {
+    return NSColor(named: resource.name, bundle: resource.bundle) ?? .clear
+  }
 }

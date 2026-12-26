@@ -189,8 +189,15 @@ def run_program(target: Path, args: List[str], *, lib_paths: Optional[List[str]]
         mapping.setdefault(mac, host)
     enable_terminal()
     name = env.pop("MACLAYER_ARGV0", "") or exe.name       # (what whoever started it calls it: see process)
+    opened = not args and Path(target).resolve() != exe.resolve() and exe.parent.name == "MacOS"
+    if opened:                                             # an app, as the Finder opens it: some behave otherwise in a terminal
+        for k in ("TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "SHLVL", "PWD", "OLDPWD", "_", "LS_COLORS", "PS1"):
+            env.pop(k, None)
+        env.setdefault("XPC_SERVICE_NAME", f"application.{exe.name}")
+        env.setdefault("XPC_FLAGS", "0x0")
     machine = Machine(exe, [name] + list(args), env=env, search_paths=search, path_map=mapping, trace=trace,
                       homebrew=make_homebrew(exe))
+    machine.opened = opened
     if os.environ.get("MACLAYER_STUCK"):
         from .stuck import watch
 

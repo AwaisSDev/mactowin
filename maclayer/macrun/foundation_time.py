@@ -759,6 +759,7 @@ class Formatter:
         self.zone: Optional[str] = None
         self.locale = ""
         self.relative = False
+        self.symbols: Dict[str, object] = {}               # (names of months and so on that a program gave)
 
 
 def _fmt(R: Runtime, obj: int) -> Formatter:
@@ -864,8 +865,33 @@ def format_date(R: Runtime, f: Formatter, unix: float) -> str:
         rel = {0: "Today", -1: "Yesterday", 1: "Tomorrow"}.get((d.date() - today).days)
         if rel:
             t = _STYLE_TIME.get(f.time_style)
-            return rel + (", " + format_pattern(t, d) if t else "")
-    return format_pattern(_effective_pattern(f), d)
+            return rel + (", " + _with_symbols(f, t, d) if t else "")
+    return _with_symbols(f, _effective_pattern(f), d)
+
+
+def _with_symbols(f: "Formatter", pattern: str, d: dt.datetime) -> str:
+    """format_pattern with the names of months, days and halves of the day that a program gave the formatter."""
+    if not f.symbols:
+        return format_pattern(pattern, d)
+    out = []
+    for (letter, _said, n), (_letter, text) in zip(pattern_runs(pattern), pattern_parts(pattern, d)):
+        size = {4: "", 5: "veryShort"}.get(n, "short")
+        alone = "Standalone" if letter in "Lc" and size else "standalone" if letter in "Lc" else ""
+        if letter == "a":
+            names, at = f.symbols.get("AMSymbol" if d.hour < 12 else "PMSymbol"), None
+        elif letter and letter in "ML" and n >= 3:
+            names, at = f.symbols.get(_symbol_name(size, alone, "Month")), d.month - 1
+        elif letter and letter in "Ec" and (n != 1 or letter == "E"):
+            names, at = f.symbols.get(_symbol_name(size, alone, "Weekday")), d.isoweekday() % 7
+        else:
+            names, at = None, 0
+        out.append(text if names is None else names if at is None else names[at] if at < len(names) else text)
+    return "".join(out)
+
+
+def _symbol_name(size: str, alone: str, what: str) -> str:
+    name = size + alone + what + "Symbols"
+    return name[0].lower() + name[1:]
 
 
 @method("NSDateFormatter", "stringFromDate:", "stringForObjectValue:")
@@ -948,12 +974,32 @@ def _df_set_template(R, obj, sel):
 def _df_symbols(R, obj, sel):
     from .foundation_calendar import new_calendar
 
+    if sel in _fmt(R, obj).symbols:
+        return R.ret(new_array(R, [new_string(R, s) for s in _fmt(R, obj).symbols[sel]]))
     R.ret(R.send(new_calendar(R), sel))
 
 
 @method("NSDateFormatter", "AMSymbol", "PMSymbol")
 def _df_ampm(R, obj, sel):
-    R.ret(new_string(R, sel[:2]))
+    R.ret(new_string(R, _fmt(R, obj).symbols.get(sel, sel[:2])))
+
+
+@method("NSDateFormatter", "setAMSymbol:", "setPMSymbol:")
+def _df_set_ampm(R, obj, sel):
+    _fmt(R, obj).symbols[sel[3:-1]] = py_str(R, R.x(2)) if R.x(2) else ""
+
+
+@method("NSDateFormatter", *(f"set{a}{b}{what}Symbols:" for what in ("Month", "Weekday", "Quarter") for a, b in (
+    ("", ""), ("Short", ""), ("VeryShort", ""), ("Standalone", ""), ("Short", "Standalone"), ("VeryShort", "Standalone"))
+    if a != "VeryShort" or what != "Quarter"), "setEraSymbols:", "setLongEraSymbols:")
+def _df_set_symbols(R, obj, sel):
+    from .foundation_collections import _items
+
+    name = sel[3].lower() + sel[4:-1]
+    if R.x(2):
+        _fmt(R, obj).symbols[name] = [py_str(R, s) for s in _items(R, R.x(2))]
+    else:
+        _fmt(R, obj).symbols.pop(name, None)
 
 
 # ======================================================================= NSISO8601DateFormatter

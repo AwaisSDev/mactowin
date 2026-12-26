@@ -345,6 +345,12 @@ extension Menu: Sendable {}
 
 @available(OpenSwiftUI_v2_0, *)
 extension Menu where Label == Text {
+    /// The next one, under the name by which programs built with newer tools know it.
+    @_silgen_name("$s7SwiftUI4MenuV_7contentACyAA4TextVq_GAA18LocalizedStringKeyV_q_yXEtcAFRszrlufC")
+    nonisolated public static func _titled(_ titleKey: __owned LocalizedStringKey, content: () -> Content) -> Menu<Text, Content> {
+        Menu(titleKey, content: content)
+    }
+
     nonisolated public init(_ titleKey: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.init(content: content(), label: Text(titleKey), primary: nil)
     }

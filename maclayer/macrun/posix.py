@@ -1104,7 +1104,7 @@ def parent_pid() -> int:
 
 @libc("getppid")
 def _getppid(L):
-    L.ret(parent_pid())
+    L.ret(1 if L.m.opened and L.forked is None else parent_pid())
 
 
 @libc("getgroups")

@@ -17,6 +17,25 @@ public protocol ToolbarContent {
 
     @ToolbarContentBuilder
     var body: Body { get }
+
+    // (Apple's way to them; maclayer asks for the body. A program's own content has a place for these, so that they must exist.)
+    nonisolated static func _makeToolbar(content: _GraphValue<Self>, inputs: _ToolbarInputs) -> _ToolbarOutputs
+    nonisolated static func _makeContent(content: _GraphValue<Self>, inputs: _GraphInputs, resolved: inout _ToolbarItemList)
+}
+
+@available(OpenSwiftUI_v2_0, *)
+public struct _ToolbarInputs {}
+
+@available(OpenSwiftUI_v2_0, *)
+public struct _ToolbarOutputs {}
+
+@available(OpenSwiftUI_v2_0, *)
+public struct _ToolbarItemList {}
+
+@available(OpenSwiftUI_v2_0, *)
+extension ToolbarContent {
+    nonisolated public static func _makeToolbar(content: _GraphValue<Self>, inputs: _ToolbarInputs) -> _ToolbarOutputs { _ToolbarOutputs() }
+    nonisolated public static func _makeContent(content: _GraphValue<Self>, inputs: _GraphInputs, resolved: inout _ToolbarItemList) {}
 }
 
 @available(OpenSwiftUI_v2_0, *)
@@ -229,6 +248,28 @@ public struct ToolbarContentBuilder {
 
     @available(OpenSwiftUI_v4_0, *)
     public static func buildLimitedAvailability(_ content: any ToolbarContent) -> some ToolbarContent { AnyToolbarContent(content: content) }
+}
+
+/// Content of a newer system's kind, behind `if #available`. (Frozen: programs know that it is one reference.)
+@available(OpenSwiftUI_v2_0, *)
+@frozen
+public struct LimitedAvailabilityToolbarContent: ToolbarContent, PrimitiveToolbarContent {
+    @usableFromInline
+    let storage: LimitedAvailabilityToolbarContentStorage
+    public typealias Body = Never
+
+    nonisolated public init<Content>(erasing content: Content) where Content: ToolbarContent {
+        storage = LimitedAvailabilityToolbarContentStorage(content)
+    }
+
+    @MainActor
+    func elements() -> [ToolbarElement] { toolbarElements(storage.content) }
+}
+
+@usableFromInline
+final class LimitedAvailabilityToolbarContentStorage {
+    let content: any ToolbarContent
+    init(_ content: any ToolbarContent) { self.content = content }
 }
 
 private struct AnyToolbarContent: ToolbarContent, PrimitiveToolbarContent {
@@ -556,5 +597,59 @@ final class AppKitToolbarBridge: NSObject, @preconcurrency NSToolbarDelegate {
         host.setFrameSize(size)
         item.minSize = size
         item.maxSize = size
+    }
+}
+
+// (of content that can be customized: that can be customized too)
+@available(OpenSwiftUI_v2_0, *)
+extension TupleToolbarContent: CustomizableToolbarContent {}
+
+@available(OpenSwiftUI_v2_0, *)
+extension ToolbarContentBuilder {
+    public static func buildBlock<Content>(_ content: Content) -> some CustomizableToolbarContent where Content: CustomizableToolbarContent { content }
+
+    public static func buildBlock<C0, C1>(_ c0: C0, _ c1: C1) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1))
+    }
+
+    public static func buildBlock<C0, C1, C2>(_ c0: C0, _ c1: C1, _ c2: C2) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4, C5>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent, C5: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4, c5))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4, C5, C6>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent, C5: CustomizableToolbarContent, C6: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4, c5, c6))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4, C5, C6, C7>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent, C5: CustomizableToolbarContent, C6: CustomizableToolbarContent, C7: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4, c5, c6, c7))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4, C5, C6, C7, C8>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7, _ c8: C8) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent, C5: CustomizableToolbarContent, C6: CustomizableToolbarContent, C7: CustomizableToolbarContent, C8: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4, c5, c6, c7, c8))
+    }
+
+    public static func buildBlock<C0, C1, C2, C3, C4, C5, C6, C7, C8, C9>(_ c0: C0, _ c1: C1, _ c2: C2, _ c3: C3, _ c4: C4, _ c5: C5, _ c6: C6, _ c7: C7, _ c8: C8, _ c9: C9) -> some CustomizableToolbarContent
+    where C0: CustomizableToolbarContent, C1: CustomizableToolbarContent, C2: CustomizableToolbarContent, C3: CustomizableToolbarContent, C4: CustomizableToolbarContent, C5: CustomizableToolbarContent, C6: CustomizableToolbarContent, C7: CustomizableToolbarContent, C8: CustomizableToolbarContent, C9: CustomizableToolbarContent {
+        TupleToolbarContent((c0, c1, c2, c3, c4, c5, c6, c7, c8, c9))
     }
 }

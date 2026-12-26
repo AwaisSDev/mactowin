@@ -195,6 +195,13 @@ def _dlsym(L):
                 if sym in img.symbols:
                     addr = img.symbols[sym] + m.slides[id(img)]
                 break
+    if addr is None and sym in m.several:
+        having, here = m.several[sym], m.return_address()
+        caller = next((i for i, img in enumerate(m.images) if img.base + m.slides[id(img)] <= here < img.vm_end + m.slides[id(img)]), -1)
+        if handle in (RTLD_NEXT, RTLD_SELF):               # (a library that puts itself before another asks for what comes after it)
+            having = [i for i in having if m.images.index(i) >= caller + (handle == RTLD_NEXT)]
+        if having:
+            addr = having[0].symbols[sym] + m.slides[id(having[0])]
     if addr is None:
         addr = m.exported.get(sym)
     if addr is None:

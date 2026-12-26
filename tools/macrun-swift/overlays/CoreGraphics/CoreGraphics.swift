@@ -700,3 +700,17 @@ extension CGMutablePath {
   
 }
 
+// What is inside both, inside either... of two outlines (macOS 13).
+extension CGPath {
+  public func normalized(using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyByNormalizing(self, rule == .evenOdd) }
+  public func union(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyByUnioningPath(self, other, rule == .evenOdd) }
+  public func intersection(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyByIntersectingPath(self, other, rule == .evenOdd) }
+  public func subtracting(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyBySubtractingPath(self, other, rule == .evenOdd) }
+  public func symmetricDifference(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+    return CGPathCreateCopyBySymmetricDifferenceOfPath(self, other, rule == .evenOdd)
+  }
+  public func lineSubtracting(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyOfLineBySubtractingPath(self, other, rule == .evenOdd) }
+  public func lineIntersection(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { return CGPathCreateCopyOfLineByIntersectingPath(self, other, rule == .evenOdd) }
+  public func flattened(threshold: CGFloat) -> CGPath { return CGPathCreateCopyByFlattening(self, threshold) }
+  public func intersects(_ other: CGPath, using rule: CGPathFillRule = .winding) -> Bool { return CGPathIntersectsPath(self, other, rule == .evenOdd) }
+}

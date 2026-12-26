@@ -10,7 +10,7 @@ from .foundation import new_array, new_string, post_notification, py_str
 from .foundation_collections import _cls_new, _items, _new
 from .foundation_extras import _path_arg, _set_error, url_path
 from .icu_formats import SPANS, listed, relative
-from .objc import Runtime, call_block, classmethod_, host_block, host_class, method
+from .objc import _HOST_CLASSES, Runtime, call_block, classmethod_, host_block, host_class, method
 
 for _name, _super in (("NSFileCoordinator", "NSObject"), ("NSFileAccessIntent", "NSObject"), ("NSMetadataQuery", "NSObject"),
                       ("NSMetadataItem", "NSObject"), ("NSAccessibilityCustomAction", "NSObject")):
@@ -322,6 +322,41 @@ def _action_name(R, obj, sel):
     R.ret(new_string(R, _state(R, obj).get("name", "")))
 
 
+@method("NSAccessibilityCustomAction", "setName:", "setHandler:")
+def _action_set(R, obj, sel):
+    _state(R, obj)[sel[3:-1].lower()] = (R.send(R.x(2), "copy") if R.x(2) else 0) if "Handler" in sel else py_str(R, R.x(2)) if R.x(2) else ""
+
+
 @method("NSAccessibilityCustomAction", "handler")
 def _action_handler(R, obj, sel):
     R.ret(_state(R, obj).get("handler", 0))
+
+
+@_new("NSWorkspace", "URLsForApplicationsWithBundleIdentifier:", "URLsForApplicationsToOpenURL:", "URLsForApplicationsToOpenContentType:")
+def _apps_with(R, obj, sel):
+    R.ret(new_array(R, []))                                # (there is no list of installed Mac programs)
+
+
+# ======================================================================= the Finder's extensions: there is no Finder
+host_class("FIFinderSyncController", "NSExtensionContext" if "NSExtensionContext" in _HOST_CLASSES else "NSObject")
+
+
+@_cls_new("FIFinderSyncController", "defaultController")
+def _finder(R, cls, sel):
+    R.ret(R.data_cells.get("finder-sync") or R.data_cells.setdefault("finder-sync", R.alloc(R.by_addr[cls])))
+
+
+@_cls_new("FIFinderSyncController", "isExtensionEnabled", "showExtensionManagementInterface")
+def _finder_extension(R, cls, sel):
+    R.ret(0)
+
+
+@method("FIFinderSyncController", "directoryURLs", "selectedItemURLs", "targetedURL")
+def _finder_get(R, obj, sel):
+    R.ret(_state(R, obj).get(sel, 0))
+
+
+@method("FIFinderSyncController", "setDirectoryURLs:", "setBadgeImage:label:forBadgeIdentifier:", "setBadgeIdentifier:forURL:")
+def _finder_set(R, obj, sel):
+    if sel == "setDirectoryURLs:":
+        _state(R, obj)["directoryURLs"] = R.send(R.x(2), "retain") if R.x(2) else 0

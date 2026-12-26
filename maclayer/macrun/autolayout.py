@@ -13,7 +13,7 @@ import struct
 import sys
 from typing import Dict, List, Optional, Tuple
 
-from .foundation import new_array, py_str
+from .foundation import new_array, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
 
 host_class("NSLayoutAnchor", "NSObject")
@@ -225,6 +225,25 @@ def _anchor(R: Runtime, item: int, attr: int) -> int:
     return a
 
 
+@method("NSLayoutConstraint", "firstAnchor", "secondAnchor")
+def _constraint_anchor(R, obj, sel):
+    c = _c(R, obj)
+    item, attr = (c.first, c.a1) if sel[0] == "f" else (c.second, c.a2)
+    R.ret(_anchor(R, item, attr) if item and attr else 0)
+
+
+@method("NSLayoutAnchor", "item")
+def _anchor_item(R, obj, sel):
+    R.ret(R.state[obj][0])
+
+
+@method("NSLayoutAnchor", "name")
+def _anchor_name(R, obj, sel):
+    R.ret(new_string(R, {LEFT: "left", RIGHT: "right", TOP: "top", BOTTOM: "bottom", LEADING: "leading", TRAILING: "trailing", WIDTH: "width",
+                         HEIGHT: "height", CENTER_X: "centerX", CENTER_Y: "centerY", FIRST_BASELINE: "firstBaseline",
+                         LAST_BASELINE: "lastBaseline"}.get(R.state[obj][1], "")))
+
+
 for _name, _attr in (("leadingAnchor", LEADING), ("trailingAnchor", TRAILING), ("leftAnchor", LEFT),
                      ("rightAnchor", RIGHT), ("topAnchor", TOP), ("bottomAnchor", BOTTOM), ("widthAnchor", WIDTH),
                      ("heightAnchor", HEIGHT), ("centerXAnchor", CENTER_X), ("centerYAnchor", CENTER_Y),
@@ -283,7 +302,7 @@ def priority_of(v, kind: str, axis: str) -> float:
         return own
     if kind == "resist":
         return 750.0
-    return 750.0 if axis == "v" and v.kind != "view" else 251.0 if v.kind == "label" else 250.0      # (AppKit's defaults)
+    return 750.0 if axis == "v" and v.kind != "view" or v.kind == "switch" else 251.0 if v.kind == "label" else 250.0      # (AppKit's defaults)
 
 
 @method("NSView", "contentHuggingPriorityForOrientation:", "contentCompressionResistancePriorityForOrientation:")
@@ -664,6 +683,16 @@ def intrinsic_size(R: Runtime, v, ask_program: bool = True) -> Tuple[float, floa
         return text_w + 42, 25.0
     if v.kind == "slider":
         return NO_INTRINSIC, 21.0
+    if v.kind == "image":
+        from .appkit_extras import _img
+
+        image = R.state.get(("image", v.obj), 0)
+        return tuple(float(n) for n in _img(R, image).size) if image else (NO_INTRINSIC, NO_INTRINSIC)
+    if v.kind == "switch":
+        from .appkit_extras import bag_value
+        from .appkit_switch import _SIZES
+
+        return _SIZES.get(bag_value(R, v.obj, "controlSize"), _SIZES[0])
     if v.kind == "segmented":
         from .appkit import gui
         from .appkit_controls import segment_titles
@@ -875,7 +904,10 @@ def _solve(R: Runtime, w, again: bool = False, fit: bool = False, near: bool = F
             wide, high = vv.width == fw, vv.height == fh
             if v.kind == "clip":                          # a scroll view's: it grows and shrinks with that
                 wide, high = vv.width == parent.width - (pw - fw), vv.height == parent.height - (ph - fh)
-            for e in (vv.left == parent.left + (x - px), vv.top == parent.top + (y - py), wide, high):
+            across = vv.top == parent.top + (y - py)
+            if v.kind != "clip" and not view(R, v.superview).flipped:         # (counted from the bottom; its mask is seen to later)
+                across = vv.top + vv.height == parent.top + parent.height - (py + ph - y - fh)
+            for e in (vv.left == parent.left + (x - px), across, wide, high):
                 solver.addConstraint(e | _strength(kiwi, FRAME_PRIORITY))
             continue
         iw, ih = intrinsic_size(R, v)

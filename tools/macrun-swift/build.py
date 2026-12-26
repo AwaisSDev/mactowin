@@ -90,10 +90,12 @@ OVERLAYS = [
     ("ExtensionKit", ["overlays/ExtensionKit/ExtensionKit.swift"], "/usr/lib/swift/libswiftExtensionKit.dylib", COMMON),
     ("_Translation_SwiftUI", ["overlays/_Translation_SwiftUI/Translation.swift"],
      "/System/Library/Frameworks/_Translation_SwiftUI.framework/Versions/A/_Translation_SwiftUI", COMMON),
+    ("IOKit", ["overlays/IOKit/IOKit.swift"], "/usr/lib/swift/libswiftIOKit.dylib", []),
+    ("WidgetKit", ["overlays/WidgetKit/WidgetKit.swift"], "/System/Library/Frameworks/WidgetKit.framework/Versions/A/WidgetKit", COMMON),
     ("WebKit", ["overlays/WebKit/WebKit.swift"], "/usr/lib/swift/libswiftWebKit.dylib", COMMON),
 ]
-SWIFT_ONLY = {"Network", "CryptoKit", "ExtensionFoundation", "StoreKit", "XPC", "_Translation_SwiftUI"}
-AFTER_SWIFTUI = {"ExtensionKit", "_Translation_SwiftUI"}  # (made when named with --only, once packages.py has made SwiftUI)
+SWIFT_ONLY = {"Network", "CryptoKit", "ExtensionFoundation", "StoreKit", "XPC", "_Translation_SwiftUI", "WidgetKit", "IOKit"}
+AFTER_SWIFTUI = {"ExtensionKit", "_Translation_SwiftUI", "WidgetKit"}  # (made when named with --only, once packages.py has made SwiftUI)
 
 
 SOURCES = {                                               # repository: the commit that is built

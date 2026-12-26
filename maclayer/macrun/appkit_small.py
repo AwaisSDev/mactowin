@@ -116,6 +116,21 @@ def _replace(R, obj, sel):
         subviews.insert(at, new)
 
 
+@method("NSView", "setSubviews:")
+def _set_subviews(R, obj, sel):
+    """Exactly these, in this order: what is not among them leaves, what is new comes in, the others only change places."""
+    wanted = list(dict.fromkeys(_items(R, R.x(2))))
+    for old in list(view(R, obj).subviews):
+        if old not in wanted:
+            R.send(old, "removeFromSuperview")
+    for new in wanted:
+        if new not in view(R, obj).subviews:
+            R.send(obj, "addSubview:", new)
+    order = {v: i for i, v in enumerate(wanted)}
+    view(R, obj).subviews.sort(key=lambda v: order.get(v, len(order)))
+    R.send(obj, "setNeedsDisplay:", 1)
+
+
 @method("NSView", "isHiddenOrHasHiddenAncestor")
 def _hidden_above(R, obj, sel):
     v = view(R, obj)
@@ -214,6 +229,17 @@ def _initial_key(R, obj, sel):
 @method("NSWindow", "defaultButtonCell")
 def _default_button(R, obj, sel):
     R.ret(R.state.get(("default-button-cell", obj), 0))
+
+
+@method("NSWindow", "setDefaultButtonCell:")
+def _set_default_button(R, obj, sel):
+    """The button that Return presses."""
+    old, new = R.state.get(("default-button-cell", obj), 0), R.x(2)
+    R.state[("default-button-cell", obj)] = new
+    for cell, key in ((old, ""), (new, "\r")):
+        button = R.send(cell, "controlView") if cell else 0
+        if button and old != new:
+            R.send(button, "setKeyEquivalent:", new_string(R, key))
 
 
 @method("NSWindowController", "isWindowLoaded")

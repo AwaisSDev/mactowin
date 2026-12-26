@@ -1377,14 +1377,14 @@ def fitted(R: Runtime, a: AttributedText, width: float, height: float, options: 
     return lay
 
 
-def _bounding(R: Runtime, a: AttributedText, options: int, context: int = 0) -> None:
+def _bounding(R: Runtime, a: AttributedText, within: Tuple[float, float], options: int, context: int = 0) -> None:
     if context:
-        lay = fitted(R, a, R.d(0), R.d(1), options, drawing_context(R, context))
+        lay = fitted(R, a, *within, options, drawing_context(R, context))
     else:
-        lay = string_layout(R, a, R.d(0), R.d(1), options)
+        lay = string_layout(R, a, *within, options)
     w, h = lay.size()
     if options & _LINES:
-        limit = R.d(1)
+        limit = within[1]
         return R.ret_d(0.0, 0.0, w, min(h, limit) if options & _TRUNCATES and limit > 0 else h)
     ln = lay.paragraphs[0].lines[0]
     R.ret_d(0.0, -(ln.height - ln.gap - ln.baseline), w, h)
@@ -1392,32 +1392,33 @@ def _bounding(R: Runtime, a: AttributedText, options: int, context: int = 0) -> 
 
 @method("NSAttributedString", "boundingRectWithSize:options:", "boundingRectWithSize:options:context:")
 def _attr_bounding(R, obj, sel):
-    _bounding(R, _atext(R, obj), R.x(2), R.x(3) if sel.endswith("context:") else 0)
+    _bounding(R, _atext(R, obj), (R.d(0), R.d(1)), R.x(2), R.x(3) if sel.endswith("context:") else 0)
 
 
 @method("NSString", "boundingRectWithSize:options:attributes:", "boundingRectWithSize:options:attributes:context:")
 def _str_bounding(R, obj, sel):
-    _bounding(R, _with_attributes(R, obj, R.x(3)), R.x(2), R.x(4) if sel.endswith("context:") else 0)
+    within, options, context = (R.d(0), R.d(1)), R.x(2), R.x(4) if sel.endswith("context:") else 0       # (before the attributes: they may
+    _bounding(R, _with_attributes(R, obj, R.x(3)), within, options, context)                                # run code of the program's)
 
 
 @method("NSString", "drawAtPoint:withAttributes:", "drawInRect:withAttributes:",
         "drawWithRect:options:attributes:", "drawWithRect:options:attributes:context:")
 def _str_draw(R, obj, sel):
-    with_rect = sel.startswith("drawWithRect")
-    _draw(R, _with_attributes(R, obj, R.x(3) if with_rect else R.x(2)), sel, R.x(2) if with_rect else _LINES,
-          R.x(4) if sel.endswith("context:") else 0)
+    with_rect, rect = sel.startswith("drawWithRect"), rect_args(R)
+    options, context = R.x(2) if with_rect else _LINES, R.x(4) if sel.endswith("context:") else 0
+    _draw(R, _with_attributes(R, obj, R.x(3) if with_rect else R.x(2)), rect, sel, options, context)
 
 
 @method("NSAttributedString", "drawAtPoint:", "drawInRect:", "drawWithRect:options:", "drawWithRect:options:context:")
 def _attr_draw(R, obj, sel):
-    _draw(R, _atext(R, obj), sel, R.x(2) if sel.startswith("drawWithRect") else _LINES, R.x(3) if sel.endswith("context:") else 0)
+    _draw(R, _atext(R, obj), rect_args(R), sel, R.x(2) if sel.startswith("drawWithRect") else _LINES, R.x(3) if sel.endswith("context:") else 0)
 
 
-def _draw(R: Runtime, a: AttributedText, sel: str, options: int, context: int = 0) -> None:
+def _draw(R: Runtime, a: AttributedText, rect: Tuple[float, ...], sel: str, options: int, context: int = 0) -> None:
     d = appkit.app_state(R).drawing
     if d.ctx.painter is None or not a.text:
         return
-    x, y, w, h = rect_args(R)
+    x, y, w, h = rect
     on_baseline = not options & _LINES and sel.startswith("drawWithRect")     # the rectangle's origin is there
     lay = string_layout(R, a) if sel.startswith("drawAtPoint") else string_layout(R, a, options=0) if on_baseline \
         else None

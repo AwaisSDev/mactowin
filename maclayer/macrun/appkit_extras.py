@@ -724,6 +724,9 @@ def _image_view_set(R, obj, sel):
         v.kind = "image"
     R.state[("image", obj)] = R.x(2)
     appkit._changed(R, v)
+    from .autolayout import request_layout
+
+    request_layout(R)                                     # (its picture's size is the size it would like)
 
 
 @_new("NSImageView", "image")
@@ -743,9 +746,10 @@ def _image_view_with(R, cls, sel):
 
 
 @_new("NSImageView", "setImageScaling:", "setImageAlignment:", "setImageFrameStyle:", "setEditable:",
-      "setAnimates:")
-def _image_view_noop(R, obj, sel):
-    pass
+      "setAnimates:", "setContentTintColor:")
+def _image_view_setting(R, obj, sel):
+    R.state.setdefault(("props", obj), {})[sel[3].lower() + sel[4:-1]] = (R.x(2), 0.0)
+    appkit._changed(R, view(R, obj))
 
 
 @_new("NSButton", "setImage:")
@@ -801,12 +805,26 @@ def draw_image_view(R: Runtime, v: ViewState, painter) -> None:
     img = R.state.get(("image", v.obj), 0)
     if not img:
         return
-    iw, ih = _img(R, img).size
-    w, h = v.frame[2], v.frame[3]
-    if iw and ih and w and h:
-        s = min(1.0, w / iw, h / ih)            # NSImageScaleProportionallyDown, centered
-        dw, dh = iw * s, ih * s
-        draw_image(R, img, ((w - dw) / 2, (h - dh) / 2, dw, dh), painter)
+    place = image_place(_img(R, img).size, (0.0, 0.0, v.frame[2], v.frame[3]), bag_value(R, v.obj, "imageScaling"), bag_value(R, v.obj, "imageAlignment"))
+    if place is not None:
+        tint = bag_value(R, v.obj, "contentTintColor")
+        draw_image(R, img, place, painter, tint=_color_rgba(R, tint) if tint else None)
+
+
+# NSImageAlignment: (across, down), 0 at the left and the top
+_ALIGNED = {0: (.5, .5), 1: (.5, 0), 2: (0, 0), 3: (1, 0), 4: (0, .5), 5: (.5, 1), 6: (0, 1), 7: (1, 1), 8: (1, .5)}
+
+
+def image_place(size, within, scaling: int = 0, alignment: int = 0):
+    """Where a picture of a size goes in a rectangle (y down): NSImageScaling and NSImageAlignment."""
+    (iw, ih), (x, y, w, h) = size, within
+    if not (iw and ih and w > 0 and h > 0):
+        return None
+    if scaling == 1:                                      # each axis on its own
+        return within
+    s = 1.0 if scaling == 2 else min(w / iw, h / ih) if scaling == 3 else min(1.0, w / iw, h / ih)
+    across, down = _ALIGNED.get(alignment, (.5, .5))
+    return x + (w - iw * s) * across, y + (h - ih * s) * down, iw * s, ih * s
 
 
 # ======================================================================= status items
@@ -1253,7 +1271,7 @@ def _menu_highlighted(R, obj, sel):
 
 @_cls_new("NSMenu", "menuBarVisible")
 def _menu_bar_visible(R, cls, sel):
-    R.ret(1)
+    R.ret(bag_value(R, cls, sel, 1))
 
 
 @_new("NSMenuItem", "setState:")
@@ -2177,7 +2195,7 @@ def _view_set_autoresizing(R, obj, sel):
 
 @_new("NSView", "autoresizesSubviews", "postsFrameChangedNotifications", "postsBoundsChangedNotifications")
 def _view_yes(R, obj, sel):
-    R.ret(1)
+    R.ret(bag_value(R, obj, sel, 1))
 
 
 @_new("NSView", "visibleRect")

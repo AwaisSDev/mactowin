@@ -1744,6 +1744,13 @@ def test_gui_pointers_and_tool_tips():
 
 
 @needs_unicorn
+def test_gui_views_placed_early():
+    """A view that is placed before its container has a size keeps its distance from the bottom; properties that act on what they are set to."""
+    assert gui_test("grown", "wait:900") == ["main 0 60 400 240", "page 0 0 400 240", "2 views, in order 1, b left 1",
+                                             "2 Mä March 12 morning / 1 Jä January 8 evening / 3 Sun"]
+
+
+@needs_unicorn
 def test_gui_layouts_come_to_rest():
     """A view as large as no rounded number says, and a text that is made before the program runs, in a place of fixed width."""
     assert gui_test("settled", "wait:900") == ["laid out a few times; around 180.047 x 14.375, text 300 x 30"]
@@ -1821,7 +1828,7 @@ def test_smaller_things(tmp_path):
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == [
         "read one.txt", "write one.txt and two.txt", "linked 1, 2 names, mine 501", "again 0: 516", "set 1: 600, 1000000000",
-        "one; one and two; one, 2, and three", "2 hours ago, in 1 minute, 2 weeks ago", "yesterday, 3h ago", "login 0 1 1 1 0",
+        "read 40 of 40", "one; one and two; one, 2, and three", "2 hours ago, in 1 minute, 2 weeks ago", "yesterday, 3h ago", "login 0 1 1 1 0",
         "touch 0: com.apple.LocalAuthentication -6", "query 1", "password 0: -5", "gathered 0, busy 0"]
 
 

@@ -204,7 +204,8 @@ public struct ExpandedWindowToolbarStyle: WindowToolbarStyle {
 @available(OpenSwiftUI_v2_0, *)
 public struct UnifiedWindowToolbarStyle: WindowToolbarStyle {
     private let showsTitle: Bool
-    nonisolated public init(showsTitle: Bool = true) { self.showsTitle = showsTitle }
+    nonisolated public init() { showsTitle = true }
+    nonisolated public init(showsTitle: Bool) { self.showsTitle = showsTitle }
     nonisolated public func _settings(_ settings: inout _WindowStyleSettings) {
         settings.window.toolbarStyle = .unified
         settings.window.showsToolbarTitle = showsTitle
@@ -214,7 +215,8 @@ public struct UnifiedWindowToolbarStyle: WindowToolbarStyle {
 @available(OpenSwiftUI_v2_0, *)
 public struct UnifiedCompactWindowToolbarStyle: WindowToolbarStyle {
     private let showsTitle: Bool
-    nonisolated public init(showsTitle: Bool = true) { self.showsTitle = showsTitle }
+    nonisolated public init() { showsTitle = true }
+    nonisolated public init(showsTitle: Bool) { self.showsTitle = showsTitle }
     nonisolated public func _settings(_ settings: inout _WindowStyleSettings) {
         settings.window.toolbarStyle = .unifiedCompact
         settings.window.showsToolbarTitle = showsTitle

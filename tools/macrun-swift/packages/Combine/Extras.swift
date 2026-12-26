@@ -118,3 +118,11 @@ extension Publishers.Zip3: Equatable where UpstreamA: Equatable, UpstreamB: Equa
 extension Publishers.Zip4: Equatable where UpstreamA: Equatable, UpstreamB: Equatable, UpstreamC: Equatable, UpstreamD: Equatable {
   public static func == (l: Self, r: Self) -> Bool { return l.a == r.a && l.b == r.b && l.c == r.c && l.d == r.d }
 }
+
+// (the same as the one in Publishers.Encode.swift; Apple's condition is on the extension, which is part of its name in programs)
+extension Publisher where Self.Output: Encodable {
+    @_silgen_name("$s7Combine9PublisherPAASE6OutputRpzrlE6encode7encoderAA10PublishersO6EncodeVy_xqd__Gqd___tAA15TopLevelEncoderRd__lF")
+    public func _encode<Coder>(encoder: Coder) -> Publishers.Encode<Self, Coder> where Coder: TopLevelEncoder {
+        return .init(upstream: self, encoder: encoder)
+    }
+}

@@ -591,7 +591,7 @@ def _item_coder(R, obj, sel):
 def _item_get(R, obj, sel):
     it = split_item(R, obj)
     R.ret(int({"viewController": it.controller, "behavior": it.behavior, "canCollapse": it.can_collapse,
-               "isCollapsed": it.collapsed}.get(sel, 0)))
+               "isCollapsed": it.collapsed}.get(sel, bag_value(R, obj, sel[2].lower() + sel[3:] if sel.startswith("is") else sel))))
 
 
 @method("NSSplitViewItem", "setViewController:", "setCanCollapse:")

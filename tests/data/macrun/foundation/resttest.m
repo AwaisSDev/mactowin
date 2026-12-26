@@ -15,6 +15,8 @@ extern void NSLog(NSString *, ...);
 @end
 @interface NSNumber (Rest) - (int)intValue; @end
 @interface NSDate (Rest) + (NSDate *)dateWithTimeIntervalSinceNow:(double)t; @end
+@interface NSObject (Rest) - (BOOL)isEqual:(id)o; @end
+@interface NSDictionary (Reading) - (instancetype)initWithContentsOfFile:(NSString *)p; - (NSUInteger)count; @end
 @interface NSDictionary (Rest) - (id)objectForKeyedSubscript:(id)k; @end
 @interface NSArray (Rest) + (instancetype)arrayWithObjects:(const id *)o count:(NSUInteger)n; @end
 @interface NSFileManager (Rest)
@@ -80,6 +82,13 @@ int main(int argc, const char **argv) {
         about = [files attributesOfItemAtPath:path error:nil];
         say(@"set %d: %o, %.0f", linked, [(NSNumber *)about[@"NSFilePosixPermissions"] intValue], [(NSDate *)about[@"NSFileModificationDate"] timeIntervalSince1970]);
 
+        NSString *list = [folder stringByAppendingString:@"/list.plist"];
+        [@"<?xml version='1.0'?><plist version='1.0'><dict><key>Name</key><string>GPU</string><key>State</key><false/></dict></plist>"
+            writeToFile:list atomically:YES encoding:4 error:nil];
+        NSDictionary *read = [[NSDictionary alloc] initWithContentsOfFile:list];
+        int right = 0;
+        for (int i = 0; i < 40; i++) right += [read[@"Name"] isEqual:@"GPU"] && read.count == 2;
+        say(@"read %d of 40", right);
         say(@"%@; %@; %@", [NSListFormatter localizedStringByJoiningStrings:@[@"one"]], [NSListFormatter localizedStringByJoiningStrings:@[@"one", @"two"]],
             [[NSListFormatter new] stringFromItems:@[@"one", @2, @"three"]]);
         NSRelativeDateTimeFormatter *f = [NSRelativeDateTimeFormatter new];

@@ -6,8 +6,8 @@ from __future__ import annotations
 from . import appkit
 from .appkit_extras import APPKIT_MODULES, _new, bag_value
 from .foundation import new_array, new_string, py_str
-from .foundation_collections import _items
-from .objc import Runtime, host_class
+from .foundation_collections import _cls_new, _items
+from .objc import Runtime, call_block, host_class
 
 for _n, _s in (("NSTouchBarItem", "NSObject"), ("NSCustomTouchBarItem", "NSTouchBarItem"), ("NSGroupTouchBarItem", "NSTouchBarItem"),
                ("NSPopoverTouchBarItem", "NSTouchBarItem"), ("NSSliderTouchBarItem", "NSTouchBarItem"),
@@ -152,3 +152,35 @@ for _name in ("searchTextBounds", "searchButtonBounds", "cancelButtonBounds"):
         cell = R.send(obj, "cell")
         bounds = appkit.view(R, obj).frame
         R.ret_d(*R.send(cell, sel.replace("Bounds", "RectForBounds:"), fargs=(0.0, 0.0, bounds[2], bounds[3]), full=True)[2])
+
+
+@_new("NSScrubber", "registerClass:forItemIdentifier:", "registerNib:forItemIdentifier:", "reloadData", "insertItemsAtIndexes:", "removeItemsAtIndexes:",
+      "reloadItemsAtIndexes:", "moveItemAtIndex:toIndex:", "scrollItemAtIndex:toAlignment:")
+def _scrubber_nothing(R, obj, sel):
+    pass
+
+
+@_new("NSScrubber", "numberOfItems")
+def _scrubber_count(R, obj, sel):
+    source = R.send(obj, "dataSource")
+    R.ret(R.send(source, "numberOfItemsForScrubber:", obj) if source else 0)
+
+
+@_new("NSScrubber", "performSequentialBatchUpdates:")
+def _scrubber_updates(R, obj, sel):
+    if R.x(2):
+        call_block(R, R.x(2))
+
+
+@_new("NSScrubber", "makeItemWithIdentifier:owner:", "itemViewForItemAtIndex:")
+def _scrubber_item(R, obj, sel):
+    R.ret(0)                                               # (there is no Touch Bar on which one would show)
+
+
+host_class("NSScrubberSelectionStyle", "NSObject")
+
+
+@_cls_new("NSScrubberSelectionStyle", "outlineOverlayStyle", "roundedBackgroundStyle")
+def _selection_style(R, cls, sel):
+    known = R.data_cells.setdefault("scrubber-styles", {})
+    R.ret(known.get(sel) or known.setdefault(sel, R.alloc(R.by_addr[cls])))

@@ -1179,7 +1179,7 @@ _NAMED = {"blackColor": (0, 0, 0, 1), "whiteColor": (1, 1, 1, 1), "redColor": (1
           "controlTextColor": (0, 0, 0, .85), "windowBackgroundColor": (.925, .925, .925, 1),
           "controlBackgroundColor": (1, 1, 1, 1), "textBackgroundColor": (1, 1, 1, 1),
           "controlAccentColor": (0, .48, 1, 1), "separatorColor": (0, 0, 0, .1),
-          "underPageBackgroundColor": (.59, .59, .59, 1), "selectedContentBackgroundColor": (0, .39, .88, 1),
+          "underPageBackgroundColor": (.59, .59, .59, .9), "selectedContentBackgroundColor": (0, .39, .88, 1),
           # the rest of the macOS 14 system colors (light appearance)
           "systemBrownColor": (.64, .52, .37, 1), "systemCyanColor": (.33, .75, .94, 1),
           "systemMintColor": (0, .78, .75, 1), "tertiaryLabelColor": (0, 0, 0, .26),

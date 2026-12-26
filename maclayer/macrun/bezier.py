@@ -316,6 +316,14 @@ def _bp_cgpath(R, obj, sel):
     R.ret(new_path(R, path_of(R, obj).data.copy(), False))
 
 
+@_new("NSBezierPath", "setCGPath:")
+def _bp_set_cgpath(R, obj, sel):
+    from .coregraphics import _pathdata
+
+    data = _pathdata(R, R.x(2)) if R.x(2) else None
+    path_of(R, obj).data = data.copy() if data else PathData()
+
+
 @_new("NSBezierPath", "description", "debugDescription")
 def _bp_description(R, obj, sel):
     data = path_of(R, obj).data

@@ -24,6 +24,7 @@ LC_SYMTAB = 0x2
 LC_LOAD_DYLIB = 0xC
 LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_REEXPORT_DYLIB = 0x8000001F
+LC_LOAD_UPWARD_DYLIB, LC_LAZY_LOAD_DYLIB = 0x80000023, 0x20
 LC_RPATH = 0x8000001C
 LC_ID_DYLIB = 0xD
 LC_DYLD_INFO = 0x22
@@ -164,7 +165,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
     entry = start = None
     dyld_info = None
     chained = None
-    symtab = None
+    symtab = exports = None
     install_name = ""
     rpaths: List[str] = []
     built_for = (0, 0)
@@ -182,7 +183,7 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
                 addr, ssize, soffset = struct.unpack_from("<QQI", data, so + 32)
                 seg.sections.append((sect, addr, ssize, soffset))
             segments.append(seg)
-        elif cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB):
+        elif cmd in (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB, LC_LAZY_LOAD_DYLIB):
             name_off = struct.unpack_from("<I", data, off + 8)[0]
             dylibs.append(_cstr(data[off + name_off: off + size]))
         elif cmd == LC_RPATH:
@@ -199,6 +200,9 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
             entry = struct.unpack_from("<Q", data, off + 8)[0]
         elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY):
             dyld_info = struct.unpack_from("<10I", data, off + 8)
+            exports = exports or dyld_info[8:]
+        elif cmd == LC_DYLD_EXPORTS_TRIE:
+            exports = struct.unpack_from("<II", data, off + 8)
         elif cmd == LC_DYLD_CHAINED_FIXUPS:
             chained = struct.unpack_from("<II", data, off + 8)
         elif cmd == LC_SYMTAB:
@@ -209,6 +213,8 @@ def load_macho(path: str, data: Optional[bytes] = None, arch: str = "arm64") -> 
                      install_name=install_name, rpaths=rpaths, start=start, built_for=built_for)
     if symtab:
         _read_symbols(img, *symtab)
+    if exports and exports[1]:
+        _read_exports(img, *exports)
     if dyld_info:
         _read_dyld_info(img, dyld_info)
     if chained:
@@ -224,6 +230,30 @@ def _read_symbols(img: MachOImage, symoff: int, nsyms: int, stroff: int, strsize
             continue
         if (ntype & 0x0E) == 0x0E and ntype & 0x01 and sect:  # N_SECT | N_EXT
             img.symbols[_cstr(d, stroff + strx)] = value
+
+
+def _read_exports(img: MachOImage, at: int, size: int) -> None:
+    """What the image offers to others: a tree of the names' beginnings. (Its symbol table may have been stripped of them.)"""
+    d, base = img.data[at:at + size], img.base
+    todo, seen = [(0, b"")], set()
+    while todo:
+        p, name = todo.pop()
+        if p in seen or p >= len(d):
+            continue
+        seen.add(p)
+        length, p = _uleb(d, p)
+        if length:
+            flags, q = _uleb(d, p)
+            if not flags & 8:                              # (else it is another library's, which offers it itself)
+                value, q = _uleb(d, q)
+                img.symbols.setdefault(name.decode("utf-8", "replace"), value if flags & 3 == 2 else base + value)
+        p += length
+        count, p = d[p], p + 1
+        for _ in range(count):
+            end = d.index(b"\0", p)
+            child, q = _uleb(d, end + 1)
+            todo.append((child, name + d[p:end]))
+            p = q
 
 
 def _seg_addr(img: MachOImage, seg_index: int, offset: int) -> int:

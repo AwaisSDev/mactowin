@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, Tuple
 
-from .foundation import new_string, py_str
+from .foundation import new_number, new_string, py_str
 from .objc import Runtime, classmethod_, host_class, method
 
 for _n, _s in (("NSUnitConverter", "NSObject"), ("NSUnitConverterLinear", "NSUnitConverter"), ("NSUnit", "NSObject"),
@@ -217,12 +218,63 @@ def _measure_text(R, obj, sel):
     R.ret(new_string(R, f"<NSMeasurement: {obj:#x}> value: {value:f} unit: {R.state.get(unit, ('', 0))[0]}"))
 
 
+PROVIDED, NATURAL, BARE_DEGREES = 1, 2, 4                 # NSMeasurementFormatterUnitOptions
+SHORT, MEDIUM, LONG = 1, 2, 3                              # NSFormattingUnitStyle
+
+
+def _formatter(R: Runtime, obj: int) -> dict:
+    st = R.state.get(obj)
+    if not isinstance(st, dict):
+        st = R.state[obj] = {"style": MEDIUM, "options": 0, "numbers": 0, "locale": 0}
+    return st
+
+
+@method("NSMeasurementFormatter", "setUnitOptions:", "setUnitStyle:", "setNumberFormatter:", "setLocale:")
+def _set_formatter(R, obj, sel):
+    key = {"setUnitOptions:": "options", "setUnitStyle:": "style", "setNumberFormatter:": "numbers", "setLocale:": "locale"}[sel]
+    _formatter(R, obj)[key] = R.send(R.x(2), "retain") if key in ("numbers", "locale") and R.x(2) else R.x(2)
+
+
+@method("NSMeasurementFormatter", "unitOptions", "unitStyle")
+def _get_formatter(R, obj, sel):
+    R.ret(_formatter(R, obj)["options" if sel == "unitOptions" else "style"])
+
+
+@method("NSMeasurementFormatter", "locale")
+def _get_locale(R, obj, sel):
+    R.ret(_formatter(R, obj)["locale"] or R.send(R.host("NSLocale").addr, "currentLocale"))
+
+
+@method("NSMeasurementFormatter", "numberFormatter")
+def _get_numbers(R, obj, sel):
+    st = _formatter(R, obj)
+    if not st["numbers"]:
+        st["numbers"] = R.send(R.send(R.host("NSNumberFormatter").addr, "alloc"), "init")
+        R.send(st["numbers"], "setNumberStyle:", 1)        # decimal: at most three digits behind the point
+    R.ret(st["numbers"])
+
+
+def _full_name(symbol: str, one: bool) -> str:
+    for _base, units in DIMENSIONS.values():
+        for name, (short, *_rest) in units.items():
+            if short == symbol:
+                words = re.sub(r"([A-Z])", lambda m: " " + m.group(1).lower(), name)
+                return {"celsius": "degrees Celsius", "fahrenheit": "degrees Fahrenheit"}.get(name) or (
+                    re.sub(r"s\b", "", {"feet": "foot", "inches": "inch"}.get(words, words), count=1) if one else words)
+    return symbol
+
+
 @method("NSMeasurementFormatter", "stringFromMeasurement:")
 def _measure_format(R, obj, sel):
     """Written with the unit it has (as with NSMeasurementFormatterUnitOptionsProvidedUnit)."""
-    value, unit = R.state[R.x(2)]
+    st, (value, unit) = _formatter(R, obj), R.state[R.x(2)]
     symbol = R.state.get(unit, ("", 0))[0]
-    R.ret(new_string(R, f"{_plain(value)}{'' if symbol[:1] == '°' else ' '}{symbol}"))
+    number = py_str(R, R.send(st["numbers"], "stringFromNumber:", new_number(R, value))) if st["numbers"] else _plain(value)
+    if symbol[:1] == "°" and st["style"] != LONG:
+        return R.ret(new_string(R, number + ("°" if st["options"] & BARE_DEGREES or st["style"] == SHORT else symbol)))
+    if st["style"] == LONG:
+        symbol = _full_name(symbol, value == 1)
+    R.ret(new_string(R, f"{number}{'' if st['style'] == SHORT else ' '}{symbol}"))
 
 
 @method("NSMeasurementFormatter", "stringFromUnit:")

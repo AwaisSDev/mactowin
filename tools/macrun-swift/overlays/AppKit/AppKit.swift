@@ -159,3 +159,39 @@ extension NSStoryboard {
     return instantiateInitialController(creator: creator.map { make in { make($0) } }) as? Controller
   }
 }
+
+// ---- numbers with a meaning
+
+public protocol _AppKitKitNumericRawRepresentable: RawRepresentable, Comparable where RawValue: Comparable & Numeric {}
+
+extension _AppKitKitNumericRawRepresentable {
+  public static func < (lhs: Self, rhs: Self) -> Bool { return lhs.rawValue < rhs.rawValue }
+  public static func + (lhs: Self, rhs: RawValue) -> Self { return Self(rawValue: lhs.rawValue + rhs)! }
+  public static func + (lhs: RawValue, rhs: Self) -> Self { return Self(rawValue: lhs + rhs.rawValue)! }
+  public static func - (lhs: Self, rhs: RawValue) -> Self { return Self(rawValue: lhs.rawValue - rhs)! }
+  public static func - (lhs: Self, rhs: Self) -> RawValue { return lhs.rawValue - rhs.rawValue }
+  public static func += (lhs: inout Self, rhs: RawValue) { lhs = Self(rawValue: lhs.rawValue + rhs)! }
+  public static func -= (lhs: inout Self, rhs: RawValue) { lhs = Self(rawValue: lhs.rawValue - rhs)! }
+}
+
+extension NSWindow.Level: _AppKitKitNumericRawRepresentable {}
+extension NSLayoutConstraint.Priority: _AppKitKitNumericRawRepresentable {}
+
+// ---- colours written into the source
+
+extension NSColor: _ExpressibleByColorLiteral {
+  @nonobjc public required convenience init(_colorLiteralRed red: Float, green: Float, blue: Float, alpha: Float) {
+    self.init(srgbRed: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(alpha))
+  }
+}
+public typealias _ColorLiteralType = NSColor
+
+extension NSImage: _ExpressibleByImageLiteral {}
+public typealias _ImageLiteralType = NSImage
+
+// ---- beside a camera in the screen: there is none here
+
+extension NSScreen {
+  public var auxiliaryTopLeftArea: NSRect? { return __auxiliaryTopLeftArea.isEmpty ? nil : __auxiliaryTopLeftArea }
+  public var auxiliaryTopRightArea: NSRect? { return __auxiliaryTopRightArea.isEmpty ? nil : __auxiliaryTopRightArea }
+}

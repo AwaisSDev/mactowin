@@ -467,7 +467,7 @@ def _get(R, obj, sel):
         return R.ret(new_string(R, t.ident))
     if sel == "selectedItemIdentifier":
         return R.ret(new_string(R, t.selected) if t.selected else 0)
-    R.ret(int({"delegate": t.delegate, "isVisible": t.visible, "displayMode": t.display}.get(sel, 0)))
+    R.ret(int({"delegate": t.delegate, "isVisible": t.visible, "displayMode": t.display}.get(sel, bag_value(R, obj, sel))))
 
 
 @method("NSToolbar", "setDelegate:", "setVisible:", "setDisplayMode:", "setSelectedItemIdentifier:")

@@ -663,6 +663,11 @@ def _apply_cell(R: Runtime, v, cell: int) -> None:
         R.state[("alternate-image", v.obj)] = cs["alternate_image"]
     if cs.get("image") and not R.state.get(("image", v.obj)):
         R.state[("image", v.obj)] = cs["image"]
+    if "image_scaling" in cs:
+        v.kind = "image"
+        bag["imageScaling"], bag["imageAlignment"] = (cs["image_scaling"], 0.0), (cs["image_alignment"], 0.0)
+        if cs.get("tint"):
+            bag["contentTintColor"] = (cs["tint"], 0.0)
     if cs.get("menu"):
         from .appkit import _popup_items, popup_select
 
@@ -715,6 +720,10 @@ def _cell_init_coder(R, obj, sel):
         iobj = st.loader.decode(image.index)
         if iobj and R.is_kind(iobj, "NSImage"):
             cs["image"] = iobj
+    if R.is_kind(obj, "NSImageCell"):
+        cs["image_scaling"], cs["image_alignment"] = int(a.get("NSScale") or 0), int(a.get("NSAlign") or 0)
+        tint = a.get("NSContentTintColor")
+        cs["tint"] = st.loader.decode(tint.index) if isinstance(tint, ObjectRef) else 0
     name = R.class_of(obj).name
     flags = a.get("NSCellFlags") or 0
     if name == "NSTextFieldCell" or R.is_kind(obj, "NSTextFieldCell"):

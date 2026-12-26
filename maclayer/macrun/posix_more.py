@@ -426,7 +426,7 @@ def _powi(L):
 # ======================================================================= Mach, for crash reporters
 
 @libc("mach_msg_receive", "thread_suspend", "thread_resume",
-      "thread_terminate", "vm_protect", "vm_read_overwrite", "fileport_makefd", "pthread_cancel")
+      "thread_terminate", "vm_protect", "fileport_makefd", "pthread_cancel")
 def _mach_no(L):
     L.ret(4)                                              # KERN_INVALID_ARGUMENT
 

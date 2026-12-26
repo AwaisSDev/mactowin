@@ -94,6 +94,7 @@ def combine(tools, folder: Path) -> None:
 
 BITMAP = ("CGBitmapInfo(rawValue: flags))?.takeRetainedValue()", "flags)")
 PATCHES = {                                               # file: (what is written there, what maclayer's headers want)
+    "SceneBuilder.swift": [("public enum SceneBuilder {", "public struct SceneBuilder {")],
     "ImageRenderer.swift": [BITMAP],
     # what maclayer's own files (packages/SwiftUI) need of the others
     "PlatformItemList.swift": [("struct SelectionBehavior {}", "struct SelectionBehavior {\n            var onSelect: (() -> Void)?\n        }")],
@@ -525,6 +526,7 @@ PACKAGES = {"Combine": combine, "Small": small_frameworks, "SwiftUI": swiftui}
 
 
 def main() -> None:
+    global WORK
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--toolchain", required=True, type=Path)
     ap.add_argument("--sources", required=True, type=Path)
@@ -532,6 +534,7 @@ def main() -> None:
     ap.add_argument("only", nargs="*")
     a = ap.parse_args()
     if a.arch != "arm64":
+        WORK = WORK.with_name(f"packages-{a.arch}")       # (its own, so that both can be built at the same time)
         B.for_arch(a.arch)
     B.write_sdk_libraries()
     tools = a.toolchain, B.BUILD / "resource-dir"

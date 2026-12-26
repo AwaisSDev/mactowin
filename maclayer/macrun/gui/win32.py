@@ -730,6 +730,8 @@ class Win32Backend(Backend):
 
             return frame_style(self.R, v)[0]
         if v.kind == "button":
+            if self.R.state.get(("attributed-title", v.obj)):          # (Windows' has one colour)
+                return False
             from .. import appkit_extras
             from .draw import DISCLOSURE, HELP, ROUNDED_DISCLOSURE
 

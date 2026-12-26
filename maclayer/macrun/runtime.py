@@ -167,6 +167,8 @@ class Machine:
         self.next_base = DYLIB_BASE
         self.loaded: set = set()
 
+        self.opened = False                              # like an app from the Finder, not from a terminal
+        self.several: Dict[str, List[MachOImage]] = {}   # names more than one image has
         self.undivided: List[tuple] = []                 # ranges of code in which threads are not switched
         self.memory = Memory(self.uc, self.PAGE.bit_length() - 1)
         self.read, self.write, self.u64, self.u32, self.put_u64 = self.memory.readers()
@@ -672,9 +674,38 @@ class Machine:
                 self.stores.never_to(start, end)
         self.images.append(img)
         self.slides[id(img)] = slide
+        mine = self._is_mine(path)
         for name, addr in img.symbols.items():
-            self.exported.setdefault(name, addr + slide)
+            if name not in self.exported:
+                self.exported[name] = addr + slide
+                continue
+            several = self.several.get(name)
+            if several is None:
+                several = self.several[name] = [i for i in self.images if name in i.symbols]
+            else:
+                several.append(img)
+            if mine:                                       # (what Python looks for by name is maclayer's, whatever else has the name)
+                self.exported[name] = addr + slide
         return img
+
+    def _is_mine(self, path: Path) -> bool:
+        path = str(path)
+        return path.startswith(str(self.LIBRARIES)) or "swift-runtime" in path
+
+    def one_of_several(self, symbol: str, img: MachOImage, ordinal: int) -> Optional[int]:
+        """Several images have something of this name: which one does this image mean? (It says in which library it is.)"""
+        having = self.several[symbol]
+        if ordinal == 0:
+            meant = img if symbol in img.symbols else None
+        elif 0 < ordinal <= len(img.dylibs):
+            name = img.dylibs[ordinal - 1]
+            meant = next((i for i in having if i.install_name == name), None)
+            if meant is None and name.startswith(("/usr/lib/", "/System/")):
+                return self.exported[symbol]
+            meant = meant or next((i for i in having if os.path.basename(i.path) == os.path.basename(name)), None)
+        else:                                              # any: the first that was loaded
+            meant = having[0]
+        return meant.symbols[symbol] + self.slides[id(meant)] if meant is not None else None
 
     def _map_range(self, start: int, end: int) -> None:
         mapped = [(b, e) for (b, e, _p) in self.uc.mem_regions()]
@@ -879,7 +910,9 @@ class Machine:
         called = self.called_slots(img)
         for imp in img.imports:
             self.binding_call = imp.address in called
-            addr = self._resolve(imp)
+            addr = self.one_of_several(imp.symbol, img, imp.library) if imp.symbol in self.several else None
+            if addr is None:
+                addr = self._resolve(imp)
             # (a newer system's constant, which a program tells by the system's version)
             if addr is None and imp.address not in called and (not imp.weak or imp.symbol.startswith(("_NS", "_CA", "_kCA", "_kCG", "_AV", "_UN"))):
                 addr = self.objc.unknown_constant(imp.symbol)

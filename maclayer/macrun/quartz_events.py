@@ -62,7 +62,7 @@ def _ev_from_cg(R, cls, sel):
     if "type" not in info:
         return R.ret(0)
     x, y = info.get("at", (0.0, 0.0))
-    rest = {k: v for k, v in info.items() if k not in ("type", "at", "window", "location")}
+    rest = {k: v for k, v in info.items() if isinstance(k, str) and k not in ("type", "at", "window", "location")}
     R.ret(new_event(R, info["type"], 0, location=(x, _screen_height(R) - y), **rest))
 
 

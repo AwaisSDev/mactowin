@@ -134,6 +134,11 @@ def _cell_set_double(R, obj, sel):
         R.send(control, "setDoubleValue:", fargs=(v,))
 
 
+@_new("NSSliderCell", "init")
+def _slider_cell_init(R, obj, sel):
+    R.ret(obj)                                             # (goes through neither of these two: it has no text and no image)
+
+
 @_new("NSCell", "initTextCell:", "initImageCell:")
 def _cell_init_text(R, obj, sel):
     key = "stringValue" if sel == "initTextCell:" else "image"
@@ -239,6 +244,16 @@ def _window_remove_accessory(R, obj, sel):
 def _window_accessories(R, obj, sel):
     from .foundation import new_array
     R.ret(new_array(R, list(R.state.get(("titlebar-accessories", obj), []))))
+
+
+@_new("NSWindow", "setTitlebarAccessoryViewControllers:")
+def _window_set_accessories(R, obj, sel):
+    from .foundation_collections import _items
+
+    while R.state.get(("titlebar-accessories", obj)):
+        R.send(obj, "removeTitlebarAccessoryViewControllerAtIndex:", 0)
+    for vc in _items(R, R.x(2)):
+        R.send(obj, "addTitlebarAccessoryViewController:", vc)
 
 
 @_new("NSTitlebarAccessoryViewController", "layoutAttribute", "fullScreenMinHeight", "isHidden")

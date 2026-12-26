@@ -84,6 +84,10 @@ class ObjectState(dict):
         old = dict.get(self, obj)
         if type(old) in _SHARED and old.laid:
             old.take_back()
+        if type(value) in _SHARED and value.obj != obj:    # (it knows whose elements it is about: another object needs its own)
+            if value.laid:
+                value.refresh()
+            value = dict(value) if isinstance(value, dict) else list(value)
         if type(value) in _PLAIN and type(obj) is int:
             shared = containers.adopt(self.R, obj, value)
             value = value if shared is None else shared
