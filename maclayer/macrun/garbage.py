@@ -277,6 +277,8 @@ class Collector:
         R, m = self.R, self.R.m
         call, at = m.call, m.exported
         words = self._registers()
+        if self.how & CHECK:
+            self._walk()
         lo, hi = m.libc.heap_start, m.libc.heap_next
         lo &= ~0xF
         count = (hi - lo >> 4) + 1
@@ -377,10 +379,9 @@ class Collector:
         from bisect import bisect_right
 
         R, m = self.R, self.R.m
-        starts, at, end = [], m.libc.heap_start, m.libc.heap_next
-        while at < end:
-            starts.append(at + 16)
-            at += 16 + m.u32(at)
+        starts, end = self._walk(), m.libc.heap_next
+        if not starts:
+            return
         # (what belongs to one goes, too: a string's characters, a collection's elements, eight bytes behind their block's beginning)
         told, theirs = 0, dead | {at for o in dead for own in (m.u64(o + 16),) for at in (own, own - 8)}
         fixed = [(s.vmaddr + m.slides[id(img)], s.vmaddr + m.slides[id(img)] + s.vmsize) for img in m.images for s in img.segments
@@ -406,6 +407,29 @@ class Collector:
                             print(f"[garbage] {word:#x} {R.class_of(word).name} is still at {place:#x}: {what or m.describe(place)}", file=sys.stderr)
                 lo = to
         print(f"[garbage] checked: {told} places", file=sys.stderr)
+
+    def _walk(self) -> List[int]:
+        """All blocks of the heap; none if it is damaged."""
+        m = self.R.m
+        starts, at, end = [], m.libc.heap_start, m.libc.heap_next
+        while at < end:
+            size = m.u32(at)
+            if not size or size & 15 or at + size > end:
+                self._broken(starts, at)
+                return []
+            starts.append(at + 16)
+            at += 16 + size
+        return starts
+
+    def _broken(self, starts: List[int], at: int) -> None:
+        """Somebody wrote beyond the end of the block in front: which one is it?"""
+        R, m = self.R, self.R.m
+        print(f"[garbage] the block at {at + 16:#x} has no size: {m.read(at, 48).hex(' ', 8)}", file=sys.stderr)
+        for p in starts[-3:]:
+            c = R.by_addr.get(m.u64(p) & 0x7FFFFFFFFFF8)
+            size = m.u32(p - 16)
+            print(f"[garbage]   before it: {p:#x} of {size} bytes, {'in use' if self._is_block(p) else 'free'}, {c.name if c else ''} "
+                  f"{m.read(p, min(size, 96))!r} ... {m.read(p + max(0, size - 64), 64)!r}", file=sys.stderr)
 
     def _is_block(self, p: int) -> bool:
         return self.R.m.u64(p - 8) == MAGIC ^ p
