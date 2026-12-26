@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: real-apps-${{ github.ref }}
+  group: real-apps-${{ github.ref }}-${{ github.event_name == 'push' && 'push' || github.run_id }}   # (one started by hand is left alone)
   cancel-in-progress: true
 
 jobs:
