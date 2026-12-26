@@ -744,6 +744,7 @@ class Machine:
             img = self._load_at_next_base(self.LIBRARIES / "memory.dylib")       # the allocator, uncontended locks
             self.undivided.append((img.base + self.slides[id(img)], img.vm_end + self.slides[id(img)]))
             self.put_u64(img.symbols["_maclayer_heap"] + self.slides[id(img)], self.libc.heap)
+            self.objc.garbage.watch_heap(img.symbols["_malloc"] + self.slides[id(img)])
             self._load_at_next_base(libc)
             if unwind.is_file():           # real exception unwinding (C++ exceptions, Rust panics)
                 self._load_at_next_base(unwind)

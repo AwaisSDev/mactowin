@@ -44,6 +44,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPS: ${{ inputs.apps }}
           MACLAYER_GC: ${{ inputs.gc || 'log' }}
+          APP_TIMEOUT: ${{ contains(inputs.gc, 'check') && '1200' || '420' }}
         run: |
           . .\tests\lavapipe.ps1
           python tests/real_apps.py apps @($env:APPS -split "\s+" | Where-Object { $_ })

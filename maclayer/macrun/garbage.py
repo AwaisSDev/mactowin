@@ -15,7 +15,8 @@ It happens where no method written in Python is under way, so that none has an o
 
 MACLAYER_GC=0 turns it off; =test collects all the time, and fills the memory with nonsense instead of reusing it; =often collects ten
 times as often as usual; =log tells of it, and what was where when somebody uses it still; =check looks through all memory for what
-is about to go, in the simplest way there is, and tells where it was found (slow).
+is about to go, in the simplest way there is, and tells where it was found, and who wrote beyond the end of a block (slow); =writes
+watches what is written from Python for that (very slow).
 (Several, with commas between.)"""
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ VALUES = frozenset((
     "NSLayoutXAxisAnchor NSLayoutYAxisAnchor NSLayoutDimension NSURLRequest NSMutableURLRequest NSHTTPURLResponse NSURLResponse "
     "NSOrderedSet NSMutableOrderedSet NSCountedSet NSPersonNameComponents NSDateInterval NSRegularExpression NSTextCheckingResult").split())
 AT_LEAST = 60_000                                          # so many new ones before it is worth looking
-NONE, TEST, LOG, OFTEN, CHECK = 1, 2, 4, 8, 16
+NONE, TEST, LOG, OFTEN, CHECK, WRITES = 1, 2, 4, 8, 16, 32
 _PLAIN = frozenset((str, int, float, bool, bytes, type(None)))
 _STILL = frozenset((Import, Segment, FunctionType, BuiltinFunctionType, ModuleType, type, weakref.ref))      # no object's address is in these
 _INNER = frozenset((list, tuple, dict, set, frozenset, containers.Items, containers.Table))
@@ -64,12 +65,12 @@ class Collector:
         self.held_before: set = set()
         self.enough = 2 * AT_LEAST
         self.input = 0.0                                   # when somebody last used the mouse or the keyboard
-        self.how = sum({"0": NONE, "test": TEST, "log": LOG, "often": OFTEN, "check": CHECK}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
+        self.how = sum({"0": NONE, "test": TEST, "log": LOG, "often": OFTEN, "check": CHECK, "writes": WRITES}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
         self.room = (0, 0)                                 # memory for the notes, and how much
         self.own_types = set(_INNER)
         self.graves: Dict[str, str] = {}                   # (with =log: what was where, by address as text: a number would keep it)
         self.rounds = 0
-        if self.how & CHECK:
+        if self.how & WRITES:
             self._watch_writes()
         if self.how & TEST:
             self.next = 200
@@ -444,6 +445,31 @@ class Collector:
             put(at, v)
         m.write, m.put_u64 = watched_write, watched_put
 
+    def watch_heap(self, malloc: int) -> None:
+        """Notes who asked for each block (Apple's processors only)."""
+        m = self.R.m
+        if not self.how & CHECK or m.ARCH != "arm64":
+            return
+        from unicorn import UC_HOOK_CODE
+        from unicorn import arm64_const as A
+
+        reg, mem = m.uc.reg_read, m.uc.mem_read
+        self.asked: Dict[str, tuple] = {}
+
+        def note(_uc, _address, _size, _user) -> None:
+            n, frame, calls = reg(A.UC_ARM64_REG_X0), reg(A.UC_ARM64_REG_X29), [reg(A.UC_ARM64_REG_LR)]
+            try:
+                for _ in range(10):
+                    frame, back = struct.unpack("<QQ", mem(frame, 16))
+                    calls.append(back)
+            except Exception:  # noqa: BLE001 - the first frame
+                pass
+            k = max(n + 15 >> 4, 1)
+            heap = m.libc.heap
+            p = (m.u64(heap + 32 + 8 * k) if k <= 2048 else 0) or m.u64(heap) + 16
+            self.asked[hex(p)] = (n, tuple(map(hex, calls)))
+        m.uc.hook_add(UC_HOOK_CODE, note, None, malloc, malloc)
+
     def _walk(self) -> List[int]:
         """All blocks of the heap; none if it is damaged."""
         m = self.R.m
@@ -464,8 +490,11 @@ class Collector:
         for p in starts[-3:]:
             c = R.by_addr.get(m.u64(p) & 0x7FFFFFFFFFF8)
             size = m.u32(p - 16)
-            print(f"[garbage]   before it: {p:#x} of {size} bytes, {'in use' if self._is_block(p) else 'free'}, {c.name if c else ''} "
-                  f"{m.read(p, min(size, 96))!r} ... {m.read(p + max(0, size - 64), 64)!r}", file=sys.stderr)
+            asked, calls = getattr(self, "asked", {}).get(hex(p), ("?", ()))
+            print(f"[garbage]   before it: {p:#x} of {size} bytes ({asked} asked for), {'in use' if self._is_block(p) else 'free'}, "
+                  f"{c.name if c else ''} {m.read(p, min(size, 64))!r} ... {m.read(p + max(0, size - 32), 32)!r}", file=sys.stderr)
+            for at_ in calls:
+                print(f"[garbage]      by {m.describe(int(at_, 16))}", file=sys.stderr)
 
     def _is_block(self, p: int) -> bool:
         return self.R.m.u64(p - 8) == MAGIC ^ p
