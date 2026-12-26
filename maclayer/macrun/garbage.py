@@ -445,30 +445,68 @@ class Collector:
             put(at, v)
         m.write, m.put_u64 = watched_write, watched_put
 
-    def watch_heap(self, malloc: int) -> None:
-        """Notes who asked for each block (Apple's processors only)."""
+    def watch_heap(self, symbols: Dict[str, int], slide: int) -> None:
+        """Notes who asked for each block (Apple's processors only), and goes through the heap every now and then: is it whole?"""
         m = self.R.m
         if not self.how & CHECK or m.ARCH != "arm64":
             return
+        import time
+        import traceback
+        from collections import deque
+
         from unicorn import UC_HOOK_CODE
         from unicorn import arm64_const as A
 
-        reg, mem = m.uc.reg_read, m.uc.mem_read
-        self.asked: Dict[str, tuple] = {}
+        reg, mem, libc = m.uc.reg_read, m.uc.mem_read, m.libc
+        self.asked: Dict[int, tuple] = {}
 
-        def note(_uc, _address, _size, _user) -> None:
-            n, frame, calls = reg(A.UC_ARM64_REG_X0), reg(A.UC_ARM64_REG_X29), [reg(A.UC_ARM64_REG_LR)]
+        def callers(depth: int) -> tuple:
+            frame, calls = reg(A.UC_ARM64_REG_X29), [reg(A.UC_ARM64_REG_LR)]
             try:
-                for _ in range(10):
+                for _ in range(depth):
                     frame, back = struct.unpack("<QQ", mem(frame, 16))
                     calls.append(back)
             except Exception:  # noqa: BLE001 - the first frame
                 pass
-            k = max(n + 15 >> 4, 1)
-            heap = m.libc.heap
-            p = (m.u64(heap + 32 + 8 * k) if k <= 2048 else 0) or m.u64(heap) + 16
-            self.asked[hex(p)] = (n, tuple(map(hex, calls)))
-        m.uc.hook_add(UC_HOOK_CODE, note, None, malloc, malloc)
+            return tuple(calls)
+
+        def watch(name: str, wanted) -> None:
+            def note(_uc, _address, _size, _user) -> None:
+                n = wanted(reg(A.UC_ARM64_REG_X0), reg(A.UC_ARM64_REG_X1), reg(A.UC_ARM64_REG_X2))
+                k = max(n + 15 >> 4, 1)
+                p = (m.u64(libc.heap + 32 + 8 * k) if k <= 2048 else 0) or m.u64(libc.heap) + 16
+                self.asked[p ^ MAGIC] = (f"{name} {n}", callers(10))      # (not the address itself: _check would find it here)
+            at = symbols[name] + slide
+            m.uc.hook_add(UC_HOOK_CODE, note, None, at, at)
+
+        watch("_malloc", lambda a, b, c: a)
+        watch("_calloc", lambda a, b, c: a * b)
+        watch("_realloc", lambda a, b, c: b)
+        watch("_posix_memalign", lambda a, b, c: b + c + 16 if b > 16 else c)
+        watch("_aligned_alloc", lambda a, b, c: a + b + 16 if a > 16 else b)
+        malloc_, call_host = libc.malloc_, m._call_host
+
+        def python_malloc(size: int) -> int:
+            p = malloc_(size)
+            self.asked[p ^ MAGIC] = (f"{size}, from " + " ".join(
+                f"{f.name}:{f.lineno}" for f in traceback.extract_stack(limit=7)[:-1] if "unicorn" not in f.filename), callers(6))
+            return p
+
+        last, due = deque(maxlen=40), [0.0]
+
+        def checked_host(fn, name: str) -> None:
+            now = time.time()
+            if now >= due[0]:
+                if not self._walk():
+                    print(f"[garbage] the calls before that: {' '.join(last)}", file=sys.stderr)
+                    for where in m.backtrace(12):
+                        print(f"[garbage]      {where}", file=sys.stderr)
+                    due[0] = float("inf")
+                else:
+                    due[0] = time.time() + 12 * (time.time() - now)
+            last.append(name)
+            call_host(fn, name)
+        libc.malloc_, m._call_host = python_malloc, checked_host
 
     def _walk(self) -> List[int]:
         """All blocks of the heap; none if it is damaged."""
@@ -490,11 +528,11 @@ class Collector:
         for p in starts[-3:]:
             c = R.by_addr.get(m.u64(p) & 0x7FFFFFFFFFF8)
             size = m.u32(p - 16)
-            asked, calls = getattr(self, "asked", {}).get(hex(p), ("?", ()))
-            print(f"[garbage]   before it: {p:#x} of {size} bytes ({asked} asked for), {'in use' if self._is_block(p) else 'free'}, "
+            asked, calls = getattr(self, "asked", {}).get(p ^ MAGIC, ("?", ()))
+            print(f"[garbage]   before it: {p:#x} of {size} bytes (asked for: {asked}), {'in use' if self._is_block(p) else 'free'}, "
                   f"{c.name if c else ''} {m.read(p, min(size, 64))!r} ... {m.read(p + max(0, size - 32), 32)!r}", file=sys.stderr)
             for at_ in calls:
-                print(f"[garbage]      by {m.describe(int(at_, 16))}", file=sys.stderr)
+                print(f"[garbage]      by {m.describe(at_)}", file=sys.stderr)
 
     def _is_block(self, p: int) -> bool:
         return self.R.m.u64(p - 8) == MAGIC ^ p
