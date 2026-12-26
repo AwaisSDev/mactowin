@@ -1801,6 +1801,25 @@ static int tiles;
 }
 @end
 
+// ---------------------------------------------------------------- company: a program in the background, which ends when this one does
+@interface NSTask : NSObject
+@property (copy) NSString *launchPath;
+@property (copy) NSArray *arguments;
+@property (readonly) int processIdentifier;
+- (void)launch;
+@end
+@interface Company : NSObject @end
+@implementation Company { NSTask *task; }
+- (void)start { [self performSelector:@selector(go) withObject:nil afterDelay:0.05]; }
+- (void)go {
+    task = [NSTask new];
+    task.launchPath = @"/bin/sleep";
+    task.arguments = @[@"300"];
+    [task launch];
+    say(@"started %d", task.processIdentifier);
+}
+@end
+
 @interface Tests : NSObject @end
 @implementation Tests @end
 

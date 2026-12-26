@@ -391,6 +391,7 @@ class _Quiet(io.TextIOWrapper):
 
 def main(argv: Optional[List[str]] = None) -> int:
     """python -m maclayer.macrun <program> [args...]"""
+    from .companions import follow
     from .conpty import attach
 
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -403,6 +404,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not argv:
         print("usage: python -m maclayer.macrun <macOS program> [args...]", file=sys.stderr)
         return 2
+    follow(argv[0])
     try:
         return run_program(Path(argv[0]), argv[1:], trace=bool(os.environ.get("MACLAYER_TRACE")))
     except MacLayerError as e:

@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from .companions import told
 from .libsystem import EBADF, ENOENT, GuestFile, libc
 
 ECHILD = 10
@@ -217,6 +218,7 @@ def child_environment(cmd: List[str], argv: List[str], env: Dict[str, str]) -> D
         # the child emulator is a host Python process: it needs maclayer itself
         root = str(Path(__file__).resolve().parent.parent.parent)
         host_env["MACLAYER_CHILD"] = "1"
+        told(host_env)
         host_env["PYTHONPATH"] = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
     return host_env
 

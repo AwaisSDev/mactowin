@@ -1130,6 +1130,10 @@ class Runtime:
             where = self.m.describe(obj) if hasattr(self.m, "describe") else "?"
             hint = f" (it is {where}: an imported symbol maclayer does not provide as data)" \
                 if where.startswith("stub ") else ""
+            if self.garbage.how & 4:                     # MACLAYER_GC=log
+                print(f"[garbage] round {self.garbage.rounds}; {obj:#x} was: {self.garbage.graves.get(hex(obj), 'nothing it knew')}", file=sys.stderr)
+                for i, where in enumerate(self.m.backtrace(16), 1):
+                    print(f"[macrun]   #{i} {where}", file=sys.stderr)
             raise ObjCError(f"message sent to {obj:#x}, which is not an Objective-C object{hint}")
         return c
 

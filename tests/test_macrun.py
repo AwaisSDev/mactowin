@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -1705,6 +1706,28 @@ def test_geometry():
 def test_a_busy_main_queue_leaves_room_for_others():
     r = run_mac(DATA / "foundation" / "fairtest")
     assert (r.returncode, r.stdout.decode().splitlines()) == (0, ["the thread worked, the timer ticked, hundreds of blocks"]), r.stderr.decode()
+
+
+def _runs(pid: int) -> bool:
+    if os.name == "nt":
+        return str(pid) in subprocess.run(["tasklist", "/fi", f"PID eq {pid}", "/nh"], capture_output=True, text=True).stdout
+    try:
+        os.kill(pid, 0)
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+@needs_unicorn
+def test_gui_companions_end_with_the_app(monkeypatch):
+    monkeypatch.setenv("MACLAYER_UNIX", "own")
+    pid = int(gui_test("company", "wait:1500")[0].split()[1])
+    for _ in range(100):
+        if not _runs(pid):
+            return
+        time.sleep(0.1)
+    os.kill(pid, 9)
+    raise AssertionError("it is still there")
 
 
 @needs_unicorn

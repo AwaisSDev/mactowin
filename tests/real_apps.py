@@ -32,7 +32,7 @@ def proof(name: str) -> Path:
 
 
 def run(name: str, out: Path) -> dict:
-    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", MACLAYER_NO_OPEN="1", MACLAYER_STUCK="130", PYTHONFAULTHANDLER="1",
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", MACLAYER_NO_OPEN="1", MACLAYER_STUCK="130", MACLAYER_GC="log",
                MACLAYER_GUI_SCRIPT=script(name, out))
     asked = "{proof}" in APPS.get(name, "")
     proof(name).unlink(missing_ok=True)

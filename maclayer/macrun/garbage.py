@@ -64,6 +64,8 @@ class Collector:
         self.how = sum({"0": NONE, "test": TEST, "log": LOG}.get(word, 0) for word in os.environ.get("MACLAYER_GC", "").split(","))
         self.room = (0, 0)                                 # memory for the notes, and how much
         self.own_types = set(_INNER)
+        self.graves: Dict[str, str] = {}                   # (with =log: what was where, by address as text: a number would keep it)
+        self.rounds = 0
         if self.how & TEST:
             self.next = 200
 
@@ -338,6 +340,11 @@ class Collector:
         let_go = [o for o in dead if o in held]
         dead = [o for o in dead if o not in held]
         gone = len(dead)
+        self.rounds += 1
+        if self.how & LOG:
+            for obj in dead + let_go:
+                c = R.by_addr.get(m.u64(obj) & 0x7FFFFFFFFFF8)
+                self.graves[hex(obj)] = f"{c.name if c else '?'} {repr(R.state.get(obj))[:120]}, let go in round {self.rounds}, thread {m.sched.current.tid}"
         m.write(objects, struct.pack(f"<{gone}Q", *dead))
         lost = set(dead)
         forget = dict.pop

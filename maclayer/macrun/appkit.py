@@ -367,6 +367,9 @@ def _app_run(R, obj, sel):
     if st.running:
         return
     st.running = True
+    from .companions import lead
+
+    lead()                                  # (what it starts from now on ends with it)
     post_notification(R, "NSApplicationWillFinishLaunchingNotification", obj)
     note = R.alloc(R.host("NSNotification"))
     R.state[note] = (new_string(R, "NSApplicationDidFinishLaunchingNotification"), obj, 0)
