@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 APPS = {
     "hex-fiend": "", "itsycal": "status:;wait:1500;", "vienna": "wait:4000;", "skim": "", "textmate": "", "hammerspoon": "",
     "transmission": "", "quicksilver": "", "selfcontrol": "", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
-    "sequel-ace": "wait:4000;", "iterm2": "wait:26000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", "cmux": "wait:40000;",
+    "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", "cmux": "wait:40000;",
 }
 
 

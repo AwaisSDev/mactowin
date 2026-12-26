@@ -1337,6 +1337,8 @@ def _json_valid(R, cls, sel):
 
 def utf16_offsets(s: str) -> List[int]:
     """UTF-16 offset of each Python index of s (and of its end)."""
+    if s.isascii() or max(s) <= "\uFFFF":
+        return range(len(s) + 1)                     # type: ignore[return-value]
     out, n = [], 0
     for ch in s:
         out.append(n)

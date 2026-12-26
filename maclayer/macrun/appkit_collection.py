@@ -44,6 +44,7 @@ class Collection:
         self.empty = True
         self.dirty = self.prepared = False
         self.busy = False
+        self.drop: Optional[tuple] = None               # where something dragged would go: (index path, on or before)
         self.size = (0.0, 0.0)                          # the view's own, for which the layout was prepared
         self.background = 0
         self.colors = 0
@@ -607,6 +608,8 @@ def make(R: Runtime, obj: int, kind: str, name: str, at: tuple) -> int:
         R.send(new, "retain")
         R.send(new, "setIdentifier:", new_string(R, name))
         c.names[new] = key
+        if not kind:
+            R.send(new, "view")              # (loaded: programs fill in its text field right away)
     if not kind:
         R.state[("item-of", new)] = (obj, at)
     return new
@@ -1221,10 +1224,17 @@ def _mouse(R, obj, sel):
         lo, hi = sorted((c.anchor, at))
         _user_select(R, obj, [p for p in _all_paths(R, obj) if lo <= p <= hi])
     else:
+        from .appkit_collection_drag import item_drag
+
+        if at in c.selection and not flags & COMMAND and item_drag(R, obj, at, event):
+            return
         if flags & COMMAND and at in c.selection:
             _user_select(R, obj, [])
         elif c.selection != [at]:
+            fresh = at not in c.selection
             _user_select(R, obj, [at])
+            if fresh:
+                item_drag(R, obj, at, event)
         c.anchor = at
 
 
@@ -1330,7 +1340,7 @@ def _set_most(R, obj, sel):
     reload(R, obj)
 
 
-@method("NSCollectionView", "setDraggingSourceOperationMask:forLocal:", "setBackgroundViewScrollsWithContent:",
+@method("NSCollectionView", "setBackgroundViewScrollsWithContent:",
         "draggingImageForItemsAtIndexPaths:withEvent:offset:", "toggleSectionCollapse:")
 def _nothing(R, obj, sel):
     R.ret(0)

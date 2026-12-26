@@ -453,6 +453,9 @@ def draw_control(b, R, v, p) -> None:
     elif v.kind == "collection":
         if v.background:
             p.fill_rect(rect, v.background)
+        from ..appkit_collection_drag import draw_drop
+
+        draw_drop(R, v.obj, p)
     elif v.kind == "label":
         if v.background:
             p.fill_rect(rect, v.background)

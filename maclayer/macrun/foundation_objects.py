@@ -1138,6 +1138,52 @@ def _nv_new(R, cls, sel):
     R.ret(obj)
 
 
+def value_bytes(R: Runtime, obj: int) -> bytes:
+    """What an NSValue or NSNumber holds, as it lies in memory."""
+    held = R.state.get(obj)
+    if R.is_kind(obj, "NSNumber"):
+        t = R.m.cstr(R.send(obj, "objCType")).decode("latin-1")
+        if t in ("d", "f"):
+            return struct.pack("<" + t, R.send(obj, "doubleValue", float_result=True))
+        n = R.send(obj, "longLongValue")
+        return struct.pack("<Q", n)[:{"c": 1, "C": 1, "B": 1, "s": 2, "S": 2, "i": 4, "I": 4}.get(t, 8)]
+    if not isinstance(held, tuple) or not held:
+        return b""
+    if held[0] == "bytes":
+        return bytes(held[1])
+    if held[0] == "ptr":
+        return struct.pack("<Q", held[1])
+    if held[0] == "Range":
+        return struct.pack("<2Q", *held[1])
+    return struct.pack(f"<{len(held[1])}d", *held[1]) if isinstance(held[1], (tuple, list)) else b""
+
+
+_ENCODED = {"Rect": "{CGRect={CGPoint=dd}{CGSize=dd}}", "Point": "{CGPoint=dd}", "Size": "{CGSize=dd}", "Range": "{_NSRange=QQ}",
+            "EdgeInsets": "{NSEdgeInsets=dddd}", "ptr": "^v"}
+
+
+@_new("NSValue", "objCType")
+def _nv_type(R, obj, sel):
+    held = R.state.get(obj)
+    kind = held[0] if isinstance(held, tuple) and held else ""
+    told, cells = held[2] if kind == "bytes" else _ENCODED.get(str(kind).removeprefix("CG"), ""), R.data_cells.setdefault("objctypes", {})
+    if told not in cells:
+        cells[told] = R._cstr(told)
+    R.ret(cells[told])
+
+
+@_new("NSValue", "getValue:", "getValue:size:")
+def _nv_get(R, obj, sel):
+    data, to = value_bytes(R, obj), R.x(2)
+    if sel == "getValue:size:" and data and len(data) != R.x(3):
+        from .exceptions import throw
+
+        throw(R, "NSInvalidArgumentException", f"Cannot get value with size {R.x(3)}. The type encoded as "
+              f"{R.m.cstr(R.send(obj, 'objCType')).decode('latin-1')} is expected to be {len(data)} bytes")
+        return
+    R.m.write(to, data)
+
+
 @_new("NSValue", "initWithBytes:objCType:")
 def _nv_init(R, obj, sel):
     R.ret(R.send(R.host("NSValue").addr, "valueWithBytes:objCType:", R.x(2), R.x(3)))

@@ -751,6 +751,10 @@ class Machine:
         deps = list(exe.dylibs)
         if any(d.startswith("/System/Library/Frameworks/") for d in deps) and self.objc.sending is not None:
             img = self._load_at_next_base(self.LIBRARIES / "collections.dylib")  # (see containers.py)
+            if os.environ.get("MACLAYER_NO_GEOMETRY"):                           # (to compare the two: see geometry.c)
+                for name in [n for n in img.symbols if n.startswith(("_CG", "_NS"))]:
+                    self.exported.pop(name, None)
+                    del img.symbols[name]
             self.undivided.append((img.base + self.slides[id(img)], img.vm_end + self.slides[id(img)]))
         if any(d.startswith("/usr/lib/swift/") for d in deps) and FOUNDATION_FRAMEWORK in deps:
             deps.append("/usr/lib/swift/libswiftFoundation.dylib")   # Foundation's Swift layer
