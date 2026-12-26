@@ -185,6 +185,10 @@ class ObjectState(dict):
 _FALLBACKS: List[Callable] = []
 
 
+# fn(R, obj, cls, sel) -> whether a fallback would answer this message (for respondsToSelector:)
+RESPONDERS: List[Callable] = []
+
+
 def message_fallback(fn):
     _FALLBACKS.append(fn)
     return fn
@@ -1030,9 +1034,17 @@ class Runtime:
             # Non-fragile ivars: if the superclass is bigger than the compiler assumed, slide them.
             sup_size = c.superclass.instance_size if c.superclass else 0
             diff = sup_size - start if sup_size > start else 0
+            entsize, count = struct.unpack("<II", m.read(ivars, 8)) if ivars else (0, 0)
+            if diff:                                                  # (by a multiple of what the strictest of them needs)
+                strict = 1
+                for i in range(count):
+                    e = ivars + 8 + i * entsize
+                    power = m.u32(e + 24)
+                    if m.u64(e):
+                        strict = max(strict, 8 if power == 0xFFFFFFFF else 1 << power)
+                diff = (diff + strict - 1) & -strict
             c.instance_size = size + diff
             if ivars:
-                entsize, count = struct.unpack("<II", m.read(ivars, 8))
                 for i in range(count):
                     e = ivars + 8 + i * entsize
                     off_ptr, name_ptr, type_ptr = m.u64(e), m.u64(e + 8), m.u64(e + 16)
@@ -1179,7 +1191,7 @@ class Runtime:
             return True
         from .properties import answers
 
-        return answers(self, c, sel)
+        return answers(self, c, sel) or any(fn(self, obj, c, sel) for fn in RESPONDERS)
 
     def responds(self, obj: int, sel: str) -> bool:
         """What the object itself says: a program's class may hide a method, or answer for another object."""

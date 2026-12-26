@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -1690,6 +1691,30 @@ def test_the_keychain_is_remembered(tmp_path):
     if os.name == "nt":
         (kept,) = (tmp_path / "maclayer" / "keychains").iterdir()
         assert b"second" not in kept.read_bytes() and b"genp" not in kept.read_bytes()
+
+
+@needs_unicorn
+def test_core_data(tmp_path):
+    """A model, objects and their relationships, fetching, saving, child contexts, rules; and the file read by another run."""
+    program, store = DATA / "foundation" / "coredatatest", tmp_path / "library.sqlite"
+    r = run_mac(program, str(store))
+    assert r.returncode == 0, r.stderr.decode()
+    expected = (DATA / "foundation" / "coredatatest.txt").read_text(encoding="utf-8").splitlines()
+    assert r.stdout.decode().splitlines()[:len(expected)] == expected
+    r = run_mac(program, str(store))
+    assert r.stdout.decode().splitlines() == ["store 1, 3 books in it", "Austen: Emma, Mansfield Park, Persuasion",
+                                              "Emma 7.25 101 1 by Austen, tags 0, p2", "added 1000.0"], r.stderr.decode()
+    db = sqlite3.connect(store)                                         # as Apple's Core Data lays it out
+    assert db.execute("SELECT ZTITLE, ZPRICE, ZAUTHOR FROM ZBOOK ORDER BY Z_PK").fetchall() == [
+        ("Persuasion", 5.0, 1), ("Emma", 7.25, 1), ("Mansfield Park", 14.0, 1)]
+    db.close()
+
+
+@needs_unicorn
+def test_variables_move_when_a_superclass_has_grown():
+    r = run_mac(DATA / "foundation" / "layouttest")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == ["sum 10, flag 7, thing 5, 2.5", "aligned 0 0, small at 24"]
 
 
 @needs_unicorn

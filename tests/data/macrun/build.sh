@@ -51,6 +51,11 @@ objc foundation/citest.m foundation/citest
 objc foundation/sharedtest.m foundation/sharedtest
 objc foundation/oddstest.m foundation/oddstest
 objc foundation/keychaintest.m foundation/keychaintest
+objc foundation/coredatatest.m foundation/coredatatest
+$CC -target arm64-apple-macos13 -O2 -fobjc-arc -fobjc-runtime=macosx-13.0 -nostdinc -isystem sdk -isystem "$RES/include" \
+    -c foundation/layoutbase.m -o foundation/layoutbase.o
+objc foundation/layouttest.m foundation/layouttest foundation/layoutbase.o
+rm -f foundation/layoutbase.o
 objc foundation/sourcetest.m foundation/sourcetest
 objc foundation/objcxxtest.mm foundation/objcxxtest
 objc foundation/exceptiontest.mm foundation/exceptiontest libc++.tbd

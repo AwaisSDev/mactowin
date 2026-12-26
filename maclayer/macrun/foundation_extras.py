@@ -1999,10 +1999,12 @@ def _nsobject_value_for_key(R, obj, sel):
 
 @method("NSObject", "valueForKeyPath:")
 def _nsobject_value_for_key_path(R, obj, sel):
-    cur = obj
-    for part in py_str(R, R.x(2)).split("."):
+    cur, parts = obj, py_str(R, R.x(2)).split(".")
+    for i, part in enumerate(parts):
         if not cur:
             break
+        if part.startswith("@") and i:                       # an operator and what follows it: for the collection as a whole
+            return R.ret(R.send(cur, "valueForKeyPath:", new_string(R, ".".join(parts[i:]))))
         cur = R.send(cur, "valueForKey:", new_string(R, part))
     R.ret(cur)
 

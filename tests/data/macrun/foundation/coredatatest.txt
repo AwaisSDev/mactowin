@@ -1,0 +1,31 @@
+store 1, 0 books in it
+without a name: 0, 1570, name
+other sides: 3 2, tagged 5, orlando by Woolf
+temporary 1, changes 1
+saved: 8 new, 0 changed, 0 gone
+save 1, temporary 0, changes 0
+cheap: Persuasion, Emma
+any: Woolf
+sum 26.25
+a page: Persuasion, Orlando, of 5
+as a dictionary: 101
+rows: Emma, Mansfield Park, Orlando, Persuasion, The Waves
+in the child 99, in the parent 7.2, changed price
+after its save 99, the parent has changes 1
+rows will change
+row Emma: changed, from 0 to 0
+5 rows
+rows will change
+row Zemma: moved, from 0 to 4
+5 rows
+rolled back: Emma 7.2
+moved: 2 3
+the rule: 3 books left
+rows will change
+row Orlando: gone, from 1 to -1
+row The Waves: gone, from 3 to -1
+row Emma: moved, from 4 to 0
+3 rows
+saved: 0 new, 3 changed, 3 gone
+by its address: 1
+in a batch: 1
