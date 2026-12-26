@@ -1785,6 +1785,15 @@ def test_objects_nobody_has_any_more():
 
 
 @needs_unicorn
+def test_error_codes():
+    """Darwin's error codes are plain 32-bit numbers, which compiled programs count on."""
+    r = run_mac(DATA / "swift" / "ErrorCodes")
+    assert r.returncode == 0, r.stderr.decode()
+    assert r.stdout.decode().splitlines() == ["POSIXErrorCode 4 5", "MachErrorCode 4 5", "32 35", "-1 9 true",
+                                              "true 28 NSPOSIXErrorDomain", "refused 61"]
+
+
+@needs_unicorn
 def test_clocks_and_centers():
     r = run_mac(DATA / "swift" / "Sleeps")
     assert r.returncode == 0, r.stderr.decode()

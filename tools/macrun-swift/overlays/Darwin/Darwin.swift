@@ -193,6 +193,7 @@ public var MAP_FAILED: UnsafeMutableRawPointer? {
 
 // MARK: - POSIX error codes (POSIXError.swift)
 
+@objc
 public enum POSIXErrorCode : Int32 {
   /// Operation not permitted.
   case EPERM           = 1
