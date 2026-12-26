@@ -18,13 +18,18 @@ ROOT = Path(__file__).resolve().parent.parent
 APPS = {
     "hex-fiend": "", "itsycal": "status:;wait:1500;", "vienna": "wait:4000;", "skim": "", "textmate": "", "hammerspoon": "",
     "transmission": "", "quicksilver": "", "selfcontrol": "", "keepingyouawake": "", "mounty": "", "rectangle": "wait:3000;",
-    "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", "cmux": "wait:40000;",
+    "sequel-ace": "wait:4000;", "iterm2": "wait:60000;keys:echo $((6*7)) > {proof};key:return;wait:4000;", "macdown": "wait:3000;", "gas-mask": "", 
+    # (closes what it has to announce; its own tool must reach it from its terminal)
+    "cmux": "wait:40000;clickat:435,24;wait:3000;keys:cmux ping > {proof};key:return;wait:25000;",
 }
 
 
 def script(name: str, out: Path) -> str:
     # (what is typed into a terminal: a file with a name of its own in the home folder, where its shell begins)
     return f"wait:4000;{APPS.get(name, '')}dump;shot:{out / (name + '.png')};quit;wait:1000;key:return".replace("{proof}", proof(name).name)
+
+
+ANSWERS = {"iterm2": "42", "cmux": "PONG"}              # what is typed there has to put into a file
 
 
 def proof(name: str) -> Path:
@@ -51,7 +56,7 @@ def run(name: str, out: Path) -> dict:
     text = log.read_text("utf-8", "replace")
     windows = len(re.findall(r"^window .*visible=True", text, re.M))
     items = len(re.findall(r"^status item ", text, re.M))
-    answered = not asked or proof(name).is_file() and proof(name).read_text().strip() == "42"
+    answered = not asked or proof(name).is_file() and proof(name).read_text().strip() == ANSWERS[name]
     errors = re.findall(r"^(?:maclayer: .*|[A-Za-z.]*Error: .*|\[macrun\] .*(?:trap|fault).*)$", text, re.M)
     return {"name": name, "code": code, "windows": windows, "items": items, "seconds": round(time.monotonic() - start),
             "error": errors[-1][:200] if errors else "" if answered else "its shell did not do what was typed",

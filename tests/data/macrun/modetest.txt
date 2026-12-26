@@ -1,0 +1,21 @@
+open: 100600 mine
+again: 100600 mine
+fchmod 0
+may run: 100755 mine
+futimens 0
+changed 1100000000.987654300 read 1000000000
+chmod 0
+nobody writes: 100400 mine
+still there: 4
+group reads: 100640 mine
+not changed by that: 1100000000
+usual: 100644 mine
+masked: 100600 mine
+folder: 40700 mine
+umask 22 then 77
+other: 40755 mine
+closed: 40700 mine
+mkstemp: 100600 mine
+utimes 0 600000000.250000
+read 500000000 changed 700000000
+nothing there: -1 2

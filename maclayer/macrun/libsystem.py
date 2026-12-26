@@ -344,12 +344,21 @@ class LibSystem:
         self.set_errno(e)
         return e
 
-    def _new_file(self, f: GuestFile) -> int:
+    def _new_file(self, f: GuestFile, fd: Optional[int] = None) -> int:
+        fd = f.fd if fd is None else fd
         fp = self.m.alloc_data(152)  # sizeof(FILE) on Darwin
-        self.m.write(fp + 18, struct.pack("<h", f.fd))  # _file field
+        self.m.write(fp + 18, struct.pack("<h", fd))  # _file field
         self.files[fp] = f
-        self.fds[f.fd] = f
+        self.fds[fd] = f
         return fp
+
+    def number_of(self, fp: int) -> int:
+        """A FILE's descriptor. (Not always the one its file was opened with: there may be several.)"""
+        return struct.unpack("<h", self.m.read(fp + 18, 2))[0]
+
+    def in_use(self, f: GuestFile) -> bool:
+        """Does another descriptor, or FILE, or the program a child will go back to, have this open file?"""
+        return any(o is f for o in self.fds.values()) or any(o is f for o in self.files.values()) or self.parent_has(f)
 
     def _next_fd(self) -> int:
         fd = 3
@@ -860,6 +869,7 @@ def _freopen(L):
 
     path, mode, fp = L.path(0) if L.arg(0) else "", L.s(1).decode(), L.arg(2)
     old = L.files.get(fp)
+    n = L.number_of(fp) if old is not None else -1
     if old is None or not path:
         L.set_errno(EBADF)
         return L.ret(0)
@@ -870,13 +880,13 @@ def _freopen(L):
         if isinstance(e, OSError):
             L.errno_from(e)
         return L.ret(0)
-    f = GuestFile(fh, path, "r" in mode or "+" in mode, any(c in mode for c in "wa+"), old.fd)
-    L.files[fp] = L.fds[old.fd] = f
-    if old.fd == 1:
+    f = GuestFile(fh, path, "r" in mode or "+" in mode, any(c in mode for c in "wa+"), n)
+    L.files[fp] = L.fds[n] = f
+    if n == 1:
         L.out = fh
-    elif old.fd == 2:
+    elif n == 2:
         L.err = fh
-    elif old.fd > 2:
+    elif n > 2 and not L.in_use(old):
         old.fh.close()
     L.ret(fp)
 
@@ -884,7 +894,7 @@ def _freopen(L):
 @libc("fdopen")
 def _fdopen(L):
     f = L.fds.get(L.iarg(0))
-    L.ret(L._new_file(f) if f else 0)
+    L.ret(L._new_file(f, L.iarg(0)) if f else 0)
 
 
 @libc("fclose")
@@ -892,14 +902,13 @@ def _fclose(L):
     f = L.files.pop(L.arg(0), None)
     if f is None:
         return L.ret(0xFFFFFFFF)
-    L.fds.pop(f.fd, None)
-    if f.fd > 2:
-        try:
-            f.fh.close()
-        except OSError:
-            pass
-    else:
-        f.fh.flush()
+    n = L.number_of(L.arg(0))
+    if L.fds.get(n) is f:
+        del L.fds[n]
+    try:
+        f.fh.flush() if n <= 2 or L.in_use(f) else f.fh.close()
+    except (OSError, ValueError, AttributeError):
+        pass
     L.ret(0)
 
 
@@ -967,8 +976,7 @@ def _clearerr(L):
 
 @libc("fileno")
 def _fileno(L):
-    f = L.files.get(L.arg(0))
-    L.ret(f.fd if f else -1)
+    L.ret(L.number_of(L.arg(0)) if L.arg(0) in L.files else -1)
 
 
 @libc("setvbuf", "setbuf", "setlinebuf")
@@ -1022,7 +1030,13 @@ def _open(L):
     try:
         if acc == 0 and L.s(0).endswith(PROTECTED) and not os.path.exists(path):
             path = os.devnull
-        fh, waits = open_file(path, flags, L.m.u64(L.m.sp) if flags & O_CREAT else 0o666)      # (variadic: on the stack)
+        from . import modes, posix
+
+        permissions = modes.masked(posix._va(L, 0)) if flags & O_CREAT else 0o666                # (variadic: on the stack)
+        new = os.name == "nt" and flags & O_CREAT and not os.path.exists(path)
+        fh, waits = open_file(path, flags, permissions)
+        if new:
+            modes.change(path, permissions, new=True)
     except BlockingIOError:                               # O_EXLOCK, and somebody else has it
         L.set_errno(35)
         return L.ret(-1)
@@ -1078,7 +1092,11 @@ def _rename(L):
 @libc("mkdir")
 def _mkdir(L):
     try:
-        os.mkdir(L.path(0))
+        from . import modes
+
+        os.mkdir(L.path(0), L.arg(1) & 0o7777)
+        if os.name == "nt":
+            modes.change(L.path(0), modes.masked(L.arg(1)), new=True)
         L.ret(0)
     except OSError as e:
         L.errno_from(e)
@@ -1097,13 +1115,16 @@ def _access(L):
     L.ret(-1)
 
 
-def _write_stat(L, addr: int, st: os.stat_result) -> None:
-    def ts(t):
-        return struct.pack("<qq", int(t), int((t % 1) * 1e9))
-    mode = st.st_mode & 0xFFFF
+def _write_stat(L, addr: int, st: os.stat_result, path: str = "") -> None:
+    from .modes import seen
+
+    def ts(ns):
+        return struct.pack("<qq", *divmod(ns, 10 ** 9))
+    mode, user, group = seen(st, path)
+    born = int(st.st_birthtime * 10 ** 9) if hasattr(st, "st_birthtime") else st.st_ctime_ns if os.name == "nt" else min(st.st_ctime_ns, st.st_mtime_ns)
     blob = struct.pack("<iHHQIIi4x", 0, mode, st.st_nlink & 0xFFFF, st.st_ino & 0xFFFFFFFFFFFFFFFF,
-                       getattr(st, "st_uid", 0), getattr(st, "st_gid", 0), 0)
-    blob += ts(st.st_atime) + ts(st.st_mtime) + ts(st.st_ctime) + ts(st.st_ctime)
+                       user, group, 0)
+    blob += ts(st.st_atime_ns) + ts(st.st_mtime_ns) + ts(st.st_ctime_ns) + ts(born)
     blob += struct.pack("<qqiIIi", st.st_size, (st.st_size + 511) // 512, 4096, 0, 0, 0) + b"\0" * 16
     L.m.write(addr, blob)
 
@@ -1111,7 +1132,8 @@ def _write_stat(L, addr: int, st: os.stat_result) -> None:
 @libc("stat", "stat64", "lstat", "lstat64")
 def _stat(L):
     try:
-        _write_stat(L, L.arg(1), os.lstat(L.path(0)) if L.stub_kind in ("lstat", "lstat64") else os.stat(L.path(0)))
+        path = L.path(0)
+        _write_stat(L, L.arg(1), os.lstat(path) if L.stub_kind in ("lstat", "lstat64") else os.stat(path), path)
         L.ret(0)
     except OSError as e:
         L.errno_from(e)
@@ -1123,7 +1145,7 @@ def _fstat(L):
     f = L.fds.get(L.iarg(0))
     try:
         st = os.stat(f.name) if f is not None and f.fh is None else os.fstat(f.fh.fileno())
-        _write_stat(L, L.arg(1), st)
+        _write_stat(L, L.arg(1), st, f.name if isinstance(f.name, str) else "")
         L.ret(0)
     except (OSError, AttributeError, ValueError):
         L.set_errno(EBADF)
@@ -1708,7 +1730,7 @@ def _getpid(L):
 
 @libc("getuid", "geteuid", "getgid", "getegid")
 def _getuid(L):
-    L.ret(501)
+    L.ret(20 if L.stub_kind.endswith("gid") else 501)     # (group 20: staff)
 
 
 @libc("setlocale")
@@ -2491,9 +2513,9 @@ def _sscanf(L):
 
 # More implementations register themselves on import: pthreads, locks and TLV; more POSIX calls;
 # dyld, the unwinder and other Darwin runtime calls.
-for _module in ("unavailable", "unified_log", "threads", "forking", "signals", "posix", "darwin", "mach_ports", "terminal", "process", "events", "net", "filelocks", "ttys", "objc", "objc_dynamic", "foundation",
+for _module in ("unavailable", "unified_log", "threads", "forking", "signals", "posix", "modes", "darwin", "mach_ports", "terminal", "process", "events", "net", "filelocks", "ttys", "objc", "objc_dynamic", "foundation",
                 "appkit", "pathops", "autolayout", "stackview", "nib", "storyboard", "attributed", "coregraphics", "corefoundation", "dispatch", "watchers",
-                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_collection", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_collection_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "icu_formats", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "coreanimation", "metal", "metal_draw", "metalkit", "javascriptcore", "displays", "appkit_switch", "view_effects", "gestures", "colorspaces", "runloop_observers", "swiftui_host", "trash", "file_icons", "appkit_small", "appkit_alert", "touchbar", "processes", "terminfo", "system_functions", "pixelbuffers", "coreimage", "webkit", "appkit_document", "commoncrypto", "keychain", "certificates", "cookies", "storekit", "usernotifications", "xpc", "iosurface", "system_later", "nw", "signing_in", "video", "cryptokit", "swift", "swift_os", "coredata", "appkit_designated", "properties"):
+                "foundation_extras", "foundation_time", "foundation_calendar", "foundation_plist", "foundation_collections", "foundation_tables", "kvo", "exceptions", "foundation_geometry", "foundation_misc", "appkit_extras", "appkit_tree", "appkit_fonts", "coregraphics_image", "coretext", "gradients", "appkit_controls", "appkit_drawing", "bezier", "foundation_archive", "typedstream", "foundation_decimal", "foundation_net", "websockets", "foundation_units", "foundation_more", "foundation_strings", "foundation_predicate", "foundation_operation", "foundation_task", "foundation_invocation", "foundation_objects", "foundation_values", "foundation_xml", "system_more", "authorization", "eventkit", "iokit", "appkit_events", "quartz_events", "appkit_windows", "appkit_scroll", "appkit_containers", "appkit_grid", "appkit_indicators", "appkit_toolbar", "appkit_cells", "appkit_table", "appkit_collection", "appkit_matrix", "appkit_popup", "appkit_spelling", "appkit_rules", "appkit_predicates", "controllers", "bindings", "appkit_fields", "appkit_combo", "appkit_textkit", "appkit_text", "appkit_textview", "uniform_types", "appkit_panels", "richtext", "appkit_pasteboard", "appkit_drag", "appkit_collection_drag", "appkit_popover", "appkit_sharing", "appkit_bitmaps", "pdfkit", "pdfannotation", "cgpdf", "pdfview", "foundation_filewrapper", "file_attributes", "appkit_saving", "posix_more", "cf_streams", "launch_services", "icu", "icu_formats", "apple_events", "sec_transforms", "accessibility", "cf_text", "imageio", "carbon_files", "carbon_events", "screens", "appkit_print", "audio", "coreanimation", "metal", "metal_draw", "metalkit", "javascriptcore", "displays", "appkit_switch", "view_effects", "gestures", "colorspaces", "runloop_observers", "swiftui_host", "trash", "file_icons", "appkit_small", "appkit_alert", "touchbar", "processes", "terminfo", "system_functions", "pixelbuffers", "coreimage", "webkit", "appkit_document", "commoncrypto", "keychain", "localauth", "certificates", "cookies", "storekit", "usernotifications", "xpc", "iosurface", "system_later", "nw", "signing_in", "video", "cryptokit", "swift", "swift_os", "coredata", "appkit_designated", "properties"):
     importlib.import_module("." + _module, __package__)
 
 

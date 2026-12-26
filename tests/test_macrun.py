@@ -1785,6 +1785,17 @@ def test_objects_nobody_has_any_more():
 
 
 @needs_unicorn
+def test_permissions_owners_and_times(tmp_path):
+    """Also where the system itself (Windows) knows neither permissions nor owners."""
+    r = run_mac(DATA / "modetest", str(tmp_path))
+    assert r.returncode == 0, r.stderr.decode()
+    got, wanted = r.stdout.decode(), (DATA / "modetest.txt").read_text()
+    if os.name == "nt":                                    # (the time of the last look at a file is its own affair)
+        got, wanted = (re.sub(r"\bread \d+", "read", t) for t in (got, wanted))
+    assert got.splitlines() == wanted.splitlines()
+
+
+@needs_unicorn
 def test_error_codes():
     """Darwin's error codes are plain 32-bit numbers, which compiled programs count on."""
     r = run_mac(DATA / "swift" / "ErrorCodes")
@@ -1996,7 +2007,7 @@ def test_unix_sockets(tmp_path):
     r = run_mac(DATA / "unixtest", str(tmp_path / "s"), timeout=60)
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == [
-        "connect: errno 2", "bind 0 listen 0 name 0 again -1", "server got hello", "client got Hello, then 0",
+        "connect: errno 2", "bind 0 listen 0 name 0 again -1", "peer 0 76: 0 1 1, 0 1 1, 0 1 type 1", "nothing came: -1 35", "server got hello", "client got Hello, then 0",
         "server got world", "client got World, then 0", "connect: errno 61", "unlink 0"]
 
 
@@ -2039,7 +2050,7 @@ def test_fork_and_exec():
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == [
         "vfork: [one][two words]/", "same pid 1 status 5 env kept", "fork: [three][four]/",
-        "same pid 1 status 5 env kept", "no exec: child sees 100", "parent has 1 10 20, status 3, folder kept",
+        "same pid 1 status 5 env kept", "no exec: child sees 100", "parent has 1 10 20, status 3, folder kept", "dirty 0",
         "missing 127, again -1"]
 
 

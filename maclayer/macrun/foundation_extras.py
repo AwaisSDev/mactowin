@@ -19,7 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import language
+from . import language, modes
 from .foundation import (Plural, _dict, bundle_dir, fill_error, from_python, info_plist, new_array,
                          new_number, new_string, py_str, py_value)
 from .libsystem import guest_path_str, libc
@@ -1218,6 +1218,7 @@ def _fm_mkdir(R, obj, sel):
             os.makedirs(host, exist_ok=True)
         else:
             os.mkdir(host)
+        _give_attributes(R, host, R.x(4))
         R.ret(1)
     except OSError as e:
         _set_error(R, R.x(5), str(e), 516 if isinstance(e, FileExistsError) else 512)
@@ -1229,6 +1230,7 @@ def _fm_create_file(R, obj, sel):
     try:
         with open(_host(R, py_str(R, R.x(2))), "wb") as f:
             f.write(data_bytes(R, R.x(3)) if R.x(3) else b"")
+        _give_attributes(R, _host(R, py_str(R, R.x(2))), R.x(4))
         R.ret(1)
     except OSError:
         R.ret(0)
@@ -1278,6 +1280,7 @@ def _fm_move_copy(R, obj, sel):
             shutil.copytree(src, dst, symlinks=True)
         else:
             shutil.copy2(src, dst)
+            modes.copy(src, dst)
         R.ret(1)
     except OSError as e:
         _set_error(R, R.x(4), str(e), 516 if isinstance(e, FileExistsError) else 4)
@@ -1292,12 +1295,15 @@ def _fm_attributes(R, obj, sel):
     except OSError as e:
         _set_error(R, R.x(3), str(e), 260)
         return R.ret(0)
+    mode, user, group = modes.seen(st, host)
     kind = ("NSFileTypeDirectory" if stat.S_ISDIR(st.st_mode) else "NSFileTypeSymbolicLink"
             if stat.S_ISLNK(st.st_mode) else "NSFileTypeRegular")
     d = R.alloc(R.host("NSDictionary"))
     entries = {"NSFileSize": new_number(R, st.st_size), "NSFileType": new_string(R, kind),
                "NSFileModificationDate": _date(R, st.st_mtime), "NSFileCreationDate": _date(R, st.st_ctime),
-               "NSFilePosixPermissions": new_number(R, st.st_mode & 0o7777)}
+               "NSFilePosixPermissions": new_number(R, mode & 0o7777), "NSFileOwnerAccountID": new_number(R, user),
+               "NSFileGroupOwnerAccountID": new_number(R, group), "NSFileReferenceCount": new_number(R, max(st.st_nlink, 1)),
+               "NSFileSystemFileNumber": new_number(R, st.st_ino & 0x7FFFFFFFFFFFFFFF)}
     R.state[d] = {}
     for k, v in entries.items():
         key = new_string(R, k)
@@ -1305,8 +1311,26 @@ def _fm_attributes(R, obj, sel):
     R.ret(d)
 
 
+def _give_attributes(R: Runtime, host: str, attributes: int) -> None:
+    wished = R.state.get(attributes) if attributes else None
+    given = {py_str(R, k): v for k, v in wished.values()} if isinstance(wished, dict) else {}
+    if "NSFilePosixPermissions" in given:
+        modes.change(host, int(R.send(given["NSFilePosixPermissions"], "longLongValue")))
+    if "NSFileModificationDate" in given:
+        R.send(given["NSFileModificationDate"], "timeIntervalSince1970")
+        modes.set_times(host, None, int(R.d(0) * 10 ** 9))
+
+
 @method("NSFileManager", "setAttributes:ofItemAtPath:error:")
 def _fm_set_attributes(R, obj, sel):
+    host = _host(R, py_str(R, R.x(3)))
+    try:
+        if not os.path.lexists(host):
+            raise FileNotFoundError(f"{host} does not exist")
+        _give_attributes(R, host, R.x(2))
+    except OSError as e:
+        _set_error(R, R.x(4), str(e), 4 if isinstance(e, FileNotFoundError) else 513)
+        return R.ret(0)
     R.ret(1)
 
 

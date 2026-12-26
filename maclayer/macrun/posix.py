@@ -380,7 +380,7 @@ def _close(L):
     f = L.fds.pop(n, None)
     if f is None:
         return _fail(L, EBADF)
-    shared = any(o is f for o in L.fds.values()) or any(o is f for o in L.files.values()) or L.parent_has(f)
+    shared = L.in_use(f)
     if n > 2 and not shared and f.fh is not None:   # directory fds have no file object
         try:
             f.fh.close()
@@ -593,14 +593,9 @@ def _ignore_ok(fn):
     return impl
 
 
-libc("chmod")(_ignore_ok(lambda L: os.chmod(L.path(0), L.iarg(1) & 0o7777)))
 libc("lchmod")(_ignore_ok(lambda L: None))
-libc("fchmod")(_ignore_ok(lambda L: os.chmod(L.fds[L.iarg(0)].fh.fileno(), L.iarg(1) & 0o7777)
-                          if os.name != "nt" else None))
 libc("chown", "lchown", "fchown", "fchownat")(_ignore_ok(lambda L: None))
 libc("chflags", "lchflags", "fchflags", "chflagsat")(_ignore_ok(lambda L: None))  # BSD file flags
-libc("utime", "utimes", "futimes", "lutimes", "futimens", "utimensat")(_ignore_ok(lambda L: None))
-libc("umask")(lambda L: L.ret(0o022))
 libc("sync")(lambda L: None)
 
 
@@ -653,8 +648,11 @@ def _mkstemp(L):
     holder = {}
 
     def make(path):
+        from . import modes
+
         holder["fh"] = open(path, "x+b")
         holder["path"] = path
+        modes.change(path, 0o600, new=True)
     try:
         name = _fill_template(L, tmpl, L.iarg(1) if L.stub_kind == "mkstemps" else 0, make)
     except OSError as e:
@@ -682,7 +680,9 @@ def _mktemp(L):
 @libc("mkdtemp")
 def _mkdtemp(L):
     try:
-        name = _fill_template(L, L.s(0), 0, os.mkdir)
+        from . import modes
+
+        name = _fill_template(L, L.s(0), 0, lambda path: (os.mkdir(path, 0o700), modes.change(path, 0o700, new=True)))
     except OSError as e:
         L.errno_from(e)
         return L.ret(0)
@@ -725,7 +725,7 @@ def _fstatat(L):
     path = _at_path(L, 0, 1)
     try:
         st = os.lstat(path) if L.iarg(3) & AT_SYMLINK_NOFOLLOW else os.stat(path)
-        _write_stat(L, L.arg(2), st)
+        _write_stat(L, L.arg(2), st, path)
         L.ret(0)
     except OSError as e:
         _oserr(L, e)
@@ -749,7 +749,11 @@ def _unlinkat(L):
 @libc("mkdirat")
 def _mkdirat(L):
     try:
-        os.mkdir(_at_path(L, 0, 1))
+        from . import modes
+
+        os.mkdir(_at_path(L, 0, 1), L.arg(2) & 0o7777)
+        if os.name == "nt":
+            modes.change(_at_path(L, 0, 1), modes.masked(L.arg(2)), new=True)
         L.ret(0)
     except OSError as e:
         _oserr(L, e)

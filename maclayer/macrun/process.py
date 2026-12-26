@@ -584,6 +584,56 @@ def _proc_pid_rusage(L):
     L.ret(0)
 
 
+def _become(L, path: str, argv: List[str], env: Dict[str, str], search: bool) -> Optional[int]:
+    """This process turns into another program: it keeps its number, and its place in the terminal's session (a shell that is not the
+    first there is stopped by the system). Where that can be done; else None, or the error."""
+    if os.name == "nt":
+        return None
+    import fcntl
+    import signal
+
+    from .inherit import hand_over, inherited
+
+    cmd = resolve(L.m.map_path, path, argv or [path], search, env)
+    if cmd is None:
+        return ENOENT
+    fds = {0: None, 1: None, 2: None, **L.fds}
+    L.flush_all()
+    cmd, extra, more_env = hand_over(inherited(L, fds, set()), cmd[0] == sys.executable, cmd)
+    passed = extra.pop("pass_fds", ())
+    if extra or any(fd < 3 for fd in passed):
+        return None
+    ends = []
+    for n in (0, 1, 2):
+        try:
+            fds[n].fh.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            ends.append(fcntl.fcntl(fds[n].fh.fileno(), fcntl.F_DUPFD_CLOEXEC, 64))
+        except (OSError, ValueError, AttributeError):
+            ends.append(os.open(os.devnull, os.O_RDWR | os.O_CLOEXEC))
+    host_env = {**child_environment(cmd, argv, env), **more_env}
+    sys.stdout.flush()
+    sys.stderr.flush()
+    for n, fd in enumerate(ends):
+        os.dup2(fd, n)
+    for fd in passed:
+        os.set_inheritable(fd, True)
+    for name in ("SIGPIPE", "SIGXFSZ"):                    # (Python ignores them, and that would be passed on)
+        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) == signal.SIG_IGN and not _ignored(L, getattr(signal, name)):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try:
+        os.execvpe(cmd[0], cmd, host_env)
+    except OSError as e:
+        return L.errno_from(e)
+
+
+def _ignored(L, sig: int) -> bool:
+    s = L.m.__dict__.get("signals")
+    return s is not None and s.handlers.get(sig, (0,))[0] == 1
+
+
 def _exec_program(L, path: str, argv: List[str], env: Dict[str, str], search: bool) -> None:
     """exec: after a fork, the child becomes the program; without one, run it, then exit with its status
     (which is what whoever started this program sees)."""
@@ -594,6 +644,10 @@ def _exec_program(L, path: str, argv: List[str], env: Dict[str, str], search: bo
 
         exec_child(L, path, argv, env, search)
         return
+    err = _become(L, path, argv, env, search)
+    if err:
+        L.set_errno(err)
+        return L.ret(-1)
     pid, err = spawn(L, path, argv, env, [], search)
     if pid is None:
         L.set_errno(err)

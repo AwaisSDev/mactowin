@@ -10,6 +10,7 @@ import sys
 import urllib.parse
 from typing import List
 
+from . import modes
 from .libsystem import libc
 
 NOFOLLOW, CREATE, REPLACE = 1, 2, 4                       # xattr options
@@ -89,6 +90,7 @@ def carry_over(old: str, new: str) -> None:
             if n not in have:
                 put(new, n, get(old, n))
         shutil.copymode(old, new)
+        modes.copy(old, new)
     except (OSError, KeyError):
         pass
 
@@ -205,6 +207,7 @@ def _copyfile(L):
                 put(there, n, get(here, n))
         if flags & COPY_STAT and os.path.lexists(there):
             shutil.copystat(here, there)
+            modes.copy(here, there)
         if flags & COPY_MOVE:
             shutil.rmtree(here) if os.path.isdir(here) else os.remove(here)
     except (OSError, KeyError) as e:
@@ -230,6 +233,7 @@ def _fcopyfile(L):
                 put(there, n, get(here, n))
         if L.arg(3) & COPY_STAT:
             shutil.copystat(here, there)
+            modes.copy(here, there)
     except (OSError, KeyError):
         return _fail(L, 5)
     L.ret(0)

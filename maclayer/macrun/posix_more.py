@@ -59,7 +59,7 @@ class _Entry:
             m.write(self.addr, bytes(104))
         st = self.stat_result
         if st is not None:
-            _write_stat(L, self.stat_at, st)
+            _write_stat(L, self.stat_at, st, self.host)
         number, pointer = m.u64(self.addr + 24), m.u64(self.addr + 32)          # the program's own
         m.write(self.addr, struct.pack(
             "<QQQQQQQiiHH4xQiHhHHH2xQ", 0, self.parent.addr if self.parent else 0, 0, number, pointer, self.path_at, self.path_at, 0, 0,

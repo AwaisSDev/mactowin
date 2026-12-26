@@ -12,6 +12,7 @@ extern int dprintf(int, const char *, ...);
 extern char *getcwd(char *, unsigned long);
 
 static int global = 1;
+static void *(*volatile fill)(void *, int, unsigned long) = memset;      /* (or the compiler leaves it out) */
 
 static void collect(int fd, const char *what) {
     char b[200];
@@ -61,7 +62,7 @@ int main(int argc, char **argv) {
     if (!pid) {                                            /* works on its own copies, and never execs */
         global = 100, local = 100, heap[7] = 100;
         free(heap);
-        memset(malloc(4000), 0x55, 4000);
+        for (int i = 0; i < 500; i++) fill(malloc(4000), 0x55, 4000);
         chdir("/");
         close(p[0]);
         dprintf(p[1], "child sees %d", global);
@@ -72,6 +73,12 @@ int main(int argc, char **argv) {
     waitpid(pid, &status, 0);
     getcwd(now, sizeof now);
     printf("parent has %d %d %d, status %d, folder %s\n", global, local, heap[7], status >> 8, strcmp(here, now) ? "moved" : "kept");
+    long dirty = 0;                                        /* what the child used and nobody had before is still clear */
+    for (int i = 0; i < 300; i++) {
+        unsigned char *fresh = calloc(1, 6000 + i);
+        for (int k = 0; k < 6000 + i; k++) dirty += fresh[k] != 0;
+    }
+    printf("dirty %ld\n", dirty);
     pid = vfork();
     if (!pid) {
         execl("/no/such/program", "x", (char *)0);

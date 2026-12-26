@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import socket
 import struct
+import weakref
 from typing import Optional, Tuple
 
 from .libsystem import EBADF, GuestFile, guest_path, libc
@@ -130,24 +131,45 @@ def _fail(L, exc: OSError) -> None:
     L.ret(-1)
 
 
-def lets_others_run(L, sock) -> bool:
-    """For a call that would wait for something to arrive: if other threads of the program could go on
-    meanwhile, park this one (it makes its call again a little later) and say so."""
-    import select
-    import time
+_patience: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()       # socket: how long to wait for something (SO_RCVTIMEO)
+_until: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()          # and till when the wait that goes on now lasts
 
-    if L.m.sched.alive < 2 or sock.gettimeout() == 0.0:
-        return False
+
+def _arrived(sock, wait: float = 0.0) -> bool:
+    import select
+
     try:
         if isinstance(sock, UnixSocket):
-            if sock.pending() is not None:
-                return False
-        elif select.select([sock.fileno()], [], [], 0)[0]:
-            return False
+            if sock.pending() is None and wait:
+                select.select([sock.fileno()], [], [], wait)
+            return sock.pending() is not None
+        return bool(select.select([sock.fileno()], [], [], wait)[0])
     except (OSError, ValueError):
+        return True                                        # (the call itself will say what is wrong)
+
+
+def lets_others_run(L, sock) -> bool:
+    """For a call that would wait for something to arrive: if other threads of the program could go on
+    meanwhile, park this one (it makes its call again a little later) and say so. Or the time is up that it wanted to wait."""
+    import time
+
+    if sock.gettimeout() == 0.0:
         return False
-    L.m.sched.block(time.time() + 0.005)
-    return True
+    limit, alone = _patience.get(sock), L.m.sched.alive < 2
+    if alone and not limit:
+        return False
+    end = _until.setdefault(sock, time.time() + limit) if limit else None
+    while not _arrived(sock, min(0.05, max(0.0, end - time.time())) if alone and end is not None else 0.0):
+        if end is not None and time.time() >= end:
+            _until.pop(sock, None)
+            L.set_errno(EAGAIN)
+            L.ret(-1)
+            return True
+        if not alone:
+            L.m.sched.block(time.time() + 0.005)
+            return True
+    _until.pop(sock, None)
+    return False
 
 
 def _new_fd(L, sock: socket.socket) -> int:
@@ -404,23 +426,65 @@ def _sockname(L):
     L.ret(0)
 
 
+SOL_SOCKET, SOL_LOCAL = 0xFFFF, 0
+# option of macOS: the host's
+_OPTIONS = {(SOL_SOCKET, 0x4): (socket.SOL_SOCKET, socket.SO_REUSEADDR), (SOL_SOCKET, 0x8): (socket.SOL_SOCKET, socket.SO_KEEPALIVE),
+            (SOL_SOCKET, 0x20): (socket.SOL_SOCKET, socket.SO_BROADCAST), (6, 1): (socket.IPPROTO_TCP, socket.TCP_NODELAY),
+            (41, 27): (getattr(socket, "IPPROTO_IPV6", 41), getattr(socket, "IPV6_V6ONLY", 27))}
+_said: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()           # socket: {option: the bytes it was given}
+
+
 @libc("setsockopt")
 def _setsockopt(L):
     s = _sock(L, L.iarg(0))
     if s is None:
         return L.ret(-1)
-    level, name = L.iarg(1), L.iarg(2)
-    val = struct.unpack("<i", L.m.read(L.arg(3), 4))[0] if L.arg(3) and L.iarg(4) >= 4 else 0
-    try:
-        if level == 0xFFFF and name == 0x4:          # SOL_SOCKET, SO_REUSEADDR
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, val)
-        elif level == 0xFFFF and name == 0x8:        # SO_KEEPALIVE
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, val)
-        elif level == 6 and name == 1:               # IPPROTO_TCP, TCP_NODELAY
-            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, val)
-    except OSError:
-        pass
-    L.ret(0)   # other options (SO_NOSIGPIPE, timeouts...) are accepted
+    option, size = (L.iarg(1), L.iarg(2)), min(max(L.iarg(4), 0), 256)
+    raw = bytes(L.m.read(L.arg(3), size)) if L.arg(3) and size else b""
+    if option in _OPTIONS and size >= 4:
+        try:
+            s.setsockopt(*_OPTIONS[option], int(any(raw[:4])))
+        except OSError:
+            pass
+    elif option == (SOL_SOCKET, 0x1006) and size >= 12:    # SO_RCVTIMEO: a timeval
+        seconds, micro = struct.unpack_from("<qi", raw)
+        _patience[s] = seconds + micro / 1e6
+        _until.pop(s, None)
+    _said.setdefault(s, {})[option] = raw                  # (the others are accepted, and remembered)
+    L.ret(0)
+
+
+def _option(L, s, level: int, name: int) -> bytes:
+    number = struct.Struct("<i").pack
+    if level == SOL_LOCAL and name in (1, 2, 3, 6):        # LOCAL_PEERCRED, _PEERPID, _PEEREPID, _PEERTOKEN
+        from .peers import peer
+
+        user, group, pid = peer(s)
+        if name == 1:
+            return struct.pack("<IIh2x16I", 0, user, 1, group, *[0] * 15)                      # struct xucred
+        return number(pid) if name < 6 else struct.pack("<8I", user, user, group, user, group, pid & 0xFFFFFFFF, 0, 1)
+    if level == SOL_SOCKET:
+        if name == 0x1007:                                 # SO_ERROR: the result of a connect that was not waited for
+            from .errnos import from_host
+
+            err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            return number(from_host(err) if err else 0)
+        if name == 0x1008:                                 # SO_TYPE
+            return number(SOCK_STREAM if s.type == socket.SOCK_STREAM else SOCK_DGRAM)
+        if name == 0x2:                                    # SO_ACCEPTCONN
+            return number(2 if getattr(s, "listening", False) or hasattr(socket, "SO_ACCEPTCONN") and
+                          s.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) else 0)
+    said = _said.get(s, {}).get((level, name))
+    if said:
+        return said
+    if (level, name) in _OPTIONS:
+        try:
+            return number(name if s.getsockopt(*_OPTIONS[level, name]) else 0)
+        except OSError:
+            pass
+    if level == SOL_SOCKET and name in (0x1001, 0x1002):   # SO_SNDBUF, SO_RCVBUF
+        return number(131072)
+    return bytes(16) if level == SOL_SOCKET and name in (0x1005, 0x1006) else number(0)
 
 
 @libc("getsockopt")
@@ -428,21 +492,32 @@ def _getsockopt(L):
     s = _sock(L, L.iarg(0))
     if s is None:
         return L.ret(-1)
-    level, name, out, lenp = L.iarg(1), L.iarg(2), L.arg(3), L.arg(4)
-    val = 0
-    if level == 0xFFFF and name == 0x1007:   # SO_ERROR: result of a non-blocking connect
-        err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-        from .errnos import from_host
-
-        val = from_host(err) if err else 0
-    elif level == 0xFFFF and name == 0x1008:  # SO_TYPE
-        val = SOCK_STREAM if s.type == socket.SOCK_STREAM else SOCK_DGRAM
-    elif level == 0xFFFF and name in (0x1001, 0x1002):   # SO_SNDBUF, SO_RCVBUF
-        val = 131072
-    if out:
-        L.m.write(out, struct.pack("<i", val))
+    out, lenp = L.arg(3), L.arg(4)
+    try:
+        value = _option(L, s, L.iarg(1), L.iarg(2))
+    except OSError as e:
+        return _fail(L, e)
+    n = min(len(value), L.m.u32(lenp)) if lenp else len(value)
+    if out and n:
+        L.m.write(out, value[:n])
     if lenp:
-        L.m.write(lenp, struct.pack("<I", 4))
+        L.m.write(lenp, struct.pack("<I", n))
+    L.ret(0)
+
+
+@libc("getpeereid")
+def _getpeereid(L):
+    s = _sock(L, L.iarg(0))
+    if s is None:
+        return L.ret(-1)
+    from .peers import peer
+
+    try:
+        user, group, _pid = peer(s)
+    except OSError as e:
+        return _fail(L, e)
+    L.m.write(L.arg(1), struct.pack("<I", user))
+    L.m.write(L.arg(2), struct.pack("<I", group))
     L.ret(0)
 
 

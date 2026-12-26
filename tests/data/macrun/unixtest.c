@@ -10,6 +10,28 @@ extern int connect(int, const void *, unsigned), close(int), unlink(const char *
 extern long read(int, void *, unsigned long), write(int, const void *, unsigned long);
 extern int pthread_create(void **, void *, void *(*)(void *), void *), pthread_join(void *, void **);
 extern int *__error(void);
+extern int getsockopt(int, int, int, void *, unsigned *), setsockopt(int, int, int, const void *, unsigned), getpeereid(int, unsigned *, unsigned *), getpid(void);
+extern unsigned getuid(void), getgid(void);
+struct xucred { unsigned version, uid; short count; unsigned groups[16]; };
+struct timeval { long seconds; int micro; };
+
+static void who(int c) {                                       /* a program and itself */
+    struct xucred u;
+    unsigned size = sizeof u, uid = 0, gid = 0, small = 4;
+    int pid = 0, type = 0, r = getsockopt(c, 0, 1, &u, &size);
+    printf("peer %d %u: %d %d %d", r, size, u.version, u.uid == getuid(), u.count > 0 && u.groups[0] == getgid());
+    r = getpeereid(c, &uid, &gid);
+    printf(", %d %d %d", r, uid == getuid(), gid == getgid());
+    r = getsockopt(c, 0, 2, &pid, &small);
+    getsockopt(c, 0xffff, 0x1008, &type, &small);
+    printf(", %d %d type %d\n", r, pid == getpid(), type);
+    struct timeval wait = {0, 80000};
+    setsockopt(c, 0xffff, 0x1006, &wait, sizeof wait);
+    r = (int)read(c, &uid, 4);
+    printf("nothing came: %d %d\n", r, *__error());
+    wait.micro = wait.seconds = 0;
+    setsockopt(c, 0xffff, 0x1006, &wait, sizeof wait);
+}
 
 static struct sockaddr_un address;
 
@@ -32,6 +54,7 @@ static void talk(const char *what) {
     int c = socket(1, 1, 0);
     if (connect(c, &address, sizeof address)) { printf("connect: errno %d\n", *__error()); close(c); return; }
     usleep(20000);
+    if (!strcmp(what, "hello")) who(c);
     write(c, what, strlen(what));
     long n = read(c, b, sizeof b), end = read(c, b + 32, 8);
     printf("client got %.*s, then %ld\n", (int)n, b, end);

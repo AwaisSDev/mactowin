@@ -238,6 +238,8 @@ def _utc(t: float) -> bytes:
 
 @libc("FSGetCatalogInfo")
 def _catalog(L):
+    from .modes import seen
+
     # (ref, whichInfo, catalogInfo, HFSUniStr255 *name, FSSpec *, FSRef *parent)
     R, path = _R(L), ref_path(_R(L), L.arg(0))
     if path is None:
@@ -250,10 +252,11 @@ def _catalog(L):
     if info:
         out = bytearray(144)
         struct.pack_into("<H", out, 0, 0x0010 if is_dir else 0)                        # nodeFlags
+        mode, user, group = seen(st, _host(R, path))
         for at, t in ((18, st.st_ctime), (26, st.st_mtime), (34, st.st_ctime), (42, st.st_atime), (50, st.st_mtime)):
             out[at:at + 8] = _utc(t)
         struct.pack_into("<I", out, 12, st.st_ino & 0xFFFFFFFF)
-        struct.pack_into("<IIHH", out, 58, st.st_uid, st.st_gid, st.st_mode & 0xFFFF, 0)
+        struct.pack_into("<IIHH", out, 58, user, group, mode, 0)
         if not is_dir:
             struct.pack_into("<QQ", out, 106, st.st_size, (st.st_size + 4095) // 4096 * 4096)
         L.m.write(info, bytes(out))

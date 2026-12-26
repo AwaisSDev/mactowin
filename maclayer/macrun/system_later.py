@@ -74,15 +74,6 @@ def _symlinkat(L):
         _oserr(L, e)
 
 
-@libc("fchmodat")
-def _fchmodat(L):
-    try:
-        os.chmod(_at_path(L, 0, 1), L.arg(2) & 0o7777)
-        L.ret(0)
-    except OSError as e:
-        _oserr(L, e)
-
-
 def _shared_path(L) -> str:
     folder = os.path.join(tempfile.gettempdir(), "maclayer-shm")
     os.makedirs(folder, exist_ok=True)

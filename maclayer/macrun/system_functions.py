@@ -279,13 +279,6 @@ def _syslog(L):
     L.ret(0xFF if L.stub_kind == "setlogmask" else 0)
 
 
-@libc("getpeereid")
-def _getpeereid(L):
-    L.m.write(L.arg(1), struct.pack("<I", 501))
-    L.m.write(L.arg(2), struct.pack("<I", 20))
-    L.ret(0)
-
-
 @libc("bootstrap_parent", "task_set_special_port", "bootstrap_look_up2")
 def _bootstrap(L):
     L.ret(0 if L.stub_kind == "task_set_special_port" else 1100)            # BOOTSTRAP_NOT_PRIVILEGED

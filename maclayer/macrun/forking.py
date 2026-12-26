@@ -9,6 +9,7 @@ import os
 import struct
 from typing import Dict, List, Optional, Tuple
 
+from . import modes
 from .libsystem import libc
 
 MASK64 = (1 << 64) - 1
@@ -48,7 +49,7 @@ class Parent:
         m = L.m
         self.registers = m.kept_registers()
         self.fds, self.files, self.cloexec = dict(L.fds), dict(L.files), set(L.cloexec)
-        self.cwd, self.env = os.getcwd(), dict(m.env)
+        self.cwd, self.env, self.mask = os.getcwd(), dict(m.env), modes.mask()
         s = m.__dict__.get("signals")
         self.signals = (dict(s.handlers), s.mask, list(s.pending)) if s is not None else None
         self.memory: List[Tuple[int, bytes]] = _memory(L) if memory else []
@@ -118,15 +119,19 @@ def resume_parent(L, pid: int) -> None:
     L.m.env.clear()
     L.m.env.update(p.env)
     try:
+        modes.set_mask(p.mask)
         os.chdir(p.cwd)
     except OSError:
         pass
+    used = L.heap_next
     for at, data in p.memory:
         try:
             if L.m.read(at, len(data)) != data:
                 L.m.write(at, data)
         except Exception:  # noqa: BLE001 - unmapped meanwhile
             pass
+    for at in range(L.heap_next, used, CHUNK):            # what the child took of the heap was never used, for the parent: it is clear
+        L.m.write(at, bytes(min(CHUNK, used - at)))
     s = L.m.__dict__.get("signals")
     if s is not None:                                     # (a shell's child has the handlers it was started with)
         mine, (s.handlers, s.mask, s.pending) = s.handlers, p.signals or ({}, 0, [])
