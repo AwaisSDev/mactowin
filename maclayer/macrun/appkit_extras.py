@@ -120,6 +120,7 @@ class ImageState:
         self.rendition = None              # an asset catalog rendition
         self.rgba: Optional[Tuple[int, int, bytes]] = None
         self.loaded = False
+        self.scale = 1.0                   # pixels for a point, as the file says
         self.template = False
         self.handler = 0                   # imageWithSize:flipped:drawingHandler: block
         self.flipped = False
@@ -163,10 +164,25 @@ def _decode(data: bytes) -> Optional[Tuple[int, int, bytes, float]]:
             if pick:
                 im.size = pick[-1][:2]
                 im.load(scale=pick[-1][2]) if len(pick[-1]) > 2 else im.load()
+        elif getattr(im, "format", "") in ("TIFF", "MPO") and getattr(im, "n_frames", 1) > 1:
+            def finest(i):                               # (one picture in several resolutions)
+                im.seek(i)
+                return im.width * im.height
+            im.seek(max(range(im.n_frames), key=finest))
+        scale = _resolution(im) / 72
         im = im.convert("RGBA")
-        return im.width, im.height, im.tobytes(), 1.0
+        return im.width, im.height, im.tobytes(), scale
     except Exception:  # noqa: BLE001 - unreadable (PDF, HEIC...): no pixels
         return None
+
+
+def _resolution(im) -> float:
+    """Pixels per inch: AppKit shows a picture of 144 at half the size of one of 72. (Files say 1 for "unknown".)"""
+    try:
+        dpi = float((im.info.get("dpi") or (72.0,))[0])
+    except (TypeError, ValueError, ZeroDivisionError):
+        return 72.0
+    return 72.0 if not 36 <= dpi <= 2400 or abs(dpi - 72) < 1 else 144.0 if abs(dpi - 144) < 1 else dpi
 
 
 def image_rgba(R: Runtime, obj: int) -> Optional[Tuple[int, int, bytes]]:
@@ -223,6 +239,8 @@ def _from_file(R: Runtime, host_path: str, name: str = "") -> Optional[ImageStat
     px = image_rgba_of(st)
     if px is None:
         return None
+    if scale == 1.0:
+        scale = st.scale
     st.size = (px[0] / scale, px[1] / scale)
     st.template = base.replace("@2x", "").replace("@3x", "").endswith("Template")
     return st
@@ -237,6 +255,7 @@ def image_rgba_of(st: ImageState) -> Optional[Tuple[int, int, bytes]]:
         except OSError:
             decoded = None
         st.rgba = decoded[:3] if decoded else None
+        st.scale = decoded[3] if decoded else 1.0
     return st.rgba
 
 
@@ -510,7 +529,7 @@ def _image_init_data(R, obj, sel):
     decoded = _decode(data)
     if decoded is None:
         return R.ret(0)
-    by = decoded[3] if data[:5] == b"%PDF-" else 1.0
+    by = decoded[3]
     st = ImageState("", (decoded[0] / by, decoded[1] / by))
     st.data, st.rgba, st.loaded = data, decoded[:3], True
     R.state[obj] = st

@@ -1330,6 +1330,8 @@ class Runtime:
             if not self.m.describe(self.m.pc).startswith("stub "):
                 raise
             c = self.class_of(obj)
+            for i, where in enumerate(self.m.backtrace(12), 1):
+                print(f"[macrun]   #{i} {where}", file=sys.stderr)
             raise ObjCError(f"{'+' if c.is_meta else '-'}[{c.name} {sel}]: {e}") from None
 
     def ensure_initialized(self, c: ObjCClass) -> None:
