@@ -14,6 +14,11 @@ extern int getsockopt(int, int, int, void *, unsigned *), setsockopt(int, int, i
 extern unsigned getuid(void), getgid(void);
 struct xucred { unsigned version, uid; short count; unsigned groups[16]; };
 struct timeval { long seconds; int micro; };
+#if defined(__x86_64__)
+extern int lstat(const char *, void *) __asm__("_lstat$INODE64");
+#else
+extern int lstat(const char *, void *);
+#endif
 
 static void who(int c) {                                       /* a program and itself */
     struct xucred u;
@@ -70,6 +75,9 @@ int main(int argc, char **argv) {
     int s = socket(1, 1, 0);
     printf("bind %d", bind(s, &address, sizeof address));
     printf(" listen %d", listen(s, 5));
+    unsigned short about[72];                              /* struct stat: the mode is its third number */
+    lstat(address.path, about);
+    printf(" a socket: %d", (about[2] & 0170000) == 0140000);
     struct sockaddr_un got;
     unsigned len = sizeof got;
     getsockname(s, &got, &len);

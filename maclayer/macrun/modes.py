@@ -13,6 +13,7 @@ import time
 from typing import Dict, Optional, Tuple
 
 from .libsystem import libc
+from .unix_sockets import stands_for_socket
 
 USER, GROUP = 501, 20
 STREAM = ":maclayer.mode"
@@ -34,14 +35,16 @@ def _kept(path: str) -> Optional[int]:
 def seen(st: os.stat_result, path: str = "") -> Tuple[int, int, int]:
     """(mode, user, group) as a program for macOS sees them."""
     mode = st.st_mode & 0xFFFF
+    if stat.S_ISREG(mode) and path and stands_for_socket(path, st.st_size):
+        mode = stat.S_IFSOCK | mode & 0o7777
     if os.name != "nt":
         return mode, USER if st.st_uid == os.getuid() else st.st_uid, GROUP if st.st_gid == os.getgid() else st.st_gid
     kind = stat.S_IFMT(mode)
-    if kind in (stat.S_IFREG, stat.S_IFDIR):
+    if kind in (stat.S_IFREG, stat.S_IFDIR, stat.S_IFSOCK):
         bits = _kept(path) if path else None
         if bits is None:
             bits = 0o755 if kind == stat.S_IFDIR or mode & 0o100 else 0o644
-            if kind == stat.S_IFREG and not mode & 0o200:
+            if kind != stat.S_IFDIR and not mode & 0o200:
                 bits &= ~0o222
         mode = kind | bits
     elif kind == stat.S_IFLNK:

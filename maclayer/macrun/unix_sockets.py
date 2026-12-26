@@ -19,6 +19,17 @@ MARK, SECRET = b"maclayer socket ", 16
 NATIVE = hasattr(socket, "AF_UNIX") and os.name != "nt" and os.environ.get("MACLAYER_UNIX_SOCKETS") != "loopback"
 
 
+def stands_for_socket(path: str, size: int) -> bool:
+    """Is this small file the name of one of ours?"""
+    if NATIVE or size != len(MARK) + 2 + SECRET:
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(MARK)) == MARK
+    except OSError:
+        return False
+
+
 def new_socket(kind: int = socket.SOCK_STREAM):
     """One without a name yet."""
     return Native(socket.AF_UNIX, kind) if NATIVE else UnixSocket()

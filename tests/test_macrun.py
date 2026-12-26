@@ -2007,7 +2007,7 @@ def test_unix_sockets(tmp_path):
     r = run_mac(DATA / "unixtest", str(tmp_path / "s"), timeout=60)
     assert r.returncode == 0, r.stderr.decode()
     assert r.stdout.decode().splitlines() == [
-        "connect: errno 2", "bind 0 listen 0 name 0 again -1", "peer 0 76: 0 1 1, 0 1 1, 0 1 type 1", "nothing came: -1 35", "server got hello", "client got Hello, then 0",
+        "connect: errno 2", "bind 0 listen 0 a socket: 1 name 0 again -1", "peer 0 76: 0 1 1, 0 1 1, 0 1 type 1", "nothing came: -1 35", "server got hello", "client got Hello, then 0",
         "server got world", "client got World, then 0", "connect: errno 61", "unlink 0"]
 
 
