@@ -69,6 +69,8 @@ class Collector:
         self.own_types = set(_INNER)
         self.graves: Dict[str, str] = {}                   # (with =log: what was where, by address as text: a number would keep it)
         self.rounds = 0
+        if self.how & CHECK:
+            self._watch_writes()
         if self.how & TEST:
             self.next = 200
         elif self.how & OFTEN:
@@ -391,8 +393,9 @@ class Collector:
                 to = min(lo + (1 << 22), hi)
                 if not skip[0] <= lo < skip[1]:
                     words = array("Q", m.read(lo, to - lo))
-                    for word in set(words) & dead:
-                        i = words.index(word)
+                    for i, word in enumerate(words):
+                        if word not in dead:
+                            continue
                         place, what = lo + 8 * i, ""
                         if m.libc.heap_start <= place < end:
                             block = starts[bisect_right(starts, place) - 1]
@@ -407,6 +410,39 @@ class Collector:
                             print(f"[garbage] {word:#x} {R.class_of(word).name} is still at {place:#x}: {what or m.describe(place)}", file=sys.stderr)
                 lo = to
         print(f"[garbage] checked: {told} places", file=sys.stderr)
+
+    def _watch_writes(self) -> None:
+        """Python writes to the program's memory: always within one block?"""
+        import traceback
+
+        m, told = self.R.m, set()
+        write, put, u64, u32 = m.write, m.put_u64, m.u64, m.u32
+
+        def look(at: int, size: int) -> None:
+            if not m.HEAP[0] <= at < m.HEAP[1]:
+                return
+            p = at & ~15
+            for _ in range(1 << 16):
+                if p <= m.HEAP[0]:
+                    return
+                if u64(p - 8) == MAGIC ^ p:
+                    break
+                p -= 16
+            room = u32(p - 16)
+            if at < p + room < at + size:
+                stack = [f"{f.name}:{f.lineno}" for f in traceback.extract_stack()[:-2] if "unicorn" not in f.filename][-6:]
+                if str(stack) not in told:
+                    told.add(str(stack))
+                    print(f"[garbage] {size} bytes written at {at:#x}, {at - p} into a block of {room}: {stack} {m.backtrace(5)}", file=sys.stderr)
+
+        def watched_write(at: int, data) -> None:
+            look(at, len(data))
+            write(at, data)
+
+        def watched_put(at: int, v: int) -> None:
+            look(at, 8)
+            put(at, v)
+        m.write, m.put_u64 = watched_write, watched_put
 
     def _walk(self) -> List[int]:
         """All blocks of the heap; none if it is damaged."""
