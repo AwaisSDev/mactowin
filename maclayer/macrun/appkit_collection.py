@@ -541,7 +541,8 @@ def prepare(R: Runtime, obj: int) -> None:
         R.send(layout, "invalidateLayout")
     if not c.prepared:
         c.prepared, c.size = True, room
-        counts(R, obj)
+        there = counts(R, obj)
+        c.selection = [p for p in c.selection if p[0] < len(there) and p[1] < there[p[0]]]
         R.send(layout, "prepareLayout")
         R.state.setdefault(("prepared", obj), True)
     w, h = _sizes(R, layout, "collectionViewContentSize")[:2]
@@ -739,9 +740,7 @@ def reload(R: Runtime, obj: int) -> None:
     if c.layout:
         R.state.pop(("flow", c.layout), None)
         R.send(c.layout, "invalidateLayout")
-    there = counts(R, obj) if c.source or c.content else []
-    c.selection = [p for p in c.selection if p[0] < len(there) and p[1] < there[p[0]]]
-    changed(R, obj)
+    changed(R, obj)                        # (how many there are is asked when it is laid out: the program may not know them yet)
 
 
 # ======================================================================= NSCollectionView

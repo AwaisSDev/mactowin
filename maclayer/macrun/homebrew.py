@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 import re
 import tarfile
+import tempfile
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -181,16 +183,35 @@ def fetch_keg(formula: str, arch: str = "arm64") -> Path:
     Log.info(f"Fetching Homebrew bottle {formula} {version}")
     tgz = download(url, filename=f"{formula}-{version}.{arch}.bottle.tar.gz", sha256=sha, subdir="bottles",
                    headers=ANYONE)
-    with tarfile.open(tgz) as tf:
-        safe_extract_tar(tf, base)
-        links = [(m.name, m.linkname) for m in tf.getmembers() if m.issym()]
-    _materialize_links(base, links)
-    kegs = sorted((base / formula).iterdir()) if (base / formula).is_dir() else []
-    keg = next((k for k in kegs if k.name == version), kegs[-1] if kegs else None)
-    if keg is None:
-        raise MacLayerError(f"The {formula} bottle did not contain a keg")
-    (keg / ".maclayer-complete").write_text(url, "utf-8")
-    return keg
+    # (other programs may be after the same one just now: each unpacks in a folder of its own, the first to be ready puts it in place)
+    with tempfile.TemporaryDirectory(prefix=".u-", dir=base, ignore_cleanup_errors=True) as own:
+        with tarfile.open(tgz) as tf:
+            safe_extract_tar(tf, Path(own))
+            links = [(m.name, m.linkname) for m in tf.getmembers() if m.issym()]
+        _materialize_links(Path(own), links)
+        kegs = sorted((Path(own) / formula).iterdir()) if (Path(own) / formula).is_dir() else []
+        keg = next((k for k in kegs if k.name == version), kegs[-1] if kegs else None)
+        if keg is None:
+            raise MacLayerError(f"The {formula} bottle did not contain a keg")
+        (keg / ".maclayer-complete").write_text(url, "utf-8")
+        return _put_in_place(keg, base / formula / keg.name)
+
+
+def _put_in_place(keg: Path, dest: Path) -> Path:
+    dest.parent.mkdir(exist_ok=True)
+    for again in range(40):
+        if (dest / ".maclayer-complete").is_file():
+            return dest
+        try:
+            if dest.exists():                             # (half of one, from a time when it was unpacked right there)
+                dest.rename(keg.parent / "half")
+            keg.rename(dest)
+            return dest
+        except OSError:                                   # (on Windows also while a virus scanner looks at the new files)
+            if again == 39:
+                raise
+            time.sleep(0.25)
+    return dest
 
 
 def _materialize_links(base: Path, links) -> None:
